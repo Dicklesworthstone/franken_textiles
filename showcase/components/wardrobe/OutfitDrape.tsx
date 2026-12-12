@@ -69,7 +69,7 @@ function views(stature: number, jacket: boolean, crown = 1, leftHip = false): Re
   const angle = leftHip ? 0.32 : -0.21;
   return {
     Front: { target, span, yaw: angle, fitWidth: true },
-    Detail: { target: 0.657 * stature, span: 0.181 * stature, yaw: leftHip ? -0.38 : 0.38 },
+    Detail: { target: 0.676 * stature, span: 0.197 * stature, yaw: leftHip ? -0.38 : 0.38 },
     Side: { target, span, yaw: Math.PI / 2, fitWidth: true },
     Back: { target, span, yaw: Math.PI - 0.24, fitWidth: true },
   };
@@ -113,6 +113,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
       looks={{ [shown.garment]: lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer) }} look={shown.garment} cloths={shown.cloths}
       views={presets} view={framing} mountAt={mount} headless opensFinished
+      buttonFront={["generals-tunic", "dress-tunic", "landsknecht", "zouave-turban"].includes(outfit.id) ? "L" : undefined}
       head={shown.accessories ? "smooth" : shown.head} accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}{shown.accessories ? " · accessories and trims modelled" : ""}</p>

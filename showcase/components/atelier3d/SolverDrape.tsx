@@ -55,6 +55,9 @@ export interface SolverDrapeProps {
   /** Open on the settled endpoint without playing the making, as for a visitor who prefers no motion (for a
    *  stage that swaps one drape for another in place); Play still replays it. */
   opensFinished?: boolean;
+  /** Mirrored patterns may carry the complete button layout on both fronts.
+   *  When fastened, only the overlapping panel wears those buttons. */
+  buttonFront?: "L" | "R";
   /** Each piece in its own cloth once sewn, as on its pattern sheet: the colour of each cloth the package names (a
    *  piece's `cloth`, and the applied pieces drawn on a draped one, its `patches`; "A / B" is cut A on the wearer's
    *  right and B on the left), and the colour of each kind of braid (soutache, embroidery). A look, not a fabric. */
@@ -69,7 +72,7 @@ interface Package {
   vertices: number; triangles: number[]; panels: Record<string, [number, number]>;
   seams: Record<string, { side_a: number[]; side_b: number[] }>;
   frames: number[]; phases: DrapeInfo["phases"];
-  cords: { width_mm: number; kind?: string; anchors: number[] }[]; buttons: { anchor: [number, number, number] }[];
+  cords: { width_mm: number; kind?: string; anchors: number[] }[]; buttons: { instance?: string; anchor: [number, number, number] }[];
   /** The cloth of each draped piece (by instance), and applied pieces as outlines on the board (x, z pairs, metres). */
   cloth?: Record<string, string>; patches?: { instance: string; cloth: string; outline: number[] }[];
 }
@@ -144,7 +147,7 @@ function accessoryMaterial(kind: string, colour: string) {
   }
 }
 
-/** The modelled pieces as meshes, turned upright as the body is; fur also gets its hair (fur shells). */
+/** Turn the modelled pieces upright with the body. */
 function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
   const group = new T.Group();
   for (const part of worn.parts) {
@@ -155,46 +158,56 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
     const m = accessoryMaterial(part.material, part.colour), mesh = new T.Mesh(g, m);
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
     disposables.push(g, m);
-    if (part.material === "fur") group.add(furShells(g, part.colour, disposables, part.pile));
+    if (part.material === "fur") group.add(furPile(g, part.colour, disposables, part.pile));
   }
   return group;
 }
 
-/** Hair over a fur part: shells pushed out along the normals, each keeping fewer strands than the one below, so the
- *  surface reads as a pile and not as a painted sheet. */
-function furShells(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[], pile = 0.02) {
-  const shells = new T.Group(), layers = pile > 0.025 ? 18 : 14, length = pile;
-  // one strand per texel, its height a random fraction: an alpha map is read from the green channel
-  const size = 128, pixels = new Uint8Array(size * size * 4);
+/** Tapered tufts rooted in the trim triangles. Sample by area so the density stays
+ *  even around a bend and over the top of a collar, without planar UV seams. */
+function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[], pile = 0.02) {
+  const pos = base.getAttribute("position"), norm = base.getAttribute("normal"), ids = base.getIndex()!;
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), tmp = new T.Vector3();
+  const area = new Float64Array(ids.count / 3);
+  let total = 0;
+  for (let i = 0; i < ids.count; i += 3) {
+    a.fromBufferAttribute(pos, ids.getX(i));
+    b.fromBufferAttribute(pos, ids.getX(i + 1)).sub(a);
+    c.fromBufferAttribute(pos, ids.getX(i + 2)).sub(a);
+    total += b.cross(c).length() * .5;
+    area[i / 3] = total;
+  }
+  const count = Math.min(90000, Math.ceil(total * 720000));
+  const xyz = new Float32Array(count * 9), normals = new Float32Array(xyz.length), colours = new Float32Array(xyz.length);
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < size * size; i++) { const v = Math.floor(random() * 255); pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = v; pixels[i * 4 + 3] = 255; }
-  const strands = new T.DataTexture(pixels, size, size); strands.wrapS = strands.wrapT = T.RepeatWrapping;
-  strands.magFilter = strands.minFilter = T.NearestFilter; strands.needsUpdate = true;
-  // tufts about 2.5 mm across (finer averages out to a smooth sheet at the stage's scale): planar coordinates from the
-  // side and the front, whichever faces the surface more
-  const position = base.getAttribute("position"), normal = base.getAttribute("normal"), uv = new Float32Array(position.count * 2);
-  for (let i = 0; i < position.count; i++) {
-    const side = Math.abs(normal.getX(i)) > Math.abs(normal.getZ(i));
-    uv[i * 2] = (side ? position.getZ(i) : position.getX(i)) * 3.2; uv[i * 2 + 1] = position.getY(i) * 3.2;
+  for (let i = 0, f = 0; i < count; i++) {
+    const at = (i + random()) * total / count;
+    while (area[f] <= at && f < area.length - 1) f++;
+    const s = Math.sqrt(random()), t = s * random();
+    const sample = (attribute: typeof pos, out: T.Vector3) => out.fromBufferAttribute(attribute, ids.getX(3*f)).multiplyScalar(1-s)
+      .addScaledVector(tmp.fromBufferAttribute(attribute, ids.getX(3*f+1)), s-t)
+      .addScaledVector(tmp.fromBufferAttribute(attribute, ids.getX(3*f+2)), t);
+    const root = sample(pos, a), normal = sample(norm, b).normalize(), k = i * 9;
+    const width = c.set(random()-.5, random()-.5, random()-.5).cross(normal).normalize().multiplyScalar(.00045 + .0005*random());
+    tmp.copy(root).sub(width).toArray(xyz, k);
+    tmp.copy(root).add(width).toArray(xyz, k+3);
+    const length = pile * (.35 + .65 * random());
+    tmp.set((random()-.5)*.46, -.45*length/pile, (random()-.5)*.46).add(normal).multiplyScalar(length).add(root).toArray(xyz, k+6);
+    const shade = .65 + .7 * random();
+    for (let j = 0; j < 9; j += 3) {
+      normal.toArray(normals, k+j);
+      colours.fill(shade * (j === 6 ? 1.5 : .52), k+j, k+j+3);
+    }
   }
-  for (let k = 1; k <= layers; k++) {
-    const g = base.clone(), p = g.getAttribute("position"), h = (k / layers) * length;
-    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + normal.getX(i) * h, p.getY(i) + normal.getY(i) * h, p.getZ(i) + normal.getZ(i) * h);
-    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-    const shade = new T.Color(colour).multiplyScalar(0.5 + 0.75 * k / layers);
-    // the strands droop: each shell slides down a little more than the one below
-    g.translate(0, -0.25 * h, 0);
-    const m = new T.MeshStandardMaterial({ color: shade, roughness: 1, alphaMap: strands, alphaTest: 0.1 + 0.85 * k / (layers + 1), side: T.DoubleSide });
-    shells.add(new T.Mesh(g, m)); disposables.push(g, m);
-  }
-  disposables.push(strands);
-  return shells;
+  const g = new T.BufferGeometry();
+  for (const [name, data] of Object.entries({ position: xyz, normal: normals, color: colours })) g.setAttribute(name, new T.BufferAttribute(data, 3));
+  const m = new T.MeshStandardMaterial({ color: colour, vertexColors: true, roughness: 1, side: T.DoubleSide });
+  disposables.push(g, m);
+  return new T.Mesh(g, m);
 }
 
-/** A plain mannequin head for a figure that wears a hat: the body's own head (with its face) is left out above the
- *  neck, and an egg of the head's own height, width and depth sits on the neck in its place, as on a milliner's
- *  form. The hat was solved round the body's head, so the egg stays inside it at the hat band. Returns the egg. */
+/** A linen milliner's block sized from the form, with a tapered jaw below the hat band. */
 function smoothHead(body: T.BufferGeometry) {
   const pos = body.getAttribute("position"), bb = body.boundingBox!, height = bb.max.y - bb.min.y;
   let neckY = bb.max.y - 0.15 * height, narrowest = Infinity;
@@ -207,11 +220,17 @@ function smoothHead(body: T.BufferGeometry) {
   const head = new T.Box3(), v = new T.Vector3();
   for (let i = 0; i < pos.count; i++) if (pos.getY(i) > neckY + 0.025 && Math.abs(pos.getX(i) - cx) < 0.12) head.expandByPoint(v.fromBufferAttribute(pos, i));
   const c = head.getCenter(new T.Vector3()), size = head.getSize(new T.Vector3());
-  // the head between the neck section and the crown, without the ears and the tip of the nose
-  // the egg starts just below the neck section, so a small child's chin and mouth (close above it) are inside it
-  const bottom = neckY - 0.01, halfY = (head.max.y + 0.004 - bottom) / 2, egg = new T.SphereGeometry(1, 48, 32);
-  egg.scale(size.x * 0.46, halfY, size.z * 0.45);
-  egg.translate(c.x, bottom + halfY, c.z - size.z * 0.02);
+  const bottom = neckY - 0.01, heightToCrown = head.max.y + 0.004 - bottom;
+  const profile = [[0, 0], [.42, .025], [.67, .105], [.84, .23], [.95, .39], [1, .57],
+    [.98, .71], [.88, .83], [.71, .91], [.43, .975], [0, 1]];
+  const block = new T.LatheGeometry(new T.SplineCurve(profile.map(([r,y]) => new T.Vector2(r,y))).getPoints(48), 56);
+  const points = block.getAttribute("position");
+  for (let i = 0; i < points.count; i++) {
+    const y = points.getY(i), chin = Math.max(0, 1 - y / .56);
+    points.setXYZ(i, c.x + size.x * .46 * points.getX(i), bottom + heightToCrown * y,
+      c.z + size.z * (points.getZ(i) * .45 + .16 * chin - .02));
+  }
+  block.computeVertexNormals();
   // leave out the body's triangles above the neck section: the neck below it stays as solved
   const cut = neckY + 0.004, index = body.getIndex()!, kept: number[] = [];
   for (let t = 0; t < index.count; t += 3) {
@@ -219,11 +238,11 @@ function smoothHead(body: T.BufferGeometry) {
     if (!((pos.getY(a) > cut || pos.getY(b) > cut || pos.getY(d) > cut) && Math.abs(pos.getX(a) - cx) < 0.12)) kept.push(a, b, d);
   }
   body.setIndex(kept);
-  return egg;
+  return block;
 }
 
 export default function SolverDrape(props: SolverDrapeProps) {
-  const { source, recording, mountAt, headless, head: headMode, accessories, label, captureHook, className, children, pieceName } = props;
+  const { source, recording, mountAt, headless, head: headMode, accessories, buttonFront, label, captureHook, className, children, pieceName } = props;
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
@@ -556,10 +575,12 @@ export default function SolverDrape(props: SolverDrapeProps) {
         return cordMaterials.get(kind)!;
       };
       const buttonMaterial = new T.MeshStandardMaterial({ roughness: 0.34, metalness: 0.86 });
-      const buttonShape = new T.SphereGeometry(0.0042, 14, 10);
+      const buttonShape = new T.SphereGeometry(buttonFront ? .0056 : .0042, 16, 12);
+      const fasteners = buttonFront ? pack.buttons.filter(b =>
+        b.instance?.split("::").at(-1) !== (buttonFront === "L" ? "front.R" : "front.L")) : pack.buttons;
       const trim = new T.Group(); scene.add(trim);
       const cords = pack.cords.map(cord => { const mesh = new T.Mesh(new T.BufferGeometry(), cordMaterial(cord.kind ?? "soutache")); mesh.castShadow = true; mesh.frustumCulled = false; trim.add(mesh); return mesh; });
-      const buttons = new T.InstancedMesh(buttonShape, buttonMaterial, pack.buttons.length); buttons.castShadow = true; buttons.frustumCulled = false; trim.add(buttons);
+      const buttons = new T.InstancedMesh(buttonShape, buttonMaterial, fasteners.length); buttons.castShadow = true; buttons.frustumCulled = false; trim.add(buttons);
       disposables.push(buttonMaterial, buttonShape, buttons, { dispose() { for (const mesh of cords) mesh.geometry.dispose(); for (const m of cordMaterials.values()) m.dispose(); } });
       // `shownView` is the page's view object, not its name: choosing the same preset again is a new object, and
       // brings the camera back after the visitor has turned it.
@@ -572,7 +593,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           cords[k].geometry.dispose();
           cords[k].geometry = new T.TubeGeometry(new T.CatmullRomCurve3(path, false, "centripetal"), path.length * 2, radius, 6, false);
         });
-        pack.buttons.forEach((button, k) => {
+        fasteners.forEach((button, k) => {
           carried(button.anchor[0], button.anchor[1], button.anchor[2], thickness / 2 + 0.0016, spot);
           buttons.setMatrixAt(k, place.compose(spot, turn.setFromUnitVectors(up, normal), squash));
         });
@@ -642,7 +663,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();
     };
-  }, [source, recording, mountAt, headless, headMode, accessories, label, captureHook]);
+  }, [source, recording, mountAt, headless, headMode, accessories, buttonFront, label, captureHook]);
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));

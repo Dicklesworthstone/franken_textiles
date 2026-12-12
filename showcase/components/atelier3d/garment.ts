@@ -55,9 +55,10 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
     return vec2(dFdx(d), dFdy(d)) * (6. * u * (u - 1.) / (hi - lo));
   }
   `,
+  // Whole costumes set tintAmount to one. Replacing the final shaded colour
+  // there would erase the yarn tones and all the darkening inside a fold.
+  dye: "diffuseColor.rgb = mix(diffuseColor.rgb, pieceTint, tintAmount);",
   colour: `
-  // While a garment is being assembled each cut piece can carry its own colour, as on the flat pattern.
-  diffuseColor.rgb = mix(diffuseColor.rgb, pieceTint * (.8 + .16 * (mottle - .5)), tintAmount);
   // A sewn seam is a shallow ditch with a row of topstitching beside it.
   float seamWidth = max(fwidth(seamMetres), 0.00012);
   float ditch = 1. - smoothstep(0., .0012 + seamWidth, seamMetres);

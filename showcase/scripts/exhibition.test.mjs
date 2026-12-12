@@ -17,6 +17,31 @@ before(async () => {
 after(async () => { await browser?.close(); });
 const opts = { userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0", viewport: { width: 1120, height: 820 } };
 
+test("the costume viewer opens dressed at either size and can replay the cut", async () => {
+  const page = await browser.newPage({ ...opts, reducedMotion: "no-preference" });
+  page.setDefaultTimeout(90000);
+  try {
+    await page.goto(site + "/wardrobe/outfits/dress-tunic/");
+    const stage = page.locator(".ow-drape");
+    const bar = stage.getByRole("slider", { name: "Sewing replay frame" });
+    for (const age of ["Age 5", "Age 2"]) {
+      await stage.getByRole("button", { name: age }).click();
+      await stage.locator("canvas[data-frame]").waitFor();
+      assert.ok((await stage.locator(".ow-drape-tag").innerText()).includes("Whole outfit · " + age));
+      assert.equal(await bar.inputValue(), await bar.getAttribute("max"));
+      for (const name of ["Detail", "Side", "Back", "Front"]) {
+        const button = stage.getByRole("group", { name: "View", exact: true }).getByRole("button", { name });
+        await button.click();
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+      }
+      await stage.locator(".mk-steps button").first().click();
+      assert.equal(await bar.inputValue(), "0");
+      await stage.locator(".mk-steps button").last().click();
+      assert.equal(await bar.inputValue(), await bar.getAttribute("max"));
+    }
+  } finally { await page.close(); }
+});
+
 test("every construction study pairs a full-size cut with its three film chapters",async()=>{
   const page=await browser.newPage({...opts,reducedMotion:"reduce",viewport:{width:390,height:844}});
   try{

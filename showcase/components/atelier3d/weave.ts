@@ -193,6 +193,8 @@ export const fabrics = {
  */
 export interface ClothShaderHook {
   vertexHead?: string; vertexBody?: string; fragmentHead?: string; colour?: string; key?: string;
+  /** Set the dye before the weave, nap, creases and contact shading are applied. */
+  dye?: string;
   /** Uniforms the hook's code declares; the same objects stay live, so a scene can change their values. */
   uniforms?: Record<string, { value: unknown }>;
 }
@@ -262,7 +264,8 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   vec2 gradient = vec2(dot(weights, dFdx(relief)), dot(weights, dFdy(relief)));
   return vec3(gradient, max(0., -dot(weights, relief)));
 }
-` + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${print ? `
+` + shader.fragmentShader.replace("#include <map_fragment>", `${inject?.dye ?? ""}
+  #include <map_fragment>`).replace("#include <color_fragment>", `#include <color_fragment>${print ? `
   diffuseColor.rgb *= texture2D(clothPrint, clothMetres * ${(1 / PRINT_TILE_M).toFixed(4)}).rgb;` : ""}
   // Uneven dye take-up and nap at a few centimetres, not a flat fill.
   float mottle = clothNoise(clothMetres * 38.) * .62 + clothNoise(clothMetres * 131.) * .38;
