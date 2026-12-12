@@ -1885,6 +1885,8 @@ pub(crate) fn build_scene_resolved_with_options(
                             Err(refusal) => return Err(refusal),
                         }
                     }
+                    // A refused lapped-front separation is listed with the start's refusal, as a refused layering is.
+                    let mut lap_refusal = None;
                     if next_scene.is_none()
                         && let Some((start, moved, max_mm)) = separated_lapped_torso_start(
                             &scene,
@@ -1906,7 +1908,13 @@ pub(crate) fn build_scene_resolved_with_options(
                                     refusal.code,
                                     RefusalCode::IntersectingStart
                                         | RefusalCode::IntersectingTrajectory
-                                ) => {}
+                                ) =>
+                            {
+                                lap_refusal = Some(format!(
+                                    "The start with each lapped front lifted outside its mirror was refused too: {}",
+                                    refusal.message
+                                ));
+                            }
                             Err(refusal) => return Err(refusal),
                         }
                     }
@@ -2037,6 +2045,7 @@ pub(crate) fn build_scene_resolved_with_options(
                     if let Some(candidate) = next_scene {
                         scene = candidate;
                     } else {
+                        scene.start_repairs_refused.extend(lap_refusal);
                         scene.start_repairs_refused.extend(layer_refusal);
                     }
                 }
