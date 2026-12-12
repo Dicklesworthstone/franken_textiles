@@ -1763,3 +1763,105 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                             mesh.add(pid, "bullion", colour, *tube(p3 + n3 * (lift + width * 0.3), width / 2, 6))
                             count += 1
     return count
+
+
+def chest_cord(mesh, fig, *, colour, from_side, to_theta, to_z, lift=0.009, radius=0.0022):
+    """A round cord (a pelisse's slung cord) from over one shoulder (side +1 the wearer's left) across the chest to a
+    point at the waist, lying over the dressed surface and its braid; a tassel knot at the low end."""
+    sh = fig.shoulder(from_side)
+    th0 = math.atan2(sh[0] - fig.axis[0], -(sh[1] - fig.axis[1])) - from_side * 0.35
+    z0 = sh[2] - 0.004
+    pts = np.array([fig.outer_point(z0 + (to_z - z0) * s, th0 + (to_theta - th0) * s, lift)[0]
+                    for s in np.linspace(0.0, 1.0, 40)])
+    for _ in range(6):
+        pts[1:-1] = (pts[2:] + 2 * pts[1:-1] + pts[:-2]) / 4
+    mesh.add("chest_cord", "bullion", colour, *tube(pts, radius, 8))
+    v, f = sphere(radius * 2.6, 6, 10)
+    mesh.add("chest_cord", "bullion", colour, v + pts[-1], f)
+
+
+def scabbard(mesh, fig, *, theta, waist, length, leather, metal, hilt="#8d8a84"):
+    """A bayonet in its leather scabbard hanging from a frog on the belt at `theta`: the scabbard hangs straight down,
+    held out over whatever the dressed surface bulges to below it; a brass chape at the tip, the hilt above the frog."""
+    d = direction(theta)
+    zs = np.linspace(waist - 0.012, waist - length, 24)
+    need = np.array([float(np.linalg.norm(fig.outer_point(z, theta, 0.011)[0][:2] - fig.axis)) for z in zs])
+    reach = np.maximum.accumulate(need)
+    path = np.array([[fig.axis[0] + d[0] * r, fig.axis[1] + d[1] * r, z] for r, z in zip(reach, zs)])
+    for _ in range(4):
+        path[1:-1] = (path[2:] + 2 * path[1:-1] + path[:-2]) / 4
+    mesh.add("scabbard", "leather", leather, *tube(path, np.linspace(0.0085, 0.0055, len(path)), 10))
+    mesh.add("scabbard_chape", "brass", metal, *tube([path[-1] + [0, 0, 0.022], path[-1] - [0, 0, 0.004]],
+                                                    np.array([0.0062, 0.0045]), 10))
+    up = np.array([0.0, 0.0, 1.0])
+    frog_at = path[0] + up * 0.006
+    side = np.cross(up, d)
+    v, f = box((0.03, 0.012, 0.045))
+    mesh.add("scabbard_frog", "leather", leather, transform(v, frog_at, side, d, up), f)
+    mesh.add("bayonet_hilt", "iron", hilt, *tube([frog_at + up * 0.02, frog_at + up * 0.075], 0.0065, 8))
+    v, f = box((0.034, 0.008, 0.008))
+    mesh.add("bayonet_hilt", "iron", hilt, transform(v, frog_at + up * 0.024, side, d, up), f)
+
+
+def _hand(fig, side):
+    """The centre of the hand on `side` (+1 the wearer's left): the last tenth of the arm from the shoulder."""
+    arm, origin, axis, length = _arm_frame(fig, side)
+    s = (arm - origin) @ axis
+    return arm[s > 0.88 * length].mean(0)
+
+
+def halberd(mesh, fig, *, side, wood="#6b4a2f", iron="#8c8c8a"):
+    """A halberd held upright in the hand on `side`, its butt on the floor and its head at the wearer's eye level:
+    a long spike, an axe blade turned outward and a back hook."""
+    hand = _hand(fig, side)
+    out = direction(side * math.pi / 2)
+    base = np.array([hand[0], hand[1], fig.floor])
+    top_z = fig.neck_z + 0.55 * fig.head_height
+    up = np.array([0.0, 0.0, 1.0])
+    mesh.add("halberd_shaft", "leather", wood, *tube([base, np.array([hand[0], hand[1], top_z])], 0.0085, 10))
+    head = np.array([hand[0], hand[1], top_z])
+    mesh.add("halberd_head", "iron", iron, *tube([head - up * 0.03, head + up * 0.03], 0.011, 10))
+    spike = [head + up * 0.03, head + up * 0.16]
+    mesh.add("halberd_head", "iron", iron, *tube(spike, np.array([0.007, 0.0008]), 8))
+    front = np.cross(up, out)
+    blade = [(0.0, 0.035), (0.03, 0.04), (0.07, 0.06), (0.085, 0.02), (0.08, -0.03), (0.06, -0.06), (0.03, -0.02),
+             (0.0, -0.025)]
+    mesh.add("halberd_head", "iron", iron, *_slab(blade, head, out, up, front, 0.004))
+    hook = [(0.0, 0.015), (-0.03, 0.02), (-0.06, 0.045), (-0.05, 0.012), (-0.03, -0.004), (0.0, -0.015)]
+    mesh.add("halberd_head", "iron", iron, *_slab(hook, head, out, up, front, 0.004))
+    for z in (top_z - 0.06, top_z - 0.11):  # the langets' rivet bands
+        mesh.add("halberd_head", "iron", iron, *tube([[hand[0], hand[1], z - 0.004], [hand[0], hand[1], z + 0.004]],
+                                                    0.0098, 10))
+
+
+def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope="#f2eee4", strap="#151515"):
+    """A side drum slung on a strap from the opposite shoulder, hanging at the hip on `side`, its head tilted up and
+    out; a striped shell, hoops, a zigzag rope."""
+    theta = side * 1.35
+    p, d = fig.outer_point(z, theta, 0.0)
+    axis = np.array([d[0] * 0.35, d[1] * 0.35, 0.94])
+    axis /= np.linalg.norm(axis)
+    centre = p + d * (radius * 0.98 + 0.012)
+    e1 = np.cross(axis, [0.0, 0.0, 1.0]) if abs(axis[2]) < 0.99 else np.array([1.0, 0.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis, e1)
+    n = 48
+    for k in range(len(shell)):  # the shell in vertical stripes of the given colours
+        a0, a1 = TAU * k / len(shell), TAU * (k + 1) / len(shell)
+        ring_ = [centre + e1 * radius * math.cos(a) + e2 * radius * math.sin(a) for a in np.linspace(a0, a1, n // len(shell) + 1)]
+        rows = [np.array(ring_) - axis * depth / 2, np.array(ring_) + axis * depth / 2]
+        mesh.add("drum_shell_" + shell[k].lstrip("#"), "leather", shell[k], *loft(rows, closed=False))
+    for sgn in (-1, 1):
+        rim = [centre + axis * sgn * depth / 2 + e1 * radius * math.cos(a) + e2 * radius * math.sin(a)
+               for a in np.linspace(0, TAU, n + 1)]
+        mesh.add("drum_hoop", "leather", hoop, *tube(rim, 0.0055, 8, cap=False))
+        v, f = cylinder(radius * 0.97, 0.002, n)
+        mesh.add("drum_head", "cloth", head, transform(v, centre + axis * sgn * (depth / 2 - 0.001), e1, e2, axis), f)
+    zig = []
+    for k in range(17):
+        a = TAU * k / 16
+        sgn = 1 if k % 2 else -1
+        zig.append(centre + axis * sgn * (depth / 2 - 0.006) + (e1 * math.cos(a) + e2 * math.sin(a)) * (radius + 0.003))
+    mesh.add("drum_rope", "cloth", rope, *tube(zig, 0.0016, 5))
+    chest_cord(mesh, fig, colour=strap, from_side=-side, to_theta=theta * 0.9, to_z=centre[2] + radius * 0.6,
+               lift=0.008, radius=0.004)

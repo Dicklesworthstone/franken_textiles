@@ -35,7 +35,9 @@ def zouave(m, f, size):
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), belt_edge=edge)
-        it.cross_strap(m, f, colour=BROWN, from_side=1, to_theta=-0.75, to_z=w, width=0.02)
+        # photo: the strap from the right shoulder to the left hip, where the bayonet hangs in its frog
+        it.cross_strap(m, f, colour=BROWN, from_side=-1, to_theta=0.8, to_z=w, width=0.02)
+        it.scabbard(m, f, theta=1.05, waist=w, length=0.34, leather=BROWN, metal=BRASS)
         it.shoes(m, f, colour=BLACK)
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
@@ -81,6 +83,8 @@ def hussar_pelisse(m, f, size):
     if size == "child-5y":
         it.brocade(m, f, w+.01, GOLD)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
+        # photo: a gold cord from the left shoulder across the chest to the right hip
+        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.1, to_z=w + 0.03)
     it.shoes(m, f, colour=BLACK)
     return None
 
@@ -132,6 +136,7 @@ def landsknecht(m, f, size):
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK)
     it.frills(m, f, "#f3f0e8")
+    it.halberd(m, f, side=-1)  # photo: held upright in the right hand
     return top
 
 
@@ -139,6 +144,9 @@ def renaissance(m, f, size):
     top = it.beret(m, f, crown="#2f62c7", band_colour="#2e8a55", piping="#e98fb4", puffs="#e98fb4")
     it.bow(m, f, colour="#ec8fb9", centre=f.waist_z + 0.03)
     it.frills(m, f, "#f1a5c1", collar=False)
+    # photo: a side drum on a black strap from the right shoulder, at the left hip
+    it.drum(m, f, side=1, z=f.waist_z - 0.09, radius=0.09, depth=0.11,
+            shell=["#b3261e", "#e1b23a", "#7a4a26", "#e1b23a"], hoop="#2a1d14")
     it.shoes(m, f, colour="#3b2a20")
     return top
 
