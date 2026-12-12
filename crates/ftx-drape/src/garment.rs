@@ -303,7 +303,8 @@ pub struct GarmentMesh {
     pub owner: Vec<usize>,
     /// Half-open global vertex range of each instance.
     pub inst_range: Vec<(usize, usize)>,
-    /// All sewing pairs, seam by seam.
+    /// All sewing pairs, seam by seam, then the closure pairs (spec 04 §2.8, one per button or hook), which
+    /// are in no seam record.
     pub pairs: Vec<(usize, usize)>,
     /// Seam records in pattern order.
     pub seams: Vec<SeamRecord>,
@@ -1813,6 +1814,187 @@ fn anchor_boundary_crease_points(
     Ok(true)
 }
 
+/// At most this many closure pairs per pattern (spec 04 §2.8).
+const MAX_CLOSURE_PAIRS: usize = 4096;
+
+/// One end of an authored closure pair (spec 04 §2.8, native extension): a point of a simulated instance, in
+/// that instance's frame (a `.L` instance's piece x mirrored, as for internal marks).
+struct ClosureEnd {
+    instance: String,
+    at: Vec2,
+    vertex: Option<usize>,
+}
+
+/// The pattern's `closures` (spec 04 §2.8): two ends per pair, a then b. A closure naming an instance outside the
+/// drape is left out, as a seam is; any malformed closure refuses.
+fn authored_closures(pattern: &Pattern, simulated: &[&str]) -> Result<Vec<ClosureEnd>, Refusal> {
+    let invalid = |m: String| Refusal::new(RefusalCode::InvalidDocument, m);
+    let Some(list) = pattern.raw().get("closures") else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or_else(|| invalid("closures must be a list".into()))?;
+    let mut ids = BTreeSet::new();
+    let (mut ends, mut pairs) = (Vec::new(), 0usize);
+    for (i, closure) in list.iter().enumerate() {
+        let id = closure
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid(format!("closures[{i}] needs a non-empty string id")))?;
+        if !ids.insert(id) {
+            return Err(invalid(format!("duplicate closure id '{id}'")));
+        }
+        let instance = |key: &str| -> Result<&Instance, Refusal> {
+            let name = closure
+                .get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid(format!("closure {id}: '{key}' must name an instance")))?;
+            pattern.instance(name).ok_or_else(|| {
+                invalid(format!("closure {id}: unknown instance '{name}'"))
+                    .repair("Name a cut instance (`front.R`, `front.L`, or the piece id when it is cut once).")
+            })
+        };
+        let (a, b) = (instance("a")?, instance("b")?);
+        let points = closure
+            .get("points")
+            .and_then(Value::as_array)
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| {
+                invalid(format!(
+                    "closure {id}: 'points' must list [[xa, ya], [xb, yb]] pairs"
+                ))
+            })?;
+        pairs = pairs.saturating_add(points.len());
+        if pairs > MAX_CLOSURE_PAIRS {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!("more than {MAX_CLOSURE_PAIRS} closure pairs"),
+            ));
+        }
+        let point = |v: &Value, inst: &Instance, at: String| -> Result<Vec2, Refusal> {
+            let xy = v
+                .as_array()
+                .filter(|a| a.len() == 2)
+                .ok_or_else(|| invalid(format!("{at} must be [x, y]")))?;
+            let (x, y) = (number(&xy[0], &at)?, number(&xy[1], &at)?);
+            if !(x.is_finite() && y.is_finite()) {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    format!("{at} must be finite"),
+                ));
+            }
+            Ok(Vec2::new(if inst.mirrored { -x } else { x }, y))
+        };
+        let active = simulated.contains(&a.id.as_str()) && simulated.contains(&b.id.as_str());
+        for (k, pair) in points.iter().enumerate() {
+            let pair = pair.as_array().filter(|p| p.len() == 2).ok_or_else(|| {
+                invalid(format!(
+                    "closure {id}: points[{k}] must be [[xa, ya], [xb, yb]]"
+                ))
+            })?;
+            let pa = point(&pair[0], a, format!("closure {id}: points[{k}][0]"))?;
+            let pb = point(&pair[1], b, format!("closure {id}: points[{k}][1]"))?;
+            if a.id == b.id && norm2(pa - pb) <= 1e-3 {
+                return Err(invalid(format!(
+                    "closure {id}: points[{k}] joins a point of {} to itself",
+                    a.id
+                )));
+            }
+            if active {
+                for (inst, at) in [(a, pa), (b, pb)] {
+                    ends.push(ClosureEnd {
+                        instance: inst.id.clone(),
+                        at,
+                        vertex: None,
+                    });
+                }
+            }
+        }
+    }
+    Ok(ends)
+}
+
+/// Places one instance's closure points on its outline (spec 04 §2.8). A point within 1e-3 mm of the outline must
+/// lie on an unsewn edge: it takes the place of the edge's nearest interior sample when that is within a quarter
+/// spacing (so no sliver edge is made), otherwise it is inserted between samples. Points inside the outline are
+/// left for the interior; points outside refuse. Returns whether any edge's samples changed.
+fn anchor_boundary_closure_points(
+    inst_id: &str,
+    edge_samples: &mut [(String, String, Vec<Vec2>, bool)],
+    points: &mut [Vec2],
+    spacing: f64,
+) -> Result<bool, Refusal> {
+    let mut changed = false;
+    for p in points.iter_mut() {
+        let outline: Vec<Vec2> = edge_samples
+            .iter()
+            .flat_map(|(_, _, pts, _)| pts[..pts.len().saturating_sub(1)].iter().copied())
+            .collect();
+        let mut best: Option<(f64, usize, usize, Vec2)> = None;
+        for (ei, (_, _, pts, _)) in edge_samples.iter().enumerate() {
+            for (si, seg) in pts.windows(2).enumerate() {
+                let d = dist_point_segment(*p, seg[0], seg[1]);
+                if best.is_none_or(|b| d < b.0) {
+                    let ab = seg[1] - seg[0];
+                    let l2 = ab.x * ab.x + ab.y * ab.y;
+                    let t = if l2 > 0.0 {
+                        (((p.x - seg[0].x) * ab.x + (p.y - seg[0].y) * ab.y) / l2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    best = Some((d, ei, si, seg[0] + ab * t));
+                }
+            }
+        }
+        let Some((d, ei, si, proj)) = best else {
+            continue;
+        };
+        if d > 1e-3 {
+            if !point_in_polygon(*p, &outline) {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!(
+                        "{inst_id}: closure point ({:.2}, {:.2}) lies outside the piece outline",
+                        p.x, p.y
+                    ),
+                )
+                .repair("Give closure points in the piece's own drafted frame, inside its outline or on an unsewn edge."));
+            }
+            continue;
+        }
+        let (edge, _, pts, sewn) = &mut edge_samples[ei];
+        if *sewn {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                format!("{inst_id}/{edge}: a closure point lies on a sewn edge"),
+            )
+            .repair("Place the closure point inside the piece or on an unsewn edge (a front edge, a hem)."));
+        }
+        if let Some(existing) = pts.iter().find(|q| norm2(**q - proj) <= 1e-3) {
+            *p = *existing;
+            continue;
+        }
+        // Only the segment's own ends may move onto the point (the outline keeps its order), and never the edge's
+        // end samples: they are pattern corners and the neighbouring edges' first samples.
+        let last = pts.len() - 1;
+        let near = [si, si + 1]
+            .into_iter()
+            .filter(|&j| j >= 1 && j < last)
+            .map(|j| (norm2(pts[j] - proj), j))
+            .filter(|&(dist, _)| dist <= 0.25 * spacing)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match near {
+            Some((_, j)) => pts[j] = proj,
+            None => pts.insert(si + 1, proj),
+        }
+        *p = proj;
+        changed = true;
+    }
+    Ok(changed)
+}
+
 /// Constrained Delaunay of `points` with the first `nb` as the closed boundary loop and optional
 /// authored interior crease constraints; returns CCW interior faces and resolved crease segments.
 /// When `crease_constraints` is empty, delegates directly to [`triangulate`] for bit-exact parity.
@@ -2191,6 +2373,7 @@ pub fn build_garment_with_options(
         ));
     }
 
+    let mut closure_ends = authored_closures(pattern, &ids)?;
     let mut mesh = GarmentMesh {
         instances: ids.iter().map(|s| (*s).to_string()).collect(),
         verts2d: Vec::new(),
@@ -2249,6 +2432,17 @@ pub fn build_garment_with_options(
         {
             (loop_pts, loop_edge_idx) = flatten_boundary(&edge_samples);
         }
+        // This instance's closure ends (spec 04 §2.8): on the outline they become boundary samples, inside it
+        // pinned interior vertices, both at exactly the authored point.
+        let my_ends: Vec<usize> = (0..closure_ends.len())
+            .filter(|&e| closure_ends[e].instance == inst.id)
+            .collect();
+        let mut closure_pts: Vec<Vec2> = my_ends.iter().map(|&e| closure_ends[e].at).collect();
+        if !closure_pts.is_empty()
+            && anchor_boundary_closure_points(&inst.id, &mut edge_samples, &mut closure_pts, min_s)?
+        {
+            (loop_pts, loop_edge_idx) = flatten_boundary(&edge_samples);
+        }
         let nb = loop_pts.len();
         if nb < 3 {
             return Err(Refusal::new(
@@ -2290,7 +2484,17 @@ pub fn build_garment_with_options(
                 prev_idx = Some(idx);
             }
         }
+        let mut inner_closures: Vec<Vec2> = Vec::new();
+        for &p in &closure_pts {
+            if allp.iter().all(|q| norm2(*q - p) > 1e-3) {
+                allp.push(p);
+                inner_closures.push(p);
+            }
+        }
         let pinned_count = allp.len();
+        // Grid points within half a spacing of a closure vertex would make slivers beside it.
+        let clear_of_closures =
+            |p: &Vec2| inner_closures.iter().all(|&c| norm2(*p - c) > 0.5 * min_s);
         let clear_of_creases = |p: Vec2| -> bool {
             if crease_segs_geo.is_empty() {
                 return true;
@@ -2301,7 +2505,11 @@ pub fn build_garment_with_options(
                 .all(|&(a, b)| dist_point_segment(p, a, b) > min_clear)
         };
         let (faces, resolved_creases) = if options.is_default() && crease_constraints.is_empty() {
-            allp.extend(interior(&loop_pts, spacing));
+            allp.extend(
+                interior(&loop_pts, spacing)
+                    .into_iter()
+                    .filter(clear_of_closures),
+            );
             (triangulate(&allp, nb, &inst.id)?, Vec::new())
         } else {
             let sizing = SizingField::from_boundary(&loop_pts, spacing, min_s);
@@ -2310,7 +2518,11 @@ pub fn build_garment_with_options(
             } else {
                 interior(&loop_pts, spacing)
             };
-            allp.extend(inner_pts.into_iter().filter(|&p| clear_of_creases(p)));
+            allp.extend(
+                inner_pts
+                    .into_iter()
+                    .filter(|&p| clear_of_creases(p) && clear_of_closures(&p)),
+            );
             let (faces, resolved) =
                 triangulate_with_creases(&allp, nb, &crease_constraints, &inst.id)?;
             if options.cvt_iterations > 0 {
@@ -2337,6 +2549,21 @@ pub fn build_garment_with_options(
                 verts: [base + u, base + v],
                 rest_angle_rad,
             });
+        }
+        for (&e, p) in my_ends.iter().zip(&closure_pts) {
+            let j = allp
+                .iter()
+                .position(|q| norm2(*q - *p) <= 1e-3)
+                .ok_or_else(|| {
+                    Refusal::new(
+                        RefusalCode::DegenerateGeometry,
+                        format!(
+                            "{}: closure point ({:.2}, {:.2}) did not become a mesh vertex",
+                            inst.id, p.x, p.y
+                        ),
+                    )
+                })?;
+            closure_ends[e].vertex = Some(base + j);
         }
         mesh.owner.extend(std::iter::repeat_n(k, allp.len()));
         mesh.verts2d.extend(allp);
@@ -2375,6 +2602,25 @@ pub fn build_garment_with_options(
             gather_relief,
             crease_angle_rad,
         });
+    }
+    // Closure pairs follow the seam pairs and weld exactly as they do (spec 04 §2.8).
+    for end in closure_ends.chunks_exact(2) {
+        let (Some(a), Some(b)) = (end[0].vertex, end[1].vertex) else {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                format!("{}: a closure point has no mesh vertex", end[0].instance),
+            ));
+        };
+        if a == b {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                format!(
+                    "{}: a closure pair joins one mesh vertex to itself",
+                    end[0].instance
+                ),
+            ));
+        }
+        mesh.pairs.push((a, b));
     }
     for inst in &insts {
         if let Some(sc) = piece_def(inst).get("sim_scale").filter(|v| truthy(v)) {
@@ -2714,6 +2960,106 @@ mod tests {
         assert_eq!(
             digest,
             "180a58857b4049576200c36884c5420c96e3b3830fb7461f511fda5b368e78cf"
+        );
+    }
+
+    /// Two mirrored fronts sewn at the side, with `closures` added to the document.
+    fn closed_fronts(closures: Value) -> Value {
+        json!({
+            "schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [{
+                "id": "F", "name": "F",
+                "vertices": {"a": [0, 0], "b": [100, 0], "c": [100, 50], "d": [0, 50]},
+                "edges": [
+                    {"id": "hem", "from": "a", "to": "b"}, {"id": "front", "from": "b", "to": "c"},
+                    {"id": "neck", "from": "c", "to": "d"}, {"id": "side", "from": "d", "to": "a"}
+                ],
+                "notches": [], "cut": {"qty": 2}, "grain": [[10, 10], [10, 40]],
+                "placement": {"part": "torso"}
+            }],
+            "seams": [{"id": "side", "a": "F.R/side", "b": "F.L/side"}],
+            "closures": closures
+        })
+    }
+
+    #[test]
+    fn closure_points_become_exact_welded_vertices_after_the_seam_pairs() {
+        let doc = closed_fronts(json!([{"id": "cf", "a": "F.R", "b": "F.L",
+            "points": [[[90, 38], [90, 38]], [[100, 23], [100, 23]]]}]));
+        let g = build_garment(&Pattern::new(doc), 12.0).unwrap();
+        let seam_pairs: usize = g.seams.iter().map(|s| s.pairs.len()).sum();
+        assert_eq!(g.pairs.len(), seam_pairs + 2, "one pair per button");
+        let index = |id: &str| g.instances.iter().position(|i| i == id).unwrap();
+        let (right, left) = (index("F.R"), index("F.L"));
+        let expect = [
+            (Vec2::new(90.0, 38.0), Vec2::new(-90.0, 38.0)),
+            (Vec2::new(100.0, 23.0), Vec2::new(-100.0, 23.0)),
+        ];
+        for (&(a, b), (pa, pb)) in g.pairs[seam_pairs..].iter().zip(expect) {
+            assert_eq!((g.owner[a], g.owner[b]), (right, left));
+            assert!(
+                norm2(g.verts2d[a] - pa) < 1e-9 && norm2(g.verts2d[b] - pb) < 1e-9,
+                "the authored points, the .L one mirrored"
+            );
+        }
+        // The point on the free front edge is an outline sample; the one inside is an interior vertex.
+        let (edge_vertex, inner_vertex) = (g.pairs[seam_pairs + 1].0, g.pairs[seam_pairs].0);
+        assert!(g.index[&("F.R".to_string(), "front".to_string())].contains(&edge_vertex));
+        assert!(!g.index.values().any(|e| e.contains(&inner_vertex)));
+        let area = |f: &[usize; 3]| {
+            let (a, b, c) = (g.verts2d[f[0]], g.verts2d[f[1]], g.verts2d[f[2]]);
+            0.5 * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+        };
+        assert!(g.faces.iter().all(|f| area(f) > 0.0));
+        assert!(
+            g.faces.iter().any(|f| f.contains(&inner_vertex)),
+            "the pinned vertex is triangulated"
+        );
+        // Without closures the mesh is the one the pattern always made.
+        let plain = build_garment(&Pattern::new(closed_fronts(json!([]))), 12.0).unwrap();
+        assert_eq!(plain.pairs.len(), seam_pairs);
+    }
+
+    #[test]
+    fn malformed_or_misplaced_closures_refuse_and_unsimulated_ones_are_left_out() {
+        let refuse = |closures: Value| {
+            build_garment(&Pattern::new(closed_fronts(closures)), 12.0)
+                .err()
+                .map(|r| (r.code, r.message))
+                .expect("must refuse")
+        };
+        let one = |a: &str, pa: [f64; 2], pb: [f64; 2]| json!([{"id": "cf", "a": a, "b": "F.L", "points": [[pa, pb]]}]);
+        assert_eq!(
+            refuse(one("F.R", [150.0, 25.0], [90.0, 25.0])).0,
+            RefusalCode::OutOfRange
+        );
+        let (code, message) = refuse(one("F.R", [0.0, 25.0], [90.0, 25.0]));
+        assert_eq!(code, RefusalCode::DegenerateGeometry);
+        assert!(message.contains("sewn edge"), "{message}");
+        assert_eq!(
+            refuse(one("F.X", [90.0, 25.0], [90.0, 25.0])).0,
+            RefusalCode::InvalidDocument
+        );
+        assert_eq!(
+            refuse(one("F.L", [90.0, 25.0], [90.0, 25.0])).0,
+            RefusalCode::InvalidDocument
+        );
+        assert_eq!(refuse(json!({"id": "cf"})).0, RefusalCode::InvalidDocument);
+        let twice = json!([{"id": "cf", "a": "F.R", "b": "F.L", "points": [[[90, 25], [90, 25]]]},
+            {"id": "cf", "a": "F.R", "b": "F.L", "points": [[[90, 35], [90, 35]]]}]);
+        assert!(refuse(twice).1.contains("duplicate closure id"));
+        let mut doc = closed_fronts(
+            json!([{"id": "cf", "a": "F.R", "b": "F.L", "points": [[[90, 25], [90, 25]]]}]),
+        );
+        doc["pieces"][0]["sim"] = json!(false);
+        doc["pieces"]
+            .as_array_mut()
+            .unwrap()
+            .push(rect("G", 40.0, 40.0));
+        let g = build_garment(&Pattern::new(doc), 12.0).unwrap();
+        assert!(
+            g.pairs.is_empty(),
+            "a closure on an undraped piece is left out, as its seams are"
         );
     }
 

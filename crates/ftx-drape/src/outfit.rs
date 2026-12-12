@@ -174,6 +174,7 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
     let mut ids = BTreeSet::new();
     let mut pieces = Vec::new();
     let mut seams = Vec::new();
+    let mut closures = Vec::new();
     let mut sources = Vec::new();
     let mut interfaces = BTreeMap::new();
     let mut attached_groups = Vec::new();
@@ -207,6 +208,7 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
                 "fabric",
                 "pieces",
                 "seams",
+                "closures",
                 "attached_mass",
             ]
             .contains(&k.as_str())
@@ -403,8 +405,37 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
             seam["id"] = json!(id);
             seams.push(seam);
         }
+        // Closures (spec 04 §2.8) stay within their garment: their instances are namespaced as the seams' are.
+        let mut closure_map = Vec::new();
+        if let Some(list) = original.get("closures") {
+            let list = list
+                .as_array()
+                .ok_or_else(|| invalid(format!("{}: closures must be a list", garment.id)))?;
+            for (i, source) in list.iter().enumerate() {
+                let mut closure = source.clone();
+                for side in ["a", "b"] {
+                    let reference = source[side]
+                        .as_str()
+                        .filter(|r| pattern.instance(r).is_some())
+                        .ok_or_else(|| {
+                            invalid(format!(
+                                "{}: closures[{i}] side {side} must name one of its instances",
+                                garment.id
+                            ))
+                        })?;
+                    closure[side] = json!(name(reference));
+                }
+                let id = format!("{}::closure-{i}", garment.id);
+                closure_map.push(json!({"source_id":source["id"],"assembled_id":id}));
+                closure["id"] = json!(id);
+                closures.push(closure);
+            }
+        }
         let mut source = json!({"id":garment.id,"source_pattern_sha256":digest(original)?,
             "style":original["style"],"meta":original["meta"],"pieces":source_map,"seams":seam_map});
+        if !closure_map.is_empty() {
+            source["closures"] = json!(closure_map);
+        }
         if let Some(mapping) = collect_attached_mass(&pattern, &garment.id, &mut attached_groups)? {
             source["attached_mass"] = mapping;
         }
@@ -414,6 +445,9 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
     let mut raw = json!({"schema":"fabric-pattern/1","units":"mm","style":"JOINT_OUTFIT",
         "fabric":{"material":default,"interfaces":interfaces.into_values().collect::<Vec<_>>()},
         "pieces":pieces,"seams":seams});
+    if !closures.is_empty() {
+        raw["closures"] = json!(closures);
+    }
     if !attached_groups.is_empty() {
         raw["attached_mass"] = json!({"schema":"ftx-attached-mass/1","groups":attached_groups});
     }

@@ -158,9 +158,24 @@ fn duplicate_source_names_mirror_and_fold_references_stay_with_their_own_garment
     // Use a single unfolded half-edge so that its reference is a valid consecutive path.
     for g in &mut input.garments {
         g.pattern["seams"][1]["a"] = json!("fold/top.R");
+        g.pattern["closures"] =
+            json!([{"id":"cf","a":"panel.R","b":"panel.L","points":[[[15,10],[15,10]]]}]);
     }
     let composed = prepare(&input, &options()).unwrap();
     let p = composed.pattern();
+    // A closure joins its own garment's instances under the same namespace as its seams.
+    assert_eq!(p.raw()["closures"][0]["a"], "inner::panel.R");
+    assert_eq!(p.raw()["closures"][1]["b"], "outer::panel.L");
+    assert_eq!(
+        p.raw()["closures"][1]["points"],
+        json!([[[15, 10], [15, 10]]])
+    );
+    let mut stray = input.clone();
+    stray.garments[0].pattern["closures"][0]["b"] = json!("ghost");
+    assert!(
+        prepare(&stray, &options()).is_err(),
+        "an unknown closure instance refuses"
+    );
     assert_eq!(p.raw()["seams"][0]["a"], "inner::panel.R/top");
     assert_eq!(p.raw()["seams"][2]["a"], "outer::panel.R/top");
     assert_eq!(p.raw()["seams"][0]["reverse"], false);
