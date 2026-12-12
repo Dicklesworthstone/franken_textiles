@@ -61,12 +61,18 @@ const lookOf = (outfit: string, garment: string, wearer: Wearer): DrapeLook =>
   LOOKS[outfit]?.[`${garment}@${wearer}`] ?? LOOKS[outfit]?.[garment] ?? { fabric: wool("#3d4a52", "#6f7f88") };
 
 /** `jacket`: framed on a jacket mount at the chest; otherwise the whole form (trousers, a long tunic). */
-function views(stature: number, jacket: boolean, crown = 1): Record<string, DrapeView> {
+function views(stature: number, jacket: boolean, crown = 1, leftHip = false): Record<string, DrapeView> {
   // Heights above the floor in metres, as fractions of the chart stature: the jacket's chest, the whole figure (up to
   // the top of a hat when one is worn).
   const top = Math.max(1, crown);
   const target = jacket ? 0.68 * stature : 0.5 * top * stature, span = jacket ? 0.27 * stature : 0.54 * top * stature;
-  return { Front: { target, span, yaw: -0.35, fitWidth: true }, Back: { target, span, yaw: Math.PI - 0.35, fitWidth: true } };
+  const angle = leftHip ? 0.32 : -0.21;
+  return {
+    Front: { target, span, yaw: angle, fitWidth: true },
+    Detail: { target: 0.657 * stature, span: 0.181 * stature, yaw: leftHip ? -0.38 : 0.38 },
+    Side: { target, span, yaw: Math.PI / 2, fitWidth: true },
+    Back: { target, span, yaw: Math.PI - 0.24, fitWidth: true },
+  };
 }
 const PIECES: Record<string, string> = { back: "Back", front: "Front", sleeve: "Sleeve", tr_front: "Front leg", tr_back: "Back leg",
   waistband: "Waistband", cuff: "Cuff", collar: "Collar", front_side: "Side front", sleeve_lower: "Forearm",
@@ -101,20 +107,22 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const size = WEARERS.find(w => w.id === wearer)!;
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;
+  const presets = views(shown.stature, mount !== undefined, shown.crown, outfit.id.startsWith("hussar-"));
+  if (outfit.garments.find(g => g.id === shown.garment)?.lower) presets.Detail.target = 0.37 * shown.stature;
   return <div className="ow-drape">
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
       looks={{ [shown.garment]: lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer) }} look={shown.garment} cloths={shown.cloths}
-      views={views(shown.stature, mount !== undefined, shown.crown)} view={framing} mountAt={mount} headless
-      head={shown.head} accessories={shown.accessories} pieceName={pieceName}
+      views={presets} view={framing} mountAt={mount} headless opensFinished
+      head={shown.accessories ? "smooth" : shown.head} accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
-      <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}{shown.accessories ? " · hat, gear and trims modelled" : ""}</p>
+      <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}{shown.accessories ? " · accessories and trims modelled" : ""}</p>
     </SolverDrape>
     <div className="ow-drape-controls">
       {sizes.length > 1 && <div role="group" aria-label="Size">{sizes.map(w =>
         <button key={w.id} type="button" aria-pressed={w.id === wearer} onClick={() => setWearer(w.id)}>{w.label}</button>)}</div>}
       {garments.length > 1 && <div role="group" aria-label="Garment">{garments.map(d =>
         <button key={d.garment} type="button" aria-pressed={d.garment === shown.garment} onClick={() => setGarment(d.garment)}>{d.name}</button>)}</div>}
-      <div role="group" aria-label="View">{["Front", "Back"].map(v =>
+      <div role="group" aria-label="View">{Object.keys(presets).map(v =>
         <button key={v} type="button" aria-pressed={framing.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
   </div>;

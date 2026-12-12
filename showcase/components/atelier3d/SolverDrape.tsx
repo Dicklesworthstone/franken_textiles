@@ -128,7 +128,7 @@ function patternSheet(pack: Package, flat: Float32Array, colours: Map<string, st
 }
 
 /** A `ftx-outfit-accessories/1` file: modelled parts in the solver's frame (metres, z up, the wearer facing -y). */
-interface Accessories { schema: string; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[]; pile?: number }[] }
+interface Accessories { schema: string; coveredPatches?: number[]; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[]; pile?: number }[] }
 
 /** Surface finish by material kind: a look, as the cloth colours are. */
 function accessoryMaterial(kind: string, colour: string) {
@@ -352,8 +352,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       let faces: ArrayLike<number> = bodyIndex;
       let headEgg: T.BufferGeometry | null = null;
       if (headless && headMode === "smooth") {
-        // A plain mannequin head under a hat: the head and neck above the shoulders smoothed (Taubin, so it keeps its
-        // size) until the face's hollows and the ears are gone. The hat was solved round the body's own head.
+        // Keep a continuous milliner's form whether or not the costume includes a hat.
         headEgg = smoothHead(body);
       } else if (headless) {
         // DrapeRoomScene's tailor's form: the narrowest section within 80 mm of the axis, searched 10-21 % of the
@@ -421,10 +420,15 @@ export default function SolverDrape(props: SolverDrapeProps) {
       };
       const topology = { vertices: n, triangles: pack.triangles, seams: Object.values(pack.seams), panels: pack.panels };
       const sewn = Float32Array.from(upright(frameCount - 1));
-      const dressedBounds = new T.Box3().setFromArray(sewn).union(box), extent = dressedBounds.getSize(new T.Vector3());
+      const dressedBounds = new T.Box3().setFromArray(sewn).union(box);
+      if (extras) dressedBounds.expandByObject(extras, true);
+      const extent = dressedBounds.getSize(new T.Vector3());
       const frameForm = (view:DrapeView) => {
         const halfWidth = view.fitWidth ? 0.53*(extent.x*Math.abs(Math.cos(view.yaw))+extent.z*Math.abs(Math.sin(view.yaw))) : undefined;
-        orient(view.yaw,view.target,view.span,halfWidth);
+        // Plumes can extend well past a nominal crown. Reserve that space throughout sewing too.
+        if (extras && view.fitWidth) {
+          orient(view.yaw, dressedBounds.min.y - stand.y + extent.y / 2, extent.y * 0.548, halfWidth);
+        } else orient(view.yaw,view.target,view.span,halfWidth);
       };
 
       // One colour per cut piece, on the cloth while it is assembled and on the flat pattern under the stage.
@@ -457,9 +461,13 @@ export default function SolverDrape(props: SolverDrapeProps) {
         }
         edges.sort((p, q) => p - q);
         const spacing = edges[edges.length >> 1] ?? 0;
-        for (const patch of pack.patches ?? []) {
+        const applied = new Set(worn?.coveredPatches);
+        for (const [index, patch] of (pack.patches ?? []).entries()) {
           const range = pack.panels[patch.instance], ring = patch.outline;
           if (!range) continue;
+          // A raised, pattern-mapped stripe already has both edges. Painting its coarse
+          // host vertices too leaves sawteeth sticking out beyond the strip.
+          if (applied.has(index)) continue;
           colourOf(patch.cloth, patch.instance);
           // A patch narrower than the mesh (a 10 mm stripe on a 20 mm mesh) would catch only scattered vertices: it
           // also takes the vertices within half a spacing of its outline, so it shows as an even band.
@@ -574,11 +582,17 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const wrapped = stageStart(drape, 2), hung = frameCount - 1;
       let firstHung = frameCount - 1;
       for (let i = 0; i < frameCount; i++) if (stageOf(drape, i) === 3) { firstHung = i; break; }
+      const surface = extras ? {
+        points: Float32Array.from(body.getAttribute("position").array,
+          (x, i) => x - FORM_INSET * body.getAttribute("normal").array[i]),
+        triangles: body.getIndex()!.array,
+      } : undefined;
       function change() {
         const next = latest.current, look = next.looks[next.look];
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
-          garment = dressCloth(topology, flat, look.fabric, { sewn, edge: look.edge ?? "hem" });
+          garment = dressCloth(topology, flat, look.fabric, { sewn, edge: look.edge ?? "hem",
+            roundOutline: !!extras, form: () => extras?.visible ? surface : undefined });
           garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;
           for (const [kind, m] of cordMaterials) m.color.set(next.cloths?.trims?.[kind] ?? look.cord ?? "#cfa648");
           buttonMaterial.color.set(look.button ?? "#a98a43");
