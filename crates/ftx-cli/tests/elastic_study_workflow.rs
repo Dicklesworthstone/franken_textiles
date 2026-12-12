@@ -62,6 +62,7 @@ fn source() -> Pattern {
             schema: "ftx-outfit-drape/1".into(),
             garments,
             interfaces: vec![],
+            layered: false,
         },
         &options(),
     )

@@ -201,7 +201,8 @@ impl BodyRequest {
         if !(0.0..=1.0).contains(&self.leg_fraction) {
             return Err(invalid("scenario leg fraction must be finite and in 0..=1"));
         }
-        if !self.hip_abduction_deg.is_finite() || !(-180.0..=180.0).contains(&self.hip_abduction_deg)
+        if !self.hip_abduction_deg.is_finite()
+            || !(-180.0..=180.0).contains(&self.hip_abduction_deg)
         {
             return Err(invalid(
                 "scenario hip abduction must be finite and in -180..=180 degrees",
