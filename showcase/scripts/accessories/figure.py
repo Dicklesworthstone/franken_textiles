@@ -91,7 +91,7 @@ class Figure:
             s = pts[np.argsort(np.abs(pts[:, 2] - z))[:40]]
         return np.array([float((s[:, 0].min() + s[:, 0].max()) / 2), float((s[:, 1].min() + s[:, 1].max()) / 2)])
 
-    def leg_sections(self, side, heights, lift, n=48):
+    def leg_sections(self, side, heights, lift, n=48, *, tuck=False):
         """Enclose the actual mesh in each slab between rings, including sparsely sampled shins.
 
         Each ring bounds both its adjoining slabs. Intersect the body edges with the slab planes,
@@ -103,8 +103,19 @@ class Figure:
         keep = (b[:, 2] < self.floor + 0.44 * (self.top - self.floor)) & ((b[:, 0] - self.axis[0]) * side > 0)
         faces = faces[keep[faces].all(axis=1)]
         a, c = b[faces.ravel()], b[np.roll(faces, -1, axis=1).ravel()]
-        delta = c - a
         points = b[keep]
+        if tuck:
+            # The boot and gaiter go outside the knee band as well as the leg.
+            # Keep the rising edge of a sloping cuff inside the entire top ring.
+            cuff = self.d.piece("cuff.L" if side > 0 else "cuff.R")
+            cuff = cuff[self.d.cloth[cuff, 2] < self.knee_z + .04]
+            if len(cuff):
+                cloth = self.d.cloth
+                edges = self.d.faces[np.isin(self.d.faces, cuff).all(axis=1)]
+                a = np.vstack((a, cloth[edges.ravel()]))
+                c = np.vstack((c, cloth[np.roll(edges, -1, axis=1).ravel()]))
+                points = np.vstack((points, cloth[cuff]))
+        delta = c - a
         rays = direction(np.arange(n) * TAU / n)[:, :2]
         dots = rays @ rays.T
         for i, z in enumerate(heights):

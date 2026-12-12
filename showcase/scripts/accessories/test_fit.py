@@ -1,0 +1,77 @@
+"""Check the display geometry against the actual packed chart forms.
+
+Run with python3 -m unittest discover -s scripts/accessories from showcase.
+"""
+import json
+from pathlib import Path
+import unittest
+
+import numpy as np
+
+from figure import Figure
+from geometry import Mesh
+from items import boots, gaiters, _clip_strip
+from package import Drape
+
+
+SITE = Path(__file__).resolve().parents[2]
+ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read_text())
+
+
+class CostumeFit(unittest.TestCase):
+    def test_lower_leg_and_tucked_cuff_stay_inside_footwear(self):
+        for costume in ("hussar-dolman", "zouave-turban", "prussian-tunic"):
+            for size, entry in ENSEMBLES[costume].items():
+                if costume == "prussian-tunic" and size == "toddler-2y":
+                    continue  # straight trousers with shoes
+                with self.subTest(costume=costume, size=size):
+                    d = Drape(str(SITE / "public") + entry["source"])
+                    fig = Figure(d, 1.1 if size == "child-5y" else .87)
+                    mesh = Mesh()
+                    if costume == "zouave-turban":
+                        gaiters(mesh, fig, colour="#fff")
+                        self.assertEqual(len(mesh.parts["gaiter_buttons"]["v"]), 10)
+                        shafts = mesh.parts["gaiters"]
+                    else:
+                        boots(mesh, fig, colour="#111", top_z=fig.knee_z + (.02 if costume == "prussian-tunic" else -.01))
+                        shafts = mesh.parts["boots"]
+                    for side, vertices in zip((-1, 1), shafts["v"], strict=True):
+                        # Cross each original body edge at its midpoint too. Sparse
+                        # regions can be missed by a vertices-only containment check.
+                        edges = d.body_faces
+                        mids = (d.body[edges] + d.body[np.roll(edges, 1, axis=1)]) / 2
+                        mids = mids.reshape(-1, 3)
+                        pts = np.vstack([fig.leg(side), mids[(mids[:, 0]-fig.axis[0])*side > 0],
+                                         d.cloth[d.piece("cuff.L" if side > 0 else "cuff.R")]])
+                        sections = vertices.reshape(-1, 48, 3)
+                        tested = 0
+                        for low, high in zip(sections, sections[1:]):
+                            band = pts[(pts[:, 2] >= low[0, 2]) & (pts[:, 2] < high[0, 2])]
+                            if not len(band):
+                                continue
+                            u = (band[:, 2] - low[0, 2]) / (high[0, 2] - low[0, 2])
+                            loop = low + u[:, None, None] * (high - low)
+                            delta = np.roll(loop, -1, axis=1) - loop
+                            rel = band[:, None, :] - loop
+                            area = delta[:, :, 0]*rel[:, :, 1] - delta[:, :, 1]*rel[:, :, 0]
+                            self.assertGreaterEqual(area.min(), -1e-10)
+                            tested += len(band)
+                        self.assertGreater(tested, 100)
+
+    def test_strip_ends_at_side_seam(self):
+        # A wide waist placement intersects two triangles. No vertices should
+        # accumulate along the edges outside the host, even on a sparse cut.
+        d = Drape.__new__(Drape)
+        d.flat = np.array([[0., 0.], [.1, 0.], [.1, .2], [0., .2]])
+        d.faces = np.array([[0, 1, 2], [0, 2, 3]])
+        d.cloth = np.column_stack([d.flat, np.zeros(4)])
+        strip = np.array([[-2., .08], [2., .08], [2., .09], [-2., .09]])
+        for poly in (strip, strip[::-1]):
+            mesh = Mesh()
+            self.assertTrue(_clip_strip(mesh, d, d.faces, poly, "gold lace", "#fe0", .003))
+            part = mesh.parts["applied_gold_lace"]
+            self.assertEqual(part["n"], 6)
+            a, b, c = part["v"][0][part["f"][0]].transpose(1, 0, 2)
+            signed = np.cross(b-a, c-a)[:, 2] / 2
+            self.assertTrue((signed > 0).all())
+            self.assertAlmostEqual(signed.sum(), .001)

@@ -5,7 +5,7 @@
 // components/wardrobe/outfit-data.json (program, round status, basis, files incl. the fit targets, drape package).
 // Usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT   (e.g. ~/fittings/outfits-v2: one workspace per outfit
 // and size, one directory per garment holding its rounds)
-//   node scripts/stage-outfit-patterns.mjs --accessories-only   rebuild from the published recordings
+//   node scripts/stage-outfit-patterns.mjs --accessories-only [OUTFIT ...]   rebuild from the published recordings
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -173,7 +173,10 @@ const admitted = dir => {
 if (root === "--accessories-only") {
   const file = name => path.join(SITE, "components/wardrobe/outfit-" + name + ".json");
   const garments = json(file("data")), staged = json(file("ensembles"));
+  const selected = new Set(process.argv.slice(3));
+  for (const id of selected) if (!Object.hasOwn(garments, id)) throw new Error("Unknown outfit " + id);
   for (const [outfit, sizes] of Object.entries(garments)) {
+    if (selected.size && !selected.has(outfit)) continue;
     for (const [wearer, pieces] of Object.entries(sizes)) {
       const entry = staged[outfit]?.[wearer] ?? Object.values(pieces).find(p => p.drape?.accessories)?.drape;
       if (!entry) continue;
