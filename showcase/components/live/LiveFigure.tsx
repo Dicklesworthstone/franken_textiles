@@ -10,6 +10,8 @@ import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import { fabrics } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
 
+const FORM_INSET = 0.0025;
+
 // The live figure: the posing room's child form wearing the bolero (or the adult form in the dolman), posed by dragging
 // any limb, the trunk or the neck (the form is shown headless, capped at the neck), with the garment solved every frame
 // on this machine's GPU by vertex block descent on the production cloth energy. The engine (public/live/engine/*.mjs) is plain ES
@@ -69,6 +71,7 @@ export type LiveStatus = {
   vertices?: number;
   /** Smallest distance from the cloth to the form (mm) in the last diagnostic; negative inside. */
   clearanceMm?: number;
+  shell?: { reducedVertices: number; collapsedVertices: number; unresolvedPairs: number; unresolvedFormPairs: number; formChecked: boolean };
   adapter?: string;
   grabbing?: string;
   /** The production solver's check of a frozen live pose. */
@@ -364,6 +367,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let hasPosed = false;
     let drawnTransforms: Affine[] | undefined;
     let drawnCloth: Float32Array | undefined;
+    let drawnWithForm = false;
     let drawnFrame = -2;
     let pieceAt = (_triangle: number): string | undefined => undefined;
 
@@ -415,7 +419,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }
     };
 
-    function writeClothPoints(x: Float32Array) {
+    function writeClothPoints(x: Float32Array, checkForm = false) {
       if (!garment) return;
       if (meshOf) {
         for (let i = 0; i < meshOf.length; i++) {
@@ -424,9 +428,24 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           meshPoints[3 * i + 1] = x[3 * s + 2];
           meshPoints[3 * i + 2] = -x[3 * s + 1];
         }
-        garment.update(meshPoints);
       } else {
-        garment.update(toThree(x, meshPoints));
+        toThree(x, meshPoints);
+      }
+      if (checkForm && bodyGeometry?.index) {
+        // Match formMaterial's vertex shader on the kept triangles only.
+        const { position, normal } = bodyGeometry.attributes;
+        const points = new Float32Array(position.array.length);
+        for (let i = 0; i < points.length; i++) points[i] = position.array[i] - FORM_INSET * normal.array[i];
+        garment.shell.update(meshPoints, { points, triangles: bodyGeometry.index.array });
+      } else {
+        garment.update(meshPoints);
+      }
+      const { reducedVertices, collapsedVertices, unresolvedPairs, unresolvedFormPairs, formChecked } = garment.shell.clearance;
+      const old = status.shell;
+      if (!old || old.reducedVertices !== reducedVertices || old.collapsedVertices !== collapsedVertices || old.unresolvedPairs !== unresolvedPairs ||
+          old.unresolvedFormPairs !== unresolvedFormPairs || old.formChecked !== formChecked) {
+        status.shell = { reducedVertices, collapsedVertices, unresolvedPairs, unresolvedFormPairs, formChecked };
+        if (status.phase === "live") publish();
       }
     }
 
@@ -467,7 +486,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }
       bodyGeometry.setIndex(kept);
       bodyGeometry.computeVertexNormals();
-      const plaster = formMaterial(undefined, { inset: 0.0025 });
+      const plaster = formMaterial(undefined, { inset: FORM_INSET });
       bodyMesh = new THREE.Mesh(bodyGeometry, plaster);
       bodyMesh.castShadow = bodyMesh.receiveShadow = true;
       scene.add(bodyMesh);
@@ -898,9 +917,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // changes the surface. Turning the camera and waiting on the GPU do not.
       const cloth = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live)
         : engine.latest.positions;
-      if (garment && (cloth !== drawnCloth || (!frozen && shown !== drawnFrame))) {
+      const checkForm = !!frozen || idleRefined;
+      if (garment && (cloth !== drawnCloth || (!frozen && shown !== drawnFrame) || drawnWithForm !== checkForm)) {
         invalidateView();
-        writeClothPoints(cloth);
+        writeClothPoints(cloth, checkForm);
+        drawnWithForm = checkForm;
         drawnCloth = cloth;
         drawnFrame = shown;
       }

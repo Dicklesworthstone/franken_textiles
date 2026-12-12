@@ -220,8 +220,16 @@ export default function LiveRoom() {
                 : "Ready on pause"}</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
-              <div><dt>Clearance</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
+              <div><dt>Solver gap</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
             </dl>
+            {live && status.shell && (status.shell.reducedVertices > 0 || status.shell.collapsedVertices > 0 || status.shell.unresolvedPairs > 0 || status.shell.unresolvedFormPairs > 0) &&
+              <p className="live-note">
+                {status.shell.reducedVertices > 0 && <>The preview narrowed the drawn thickness at {status.shell.reducedVertices} vertices.</>}
+                {status.shell.collapsedVertices > 0 && <> The two sides meet at {status.shell.collapsedVertices} vertices.</>}
+                {status.shell.unresolvedPairs > 0 && <> Possible overlap between cloth layers in {status.shell.unresolvedPairs} triangle pairs.</>}
+                {status.shell.unresolvedFormPairs > 0 && <> Possible overlap with the form in {status.shell.unresolvedFormPairs} triangle pairs.</>}
+                {!status.shell.formChecked && <> The drawn form is checked only on a frozen or refined pose.</>}
+              </p>}
             <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy
               (compression softening, Discrete Shells bending and Rayleigh internal damping), colour by colour, in WebGPU
               compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024. The neural

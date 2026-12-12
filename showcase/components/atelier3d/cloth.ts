@@ -20,6 +20,12 @@ export interface ClothTopology {
   weld?: ArrayLike<number>;
 }
 
+/** An indexed surface in the same display coordinates as the shell, after any visual inset. */
+export interface FormSurface {
+  points: Float32Array;
+  triangles: ArrayLike<number>;
+}
+
 /** How far a refined midpoint moves from the flat chord toward the curved surface (0 flat, 1 full). */
 const CURVE = 0.75;
 
@@ -56,6 +62,16 @@ export class ClothShell {
   private readonly around: Float32Array;     // scratch: neighbour sum (3), neighbour count, edge-length sum
   private readonly weight: Float32Array;     // scratch: triangle area gathered at each vertex
   private readonly seamParent: Int32Array;   // scratch: union-find roots for active sewn seam junctions
+  private readonly buckets = new Int32Array(32 ** 3);
+  private readonly nextFace: Int32Array;
+  private readonly seen: Int32Array;
+  private readonly boxes: Float32Array;
+  private readonly room: Float32Array;
+  /** Additional taper for nearby layers, separate from the crease taper and solver contact. */
+  readonly clearance = {
+    reducedVertices: 0, collapsedVertices: 0, unresolvedPairs: 0, formChecked: false, unresolvedFormPairs: 0,
+    firstUnresolved: null as [number, number] | null, firstFormPair: null as [number, number] | null,
+  };
   private restInverse?: Float32Array;        // per solver triangle, the inverse of its two flat edge vectors
   /** Scales `press` before it reaches the material: 0 hides drawn wrinkles while pieces are still being assembled. */
   detail = 1;
@@ -182,7 +198,11 @@ export class ClothShell {
     this.localHalf = new Float32Array(m);
     this.around = new Float32Array(n * 5);
     this.weight = new Float32Array(n);
-    this.seamParent = new Int32Array(n);
+    this.seamParent = Int32Array.from({ length: n }, (_, i) => i);
+    this.nextFace = new Int32Array(8 * this.coarse.length / 3);
+    this.seen = new Int32Array(this.coarse.length / 3);
+    this.boxes = new Float32Array(2 * this.coarse.length);
+    this.room = new Float32Array(n);
     this.position = new THREE.BufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.normal = new THREE.BufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.geometry.setAttribute("position", this.position);
@@ -295,7 +315,7 @@ export class ClothShell {
   }
 
   /** Place the shell around the solver's vertex positions (x, y, z per vertex, y up). */
-  update(solver: ArrayLike<number>) {
+  update(solver: ArrayLike<number>, form?: FormSurface) {
     const { n, m, coarse, points, normals, out, pairs, parents, seamParent } = this, b = this.rimVertex.length, half = this.thickness / 2;
     for (let i = 0; i < n * 3; i++) points[i] = solver[i];
     normals.fill(0, 0, n * 3);
@@ -383,8 +403,12 @@ export class ClothShell {
     }
     const position = this.position.array as Float32Array, normal = this.normal.array as Float32Array;
     const { minDot, localHalf, fold, edgeReach, firstCorner, nextCorner, faceNormals, offsetDir } = this;
+    this.clearance.reducedVertices = this.clearance.unresolvedPairs = this.clearance.unresolvedFormPairs = 0;
+    this.clearance.collapsedVertices = 0;
+    this.clearance.firstUnresolved = this.clearance.firstFormPair = null;
+    this.clearance.formChecked = false;
     if (half > 0) {
-      // Limit extrusion at sharp folds. These local tests cannot exclude contact with distant layers.
+      // First limit extrusion at sharp folds, then check nonincident layers.
       minDot.fill(1);
       firstCorner.fill(-1);
       for (let t = 0; t < coarse.length; t += 3) {
@@ -393,7 +417,10 @@ export class ClothShell {
         const vx = points[d] - points[a], vy = points[d + 1] - points[a + 1], vz = points[d + 2] - points[a + 2];
         const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
         const fl = Math.hypot(fx, fy, fz);
-        if (fl <= 1e-12) continue;
+        if (fl <= 1e-12) {
+          faceNormals.fill(0, t, t + 3);
+          continue;
+        }
         const inv = 1 / fl;
         const nfx = fx * inv, nfy = fy * inv, nfz = fz * inv;
         faceNormals[t] = nfx; faceNormals[t + 1] = nfy; faceNormals[t + 2] = nfz;
@@ -431,11 +458,13 @@ export class ClothShell {
       for (let v = n, p = 0; v < m; v++, p += 2) {
         localHalf[v] = 0.5 * (localHalf[parents[p]] + localHalf[parents[p + 1]]);
       }
+      if (m === n) this.limitLayers(half, form);
     } else {
       localHalf.fill(0);
     }
     for (let v = 0; v < m; v++) {
       const h = localHalf[v], o = v * 3;
+      if (half > 0 && h === 0) this.clearance.collapsedVertices++;
       const adjusted = h > 0 && m === n && minDot[v] < 0.6;
       const root = adjusted && hasSeam ? seamParent[v] : v;
       for (let j = 0; j < 3; j++) {
@@ -457,6 +486,175 @@ export class ClothShell {
     }
     this.position.needsUpdate = this.normal.needsUpdate = true;
     this.geometry.computeBoundingSphere();
+  }
+
+  // The two skins and every point of a cut rim lie in the hull of the
+  // six offset corners of their triangle. One separating axis for these
+  // hulls suffices. Shrinking any corner afterwards preserves separation.
+  private limitLayers(half: number, form?: FormSurface) {
+    const { localHalf, room, seamParent: root, clearance } = this;
+    room.fill(1);
+    this.searchLayers(half, form);
+    for (let i = 0; i < this.n; i++) {
+      if (room[root[i]] < 1 && localHalf[i] > 0) {
+        localHalf[i] *= room[root[i]];
+        clearance.reducedVertices++;
+      }
+    }
+  }
+
+  private limitPair(a: number, b: number) {
+    const { coarse: tri, room, seamParent: root, clearance } = this;
+    const scale = this.separation(a, b, this.thickness);
+    if (scale >= 1) return;
+    if (scale === 0) {
+      clearance.firstUnresolved ??= [b / 3, a / 3];
+      clearance.unresolvedPairs++;
+    }
+    for (let c = 0; c < 3; c++) {
+      const u = root[tri[a+c]], v = root[tri[b+c]];
+      room[u] = Math.min(room[u], scale);
+      room[v] = Math.min(room[v], scale);
+    }
+  }
+
+  private searchLayers(half: number, form?: FormSurface) {
+    const { points: p, coarse: tri, buckets, nextFace, boxes, room, seamParent: root, clearance, seen } = this;
+    const band = 2 * half;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, span = 0;
+    for (let t = 0; t < tri.length; t += 3) {
+      const a = 3 * tri[t], b = 3 * tri[t + 1], c = 3 * tri[t + 2];
+      for (let k = 0; k < 3; k++) {
+        const lo = Math.min(p[a+k], p[b+k], p[c+k]), hi = Math.max(p[a+k], p[b+k], p[c+k]);
+        boxes[2*t+k] = lo;
+        boxes[2*t+3+k] = hi;
+        span = Math.max(span, hi - lo);
+      }
+      x0 = Math.min(x0, boxes[2*t]); x1 = Math.max(x1, boxes[2*t+3]);
+      y0 = Math.min(y0, boxes[2*t+1]); y1 = Math.max(y1, boxes[2*t+4]);
+      z0 = Math.min(z0, boxes[2*t+2]); z1 = Math.max(z1, boxes[2*t+5]);
+    }
+    // Insert the padded box in every cell it covers. A cell is wider
+    // than any box, so each face needs at most eight links. Shift the
+    // grid origin by half the search band to keep lower corners exact.
+    const size = Math.max(span + band, (Math.max(x1-x0, y1-y0, z1-z0) + band) / 31) * 1.000001;
+    buckets.fill(-1);
+    seen.fill(-1);
+    for (let a = 0; a < tri.length; a += 3) {
+      const l = 2 * a;
+      const x = Math.floor((boxes[l]-x0)/size), xEnd = Math.floor((boxes[l+3]-x0+band)/size);
+      const y = Math.floor((boxes[l+1]-y0)/size), yEnd = Math.floor((boxes[l+4]-y0+band)/size);
+      const z = Math.floor((boxes[l+2]-z0)/size), zEnd = Math.floor((boxes[l+5]-z0+band)/size);
+      const a0 = root[tri[a]], a1 = root[tri[a+1]], a2 = root[tri[a+2]];
+      let link = 8 * (a / 3);
+      for (let k = z; k <= zEnd; k++) for (let j = y; j <= yEnd; j++) for (let i = x; i <= xEnd; i++) {
+        const cell = i + 32*j + 1024*k, head = buckets[cell];
+        nextFace[link] = head;
+        buckets[cell] = link++;
+        pairs: for (let h = head; h >= 0; h = nextFace[h]) {
+          const face = h >>> 3;
+          if (seen[face] === a) continue;
+          seen[face] = a;
+          const b = 3 * face, r = 2 * b;
+          if (boxes[r] > boxes[l+3]+band || boxes[l] > boxes[r+3]+band ||
+              boxes[r+1] > boxes[l+4]+band || boxes[l+1] > boxes[r+4]+band ||
+              boxes[r+2] > boxes[l+5]+band || boxes[l+2] > boxes[r+5]+band) continue;
+          for (let c = b; c < b+3; c++) {
+            const v = root[tri[c]];
+            if (v === a0 || v === a1 || v === a2) continue pairs;
+          }
+          this.limitPair(a, b);
+        }
+      }
+    }
+    if (form) {
+      // Query the cloth grid with the displayed form. Its faces need not
+      // fit in a cell, and only the cloth may yield to a narrow gap.
+      clearance.formChecked = true;
+      seen.fill(-1);
+      const { points: q, triangles: faces } = form;
+      for (let t = 0; t < faces.length; t += 3) {
+        const a = 3*faces[t], b = 3*faces[t+1], c = 3*faces[t+2];
+        const xl = Math.min(q[a], q[b], q[c]) - half, xh = Math.max(q[a], q[b], q[c]) + half;
+        const yl = Math.min(q[a+1], q[b+1], q[c+1]) - half, yh = Math.max(q[a+1], q[b+1], q[c+1]) + half;
+        const zl = Math.min(q[a+2], q[b+2], q[c+2]) - half, zh = Math.max(q[a+2], q[b+2], q[c+2]) + half;
+        if (xh < x0 || xl > x1 || yh < y0 || yl > y1 || zh < z0 || zl > z1) continue;
+        const x = Math.max(0, Math.floor((xl-x0)/size)), xEnd = Math.min(31, Math.floor((xh-x0)/size));
+        const y = Math.max(0, Math.floor((yl-y0)/size)), yEnd = Math.min(31, Math.floor((yh-y0)/size));
+        const z = Math.max(0, Math.floor((zl-z0)/size)), zEnd = Math.min(31, Math.floor((zh-z0)/size));
+        for (let k = z; k <= zEnd; k++) for (let j = y; j <= yEnd; j++) for (let i = x; i <= xEnd; i++) {
+          for (let h = buckets[i + 32*j + 1024*k]; h >= 0; h = nextFace[h]) {
+            const face = h >>> 3, r = 6 * face;
+            if (seen[face] === t) continue;
+            seen[face] = t;
+            if (boxes[r] > xh || boxes[r+3] < xl || boxes[r+1] > yh || boxes[r+4] < yl ||
+                boxes[r+2] > zh || boxes[r+5] < zl) continue;
+            const scale = this.separation(3 * face, t, half, form);
+            if (scale >= 1) continue;
+            if (scale === 0) {
+              clearance.firstFormPair ??= [face, t / 3];
+              clearance.unresolvedFormPairs++;
+            }
+            for (let j = 3 * face; j < 3 * face + 3; j++) {
+              const u = root[tri[j]];
+              room[u] = Math.min(room[u], scale);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private separation(a: number, b: number, band: number, form?: FormSurface) {
+    const { points: p, coarse: tri, faceNormals: f, normals, offsetDir, minDot, seamParent, localHalf } = this;
+    const other = form?.points ?? p, faces = form?.triangles ?? tri;
+    const radius = (i: number, x: number, y: number, z: number) => {
+      const v = tri[i], adjusted = minDot[v] < 0.6;
+      const d = adjusted ? offsetDir : normals, k = 3 * (adjusted ? seamParent[v] : v);
+      return localHalf[v] * Math.abs(x*d[k] + y*d[k+1] + z*d[k+2]);
+    };
+    const ax = 3*tri[a], ay = 3*tri[a+1], az = 3*tri[a+2];
+    const bx = 3*faces[b], by = 3*faces[b+1], bz = 3*faces[b+2];
+    let best = 0;
+    const axis = (x: number, y: number, z: number) => {
+      const u = x*p[ax] + y*p[ax+1] + z*p[ax+2], v = x*p[ay] + y*p[ay+1] + z*p[ay+2], w = x*p[az] + y*p[az+1] + z*p[az+2];
+      const q = x*other[bx] + y*other[bx+1] + z*other[bx+2];
+      const r = x*other[by] + y*other[by+1] + z*other[by+2];
+      const s = x*other[bz] + y*other[bz+1] + z*other[bz+2];
+      const gap = Math.max(Math.min(u,v,w)-Math.max(q,r,s), Math.min(q,r,s)-Math.max(u,v,w));
+      if (gap <= 0) return false;
+      if (gap*gap > band*band*(x*x+y*y+z*z)) return true;
+      const width = (t: number) => Math.max(radius(t,x,y,z), radius(t+1,x,y,z), radius(t+2,x,y,z));
+      const reach = width(a) + (form ? 0 : width(b));
+      if (gap > reach) return true;
+      best = Math.max(best, 0.98 * gap / reach);
+      return false;
+    };
+    if (axis(f[a], f[a+1], f[a+2])) return 1;
+    let nx = f[b], ny = f[b+1], nz = f[b+2];
+    if (form) {
+      const u = other[by]-other[bx], v = other[by+1]-other[bx+1], w = other[by+2]-other[bx+2];
+      const l = other[bz]-other[bx], m = other[bz+1]-other[bx+1], n = other[bz+2]-other[bx+2];
+      nx = v*n-w*m; ny = w*l-u*n; nz = u*m-v*l;
+    }
+    if (axis(nx, ny, nz)) return 1;
+    // In-plane edge normals also separate coplanar, disjoint triangles.
+    for (let i = 0; i < 6; i++) {
+      const t = i < 3 ? a : b, indices = i < 3 ? tri : faces, points = i < 3 ? p : other;
+      const u = 3*indices[t+i%3], v = 3*indices[t+(i+1)%3];
+      const x = points[v]-points[u], y = points[v+1]-points[u+1], z = points[v+2]-points[u+2];
+      if (i >= 3) {
+        if (axis(y*nz-z*ny, z*nx-x*nz, x*ny-y*nx)) return 1;
+        continue;
+      }
+      if (axis(y*f[a+2]-z*f[a+1], z*f[a]-x*f[a+2], x*f[a+1]-y*f[a])) return 1;
+      for (let j = 0; j < 3; j++) {
+        const c = 3*faces[b+j], d = 3*faces[b+(j+1)%3];
+        const l = other[d]-other[c], m = other[d+1]-other[c+1], n = other[d+2]-other[c+2];
+        if (axis(y*n-z*m, z*l-x*n, x*m-y*l)) return 1;
+      }
+    }
+    return best;
   }
 
   // At a crease a large triangle can pull the shading normal behind a smaller

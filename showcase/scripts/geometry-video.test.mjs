@@ -275,6 +275,41 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
   assert.ok(precision + bodyGz.length + upperGv.length + lowerGv.length < fullGz.length / 4);
 });
 
+test("the first sewn ensemble frame keeps the inner trouser fold separated on both skins", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const exhibit = path => readFile(join(showcaseRoot, "public/exhibits", path));
+  const meta = JSON.parse(await exhibit("trousers.json"));
+  const joint = JSON.parse(await exhibit("poses/ensemble.json"));
+  const all = gunzipSync(await exhibit("poses/ensemble.gz"));
+  const start = 8 + 12 * all.readUInt32LE(0) + 4 * all.readUInt32LE(4);
+  const [top, n] = joint.counts;
+  const frame = i => new Float32Array(all.buffer, all.byteOffset + start + 12 * (i * (top + n) + top), 3 * n);
+  const shell = new ClothShell({ ...meta, seams: Object.values(meta.seams) }, .0011, frame(joint.frames - 1), 0);
+  const board = frame(0);
+  shell.rest(Float32Array.from({ length: 2 * n }, (_, i) => board[3 * (i >> 1) + 2 * (i % 2)]));
+  const x = frame(joint.phases.fold + joint.phases.zip - 1);
+  const source = x.slice();
+  shell.update(x);
+  assert.deepEqual(x, source);
+  const pos = shell.geometry.attributes.position.array;
+  const face = t => meta.triangles.slice(3 * t, 3 * t + 3);
+  const [a, b] = [face(5423), face(3789)];
+  const v = (array, i) => new THREE.Vector3().fromArray(array, i * 3);
+  // Both opposing corners span the contact. This direction is common
+  // to the two segments' normal planes, independent of the shell code.
+  const axis = v(x,a[1]).sub(v(x,a[2])).cross(v(x,b[2]).sub(v(x,b[0]))).normalize();
+  const gapMm = (points, pair) => {
+    const project = f => f.flatMap(i => pair ? [i, i + n] : [i]).map(i => axis.dot(v(points,i)));
+    const l = project(a), r = project(b);
+    return 1000 * Math.max(Math.min(...l) - Math.max(...r), Math.min(...r) - Math.max(...l));
+  };
+  assert.ok(Math.abs(gapMm(x, false) - .95173) < .0001);
+  assert.ok(gapMm(pos, true) > .01);
+  assert.ok(shell.clearance.reducedVertices > 0);
+  assert.equal(shell.clearance.unresolvedPairs, 0);
+  shell.dispose();
+});
+
 test("the woven shell closes cut edges and keeps both sides welded through a fold", async () => {
   const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
@@ -318,6 +353,104 @@ test("the woven shell closes cut edges and keeps both sides welded through a fol
   garment.update(flat.flatMap((x, i) => i % 2 ? [x, 0] : [x]));
   assert.equal(geo.attributes.position.array[2], geo.attributes.position.array[20]);
   garment.dispose();
+});
+
+test("close layers leave room for both skins and the open rim without moving the pattern", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const panel = [0,0,0, .03,0,0, 0,.03,0];
+  for (const winding of [[3,4,5], [3,5,4]]) {
+    const shell = new ClothShell({ vertices: 9, triangles: [0,1,2, ...winding, 6,7,8], seams: [] }, .001, undefined, 0);
+    // Cross the thickness threshold in small increments, then open and return.
+    for (const gap of [.0004, .00115, .00085, .0012, .004, .0004]) {
+      const x = Float32Array.from([...panel, ...panel.map((p, k) => k % 3 === 2 ? gap : p),
+        ...panel.map((p, k) => k % 3 === 0 ? p + .1 : p)]);
+      const source = x.slice();
+      shell.update(x);
+      const pos = shell.geometry.attributes.position.array;
+      let lower = -Infinity, upper = Infinity;
+      for (let i = 0; i < pos.length; i += 3) {
+        if (pos[i] > .09) { assert.ok(Math.abs(Math.abs(pos[i+2]) - .0005) < 1e-9); continue; }
+        // The first three vertices of each skin and each rim ring belong to the lower panel.
+        if ((i / 3) % 9 < 3) lower = Math.max(lower, pos[i+2]);
+        else upper = Math.min(upper, pos[i+2]);
+      }
+      assert.ok(lower < upper && lower > 0 && upper < gap, JSON.stringify({ gap, lower, upper }));
+      assert.deepEqual(x, source);
+      for (let i = 0; i < x.length; i++) assert.ok(Math.abs((pos[i] + pos[i + x.length]) / 2 - x[i]) < 1e-8);
+      assert.equal(shell.clearance.reducedVertices, gap < .001 ? 6 : 0);
+      assert.equal(shell.clearance.unresolvedPairs, 0);
+    }
+    shell.dispose();
+  }
+});
+
+test("a crowded stack retains every layer pair on subsequent updates", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const count = 10;
+  const shell = new ClothShell({
+    vertices: 3 * count, triangles: Array.from({ length: 3 * count }, (_, i) => i), seams: [],
+  }, .001, undefined, 0);
+  const x = Float32Array.from(Array(count).fill([0,0,0, .03,0,0, 0,.03,0]).flat());
+  for (let i = 0; i < 2; i++) {
+    shell.update(x);
+    assert.equal(shell.clearance.unresolvedPairs, count * (count - 1) / 2);
+  }
+  shell.dispose();
+});
+
+test("a nearby form limits both sides of a sewn edge and reports a pierced garment", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const x = Float32Array.of(0,0,0, .03,0,0, 0,.03,0, .03,0,0, .03,.03,0, 0,.03,0);
+  const shell = new ClothShell({
+    vertices: 6, triangles: [0,1,2, 3,4,5], weld: [0,1,2,1,3,2],
+    seams: [{ side_a: [1,2], side_b: [3,5] }],
+  }, .001, x, 0);
+  const pos = shell.geometry.attributes.position.array;
+  for (const side of [-1, 1]) {
+    const z = side * .0002;
+    const form = { points: Float32Array.of(.001,.001,z, .015,.001,z, .001,.015,z), triangles: [0,1,2] };
+    shell.update(x, form);
+    assert.equal(shell.clearance.formChecked, true);
+    assert.equal(shell.clearance.reducedVertices, 5);
+    assert.equal(shell.clearance.unresolvedFormPairs, 0);
+    assert.ok(pos[2] > 0 && pos[2] < .0002 && pos[20] < 0 && pos[20] > -.0002);
+    assert.ok(pos[14] > .00049, "far corner keeps its gauge");
+    for (const k of [0,18]) {
+      assert.equal(pos[k+5], pos[k+11]);
+      assert.equal(pos[k+8], pos[k+17]);
+    }
+    form.points[2] *= -1;
+    shell.update(x, form);
+    assert.equal(shell.clearance.unresolvedFormPairs, 1);
+    assert.deepEqual([...shell.clearance.firstFormPair], [0,0]);
+    shell.update(x);
+    assert.equal(shell.clearance.formChecked, false);
+    assert.equal(shell.clearance.unresolvedFormPairs, 0);
+    assert.ok(pos[2] > .00049);
+  }
+  shell.dispose();
+});
+
+test("shell distinguishes coplanar neighbors from crossed layers and restores diagram geometry", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const shell = new ClothShell({ vertices: 6, triangles: [0,1,2, 3,4,5], seams: [] }, .001, undefined, 0);
+  const x = Float32Array.of(0,0,0, .03,0,0, 0,.03,0, .03,.03,0, .0002,.03,0, .03,.0002,0);
+  shell.update(x);
+  assert.equal(shell.clearance.reducedVertices, 0);
+  assert.equal(shell.clearance.unresolvedPairs, 0);
+  x.set([.005,.005,-.001, .02,.005,.002, .005,.02,.002], 9);
+  shell.update(x);
+  assert.equal(shell.clearance.unresolvedPairs, 1);
+  assert.equal(shell.clearance.collapsedVertices, 6);
+  assert.deepEqual([...shell.clearance.firstUnresolved], [0,1]);
+  shell.thickness = 0;
+  shell.update(x);
+  assert.equal(shell.clearance.unresolvedPairs, 0);
+  assert.equal(shell.clearance.collapsedVertices, 0);
+  assert.equal(shell.clearance.reducedVertices, 0);
+  const pos = shell.geometry.attributes.position.array;
+  for (let i = 0; i < x.length; i++) assert.equal(pos[i], x[i]);
+  shell.dispose();
 });
 
 test("a three-face corner keeps the same outward offset in every panel order", async () => {
