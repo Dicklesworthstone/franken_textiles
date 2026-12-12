@@ -987,3 +987,100 @@ def applied_fur(mesh, drape, lift=0.0025):
         mesh.add(f"fur_{cloth.replace(' ', '_')}", "fur", FUR_COLOURS.get(cloth, "#5b4330"), verts, local.reshape(-1, 3))
         count += len(keep)
     return count
+
+
+def _kind_of(cloth):
+    low = cloth.lower()
+    if "lace" in low or "brocade" in low or "bullion" in low:
+        return "bullion"
+    if "leather" in low:
+        return "leather"
+    if "fur" in low:
+        return "fur"
+    return "cloth"
+
+
+def _map_flat(drape, host, points):
+    """Each 2D board point to the settled cloth: barycentric in the host triangle containing it (or the nearest),
+    with the interpolated vertex normal."""
+    from geometry import TAU as _unused  # noqa: F401
+    tri2 = drape.flat[host]                       # (T, 3, 2)
+    a, b, c = tri2[:, 0], tri2[:, 1], tri2[:, 2]
+    v0, v1 = b - a, c - a
+    den = v0[:, 0] * v1[:, 1] - v0[:, 1] * v1[:, 0]
+    den = np.where(np.abs(den) < 1e-14, 1e-14, den)
+    out_p, out_n = [], []
+    normals = drape.vertex_normals()
+    for p in points:
+        w = p - a
+        l1 = (w[:, 0] * v1[:, 1] - w[:, 1] * v1[:, 0]) / den
+        l2 = (v0[:, 0] * w[:, 1] - v0[:, 1] * w[:, 0]) / den
+        l0 = 1 - l1 - l2
+        worst = np.minimum(np.minimum(l0, l1), l2)
+        k = int(np.argmax(worst))
+        bary = np.clip(np.array([l0[k], l1[k], l2[k]]), 0.0, None)
+        bary /= bary.sum()
+        idx = host[k]
+        out_p.append(bary @ drape.cloth[idx])
+        n = bary @ normals[idx]
+        out_n.append(n / max(np.linalg.norm(n), 1e-12))
+    return np.array(out_p), np.array(out_n)
+
+
+def _resample(poly, step):
+    pts = []
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]
+        n = max(1, int(np.ceil(np.linalg.norm(q - p) / step)))
+        for t in range(n):
+            pts.append(p + (q - p) * t / n)
+    return np.array(pts)
+
+
+def applied_overlays(mesh, drape, colours, lift=0.0026, step=0.003, grid=0.004):
+    """Every applied piece that is not fur (stripes, panes, lace and braid bands, facings, false pockets) as its own
+    smooth-edged layer on the settled host cloth: the strip's outline and a grid inside it, each point placed on the
+    host by its barycentric position on the flat cut, triangulated flat and kept inside the outline. The host's own
+    colouring is per triangle, so a strip's edge there is stepped; this layer follows the outline itself."""
+    from scipy.spatial import Delaunay
+    faces = drape.faces
+    for n_patch, patch in enumerate(drape.patches):
+        cloth = patch.get("cloth", "")
+        if "fur" in cloth or patch["instance"] not in drape.panels:
+            continue
+        label = cloth
+        if " / " in cloth:
+            right, left = cloth.split(" / ", 1)
+            label = left if patch["instance"].endswith(".L") else right
+        colour = colours.get(label)
+        if not colour:
+            continue
+        lo, hi = drape.panels[patch["instance"]]
+        host = faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]
+        poly = np.asarray(patch["outline"], dtype=np.float64).reshape(-1, 2)
+        if len(poly) < 3 or not len(host):
+            continue
+        rim = _resample(poly, step)
+        lo2, hi2 = poly.min(0), poly.max(0)
+        gx, gy = np.meshgrid(np.arange(lo2[0] + grid / 2, hi2[0], grid), np.arange(lo2[1] + grid / 2, hi2[1], grid))
+        inner = np.stack([gx.ravel(), gy.ravel()], 1)
+        inner = inner[_inside(inner, poly)] if len(inner) else inner
+        if len(inner):
+            d = np.min(np.linalg.norm(inner[:, None, :] - rim[None, :, :], axis=2), axis=1)
+            inner = inner[d > grid * 0.45]
+        pts = np.concatenate([rim, inner]) if len(inner) else rim
+        try:
+            tri = Delaunay(pts).simplices
+        except Exception:  # noqa: BLE001  (a degenerate outline: skip the strip, the host colouring stays)
+            continue
+        cent = pts[tri].mean(axis=1)
+        tri = tri[_inside(cent, poly)]
+        if not len(tri):
+            continue
+        p3, n3 = _map_flat(drape, host, pts)
+        verts = p3 + n3 * lift
+        # keep each triangle's winding facing out (its normal along the cloth's)
+        a, b, c = verts[tri[:, 0]], verts[tri[:, 1]], verts[tri[:, 2]]
+        flip = np.einsum("ij,ij->i", np.cross(b - a, c - a), n3[tri].mean(axis=1)) < 0
+        tri[flip] = tri[flip][:, ::-1]
+        mesh.add(f"applied_{label.replace(' ', '_')}", _kind_of(label), colour, verts, tri)

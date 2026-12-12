@@ -135,9 +135,12 @@ function packDrape(sim, packing, out, publicDir, label) {
 }
 /** The modelled pieces worn with a packed outfit (scripts/outfit-accessories.py: hats, belts, boots, ornaments, fur),
  *  under a name from their own content so a changed piece is never served stale; null for an outfit with none. */
-function accessoriesOf(outfit, wearer, packageBase, out, publicDir) {
+function accessoriesOf(outfit, wearer, packageBase, out, publicDir, cloths) {
   const scratch = path.join(TMP, `${outfit}-${wearer}-accessories.json`);
-  const run = spawnSync("python3", ["-I", path.join(SITE, "scripts/outfit-accessories.py"), outfit, wearer, packageBase, scratch],
+  // the stage's cloth colours, so each applied piece is laid on its host as a smooth-edged layer of its own cloth
+  const colours = path.join(TMP, `${outfit}-${wearer}-colours.json`);
+  writeFileSync(colours, JSON.stringify(cloths?.colours ?? {}));
+  const run = spawnSync("python3", ["-I", path.join(SITE, "scripts/outfit-accessories.py"), outfit, wearer, packageBase, scratch, colours],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (run.status !== 0) throw new Error(`${outfit} ${wearer}: the accessories failed`);
   const summary = JSON.parse(run.stdout);
@@ -297,10 +300,10 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       const packed = packDrape(chosen.sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/outfit`, `${outfit}-${wearer}-outfit`);
       // `closed`: a garment of the run is buttoned or hooked shut by its own closures (ftx spec 04 §2.8), as worn
       const closed = chosen.request.garments.some(g => (g.pattern.closures ?? []).length > 0);
-      const worn = accessoriesOf(outfit, wearer, path.join(out, packed.name), out, `/exhibits/outfits/${outfit}/${wearer}/outfit`);
+      const cloths = clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer);
+      const worn = accessoriesOf(outfit, wearer, path.join(out, packed.name), out, `/exhibits/outfits/${outfit}/${wearer}/outfit`, cloths);
       ensembles[outfit][wearer] = { source: packed.source, recording: packed.recording,
-        garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}), ...(worn ?? {}),
-        cloths: clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer) };
+        garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}), ...(worn ?? {}), cloths };
       console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})${closed ? ", front closed" : ""}`);
     } else {
       // No whole outfit in this size: its modelled pieces (a beret, a pelt, a bow) go on the first garment draped.
@@ -308,7 +311,7 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       if (first) {
         const [garment, e] = first;
         const worn = accessoriesOf(outfit, wearer, path.join(SITE, "public", e.drape.source), path.join(PUBLIC, outfit, wearer, garment),
-          `/exhibits/outfits/${outfit}/${wearer}/${garment}`);
+          `/exhibits/outfits/${outfit}/${wearer}/${garment}`, e.drape.cloths);
         if (worn) Object.assign(e.drape, worn);
       }
     }

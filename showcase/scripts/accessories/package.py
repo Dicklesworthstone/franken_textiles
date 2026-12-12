@@ -37,6 +37,17 @@ class Drape:
         self.floor = float(self.body[:, 2].min())
         self.top = float(self.body[:, 2].max())
 
+    def vertex_normals(self):
+        """Area-weighted normals of the settled cloth, per vertex (cached)."""
+        if getattr(self, "_normals", None) is None:
+            tri = self.cloth[self.faces]
+            n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            out = np.zeros_like(self.cloth)
+            for k in range(3):
+                np.add.at(out, self.faces[:, k], n)
+            self._normals = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+        return self._normals
+
     def piece(self, name):
         """The vertex indices of every instance whose name ends with `name` (`dolman::front.R`, `front.R`)."""
         out = [np.arange(lo, hi) for k, (lo, hi) in self.panels.items() if k == name or k.endswith("::" + name)]

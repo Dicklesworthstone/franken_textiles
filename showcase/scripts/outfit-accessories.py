@@ -2,8 +2,9 @@
 stockings, braid ornaments, medals, fur, a shirt or vest seen in an open jacket. They are solid shapes placed on the
 settled drape of the outfit (its body and its cloth), not cloth draped by the solver; the site says so.
 
-usage: python3 -I scripts/outfit-accessories.py OUTFIT SIZE PACKAGE_BASE OUT.json
-PACKAGE_BASE is a packed drape without its extension (public/exhibits/.../drape-<hash>). Prints a JSON summary
+usage: python3 -I scripts/outfit-accessories.py OUTFIT SIZE PACKAGE_BASE OUT.json [COLOURS.json]
+PACKAGE_BASE is a packed drape without its extension (public/exhibits/.../drape-<hash>). COLOURS.json maps each cloth
+label to its colour (the stage's); with it, every applied piece is laid on its host as a smooth-edged layer. Prints a JSON summary
 ({"parts", "crown", "head"}) for the staging script: `crown` is the top of the tallest piece above the floor as a
 fraction of the stature, `head` "smooth" when the figure wears a hat or helmet.
 """
@@ -155,9 +156,15 @@ OUTFITS = {"zouave": zouave, "zouave-turban": zouave_turban, "hussar-dolman": hu
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         raise SystemExit(__doc__)
-    outfit, size, base, out = sys.argv[1:]
+    outfit, size, base, out = sys.argv[1:5]
+    colours = {}
+    if len(sys.argv) == 6:
+        try:
+            colours = json.loads(Path(sys.argv[5]).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise SystemExit(f"cannot read the cloth colours {sys.argv[5]}: {e}") from e
     if outfit not in OUTFITS or size not in STATURE:
         raise SystemExit(f"unknown outfit or size: {outfit} {size}")
     drape = Drape(base)
@@ -165,6 +172,8 @@ def main():
     mesh = Mesh()
     top = OUTFITS[outfit](mesh, fig, size)
     it.applied_fur(mesh, drape)
+    if colours:
+        it.applied_overlays(mesh, drape, colours)
     parts = mesh.document()
     doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
            "frame": "the packed drape's (z up, the wearer facing -y)",
