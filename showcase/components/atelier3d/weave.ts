@@ -240,18 +240,23 @@ float clothNoise(vec2 p){
   vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(clothHash(i), clothHash(i + vec2(1., 0.)), f.x), mix(clothHash(i + vec2(0., 1.)), clothHash(i + vec2(1., 1.)), f.x), f.y);
 }
-// Tilt the normal by the slope of a height field given in metres over the surface (no texture needed).
-vec3 clothBump(vec3 at, vec3 n, float h){
+// Screen-space height differences in metres, evaluated before filtering.
+// Differentiating a height which already uses fwidth is undefined in GLSL.
+vec3 clothBump(vec3 at, vec3 n, vec2 dh){
   vec3 sx = dFdx(at), sy = dFdy(at), r1 = cross(sy, n), r2 = cross(n, sx);
   float det = dot(sx, r1);
-  vec3 bumped = abs(det) * n - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+  vec3 bumped = abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2);
   return dot(bumped, bumped) > 1e-30 ? normalize(bumped) : n;
 }
-// One family of parallel wrinkles across a fixed pattern direction. Returns (height, shade) for unit slope.
-vec2 clothWrinkle(vec2 at, vec2 across){
-  float phase = 6.2832 * dot(at, across) / wrinkleLength;
-  float seen = 1. - smoothstep(1., 2.4, fwidth(phase));     // gone before they are finer than a pixel
-  return vec2(cos(phase) * seen, mix(.5, .5 - .5 * cos(phase), seen));
+// Each crest grows and dies along the cloth. Anchor the envelope and
+// local phase in the pattern so they follow the sleeve as it turns.
+vec3 clothWrinkle(vec2 at, vec2 across){
+  vec2 uv = vec2(dot(at, across), dot(at, vec2(-across.y, across.x))) / wrinkleLength;
+  float envelope = smoothstep(.2, .83, clothNoise(uv * vec2(.71, .27)));
+  float phase = 6.2832 * (uv.x + clothNoise(uv * vec2(.34, .23) + 13.5));
+  float seen = 1. - smoothstep(1., 2.4, fwidth(phase));
+  float crest = envelope * cos(phase);
+  return vec3(vec2(dFdx(crest), dFdy(crest)) * seen, .5 * (envelope - crest * seen));
 }
 ` + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${print ? `
   diffuseColor.rgb *= texture2D(clothPrint, clothMetres * ${(1 / PRINT_TILE_M).toFixed(4)}).rgb;` : ""}
@@ -274,22 +279,20 @@ vec2 clothWrinkle(vec2 at, vec2 across){
   float pressed = length(clothPress);
   vec2 lean = clothPress / max(pressed, 1e-6);            // (cos 2θ, sin 2θ) of the shortened direction
   vec4 share = pow(max(vec4(lean.x, lean.y, -lean.x, -lean.y), 0.), vec4(2.));
-  vec2 warped = clothMetres + (vec2(clothNoise(clothMetres * 19.), clothNoise(clothMetres * 19. + 31.7)) - .5) * wrinkleLength * 1.7;
-  vec2 ripple = share.x * clothWrinkle(warped, vec2(1., 0.)) + share.y * clothWrinkle(warped, vec2(.7071, .7071))
-    + share.z * clothWrinkle(warped, vec2(0., 1.)) + share.w * clothWrinkle(warped, vec2(-.7071, .7071));
+  vec3 ripple = share.x * clothWrinkle(clothMetres, vec2(1., 0.)) + share.y * clothWrinkle(clothMetres, vec2(.7071, .7071))
+    + share.z * clothWrinkle(clothMetres, vec2(0., 1.)) + share.w * clothWrinkle(clothMetres, vec2(-.7071, .7071));
   // The slope of a sinusoid is 2π times its amplitude over wavelength.
   // Fade in as that amplitude approaches half a drawn yarn pitch. A fixed
   // 2% strain cutoff erased nearly all the shortening in the sewn bolero.
   // This changes the lighting only, never the contact surface.
   float slope = 2. * sqrt(min(pressed, .3));
   float onset = ${finish === "leather" ? "smoothstep(.02, .09, pressed)" : "smoothstep(0., .5, slope * wrinkleLength * yarnsPerMetre / 6.2832)"};
-  float wrinkleSlope = slope * onset * wrinkleGain
-    * (.55 + .45 * clothNoise(clothMetres * 47.));
-  float wrinkleHeight = wrinkleLength / 6.2832 * wrinkleSlope * ripple.x;
-  diffuseColor.rgb *= 1. - .34 * wrinkleSlope * ripple.y;
+  float wrinkleSlope = slope * onset * wrinkleGain;
+  vec2 wrinkleDelta = ${reverse ? "-" : ""}wrinkleLength / 6.2832 * wrinkleSlope * ripple.xy;
+  diffuseColor.rgb *= 1. - .34 * wrinkleSlope * ripple.z;
   ${inject?.colour ?? ""}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-  normal = clothBump(-vViewPosition, normal, wrinkleHeight);`);
+  normal = clothBump(-vViewPosition, normal, wrinkleDelta);`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-5-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-6-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }

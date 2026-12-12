@@ -43,7 +43,14 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
   uniforms: { tintAmount },
   vertexHead: "attribute float cutDistance; attribute float seamDistance; attribute vec3 tint; varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint;\n",
   vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n",
-  fragmentHead: "varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount;\n",
+  fragmentHead: `varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount;
+  // Slope of 1 - smoothstep(lo, hi, d) at a fixed filter width.
+  // Differentiate the distance alone, never the screen-space filter.
+  vec2 reliefSlope(float lo, float hi, float d) {
+    float u = clamp((d - lo) / (hi - lo), 0., 1.);
+    return vec2(dFdx(d), dFdy(d)) * (6. * u * (u - 1.) / (hi - lo));
+  }
+  `,
   colour: `
   // While a garment is being assembled each cut piece can carry its own colour, as on the flat pattern.
   diffuseColor.rgb = mix(diffuseColor.rgb, pieceTint * (.8 + .16 * (mottle - .5)), tintAmount);
@@ -54,7 +61,7 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
   diffuseColor.rgb *= 1. - .40 * ditch * seamResolved;
   // Modulate the existing bump field in metres. Relief is shaded in pattern
   // space and fades below a pixel without moving the contact surface.
-  wrinkleHeight -= .00028 * ditch * seamResolved;
+  wrinkleDelta -= .00028 * reliefSlope(0., .0012 + seamWidth, seamMetres) * seamResolved;
   float topstitch = 1. - smoothstep(.0004, .0004 + seamWidth, abs(seamMetres - .0052));
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.28 + .015, topstitch * .5 * seamResolved);
   float edgeWidth = max(fwidth(edgeMetres), 0.00012);
@@ -63,14 +70,16 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
   // A bound edge, with two rows of couched cord.
   float binding = 1. - smoothstep(.0062 - edgeWidth, .0062 + edgeWidth, edgeMetres);
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * .46, binding);
-  float cord = 1. - smoothstep(.0007, .0007 + edgeWidth, min(abs(edgeMetres - .0016), abs(edgeMetres - .0046)));
-  wrinkleHeight += .00045 * cord * edgeResolved;
+  float cordDistance = min(abs(edgeMetres - .0016), abs(edgeMetres - .0046));
+  float cord = 1. - smoothstep(.0007, .0007 + edgeWidth, cordDistance);
+  wrinkleDelta += .00045 * reliefSlope(.0007, .0007 + edgeWidth, cordDistance) * edgeResolved;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.62, .40, .16), cord * .95 * edgeResolved);` : `
   // A turned hem: the fold is slightly proud and a single row of stitching holds it.
   float hem = 1. - smoothstep(.0118 - edgeWidth, .0118 + edgeWidth, edgeMetres);
   diffuseColor.rgb *= 1. + .05 * hem;
   float hemStitch = 1. - smoothstep(.0004, .0004 + edgeWidth, abs(edgeMetres - .0105));
-  wrinkleHeight += (.00023 * hem - .00012 * hemStitch) * edgeResolved;
+  wrinkleDelta += (.00023 * reliefSlope(.0118 - edgeWidth, .0118 + edgeWidth, edgeMetres)
+    - .00012 * reliefSlope(.0004, .0004 + edgeWidth, abs(edgeMetres - .0105))) * edgeResolved;
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + .015, hemStitch * .5 * edgeResolved);`}`,
 });
 
