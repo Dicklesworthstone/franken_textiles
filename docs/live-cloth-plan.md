@@ -56,6 +56,67 @@ body distance, zero final crossings and zero overflow. Held drift was 0.81 mm RM
 sampled p95 stretch reached 0.45%. The different starts and durations preclude ranking
 solvers by these two checks.
 
+### Moving contact and displayed thickness
+
+The original position checks missed a real piercing. On the 1,066-vertex cotton bolero
+with six startup frames, pose 80 was clean. Pose 81 (zero-based, wave, solver time
+1.467 s) had three piercings with **+1.986 mm** minimum signed body gap. The first was
+edge 533–542 through triangle 934 (550,557,549), entirely on the left front piece.
+The CPU audit checks the body against the matching submitted pose. The cloth test checks
+each edge against triangles sharing neither endpoint. It does not rule out coplanar
+overlap, substep crossings, or a collision between body and cloth triangle interiors.
+
+In `c6996b0f` the penalty search visits the cells spanned by each deformed edge and checks
+interior closest points on skew edges as well as the face midpoint. At the closest anchor,
+both endpoint weights carry through to the VBD update, NeDO gradient, energy and friction.
+A perpendicular edge at either quarter point of a 24 mm edge escaped the old 5 mm query.
+The GPU control found both anchors at a gap of 1 mm across cell boundaries, split a 4 N
+reaction 3:1 or 1:3 and balanced it with the opposite triangle. The two retained planes
+per point, parallel cases and finite penalty leave limits. A grid or pair-list overflow
+now stops publication. A complete grid does not prove complete physical contact.
+
+The repeat found zero piercings over 120 submitted frames, zero dropped entries and
+**+1.907 mm** minimum signed body gap. It **failed** the 3 mm hold criterion at 3.10 mm
+RMS. Peak principal extension was 20.17% at frame 63 on triangle 1600 on the left sleeve.
+The material extensions there were −1.85% and +11.33%, with shear cosine 0.287.
+Peak element-count p95 was 6.62%, area-weighted p95 6.64%. The cold start is a stress test.
+The page ordinarily settles for 20 damped and 20 free frames.
+
+At rest, the old shell collapsed where a large face pulled a shared shading normal behind a
+smaller neighbor. `bfca3216` keeps the lighting and mid-surface intact and chooses a
+separate outward direction across the welded faces. For face normals n, seek the shortest
+d with n·d ≥ 1 for every face. Normalizing d maximizes the least outward projection.
+The taper uses the worst projection across the whole fan. An infeasible fan can still
+collapse. This is a local display estimate, independent of the IPC barrier.
+
+| Baked bolero | Display vertices with zero offset before → after | Minimum face-to-reverse vertex separation |
+|---|---:|---:|
+| Cotton shirting | 21 → 0 | 0.315 mm |
+| Linen | 11 → 0 | 0.491 mm |
+| Silk | 22 → 0 | 0.024 mm |
+
+These measurements used `ClothShell` with the bolero's 1,166 display vertices, original
+solver positions and weld indices, no subdivision and the production display settings.
+At each initial pose the 4,268 shell triangles (including rims) and 19,980 body display
+triangles gave zero detected shell self-piercings and zero body crossings in either edge
+direction. The audit merges identical coordinates for shared vertices. Distance between
+paired points is neither a minimum layer clearance nor a real fabric gauge.
+
+On Chromium 159 and the same 8-vCPU Linux guest as the replay study, the real viewer's
+`dressCloth.update` ran on those inputs after ten warmups. Median CPU time per call
+over seven groups of ten was 0.92 ms (0.72–1.02) for cotton, 0.90 ms (0.79–0.93) for
+linen and 0.50 ms (0.48–0.54) for silk. These are repeated geometry updates at a fixed
+pose, in that order. They exclude rendering and simulation and cannot rank fabrics.
+
+For the solo recordings, the same edge test checked every retained sample from source
+frame 87 onward, using the exact coordinates and 1.1 mm nominal shell. All 39 bolero
+and 19 trouser samples had zero detected mid-surface and shell piercings. The bolero
+retained positive offsets throughout. The trousers had four collapsed display vertices
+on each of the last 18 samples, beginning at source frame 88. At the endpoint the four
+map to two welded locations, represented by vertices 41 and 1529. Their incident faces
+leave no common positive direction. Further correction there needs a fold geometry or
+topology change. The replay check excludes the body and the joint outfit.
+
 ### Replay cost and error
 
 At `f66f5365` the 64×64 FTGV files drove assembly. The player stopped the inverse transform
@@ -129,6 +190,12 @@ cd showcase
 node scripts/pack-geometry-videos.mjs --physical-only
 ./node_modules/.bin/tsc --noEmit --incremental false
 node --test scripts/geometry-video.test.mjs scripts/live-self.test.mjs
+node --test --test-name-pattern='failed contact' scripts/live-engine.test.mjs
+for solver in vbd nedo; do
+  LIVE_AUDIT_EVERY_FRAME=1 LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=$solver \
+    node --test --test-name-pattern='follows a scripted pose' scripts/live-engine.test.mjs
+done
+# Repeat with LIVE_SHORT_START=1 for the deliberately abbreviated settling window.
 node --test scripts/live-nedo-parity.test.mjs scripts/live-rig.test.mjs
 LIVE_CLOTH=silk LIVE_SOLVER=nedo LIVE_SECONDS=0.35 node --test scripts/live-engine.test.mjs
 LIVE_SHORT_START=1 LIVE_CLOTH=shirting LIVE_SECONDS=0.2 node --test scripts/live-engine.test.mjs
