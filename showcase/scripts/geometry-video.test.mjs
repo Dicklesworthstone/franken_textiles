@@ -320,6 +320,22 @@ test("the woven shell closes cut edges and keeps both sides welded through a fol
   garment.dispose();
 });
 
+test("a three-face corner keeps the same outward offset in every panel order", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  // Perpendicular faces with a 100:1 area ratio. No two-face bisector
+  // gives positive clearance from the third. The optimum is (1,1,1)/√3.
+  const faces = [[0,1,2], [0,2,3], [0,3,1]];
+  for (const order of [[0,1,2], [0,2,1], [1,0,2], [1,2,0], [2,0,1], [2,1,0]]) {
+    const topology = { vertices: 4, triangles: order.flatMap(i => faces[i]), seams: [] };
+    const shell = new ClothShell(topology, .001, undefined, 0);
+    shell.update([0,0,0, .1,0,0, 0,.1,0, 0,0,.001]);
+    const p = shell.geometry.attributes.position.array;
+    assert.ok(p[0] > 0 && Math.abs(p[1] - p[0]) < 1e-8 && Math.abs(p[2] - p[0]) < 1e-8);
+    for (let j = 0; j < 3; j++) assert.equal(p[j], -p[12 + j]);
+    shell.dispose();
+  }
+});
+
 test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN propagation", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
   const gpu = await loadTsModule("components/geometry-video/webgpuPlayer.ts");

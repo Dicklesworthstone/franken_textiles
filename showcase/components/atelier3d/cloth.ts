@@ -461,29 +461,44 @@ export class ClothShell {
 
   // At a crease a large triangle can pull the shading normal behind a smaller
   // neighbour. Search for a common outward direction across the welded fan.
-  // The bisector of the two most opposed unit normals maximizes their
-  // smaller projection. Keep it only if it also improves the whole fan.
+  // Minimize |d| subject to dot(d, face) >= 1. After normalization this
+  // maximizes the least outward projection. A violated plane is active at
+  // the new minimum. Recheck preceding constraints on that plane, then on
+  // the line where two planes meet. Three active planes determine a point.
   private foldDirection(i: number) {
     const { normals, faceNormals: f, firstCorner, nextCorner, offsetDir, minDot } = this;
     const o = 3 * i, original = minDot[i];
-    let x = 0, y = 0, z = 0, least = 1;
-    for (let a = firstCorner[i]; a >= 0; a = nextCorner[a]) {
+    const head = firstCorner[i];
+    let x = 0, y = 0, z = 0;
+    const projection = (p: number) => x * f[p] + y * f[p + 1] + z * f[p + 2];
+    fan: for (let a = head; a >= 0; a = nextCorner[a]) {
       const p = a - a % 3;
-      for (let b = nextCorner[a]; b >= 0; b = nextCorner[b]) {
+      if (projection(p) >= 1 - 1e-7) continue;
+      x = f[p]; y = f[p + 1]; z = f[p + 2];
+      for (let b = head; b !== a; b = nextCorner[b]) {
         const q = b - b % 3;
-        const dot = f[p] * f[q] + f[p + 1] * f[q + 1] + f[p + 2] * f[q + 2];
-        if (dot >= least) continue;
-        least = dot;
+        if (projection(q) >= 1 - 1e-7) continue;
         x = f[p] + f[q]; y = f[p + 1] + f[q + 1]; z = f[p + 2] + f[q + 2];
+        const scale = (x * x + y * y + z * z) / 2;
+        if (scale < 1e-12) break fan;
+        x /= scale; y /= scale; z /= scale;
+        for (let c = head; c !== b; c = nextCorner[c]) {
+          const r = c - c % 3;
+          if (projection(r) >= 1 - 1e-7) continue;
+          const ux = f[q] - f[p], uy = f[q + 1] - f[p + 1], uz = f[q + 2] - f[p + 2];
+          const vx = f[r] - f[p], vy = f[r + 1] - f[p + 1], vz = f[r + 2] - f[p + 2];
+          x = uy * vz - uz * vy; y = uz * vx - ux * vz; z = ux * vy - uy * vx;
+          const d = projection(p);
+          if (Math.abs(d) < 1e-12) break fan;
+          x /= d; y /= d; z /= d;
+        }
       }
     }
     const len = Math.hypot(x, y, z) || 1;
     x /= len; y /= len; z /= len;
+    // Recheck the whole fan even on singular or infeasible input.
     let best = 1;
-    for (let k = firstCorner[i]; k >= 0; k = nextCorner[k]) {
-      const t = k - k % 3;
-      best = Math.min(best, x * f[t] + y * f[t + 1] + z * f[t + 2]);
-    }
+    for (let k = head; k >= 0; k = nextCorner[k]) best = Math.min(best, projection(k - k % 3));
     const w = best > original ? Math.min(1, (0.6 - original) / 0.45) : 0;
     offsetDir[o] = normals[o] + w * (x - normals[o]);
     offsetDir[o + 1] = normals[o + 1] + w * (y - normals[o + 1]);
