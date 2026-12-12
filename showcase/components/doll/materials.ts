@@ -64,7 +64,8 @@ export const MATERIALS: DrapeMaterial[] = [
     id: "shirting", name: "Cotton shirting",
     says: "A light cotton shirting, 120 g/m²: crisp but thin, with soft creases at the elbows.",
     fabric: { name: "cotton shirting (Luible #2)", areal_g_m2: 120, bending_Nm: 4.42e-6, tensile_N_m: kesTensile((5.87 + 5.61) / 2) },
-    look: { colour: "#a9bfd8", lining: "#94aac4", sheen: "#e1ebf6", weave: "plain", yarnPitchMm: 0.8, thickness: 0.001, nap: 0.3, wrinkleMm: 10, roughness: 0.94, normalDepth: 0.55, wrinkleScale: 0.4 }, edge: "hem",
+    // The available twill is a visual approximation of the combined twill in Annex B.
+    look: { colour: "#a9bfd8", lining: "#94aac4", sheen: "#e1ebf6", weave: "twill", yarnPitchMm: 0.8, thickness: 0.001, nap: 0.3, wrinkleMm: 10, roughness: 0.94, normalDepth: 0.55, wrinkleScale: 0.4 }, edge: "hem",
     sources: [
       { what: "areal density", value: "120 g/m²", from: `${LUIBLE}, Annex B, fabric #2 (shirting, combined twill)`, evidence: "measured" },
       { what: "bending", value: "4.42 µN·m (B 0.057/0.033 gf·cm²/cm warp/weft)", from: "same specimen, Annex C (KES-FB2)", evidence: "measured" },

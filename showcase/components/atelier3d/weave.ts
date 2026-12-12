@@ -277,13 +277,19 @@ vec2 clothWrinkle(vec2 at, vec2 across){
   vec2 warped = clothMetres + (vec2(clothNoise(clothMetres * 19.), clothNoise(clothMetres * 19. + 31.7)) - .5) * wrinkleLength * 1.7;
   vec2 ripple = share.x * clothWrinkle(warped, vec2(1., 0.)) + share.y * clothWrinkle(warped, vec2(.7071, .7071))
     + share.z * clothWrinkle(warped, vec2(0., 1.)) + share.w * clothWrinkle(warped, vec2(-.7071, .7071));
-  float wrinkleSlope = 2. * sqrt(min(pressed, .3)) * smoothstep(.02, .09, pressed) * wrinkleGain
+  // The slope of a sinusoid is 2π times its amplitude over wavelength.
+  // Fade in as that amplitude approaches half a drawn yarn pitch. A fixed
+  // 2% strain cutoff erased nearly all the shortening in the sewn bolero.
+  // This changes the lighting only, never the contact surface.
+  float slope = 2. * sqrt(min(pressed, .3));
+  float onset = ${finish === "leather" ? "smoothstep(.02, .09, pressed)" : "smoothstep(0., .5, slope * wrinkleLength * yarnsPerMetre / 6.2832)"};
+  float wrinkleSlope = slope * onset * wrinkleGain
     * (.55 + .45 * clothNoise(clothMetres * 47.));
   float wrinkleHeight = wrinkleLength / 6.2832 * wrinkleSlope * ripple.x;
   diffuseColor.rgb *= 1. - .34 * wrinkleSlope * ripple.y;
   ${inject?.colour ?? ""}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
   normal = clothBump(-vViewPosition, normal, wrinkleHeight);`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-4-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-5-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }
