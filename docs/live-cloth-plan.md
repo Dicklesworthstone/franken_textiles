@@ -82,6 +82,25 @@ The material extensions there were −1.85% and +11.33%, with shear cosine 0.287
 Peak element-count p95 was 6.62%, area-weighted p95 6.64%. The cold start is a stress test.
 The page ordinarily settles for 20 damped and 20 free frames.
 
+The ordinary-start comparison uses that longer settle, 120 submitted poses over two
+seconds, five substeps per pose, and identical baked cotton input. The test reads every
+pose back before allowing the next pose to advance. The reported p95 is the largest
+rest-area-weighted p95 across poses. The peak is a separate single-element maximum.
+
+| Solver | Poses checked | Held RMS (mm) | Minimum signed body gap (mm) | Self piercings | Peak p95 | Peak principal extension |
+|---|---:|---:|---:|---:|---:|---:|
+| VBD, 14 sweeps | 120 | 0.88 | 1.747 | 0 | 6.67% | 20.38%, frame 62, triangle 1600 |
+
+At frame 60, both solvers put the highest principal extension on **the same triangle**,
+1136, on the right sleeve at the underarm junction. VBD gave 20.13% principal, 18.56%
+warp and 1.75% weft. Guarded NeDO gave 19.78%, 18.15% and 1.79%. The shirting input
+uses one secant stiffness derived from the mean extension in the two directions
+(5.87% and 5.61% at 490.3 N/m in `showcase/components/doll/materials.ts`). Those are
+neither strain limits nor evidence for extrapolation. Before fitting a stiffer law,
+compare the same armhole, seam lengths, body motion and load with a converged IPC run.
+Inspect local mesh resolution and pose range, then repeat with measured directional
+load curves. Changing the material everywhere could disguise a junction problem.
+
 At rest, the old shell collapsed where a large face pulled a shared shading normal behind a
 smaller neighbor. `bfca3216` keeps the lighting and mid-surface intact and chooses a
 separate outward direction across the welded faces. For face normals n, seek the shortest

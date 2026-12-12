@@ -342,6 +342,27 @@ Every inferred placement carries `inferred: true`. Each decision appends one not
 
 At k = 0 this is a flat sheet tangent to the wrap at the anchor column. At k = 1 it is the wrap.
 
+### 3.7 Level placement (native extension)
+
+A hat's crown, a beret's or bonnet's disc and other pieces that lie across the body's axis cannot be wrapped round a
+cylinder. Such a piece sets `plane: true`, which is allowed on `part: torso` only:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `plane` | false | the piece starts flat and level, public side up |
+| `y0_landmark` | `waist` | the landmark it is placed against (`head_top`, `head_centre`, …) |
+| `rise_mm` | 0 | the plane's height above that landmark; allowed only with `plane` |
+| `x0`, `y0` | 0, 0 | the piece point placed on the part's axis |
+| `theta_deg` | 0 | turns the piece about the axis |
+
+- Position: `p = origin + up·(landmark_h + rise_mm) − lat·u + front·v`, where (u, v) is `(x − x0, y − y0)` turned by
+  `theta_deg`. Piece +x points to the wearer's right and +y to the front. A counter-clockwise piece faces up.
+- A mirrored instance mirrors its x first and the 3D x afterwards, as the wrap does.
+- The radius is unused. A level piece is never a lapped torso pair (§3.4). Its roll (§3.6) is the level piece at every
+  k.
+- `plane` that is not a boolean refuses. So do `plane` on an arm or leg, and `rise_mm` without `plane`.
+- Pre-sew (§4.2) brings the piece's seam edges to the band or crown they join.
+
 ---
 
 ## 4. Kinematic start: pre-sew and relaxation
@@ -365,6 +386,7 @@ parts (torso, head, arms, legs) taken together as one triangle soup.
 | Target | The group's mean position m. If `sd(m) < 8 mm` (clearance 0.008 m), replace it with `q + n·0.008`. |
 | Seam displacement | `disp[v] = 1.0·(m − P[v])` for every group member. Group members are fixed. |
 | Spread | Jacobi harmonic smoothing on the triangle-edge graph, **400** iterations. A free vertex (not fixed, degree > 0) takes the mean of its neighbours' displacements from the previous iteration. |
+| Closures | A group made only of closure vertices (§2.8) is not fixed and drives no spreading. After the spread its members move to its target. A button then pinches the two layers it joins at one point. Fixed, a row of buttons down a lap would spread its pull over the whole lap and draw both layers into one surface. |
 | Result | `Q = P + disp`, then `push_out(Q, 0.6·0.008 = 4.8 mm)`. |
 
 A plain wrap is not enough. It leaves front and back shoulders 96–208 mm apart, and their springs close through the

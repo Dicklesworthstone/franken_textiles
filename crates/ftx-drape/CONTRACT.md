@@ -898,9 +898,21 @@ full-model sleeve convergence, anatomical accuracy or physical fit.
 point becomes a mesh vertex at exactly the authored place: a pinned interior vertex, or a sample of
 an unsewn edge. Each pair is appended to `GarmentMesh::pairs` after the seam pairs and welds as a
 seam pair does, so a buttoned front drapes closed. Points on sewn edges or outside the outline
-refuse. Without `closures` the mesh is bit-identical (the two-rectangle mesh digest is unchanged).
-The report's `closure_pairs` counts them. A closure is a weld of one vertex per button: it does not
-model a button's shank, a buttonhole's slip or a hook's play.
+refuse. Two closure pairs whose points are mesh neighbours on both pieces would weld an edge into
+more than two triangles; they refuse with the closure named. Hooks on both unsewn edges weld like a
+seam and pass. `GarmentMesh::closure_pairs` counts them (the last entries of `pairs`). In pre-sew a
+closure's group moves to its mean but drives no harmonic spreading, so a row of buttons pinches a lap
+at the buttons instead of drawing its two layers into one surface. Without `closures` the mesh and the
+start are bit-identical (the two-rectangle mesh digest is unchanged). The report's `closure_pairs`
+counts them. A closure is a weld of one vertex per button: it does not model a button's shank, a
+buttonhole's slip or a hook's play.
+
+**Level placement** (native extension, spec 04 §3.7). `placement.plane: true` on the torso lays a
+piece flat and level, public side up, `rise_mm` above its `y0_landmark`, its point (`x0`, `y0`) on the
+axis, turned `theta_deg`: a hat's crown or a beret's disc, which no cylinder wrap can place
+(`WrapPlacement::plane_y0`). It is never a lapped torso pair and its roll is the level piece. Arm or
+leg `plane` and `rise_mm` without `plane` refuse. Hats still need their own drapes: this places a
+start; it establishes no hat fit or stiffness.
 
 **Scene** (`scene.rs`; plan §11.3–11.4). A pattern meshed, placed with a body's part frames (any
 `PartFrames`; `ftx_body::BodyFrames` reads them off a posed Anny body), started (wrap, pre-sew, relax
