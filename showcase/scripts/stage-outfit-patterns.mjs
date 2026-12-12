@@ -1,7 +1,7 @@
 // Stage the children's costume outfits (components/wardrobe/outfits.ts) from their ftx workspaces into the site.
 // For each outfit garment and chart wearer: the newest round with exports gives the A4 and Letter PDFs and the master
 // SVG; an admitted drape (no gating flag) is packed for the 3D stage, a refused one is left out (never replaced by a
-// picture). Writes public/exhibits/outfits/..., the cards public/media/cards/outfit-*.webp and
+// picture). Writes public/exhibits/outfits/..., the cards public/media/cards/costume-*.webp and
 // components/wardrobe/outfit-data.json (program, round status, basis, files incl. the fit targets, drape package).
 // Usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT   (e.g. ~/fittings/outfits-v2: one workspace per outfit
 // and size, one directory per garment holding its rounds)
@@ -347,12 +347,12 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
     }
   }
 }
-// The card picture of an outfit for the wardrobe section (/media/cards/outfit-ID.webp). A draped outfit's card is its
+// The card picture of an outfit for the wardrobe section (/media/cards/costume-ID.webp). A draped outfit's card is its
 // sewn 3D stage (the whole outfit where there is one), captured by scripts/render-exhibit-cards.mjs (re-run it after a drape changes); it is left alone here
 // once it exists. Any other outfit gets its first garment's pattern sheet on paper (age 5, or age 2 when it is not
 // made at age 5), the pieces filled in the costume's cloth colour (a look, not a fabric).
 for (const [outfit, { garments }] of Object.entries(OUTFITS)) {
-  const card = path.join(SITE, "public/media/cards", `outfit-${outfit}.webp`);
+  const card = path.join(SITE, "public/media/cards", `costume-${outfit}.webp`);
   const draped = Object.keys(ensembles[outfit]).length > 0
     || Object.values(data[outfit]).some(sizes => Object.values(sizes).some(e => e.drape));
   if (draped && existsSync(card)) continue;

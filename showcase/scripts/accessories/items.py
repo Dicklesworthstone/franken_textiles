@@ -1778,6 +1778,7 @@ def chest_cord(mesh, fig, *, colour, from_side, to_theta, to_z, lift=0.009, radi
     mesh.add("chest_cord", "bullion", colour, *tube(pts, radius, 8))
     v, f = sphere(radius * 2.6, 6, 10)
     mesh.add("chest_cord", "bullion", colour, v + pts[-1], f)
+    return pts[-1]
 
 
 def scabbard(mesh, fig, *, theta, waist, length, leather, metal, hilt="#8d8a84"):
@@ -1863,5 +1864,13 @@ def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope
         sgn = 1 if k % 2 else -1
         zig.append(centre + axis * sgn * (depth / 2 - 0.006) + (e1 * math.cos(a) + e2 * math.sin(a)) * (radius + 0.003))
     mesh.add("drum_rope", "cloth", rope, *tube(zig, 0.0016, 5))
-    chest_cord(mesh, fig, colour=strap, from_side=-side, to_theta=theta * 0.9, to_z=centre[2] + radius * 0.6,
-               lift=0.008, radius=0.004)
+    # Suspend the shell from two lugs on the tilted upper hoop. The waist
+    # contour and the radius of the skirt at drum height need not coincide.
+    top = centre + axis * depth / 2
+    knot = chest_cord(mesh, fig, colour=strap, from_side=-side, to_theta=theta * 0.8,
+                      to_z=top[2] + radius * 0.57, lift=0.008, radius=0.004)
+    for sign in (-1, 1):
+        lug = top + radius * (sign * e1 - e2) / math.sqrt(2)
+        mesh.add("drum_sling", "leather", strap, *tube([knot, lug], 0.004, 8))
+        v, f = sphere(0.007, 6, 10)
+        mesh.add("drum_lugs", "brass", "#b99653", v + lug, f)
