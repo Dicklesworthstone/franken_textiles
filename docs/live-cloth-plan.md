@@ -111,6 +111,79 @@ compare the same armhole, seam lengths, body motion and load with a converged IP
 Inspect local mesh resolution and pose range, then repeat with measured directional
 load curves. Changing the material everywhere could disguise a junction problem.
 
+#### What persists after the arm stops
+
+At `b0ae2cb8`, the worker can settle the saved pose while the GPU warms up. The first
+successful handoff waits for the GPU's contact flags. A rejected checkpoint still gets
+the complete GPU start. A drag cancels an active solve. Both automatic and explicit
+comparisons require a current, settled, flag-free result with self-contact and the same
+ordered solver faces. The page reports extension relative to the cut pattern. The 95th
+percentile weights by flat area, so small triangles along a seam do not dominate it.
+
+| Opening bolero | Saved → checked area p95 | Saved → checked peak | Steps | Residual (N) |
+|---|---:|---:|---:|---:|
+| Cotton shirting | 1.36% → 0.38% | 8.21% → 4.63% | 6 | 0.02674 |
+| Linen | 1.40% → 0.37% | 10.32% → 3.58% | 12 | 0.02183 |
+| Silk | 1.38% → 0.34% | 7.83% → 3.85% | 17 | 0.00343 |
+
+For the arm lift, freeze a submitted cotton frame in the production worker. The earlier
+48-step explicit check at frame 62 hit the limit at 1.744 mm/s, with 20.36% peak live
+extension. Explicit checks now allow up to 144 steps with the same three quiet steps at
+1 mm/s. Automatic checks retain their separate 24-step, 4 mm/s, two-step budget.
+The two rows below use new runs. GPU repetitions differ slightly.
+
+| Starting sample | Area p95 live → IPC | Peak live → IPC | Largest admission repair | Steps / Newton iterations | Residual (N) |
+|---|---:|---:|---:|---:|---:|
+| VBD, frame 62 | 5.91% → 3.98% | 19.95% → 14.63% | 0.775 mm | 89 / 975 | 0.7721 |
+| Guarded NeDO, frame 61 | 5.84% → 3.98% | 20.64% → 14.63% | 1.012 mm | 82 / 812 | 0.7704 |
+
+The earlier runs determined which frames to hold. In the reruns, the VBD maximum
+shifted to the other underarm. Each run included 120 consecutive CPU audits, zero
+sampled piercings, zero grid overflows and zero nonfinite coordinates.
+
+| Cotton motion on SwiftShader | Held RMS | Smallest signed body gap | Worst area p95 | Largest extension | Frame | Triangle |
+|---|---:|---:|---:|---:|---:|---:|
+| VBD, 14 sweeps | 0.99 mm | 1.933 mm | 6.68% | 20.10% | 60 | 1136 |
+| Guarded NeDO, 5 iterations + 14 VBD sweeps | 0.54 mm | 1.964 mm | 6.61% | 20.64% | 61 | 1600 |
+
+NeDO improved on the initial energy in 596 of 600 substeps. Its last proposal was
+rolled back 66 times. These counts can overlap. CPU reads serialize the test.
+
+Both fixed-pose IPC runs met the correction and speed criteria with zero unconverged steps. Residual forces
+remain appreciable. The independent endpoint audit found no cloth piercings and minimum
+signed body gaps of 2.488 mm in both cases. This comparison holds each submitted body
+still, starts with zero velocity and uses barrier contact. It cannot separate motion,
+contact and solver error like an IPC run following the entire load history could.
+
+Both selected live samples peak on triangle 1600. After IPC, the peak is on 272 for the VBD start
+and 1600 for the NeDO start. The welded edge joining 1600 to the left front measures
+13.921 mm on the cut sleeve and 13.328 mm on the front. The seam between 1136 and 272
+measures 13.514 mm on the right sleeve and 12.897 mm on the back. These are local
+ease differences. Neither explains the full peak by itself. Preserve both pattern lengths.
+
+In the 45-frame pile, the unprotected control first crossed at zero-based frame 16
+(edge 14–38 through triangle 256, 155 crossings that frame, 315 at peak). Protected VBD
+and guarded NeDO each had zero sampled crossings or overflows, with minimum floor gaps
+of 1.422 and 1.659 mm. Between-frame contact and rendered shell clearance remain separate
+questions. Updating only the last colour between successive colour solves reduces
+position copies per cotton sweep from 9,594 to 2,130. In four paired runs per solver,
+all 1,066 positions after one substep matched the previous shader at `35b98a19` exactly
+from the same cotton checkpoint with velocity reset. Hardware timing remains open.
+
+The exported page accepted one valid synchronization and ignored duplicate and stale
+replies after a drag, reset, switch from silk to linen, or unmount. The idle draw count
+held at 65 over five more animation frames. The same test exercised a real step limit,
+contact refusal, mismatched faces and invalid output coordinates. On the exported NeDO
+page a separate wrist drag resumed from the checked opening and settled again. The
+small drag raised area p95 from 0.37% to 0.45% on settling. A check can increase local
+extension as it redistributes load.
+
+The woven material now fades in fine wrinkle shading as ripple amplitude approaches
+half the estimated yarn pitch. The old 2% threshold was reached by just 18, 22 and 20
+of 1,166 display vertices on the saved cotton, linen and silk boleros, respectively.
+The before/after position buffers matched byte for byte on all three. The effect is
+optical and cannot change a sleeve silhouette or fix a collision.
+
 At rest, the old shell collapsed where a large face pulled a shared shading normal behind a
 smaller neighbor. `bfca3216` keeps the lighting and mid-surface intact and chooses a
 separate outward direction across the welded faces. For face normals n, seek the shortest
@@ -215,17 +288,24 @@ cargo test -p ftx-wasm --lib live_check_enables_contact
 cargo test -p ftx-wasm --lib certify_settles_the_sessions
 cargo clippy -p ftx-drape -p ftx-wasm --all-targets -- -D warnings
 cargo build --target wasm32-unknown-unknown -p ftx-wasm
+cargo build --profile wasm-release --locked --target wasm32-unknown-unknown -p ftx-wasm \
+  --config 'target.wasm32-unknown-unknown.rustflags=["-C","target-feature=+simd128"]'
 cd showcase
 node scripts/pack-geometry-videos.mjs --physical-only
 ./node_modules/.bin/tsc --noEmit --incremental false
-node --test scripts/geometry-video.test.mjs scripts/live-self.test.mjs
-node --test --test-name-pattern='failed contact' scripts/live-engine.test.mjs
+node --test scripts/geometry-video.test.mjs scripts/live-rig.test.mjs
+node --test scripts/live-self.test.mjs
+node --test --test-name-pattern='failed contact|material strain' scripts/live-engine.test.mjs
+# Requires a current staged SIMD package. LIVE_SITE is the local exported site.
+LIVE_SITE="$LIVE_SITE" node --test --test-name-pattern='only the current' scripts/live.test.mjs
 for solver in vbd nedo; do
-  LIVE_AUDIT_EVERY_FRAME=1 LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=$solver \
+  frame=62
+  if [ "$solver" = nedo ]; then frame=61; fi
+  LIVE_IPC_FRAME=$frame LIVE_AUDIT_EVERY_FRAME=1 LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=$solver \
     node --test --test-name-pattern='follows a scripted pose' scripts/live-engine.test.mjs
 done
 # Repeat with LIVE_SHORT_START=1 for the deliberately abbreviated settling window.
-node --test scripts/live-nedo-parity.test.mjs scripts/live-rig.test.mjs
+node --test scripts/live-nedo-parity.test.mjs
 LIVE_CLOTH=silk LIVE_SOLVER=nedo LIVE_SECONDS=0.35 node --test scripts/live-engine.test.mjs
 LIVE_SHORT_START=1 LIVE_CLOTH=shirting LIVE_SECONDS=0.2 node --test scripts/live-engine.test.mjs
 # LIVE_PKG points at the freshly built wasm-bindgen web package.
