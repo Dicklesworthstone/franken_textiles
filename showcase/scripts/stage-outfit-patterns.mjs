@@ -139,7 +139,7 @@ function accessoriesOf(outfit, wearer, packageBase, out, publicDir, cloths) {
   const scratch = path.join(TMP, `${outfit}-${wearer}-accessories.json`);
   // the stage's cloth colours, so each applied piece is laid on its host as a smooth-edged layer of its own cloth
   const colours = path.join(TMP, `${outfit}-${wearer}-colours.json`);
-  writeFileSync(colours, JSON.stringify(cloths?.colours ?? {}));
+  writeFileSync(colours, JSON.stringify({ ...(cloths?.colours ?? {}), __trims: cloths?.trims ?? {} }));
   const run = spawnSync("python3", ["-I", path.join(SITE, "scripts/outfit-accessories.py"), outfit, wearer, packageBase, scratch, colours],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (run.status !== 0) throw new Error(`${outfit} ${wearer}: the accessories failed`);

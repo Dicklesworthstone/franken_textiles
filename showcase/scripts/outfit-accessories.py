@@ -192,7 +192,13 @@ def main():
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
         it.slashes(mesh, drape, pattern, under)
     if colours:
+        trims = colours.pop("__trims", {})
         it.applied_overlays(mesh, drape, colours)
+        try:
+            packed = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
+        it.applied_decor(mesh, drape, packed, trims)
     parts = mesh.document()
     doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
            "frame": "the packed drape's (z up, the wearer facing -y)",

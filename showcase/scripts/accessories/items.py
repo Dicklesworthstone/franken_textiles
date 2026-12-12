@@ -1161,3 +1161,48 @@ def slashes(mesh, drape, pattern, underlay, lift=0.0034, puff=0.004):
                 if overlay_polygon(mesh, drape, instance, to_board(lens), "slashes_" + c.lstrip("#"), "cloth", c, lift, puff=puff):
                     count += 1
     return count
+
+
+def applied_decor(mesh, drape, pattern, trims, lift=0.0042):
+    """Braid and embroidery drawn on a piece the solver does not drape (a cuff, a cuff flap, a lace band) but that is
+    applied on a draped host in the host's own frame: each line laid on the host's settled cloth as a cord, in the
+    costume's braid colour. Pieces placed in another frame (a strip laid along an edge) are left to the host colouring."""
+    by_id = {p["id"]: p for p in pattern["pieces"]}
+    count = 0
+    for piece in pattern["pieces"]:
+        on = piece.get("applied_on")
+        decor = piece.get("decor") or []
+        if piece.get("sim") is not False or not on or not decor:
+            continue
+        targets = on if isinstance(on, list) else [on]
+        prefix = piece["id"].rsplit("::", 1)[0] + "::" if "::" in piece["id"] else ""
+        for target in targets:
+            name = target.get("piece", "") if isinstance(target, dict) else ""
+            host = by_id.get(name) or by_id.get(prefix + name)
+            if host is None:
+                continue
+            own = np.array(list(piece["vertices"].values()), dtype=np.float64)
+            spot = np.asarray(target.get("outline") or [], dtype=np.float64)
+            # no outline: the piece's own outline, in the host's frame; an outline elsewhere: another frame, left out
+            if len(spot) >= 3 and (np.abs(own.min(0) - spot.min(0)).max() > 3.0 or np.abs(own.max(0) - spot.max(0)).max() > 3.0):
+                continue
+            for instance in [k for k in drape.panels if k == host["id"] or k.startswith(host["id"] + ".")]:
+                to_board = _piece_to_board(drape, host, instance)
+                lo, hi = drape.panels[instance]
+                faces = drape.faces
+                tris = faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]
+                for line in decor:
+                    pts = np.asarray(line.get("pts") or [], dtype=np.float64)
+                    if len(pts) < 2:
+                        continue
+                    colour = trims.get(line.get("kind", "soutache"), "#d4b25c")
+                    board = _resample(to_board(pts), 0.002)[:-1] if line.get("closed") else to_board(pts)
+                    if len(board) < 2:
+                        continue
+                    p3, n3 = _map_flat(drape, tris, board)
+                    path = p3 + n3 * lift
+                    width = float(line.get("width_mm", 3.0)) / 1000.0
+                    v, f = tube(path, width * 0.45, 5, cap=True)
+                    mesh.add("applied_decor_" + colour.lstrip("#"), "bullion", colour, v, f)
+                    count += 1
+    return count
