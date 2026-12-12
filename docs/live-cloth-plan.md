@@ -269,6 +269,69 @@ remained on triangle 272. The shorter timestep changed these endpoints
 more than the other probes. This narrow test cannot establish convergence
 or the behaviour of a garment settled in another material.
 
+#### Mesh, sweeps and the underarm peak (ftx-poj2)
+
+At `4cf4f571`, repeat the native frame 59 to 60 probe above with five
+1/300 s steps. For the finer mesh split each edge once, using a single
+midpoint across a weld. Recover each triangle's rest chart from its
+material gradients and keep the distinct cut lengths on the two sides.
+Rebuild the masses and hinges with native `ClothModel::from_triangles`.
+This gives 4,163 vertices, 8,120 triangles and 12,076 hinges. The two
+meshes start at 27.312 g, 17.60% peak and 5.19% area p95. Zero starting
+velocity isolates this interval from prior momentum.
+
+| Mesh and sweeps per substep | VBD peak / area p95 | NeDO peak / area p95 | Peak on original face |
+|---|---:|---:|---|
+| Original, 14 | 15.09% / 3.94% | 14.48% / 3.72% | 272, back |
+| Original, 42 | 14.08% / 3.60% | 13.19% / 3.32% | 272, back |
+| Split, 14 | 19.41% / 3.76% | 18.79% / 3.65% | 1600, sleeve |
+| Split, 42 | 17.50% / 3.47% | 17.59% / 3.43% | 272, back |
+
+NeDO used five guarded proposals then the stated number of polish
+sweeps. No overflow, sampled body intrusion or cloth piercing was
+detected at these endpoints. The smallest sampled signed gap was
+1.980 mm. Finer resolution lowered area p95 but raised the peak.
+Tripling the work on the split mesh moved the peak to another panel.
+These results leave convergence unresolved. Keep the released counts.
+
+An independent pair used the original topology and the native seam
+portion of `ConstructionMechanicsOptions::standard()` (10 mm band,
+twice the mass and three times the bending in the affected regions).
+With damping held fixed, 250 vertex masses and 505 hinge rigidities
+changed. Total mass reached 30.538 g. Peak extension went from 15.09%
+to 15.10% for VBD and 14.48% to 14.52% for NeDO. RMS displacement from
+the paired control was 0.102 and 0.246 mm. These are assumed construction
+parameters. The exported cut and welds stayed fixed.
+
+Independent sewing attempts with the motion rig could not supply a
+finer opening. At 12 mm the back crossed the right sleeve at start.
+At 8, 10 and 14 mm the start also intersected. At 16 mm the displayed
+body was pierced at physical frame 87. Six Lloyd passes at 12, 14 and
+16 mm still left crossings. So did adaptive 16 to 10 mm with repulsion.
+The uniform 12 mm repulsion trial exhausted 32 million candidate checks.
+Keep these separate from the accepted opening used for the motion study.
+
+#### Live sweep work and contact order (ftx-5yyl, ftx-80hp)
+
+The previous strain and bend are fixed during each substep. In a
+14-sweep polish each triangle's previous strain was evaluated 42 times
+and each hinge's previous bend 56 times. Each now runs once when enabled.
+The bolero needs 80,368 extra bytes for these references. The contact
+grid now orders the triangle IDs in each bucket and the point/slot IDs
+in each reaction list before use. Body distance ties use the lower face
+index. Separate repeats of the original 14-sweep motion probe produced
+identical position buffers for each solver on this adapter.
+
+On Chromium SwiftShader on the 8-vCPU AMD EPYC-Milan guest, compare
+`a8df950c` to `4cf4f571` on the stationary raised form with the 1,066
+cotton vertices from frame 60 and zero velocities. After warm-up, six
+alternating paired trials timed one 1/300 s step including readback.
+VBD median went from 601 ms (558–662) to 517 ms (510–558). NeDO went
+from 1,182 ms (1,150–1,476) to 1,225 ms (1,156–1,281). All gave 16.24%
+peak, 4.60% area p95 and zero grid overflow. The VBD position hashes
+differed across versions. Concurrent work and software GPU timings
+leave hardware performance and any NeDO speed gain unestablished.
+
 #### Sliding edges at speed (ftx-xjal, ftx-8t9g)
 
 Two skew edges closing 9 mm in 1/300 s from a 6 mm gap could swap sides
@@ -427,6 +490,35 @@ alternated order per pose. Over 188 moving samples per version the median
 went from 0.87 to 2.21 ms, p95 from 10.85 to 34.18 ms with concurrent jobs.
 Only the final cuff pose changed geometry. These timings exclude the solver
 and rendering and are sensitive to host contention.
+
+#### Rounded display between solver points (ftx-9grw)
+
+At `ba672362` the live garment and the two standalone cloth replays
+split the display triangles once. Corner angles weight the normals so
+a diagonal does not double one panel's influence. After the existing
+fold and thickness checks, shift each pair of skin midpoints together.
+Limit the shift to the remaining separation, a tenth of the shortest
+incident altitude and 1.2 mm. Diagrams use zero displacement. The
+rounded surface and the weave are visual estimates. All strain readings
+still use the solver mesh.
+
+On the 65 cotton poses the median midpoint shift was 0.203 mm, p95
+0.906 mm. Independent edge tests found no transverse piercing on those
+65 poses or the 120 native samples. Six apparent hits in the former
+and eleven in the latter had coplanar endpoints under integer orientation
+tests. Coplanar overlap and continuous motion remain outside this check.
+Up to five native display vertices still needed zero thickness. The 39
+sewn jacket and 19 trouser samples also showed no transverse piercing,
+with up to four zero offsets on the trousers. Scrubbing both recordings
+forward and back gave identical geometry from the two FPZ1 windows
+and the raw fallback, including the intentional hold on source frame
+69 until frame 87. The joint outfit keeps its original display resolution.
+
+With the same guest and Node version as above, 188 moving cotton updates
+per version without the form increased from 2.06 ms median and 2.56 ms
+p95 at `a8df950c` to 2.98 and 3.99 ms. The shell grew from 4,268 to
+16,656 triangles including the rim. The paired timings exclude drawing
+and simulation.
 
 The sleeve close-up at frame 60 also revealed repeating bands in the old
 wrinkle shading. At `0c097098` local crests vary over the flat pattern and
