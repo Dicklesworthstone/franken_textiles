@@ -76,16 +76,17 @@
  },
  "hussar-dolman": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-9684396cf066",
+   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-65b19bf6482f",
    "recording": {
-    "sourcePc2Sha256": "5e5a257fabddf0f6d6c70db863af5c8d98669f8d0568c10ba08076c611049bd9",
-    "layoutIntegrity": "sha256-cdF1Iml1dUu47kS2PFtAUKUwUNOk04PDrFyHv3vsM7U=",
-    "geometryIntegrity": "sha256-TJa8bujdJsAyjx8xTRFFcK13/DYcM1pSeNaZXjOa05E="
+    "sourcePc2Sha256": "0f26980f792384fe72847de02bc8ba413bfb7b30606f691302f6d08a8cd3db1d",
+    "layoutIntegrity": "sha256-tzmKXlLE+UGezOpEOJKcGJSZrT3l6KFPnx0ANm2g6B0=",
+    "geometryIntegrity": "sha256-W1Q0ANZSTGctnKo45orkL6L3I7Wy0XOe/oFs/N1JwRQ="
    },
    "garments": [
     "breeches",
     "dolman"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "black velvet": "#141214",
@@ -99,16 +100,17 @@
    }
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-abcb5249447a",
+   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-72651d8ef682",
    "recording": {
-    "sourcePc2Sha256": "e1aafbdc843791a2c505b58303f9c62081551af34d0f4c7909b0eeff63201e5d",
-    "layoutIntegrity": "sha256-tQjSVeISsnqvfPjcZOvIovdBrctOrdeNLfFGkCf3DR4=",
-    "geometryIntegrity": "sha256-ZVELvGGX9RdItUi2ktTg7w/mDSnoedCqHByTZFWIA7U="
+    "sourcePc2Sha256": "1a5370e8c2dd8e9a4cd2d366ba9505f8cf77395b6cb6287978dced3e87e725a1",
+    "layoutIntegrity": "sha256-sqzFyGOc4rOHz4jknKYpts0NkpTUrnERQEebmRftlJM=",
+    "geometryIntegrity": "sha256-iRlYuW8mhtZGArFYNt+oXKbLJ3hiPPuXbaGLPfuIM1Q="
    },
    "garments": [
     "breeches",
     "dolman"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -146,16 +148,17 @@
    }
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-9afb919ab030",
+   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-f76c99852e2f",
    "recording": {
-    "sourcePc2Sha256": "0c711b3956b849b8700654ec50f3f2b2f2747cc6515bb724f4dd9c57519bbd42",
-    "layoutIntegrity": "sha256-sn9HyXZJcNtOWZ86f7jRBdeRQVKHuLZs1T/ZXX9Pkvo=",
-    "geometryIntegrity": "sha256-Ajh5oxlxmP/ahfC66wT+6ebp/JUYh3Ky4VNr6R9S9lI="
+    "sourcePc2Sha256": "35bf91f0467ce3211d80e60fc7727ca7e9aa4063846ceaf089fb2424dd238055",
+    "layoutIntegrity": "sha256-Ee4uFlBaeTZsV2kb5Keg9/tB08mg1F1jY4QeB4DCHC0=",
+    "geometryIntegrity": "sha256-AvN4bm5jInR/zcgvup8WonhttQoJAUzemWYflgxpBms="
    },
    "garments": [
     "trousers",
     "pelisse"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "brown fur": "#7a5a3c",
@@ -297,16 +300,17 @@
  },
  "landsknecht": {
   "child-5y": {
-   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-d619f3f1e59a",
+   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-305cd23f0db0",
    "recording": {
-    "sourcePc2Sha256": "2fb8b4a338aeef79ff51c2313797a66b853e75654abab30a2ef9bcc446e78772",
-    "layoutIntegrity": "sha256-zPcr663NQr4zFQ2V4/qqymub+vCskxonv6yYg+JRLxU=",
-    "geometryIntegrity": "sha256-bOXatt2zgsxwaMzJZrY7Tk8VEAB3aGERLtHtWTERn3w="
+    "sourcePc2Sha256": "7fb2e944f2ffb2c5f0216dfa533e740cacc565cd40855d2ed0f5260bee3b1cfd",
+    "layoutIntegrity": "sha256-8oJKDrZPd42ok0vIQ3eltsSriHiD6KknF5bFYloYvlk=",
+    "geometryIntegrity": "sha256-EoqRICxmp6H+65gE7TO+bQZGatMT+3PcZIirBsUzs5E="
    },
    "garments": [
     "pluderhose",
     "doublet"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "blue wool": "#2a4aa0",

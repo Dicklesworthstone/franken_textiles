@@ -20,7 +20,8 @@ export type OutfitDrapeEntry = { garment: string; name: string; wearer: Wearer; 
    *  outermost (the request lists them from the innermost out), the one most of the figure shows. */
   cloths?: SolverDrapeProps["cloths"]; look?: string };
 /** The garments of an outfit draped together, per size (outfit-ensembles.json). */
-export type OutfitEnsemble = { source: string; recording: DrapeRecording; garments: string[];
+/** `closed`: a garment of the run is fastened shut by its own closures (buttons or hooks welded in the drape). */
+export type OutfitEnsemble = { source: string; recording: DrapeRecording; garments: string[]; closed?: boolean;
   cloths: NonNullable<SolverDrapeProps["cloths"]> };
 const WHOLE = "outfit";
 
@@ -79,7 +80,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const drapes: OutfitDrapeEntry[] = WEARERS.flatMap(w => {
     const e = ensembles[w.id];
     const whole = e ? [{ garment: WHOLE, name: "Whole outfit", wearer: w.id, source: e.source, recording: e.recording,
-      stature: w.statureM, jacket: false, closed: false, cloths: e.cloths, look: e.garments.at(-1) }] : [];
+      stature: w.statureM, jacket: false, closed: e.closed === true, cloths: e.cloths, look: e.garments.at(-1) }] : [];
     return [...whole, ...single.filter(d => d.wearer === w.id)];
   });
   const sizes = WEARERS.filter(w => drapes.some(d => d.wearer === w.id));

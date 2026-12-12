@@ -280,9 +280,12 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       const out = path.join(PUBLIC, outfit, wearer, "outfit");
       mkdirSync(out, { recursive: true });
       const packed = packDrape(chosen.sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/outfit`, `${outfit}-${wearer}-outfit`);
+      // `closed`: a garment of the run is buttoned or hooked shut by its own closures (ftx spec 04 §2.8), as worn
+      const closed = chosen.request.garments.some(g => (g.pattern.closures ?? []).length > 0);
       ensembles[outfit][wearer] = { source: packed.source, recording: packed.recording,
-        garments: ids.map(id => dirToGarment[id]), cloths: clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer) };
-      console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})`);
+        garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}),
+        cloths: clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer) };
+      console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})${closed ? ", front closed" : ""}`);
     }
   }
 }
