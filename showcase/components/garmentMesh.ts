@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { publishedGeometry } from "./replayAsset";
-import { decodeFtxgvResponse, restorePhysicalFrames } from "./geometry-video/streamLoader";
+import { decodeRecording } from "./geometry-video/streamLoader";
 import { dressCloth } from "./atelier3d/garment";
 import { fabrics } from "./atelier3d/weave";
 import {cuttingTable,sampleIndex} from "./construction/replay";
@@ -48,19 +48,15 @@ export function weaveTexture() {
 export async function loadGarment(garment: Garment, signal: AbortSignal) {
   const root = `/exhibits/${garment}`;
   const data: Exhibit = await publishedGeometry(root + ".json", signal).then((r) => r.json());
-  // Use the atlas for assembly only. Rest coordinates set the weave and the
-  // sewn poses must preserve the recording's folds and contact clearances.
+  // Keep assembly exact too. Even a small error in the last unsewn sample
+  // changes the apparent velocity at the join.
   if (typeof DecompressionStream !== "undefined") {
     try {
-      const [gvResp, precision] = await Promise.all([
-        publishedGeometry(root + ".ftxgv", signal), publishedGeometry(root + ".fp32z", signal),
+      const [assembly, precision] = await Promise.all([
+        publishedGeometry(root + ".assembly.fp32z", signal), publishedGeometry(root + ".fp32z", signal),
       ]);
       const firstSewn = data.frames.findIndex(f => f >= data.phases.fold + data.phases.zip - 1);
-      const total = data.frames.length;
-      const { packed: assembly } = await decodeFtxgvResponse(data, gvResp, { firstSewn, total });
-      const packed = new Float32Array(total * data.vertices * 3);
-      packed.set(assembly);
-      await restorePhysicalFrames(packed, precision, data.vertices * 3, firstSewn);
+      const packed = await decodeRecording(assembly, precision, data.vertices * 3, data.frames.length, firstSewn);
       return createGarmentMesh(data, packed);
     } catch (err) {
       if (signal.aborted) throw err;

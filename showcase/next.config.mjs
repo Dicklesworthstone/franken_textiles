@@ -20,8 +20,8 @@ const geometryAssets = {};
 const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 for (const [folder, files, allowDecoded] of [
   ["atelier", /(?:\.gz|\.ftxgv|-mesh\.json)$/, true],
-  ["exhibits", /^(?:bolero|trousers)\.(?:json|bin|ftxgv|fp32z)$/, false],
-  ["exhibits/poses", /(?:\.ftxgv|^ensemble\.fp32z)$/, false],
+  ["exhibits", /^(?:bolero|trousers)\.(?:json|bin|ftxgv|(?:assembly\.)?fp32z)$/, false],
+  ["exhibits/poses", /(?:\.ftxgv|^ensemble\.(?:assembly\.)?fp32z)$/, false],
   ["exhibits/poses", /^ensemble-body\.bin\.gz$/, true],
   ["exhibits/trouser-study", /(?:\.gz|-topology\.json)$/, false],
   ["exhibits/sundress", /^dress\.(?:json|gz)$/, false],
@@ -32,7 +32,8 @@ for (const [folder, files, allowDecoded] of [
   for (const name of readdirSync(dir).filter(name => files.test(name))) {
     const bytes = readFileSync(new URL(name, dir));
     if (name.endsWith(".fp32z")) {
-      const source = name === "ensemble.fp32z" ? "ensemble.gz" : name.replace(/\.fp32z$/, ".bin");
+      const stem = name.replace(/(?:\.assembly)?\.fp32z$/, "");
+      const source = stem === "ensemble" ? "ensemble.gz" : stem + ".bin";
       const digest = createHash("sha256").update(readFileSync(new URL(source, dir))).digest();
       // An older precision layer must never override a newer recording. Omitting
       // its integrity entry sends the player through the original FP32 route.

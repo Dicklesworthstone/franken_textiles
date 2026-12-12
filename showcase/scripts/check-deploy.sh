@@ -24,6 +24,33 @@ if [ -z "$expected_stamp" ]; then
 fi
 expected_rev="${expected_stamp#*/}"
 
+# A matching WASM stamp cannot detect an old collision shader or a missing
+# precision stream. Compare the actual published bytes to this checkout.
+node --input-type=module - "$site" "$repo_root/showcase/public" "$agent" <<'JS' || failed=1
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+const [site, root, agent] = process.argv.slice(2);
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const paths = readdirSync(root + "/live/engine").filter(f => f.endsWith(".mjs")).sort().map(f => "/live/engine/" + f);
+paths.push("/exhibits/geometry-video-manifest.json", "/exhibits/poses/ensemble-body.bin.gz");
+for (const name of ["bolero", "trousers", "poses/ensemble"]) {
+  paths.push(`/exhibits/${name}.fp32z`, `/exhibits/${name}.assembly.fp32z`);
+}
+for (const path of paths) {
+  try {
+    const expected = hash(readFileSync(root + path));
+    const res = await fetch(site + path, { headers: { "user-agent": agent }, redirect: "error", signal: AbortSignal.timeout(30000) });
+    if (res.status !== 200) throw Error("HTTP " + res.status);
+    const actual = hash(new Uint8Array(await res.arrayBuffer()));
+    if (actual !== expected) throw Error(`expected ${expected}, got ${actual}`);
+    console.log("ok    SHA-256", path);
+  } catch (error) {
+    console.error("FAIL  SHA-256", path, error.message);
+    process.exitCode = 1;
+  }
+}
+JS
+
 for path in / /live/ /live/bench/ /live/nedo-2026-12-05.ftxnedo /live/bolero/manifest.json /live/dolman/manifest.json /live/sundress/manifest.json /live/trousers/manifest.json \
   /how-it-works/ /get-started/ /altering/ /fitting/ /measuring/ \
   /wardrobe/sundress/ /wardrobe/sundress/redraft/ /wardrobe/sundress/compare/ /wardrobe/hussar/ /wardrobe/hussar/embroidery/ /wardrobe/waistcoat/ /wardrobe/waistcoat/inside-out/ \

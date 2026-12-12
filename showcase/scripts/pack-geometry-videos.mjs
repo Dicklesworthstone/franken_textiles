@@ -66,9 +66,9 @@ function packAndVerify(codec, mesh, flatUv, frames, options, atlasW = 64, atlasH
   return { zlibBytes, encoded, metrics, rawFloat32Bytes: frames.length * mesh.vertices * 3 * 4 };
 }
 
-// The atlas can lose a fold narrower than a texel. Keep the flat pattern and
-// every sewn sample bit-exact. Predict the next IEEE word from the previous
-// one, then separate the byte planes so quiet high bytes compress together.
+// The atlas can lose folds narrower than a texel. Preserve the board and
+// sewn samples in their original stream, and the intervening assembly in a
+// disjoint window. Both use the same temporal predictor and byte planes.
 async function packPhysicalFrames() {
   for (const name of ["bolero", "trousers", "poses/ensemble"]) {
     const root = join(pubDir, "exhibits", name);
@@ -81,35 +81,40 @@ async function packPhysicalFrames() {
     const count = joint ? meta.frames : meta.frames.length;
     const joined = meta.phases.fold + meta.phases.zip - 1;
     const first = joint ? joined : meta.frames.findIndex(f => f >= joined);
-    assert.ok(first > 0 && first < count);
+    assert.ok(first >= 3 && first < count);
     assert.equal(raw.length, offset + count * stride * 4);
-    const words = (1 + count - first) * stride;
-    const planes = Buffer.alloc(4 * words);
-    for (let i = 0; i < words; i++) {
-      const at = offset + 4 * (i < stride ? i : i + (first - 1) * stride);
-      const prev = i < 2 * stride ? 0 : raw.readUInt32LE(at - 4 * stride);
-      const delta = raw.readUInt32LE(at) - prev;
-      const zig = (delta << 1) ^ (delta >> 31);
-      for (let b = 0; b < 4; b++) planes[b * words + i] = zig >>> (8 * b);
-    }
-    const header = Buffer.alloc(48);
-    header.write("FPZ1");
-    header.writeUInt32LE(stride, 4);
-    header.writeUInt32LE(count, 8);
-    header.writeUInt32LE(first, 12);
-    createHash("sha256").update(source).digest().copy(header, 16);
-    const packed = Buffer.concat([header, deflateSync(planes, { level: 9 })]);
-    const path = root + ".fp32z";
-    try {
-      await writeFile(path, packed, { flag: "wx" });
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      const existing = await readFile(path);
-      assert.ok(existing.subarray(0, 48).equals(header) && inflateSync(existing.subarray(48)).equals(planes),
-        `Stale precision recording at ${path}. Regenerate it alongside the new source recording.`);
-    }
-    console.log(name, "first sewn sample", first, "lossless bytes", packed.length);
+    const digest = createHash("sha256").update(source).digest();
+    await writeWindow(root + ".fp32z", raw, offset, stride, count, first, digest);
+    await writeWindow(root + ".assembly.fp32z", raw, offset + stride * 4, stride, first - 1, 1, digest);
   }
+}
+
+async function writeWindow(path, raw, offset, stride, count, first, digest) {
+  const words = (1 + count - first) * stride;
+  const planes = Buffer.alloc(4 * words);
+  for (let i = 0; i < words; i++) {
+    const at = offset + 4 * (i < stride ? i : i + (first - 1) * stride);
+    const prev = i < 2 * stride ? 0 : raw.readUInt32LE(at - 4 * stride);
+    const delta = raw.readUInt32LE(at) - prev;
+    const zig = (delta << 1) ^ (delta >> 31);
+    for (let b = 0; b < 4; b++) planes[b * words + i] = zig >>> (8 * b);
+  }
+  const header = Buffer.alloc(48);
+  header.write("FPZ1");
+  header.writeUInt32LE(stride, 4);
+  header.writeUInt32LE(count, 8);
+  header.writeUInt32LE(first, 12);
+  digest.copy(header, 16);
+  const packed = Buffer.concat([header, deflateSync(planes, { level: 9 })]);
+  try {
+    await writeFile(path, packed, { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const existing = await readFile(path);
+    assert.ok(existing.subarray(0, 48).equals(header) && inflateSync(existing.subarray(48)).equals(planes),
+      `Stale precision recording at ${path}. Regenerate it alongside the new source recording.`);
+  }
+  console.log(path, "samples", 1 + count - first, "lossless bytes", packed.length);
 }
 
 async function main() {

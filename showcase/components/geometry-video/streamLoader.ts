@@ -15,8 +15,24 @@ import {
 /** Maximum permitted uncompressed `.ftxgv` payload size (64 MiB) to refuse ZLIB bombs. */
 export const MAX_FTGV_RAW_BYTES = 64 * 1024 * 1024;
 
-/** Restore the board and sewn poses in an SRI-verified replay. The intervening
- * assembly stays on the atlas. The caller discards the entire result on error. */
+/** Decode disjoint sample ranges from the same integrity-checked recording.
+ * The assembly window starts at sample 1. Its first two samples are keyframes. */
+export async function decodeRecording(
+  assembly: Response, sewn: Response, stride: number, total: number, firstSewn: number,
+) {
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(firstSewn) || firstSewn < 3 || firstSewn >= total ||
+      !Number.isSafeInteger(stride) || stride < 3 || stride % 3 || total * stride * 4 > MAX_FTGV_RAW_BYTES) {
+    throw new Error("Mismatched garment sample ranges");
+  }
+  const packed = new Float32Array(total * stride);
+  await Promise.all([
+    restorePhysicalFrames(packed, sewn, stride, firstSewn),
+    restorePhysicalFrames(packed.subarray(stride, firstSewn * stride), assembly, stride, 1),
+  ]);
+  return packed;
+}
+
+/** Restore the initial sample and the contiguous tail of an FPZ1 window. */
 export async function restorePhysicalFrames(
   packed: Float32Array, response: Response, stride: number, first: number,
 ) {

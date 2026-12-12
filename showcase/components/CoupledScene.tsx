@@ -1,7 +1,7 @@
 "use client";
 
 import { publishedGeometry, replayAsset } from "./replayAsset";
-import { decodeFtxgvResponse, restorePhysicalFrames } from "./geometry-video/streamLoader";
+import { decodeRecording } from "./geometry-video/streamLoader";
 import {useEffect,useRef} from "react";
 import * as T from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -47,10 +47,9 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
       // Keep both layers in the same recorded coordinate system at every sewn pose.
       if (typeof DecompressionStream !== "undefined") {
         try {
-          const [bodyResp, upperResp, lowerResp, precision] = await Promise.all([
+          const [bodyResp, assembly, precision] = await Promise.all([
             publishedGeometry("/exhibits/poses/ensemble-body.bin.gz", signal),
-            publishedGeometry("/exhibits/poses/ensemble-upper.ftxgv", signal),
-            publishedGeometry("/exhibits/poses/ensemble-lower.ftxgv", signal),
+            publishedGeometry("/exhibits/poses/ensemble.assembly.fp32z", signal),
             publishedGeometry("/exhibits/poses/ensemble.fp32z", signal),
           ]);
           const bodyRaw = new Uint8Array(await bodyResp.arrayBuffer());
@@ -58,29 +57,14 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
             ? await new Response(new Blob([bodyRaw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
             : bodyRaw.buffer.slice(bodyRaw.byteOffset, bodyRaw.byteOffset + bodyRaw.byteLength);
           const firstSewn = joint.phases.fold + joint.phases.zip - 1;
-          const assembly = { firstSewn, total: joint.frames };
-          const [{ frames: uFrames }, { frames: lFrames }] = await Promise.all([
-            decodeFtxgvResponse(upper, upperResp, assembly),
-            decodeFtxgvResponse(lower, lowerResp, assembly),
-          ]);
-          if (uFrames.length === firstSewn && lFrames.length === firstSewn) {
-            const head = new DataView(bodyBuf);
-            const bn = head.getUint32(0, true), bi = head.getUint32(4, true);
-            if (bodyBuf.byteLength !== 8 + bn * 12 + bi * 4) throw Error("Corrupt ensemble body slice");
-            const bodyXYZ = new Float32Array(bodyBuf, 8, bn * 3);
-            const bodyIndex = new Uint32Array(bodyBuf, 8 + bn * 12, bi);
-            const packed = new Float32Array(n * 3 * joint.frames);
-            const uStride = upper.vertices * 3, lStride = lower.vertices * 3;
-            for (let f = 0; f < firstSewn; f++) {
-              if (uFrames[f].length !== uStride || lFrames[f].length !== lStride) {
-                throw Error("Mismatched outfit stream stride");
-              }
-              packed.set(uFrames[f], f * n * 3);
-              packed.set(lFrames[f], f * n * 3 + uStride);
-            }
-            await restorePhysicalFrames(packed, precision, n * 3, firstSewn);
-            return { bodyXYZ, bodyIndex, packed };
-          }
+          const head = new DataView(bodyBuf);
+          const bn = head.getUint32(0, true), bi = head.getUint32(4, true);
+          if (bodyBuf.byteLength !== 8 + bn * 12 + bi * 4) throw Error("Corrupt ensemble body slice");
+          if (joint.counts[0] !== upper.vertices || joint.counts[1] !== lower.vertices) throw Error("Mismatched outfit stream stride");
+          const bodyXYZ = new Float32Array(bodyBuf, 8, bn * 3);
+          const bodyIndex = new Uint32Array(bodyBuf, 8 + bn * 12, bi);
+          const packed = await decodeRecording(assembly, precision, n * 3, joint.frames, firstSewn);
+          return { bodyXYZ, bodyIndex, packed };
         } catch (err) {
           if (signal.aborted) throw err;
         }

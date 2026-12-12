@@ -185,7 +185,7 @@ test("10-bit 3W×H luma shader math & live 4-neighbor finite-difference normals 
 
 test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and decode cleanly", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
-  const { restorePhysicalFrames, decodeFtxgvResponse } = await loadTsModule("components/geometry-video/streamLoader.ts", { "./codec": codec });
+  const { restorePhysicalFrames, decodeRecording, decodeFtxgvResponse } = await loadTsModule("components/geometry-video/streamLoader.ts", { "./codec": codec });
   async function checkRecording(name, packed, stride, first, reference, source) {
     const bytes = await readFile(join(showcaseRoot, `public/exhibits/${name}.fp32z`));
     assert.deepEqual(bytes.subarray(16, 48), createHash("sha256").update(source).digest());
@@ -204,6 +204,16 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
     assert.equal(Buffer.compare(got.subarray(0, stride * 4), reference.subarray(0, stride * 4)), 0);
     assert.deepEqual(packed.subarray(stride, first * stride), assembly);
     assert.equal(Buffer.compare(got.subarray(first * stride * 4), reference.subarray(first * stride * 4)), 0);
+    const prefix = await readFile(join(showcaseRoot, `public/exhibits/${name}.assembly.fp32z`));
+    assert.deepEqual(prefix.subarray(16, 48), bytes.subarray(16, 48));
+    const count = packed.length / stride;
+    const decode = (a, b, n = count) => decodeRecording(new Response(a), new Response(b), stride, n, first);
+    await assert.rejects(decode(bytes, prefix), /Mismatched/);
+    await assert.rejects(decode(prefix.subarray(0, 47), bytes), /Mismatched/);
+    await assert.rejects(decode(prefix, bytes, 1e12), /Mismatched/);
+    const exact = await decode(prefix, bytes);
+    assert.equal(Buffer.compare(Buffer.from(exact.buffer), reference), 0, `${name}: all ${count} recorded frames`);
+    assert.ok(prefix.length + bytes.length < source.length / 2);
     return bytes.length;
   }
   const manifest = JSON.parse(await readFile(join(showcaseRoot, "public/exhibits/geometry-video-manifest.json"), "utf8"));
@@ -232,8 +242,8 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
     assert.ok(precision + zlibBytes.length < source.length / 3);
   }
 
-  // Verify CoupledScene compact payload (ensemble-body.bin.gz + ensemble-{upper,lower}.ftxgv)
-  // matches ensemble.gz body byte-for-byte and shrinks download >95%.
+  // The joint atlas remains available for codec comparisons. The exact player
+  // uses the same static body plus two disjoint FPZ1 windows.
   const fullGz = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble.gz"));
   const bodyGz = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble-body.bin.gz"));
   const upperGv = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble-upper.ftxgv"));
