@@ -270,6 +270,31 @@
      "embroidery": "#d9b45a"
     }
    }
+  },
+  "child-5y": {
+   "source": "/exhibits/outfits/generals-tunic/child-5y/outfit/drape-e0e181c024a9",
+   "recording": {
+    "sourcePc2Sha256": "73f524c8b5d7479f043c88df117e4116c63d6a9566478e366c21f9daad11f340",
+    "layoutIntegrity": "sha256-/jQvkjxducNtsh0Eg8Z2QPaNHlyq9AqTDMYn4NuM/o0=",
+    "geometryIntegrity": "sha256-YtKU93lKIPDKW04whDsqckgpQBG76CMhrpB2MnxnVXA="
+   },
+   "garments": [
+    "trousers",
+    "tunic"
+   ],
+   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-1c251040bb8c.json",
+   "cloths": {
+    "colours": {
+     "dark blue wool": "#1d2747",
+     "gold lace": "#d9b45a",
+     "scarlet wool": "#c02a2a",
+     "silver lace": "#d4d8d4"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
   }
  },
  "dress-tunic": {
