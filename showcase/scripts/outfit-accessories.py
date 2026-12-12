@@ -142,7 +142,7 @@ def viking(m, f, size):
     if size == "child-5y":
         top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2")
         it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=0.8, theta_hi=TAU_M(0.8), lift=0.008,
-                      collar=True, flare=0.035)
+                      collar=True, flare=0.035, pile=0.035)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
     else:
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2")

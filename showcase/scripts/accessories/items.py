@@ -766,7 +766,7 @@ def profile_body(fig, z):
     return profile(sel[off <= limit + 1e-9], fig.axis, z, 0.01, n=96)
 
 
-def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar=True, flare=0.05):
+def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar=True, flare=0.05, pile=0.02):
     """Fur over the shoulders and down the back to `z_lo`, between two angles (a half-circle cloak from the neck):
     a shell outside the dressed surface; the stage gives it its hair."""
     rows = []
@@ -786,7 +786,7 @@ def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar
         for j in range(40):
             a, b = i * 41 + j, (i + 1) * 41 + j
             f += [(a, b + 1, b), (a, a + 1, b + 1)]
-    mesh.add(pid, "fur", colour, g, f)
+    mesh.add(pid, "fur", colour, g, f, pile=pile)
     if collar:
         c = np.array([fig.axis[0], fig.axis[1], fig.neck_z - 0.01])
         r = fig.outer(fig.neck_z - 0.03, n=96) + lift + 0.02

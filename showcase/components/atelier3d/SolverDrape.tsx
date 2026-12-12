@@ -128,7 +128,7 @@ function patternSheet(pack: Package, flat: Float32Array, colours: Map<string, st
 }
 
 /** A `ftx-outfit-accessories/1` file: modelled parts in the solver's frame (metres, z up, the wearer facing -y). */
-interface Accessories { schema: string; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[] }[] }
+interface Accessories { schema: string; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[]; pile?: number }[] }
 
 /** Surface finish by material kind: a look, as the cloth colours are. */
 function accessoryMaterial(kind: string, colour: string) {
@@ -155,15 +155,15 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
     const m = accessoryMaterial(part.material, part.colour), mesh = new T.Mesh(g, m);
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
     disposables.push(g, m);
-    if (part.material === "fur") group.add(furShells(g, part.colour, disposables));
+    if (part.material === "fur") group.add(furShells(g, part.colour, disposables, part.pile));
   }
   return group;
 }
 
 /** Hair over a fur part: shells pushed out along the normals, each keeping fewer strands than the one below, so the
  *  surface reads as a pile and not as a painted sheet. */
-function furShells(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[]) {
-  const shells = new T.Group(), layers = 14, length = 0.02;
+function furShells(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[], pile = 0.02) {
+  const shells = new T.Group(), layers = pile > 0.025 ? 18 : 14, length = pile;
   // one strand per texel, its height a random fraction: an alpha map is read from the green channel
   const size = 128, pixels = new Uint8Array(size * size * 4);
   let seed = 7;
