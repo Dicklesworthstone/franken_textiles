@@ -5,6 +5,7 @@
 // components/wardrobe/outfit-data.json (program, round status, basis, files incl. the fit targets, drape package).
 // Usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT   (e.g. ~/fittings/outfits-v2: one workspace per outfit
 // and size, one directory per garment holding its rounds)
+//   node scripts/stage-outfit-patterns.mjs --accessories-only   rebuild from the published recordings
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import sharp from "sharp";
 import { CLOTH_COLOURS, clothSheet, trimOf } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
-if (!root || !existsSync(root)) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT");
+if (!root || (root !== "--accessories-only" && !existsSync(root))) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT | --accessories-only");
 const SITE = new URL("..", import.meta.url).pathname;
 const PUBLIC = path.join(SITE, "public/exhibits/outfits");
 
@@ -168,6 +169,30 @@ const admitted = dir => {
   const report = json(reportPath);
   return (report.gating ?? []).length === 0 && report.numerical?.settled === true;
 };
+
+if (root === "--accessories-only") {
+  const file = name => path.join(SITE, "components/wardrobe/outfit-" + name + ".json");
+  const garments = json(file("data")), staged = json(file("ensembles"));
+  for (const [outfit, sizes] of Object.entries(garments)) {
+    for (const [wearer, pieces] of Object.entries(sizes)) {
+      const entry = staged[outfit]?.[wearer] ?? Object.values(pieces).find(p => p.drape?.accessories)?.drape;
+      if (!entry) continue;
+      const base = path.join(SITE, "public", entry.source);
+      const bytes = readFileSync(base + ".json");
+      const integrity = data => "sha256-" + createHash("sha256").update(data).digest("base64");
+      if (integrity(bytes) !== entry.recording.layoutIntegrity ||
+          integrity(readFileSync(base + ".gz")) !== entry.recording.geometryIntegrity)
+        throw new Error(`Mismatched recording for ${outfit} ${wearer}`);
+      const worn = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(entry.source), entry.cloths);
+      if (!worn) throw new Error(`Missing accessories for ${outfit} ${wearer}`);
+      Object.assign(entry, { head: undefined, crown: undefined }, worn);
+      console.log(outfit, wearer, path.basename(worn.accessories));
+    }
+  }
+  writeFileSync(file("data"), JSON.stringify(garments, null, 1) + "\n");
+  writeFileSync(file("ensembles"), JSON.stringify(staged, null, 1) + "\n");
+  process.exit(0);
+}
 
 const data = {}, ensembles = {};
 for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
