@@ -893,6 +893,15 @@ Omitted or zero adjustments preserve the original arithmetic. Direct scene tests
 rigid geometry, anchoring, mirroring and synthetic obstacle clearance; they do not establish
 full-model sleeve convergence, anatomical accuracy or physical fit.
 
+**Closures** (native extension, spec 04 §2.8; `garment.rs` `authored_closures`). The pattern's root
+`closures` pair a point on one instance with a point on another, one pair per button or hook. Each
+point becomes a mesh vertex at exactly the authored place: a pinned interior vertex, or a sample of
+an unsewn edge. Each pair is appended to `GarmentMesh::pairs` after the seam pairs and welds as a
+seam pair does, so a buttoned front drapes closed. Points on sewn edges or outside the outline
+refuse. Without `closures` the mesh is bit-identical (the two-rectangle mesh digest is unchanged).
+The report's `closure_pairs` counts them. A closure is a weld of one vertex per button: it does not
+model a button's shank, a buttonhole's slip or a hook's play.
+
 **Scene** (`scene.rs`; plan §11.3–11.4). A pattern meshed, placed with a body's part frames (any
 `PartFrames`; `ftx_body::BodyFrames` reads them off a posed Anny body), started (wrap, pre-sew, relax
 against the drape body), welded, untangled and handed to the solver with contact over the body:

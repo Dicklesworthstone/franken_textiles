@@ -166,6 +166,36 @@ pairing. This applies to cut-double casings drawn in to the waist girth and to c
 board layout, wrap and mass area are then the finished ones. The placement anchors `x0` and `y0` are scaled by the same
 factors (§3.1).
 
+### 2.8 Closures (native extension)
+
+A garment that is worn buttoned, hooked or tied shut declares where, so the drape closes it. Without closures, fronts
+held only by buttons hang open. The pattern's root `closures` is a list:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `id` | non-empty string, unique | names the closure (a button stand, a row of hooks) |
+| `a`, `b` | instance id | the two instances it joins; they may be one instance (a wrap fastened to itself) |
+| `points` | non-empty list of `[[xa, ya], [xb, yb]]` | one pair per button or hook: the point on `a` and the point on `b` |
+
+Rules:
+- Each point is in its piece's drafted frame. On a `.L` instance, x is mirrored, as for internal marks.
+- A button through a buttonhole pairs the button's centre on the underlap with the buttonhole's end nearest the edge
+  on the overlap. A hook and eye meeting edge to edge pairs two points on the two free edges.
+- A point within 1e-3 mm of the outline must lie on an edge that no seam sews. It becomes a boundary sample of that
+  edge. If one of its own segment's end samples, other than the edge's two end samples, lies within `0.25·spacing`, that
+  sample moves onto the point; otherwise the point is inserted between the two.
+- A point inside the outline becomes a pinned interior vertex: CVT never moves it. Grid points within `0.5·spacing` of
+  it are dropped.
+- A point on a sewn edge or outside the outline refuses. So do a pair that joins a point to itself, an unknown instance,
+  a duplicate id, or more than 4096 pairs in all.
+- A closure naming an instance outside the drape is left out, as a seam is.
+- Each pair adds one entry to the global sewing pairs list, after every seam's pairs, and belongs to no seam record. It
+  is therefore pre-sewn (§4.2), relaxed (§4.3) and welded into one vertex exactly as a seam pair is.
+- `sim_report.json` gives the number of closure pairs as `closure_pairs`. `sewing_pairs` counts both kinds.
+- Closures are read only by the cloth solver. Validation, the seam walk and the exports ignore them.
+- In a joint outfit, each garment's closures stay within that garment: their instance names take the garment's
+  namespace, as its seams do.
+
 ---
 
 ## 3. Placement (start shape)
