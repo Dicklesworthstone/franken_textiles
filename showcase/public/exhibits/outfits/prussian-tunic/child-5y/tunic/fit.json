@@ -11,12 +11,12 @@
         "back"
       ],
       "kind": "girth",
-      "label": "Chest ease (fronts edge to edge, incl. 36 mm overlap)",
+      "label": "Chest ease (fronts edge to edge, incl. 0 mm overlap)",
       "landmark": "chest",
       "target_mm": [
-        106.0,
-        136.0,
-        166.0
+        70.0,
+        100.0,
+        130.0
       ]
     },
     {
@@ -79,7 +79,7 @@
       "body": "neck_base",
       "id": "neckline",
       "kind": "path",
-      "label": "Neckline ease (edge to edge, incl. 36 mm overlap; 30 mm at CF)",
+      "label": "Neckline ease (edge to edge, incl. 0 mm overlap; 30 mm at CF)",
       "refs": [
         "front.R/neck",
         "front.L/neck",
@@ -87,9 +87,9 @@
         "back/neck.L"
       ],
       "target_mm": [
-        51.0,
-        66.0,
-        91.0
+        15.0,
+        30.0,
+        55.0
       ]
     },
     {
