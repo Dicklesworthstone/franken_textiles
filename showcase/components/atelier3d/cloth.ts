@@ -44,6 +44,7 @@ export class ClothShell {
   private readonly coarse: Uint32Array;      // the solver's triangles, for normals
   private readonly rimVertex: Uint32Array;   // outline slot -> refined vertex
   private readonly rimEdges: Uint32Array;    // directed outline edges, as pairs of slots
+  private readonly rimEnds: Int32Array;      // incoming and outgoing neighbour at a welded cut
   private readonly pairs: Uint32Array;       // sewn solver-vertex pairs
   private readonly points: Float32Array;     // refined mid-surface
   private readonly normals: Float32Array;
@@ -159,6 +160,7 @@ export class ClothShell {
     }
     this.rimVertex = Uint32Array.from(rimVertex);
     this.rimEdges = Uint32Array.from(rimEdges);
+    this.rimEnds = new Int32Array(m === n ? 2 * n : 0);
     const pairs: number[] = [];
     const seenPair = new Set<number>();
     const addPair = (a: number, b: number) => {
@@ -192,8 +194,9 @@ export class ClothShell {
     this.edgeReach = new Float32Array(n);
     this.minDot = new Float32Array(n);
     this.firstCorner = new Int32Array(n);
-    this.nextCorner = new Int32Array(this.coarse.length);
-    this.faceNormals = new Float32Array(this.coarse.length);
+    // One scratch plane can constrain the open sector of a folded cuff.
+    this.nextCorner = new Int32Array(this.coarse.length + 1);
+    this.faceNormals = new Float32Array(this.coarse.length + 3);
     this.offsetDir = new Float32Array(3 * n);
     this.localHalf = new Float32Array(m);
     this.around = new Float32Array(n * 5);
@@ -445,10 +448,22 @@ export class ClothShell {
           if (r !== i) minDot[i] = minDot[r];
         }
       }
+      const { rimEnds, rimVertex, rimEdges } = this;
+      if (m === n) {
+        rimEnds.fill(-1);
+        for (let k = 0; k < rimEdges.length; k += 2) {
+          const a = seamParent[rimVertex[rimEdges[k]]], b = seamParent[rimVertex[rimEdges[k+1]]];
+          rimEnds[2*a+1] = rimEnds[2*a+1] === -1 ? b : -2;
+          rimEnds[2*b] = rimEnds[2*b] === -1 ? a : -2;
+        }
+      }
       for (let i = 0; i < n; i++) {
         const r = hasSeam ? seamParent[i] : i;
-        if (r !== i) { localHalf[i] = localHalf[r]; continue; }
-        const alignment = minDot[i] < 0.6 && m === n ? this.foldDirection(i) : minDot[i];
+        if (r !== i) { localHalf[i] = localHalf[r]; minDot[i] = minDot[r]; continue; }
+        let alignment = minDot[i] < 0.6 && m === n ? this.foldDirection(i) : minDot[i];
+        if (m === n && alignment > 0 && rimEnds[2*i] >= 0 && rimEnds[2*i+1] >= 0) {
+          alignment = this.openFold(i, rimEnds[2*i], rimEnds[2*i+1], alignment);
+        }
         // On the unrefined shell keep a positive, tapered offset as long
         // as it points out of every incident face. Opposed faces get zero.
         const foldAtten = Math.max(0, Math.min(1, m === n ? alignment / 0.6 : (alignment - 0.15) / 0.45));
@@ -492,9 +507,30 @@ export class ClothShell {
   // six offset corners of their triangle. One separating axis for these
   // hulls suffices. Shrinking any corner afterwards preserves separation.
   private limitLayers(half: number, form?: FormSurface) {
-    const { localHalf, room, seamParent: root, clearance } = this;
+    const { localHalf, room, seamParent: root, clearance, minDot, offsetDir, points, faceNormals } = this;
     room.fill(1);
     this.searchLayers(half, form);
+    // At an almost closed crease the outward projection can be smaller
+    // than one float ulp. Keep the entire weld on the mid-surface if the
+    // actual stored displacement would point through an incident face.
+    for (let i = 0; i < this.n; i++) {
+      const r = root[i];
+      if (minDot[i] >= 0.6 || !localHalf[i] || !room[r]) continue;
+      const h = Math.fround(localHalf[i] * room[r]), k = 3*i;
+      for (let sign = -1; sign <= 1; sign += 2) {
+        const s = sign * h;
+        const x = Math.fround(points[k] + s*offsetDir[3*r]) - points[k];
+        const y = Math.fround(points[k+1] + s*offsetDir[3*r+1]) - points[k+1];
+        const z = Math.fround(points[k+2] + s*offsetDir[3*r+2]) - points[k+2];
+        for (let a = this.firstCorner[r]; a >= 0; a = this.nextCorner[a]) {
+          const t = a - a%3;
+          if (s * (x*faceNormals[t] + y*faceNormals[t+1] + z*faceNormals[t+2]) <= 0) {
+            room[r] = 0;
+            break;
+          }
+        }
+      }
+    }
     for (let i = 0; i < this.n; i++) {
       if (room[root[i]] < 1 && localHalf[i] > 0) {
         localHalf[i] *= room[root[i]];
@@ -657,16 +693,41 @@ export class ClothShell {
     return best;
   }
 
+  // Positive face projections alone allow an open fan to wind more than
+  // once. Project along the proposed offset. If another sector contains the
+  // outgoing ray, include the missing sector as a constraint on the axis.
+  private openFold(i: number, incoming: number, outgoing: number, alignment: number) {
+    const { points: p, coarse, seamParent, firstCorner, nextCorner, faceNormals, minDot } = this;
+    const d = minDot[i] < 0.6 ? this.offsetDir : this.normals;
+    const a = 3*i, b = 3*outgoing;
+    const x = p[b]-p[a], y = p[b+1]-p[a+1], z = p[b+2]-p[a+2];
+    const nx = y*d[a+2]-z*d[a+1], ny = z*d[a]-x*d[a+2], nz = x*d[a+1]-y*d[a];
+    const side = (v: number) => nx*(p[3*v]-p[a]) + ny*(p[3*v+1]-p[a+1]) + nz*(p[3*v+2]-p[a+2]);
+    for (let k = firstCorner[i]; k >= 0; k = nextCorner[k]) {
+      const t = k - k%3, u = seamParent[coarse[t+(k+1)%3]], v = seamParent[coarse[t+(k+2)%3]];
+      if (u === outgoing || side(u) < 0 || side(v) > 0) continue;
+      const c = 3*incoming, s = p[c]-p[a], r = p[c+1]-p[a+1], w = p[c+2]-p[a+2];
+      const fx = r*z-w*y, fy = w*x-s*z, fz = s*y-r*x, len = Math.hypot(fx, fy, fz);
+      if (len <= 1e-12) return 0;
+      const extra = coarse.length;
+      faceNormals[extra] = fx/len; faceNormals[extra+1] = fy/len; faceNormals[extra+2] = fz/len;
+      nextCorner[extra] = firstCorner[i];
+      // Blending back toward the lighting normal could close the cut again.
+      minDot[i] = -1;
+      return this.foldDirection(i, extra);
+    }
+    return alignment;
+  }
+
   // At a crease a large triangle can pull the shading normal behind a smaller
   // neighbour. Search for a common outward direction across the welded fan.
   // Minimize |d| subject to dot(d, face) >= 1. After normalization this
   // maximizes the least outward projection. A violated plane is active at
   // the new minimum. Recheck preceding constraints on that plane, then on
   // the line where two planes meet. Three active planes determine a point.
-  private foldDirection(i: number) {
-    const { normals, faceNormals: f, firstCorner, nextCorner, offsetDir, minDot } = this;
+  private foldDirection(i: number, head = this.firstCorner[i]) {
+    const { normals, faceNormals: f, nextCorner, offsetDir, minDot } = this;
     const o = 3 * i, original = minDot[i];
-    const head = firstCorner[i];
     let x = 0, y = 0, z = 0;
     const projection = (p: number) => x * f[p] + y * f[p + 1] + z * f[p + 2];
     fan: for (let a = head; a >= 0; a = nextCorner[a]) {

@@ -275,7 +275,7 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
   assert.ok(precision + bodyGz.length + upperGv.length + lowerGv.length < fullGz.length / 4);
 });
 
-test("the first sewn ensemble frame keeps the inner trouser fold separated on both skins", async () => {
+test("the sewn ensemble keeps both skins on their own sides of the trouser folds", async () => {
   const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const exhibit = path => readFile(join(showcaseRoot, "public/exhibits", path));
   const meta = JSON.parse(await exhibit("trousers.json"));
@@ -307,6 +307,15 @@ test("the first sewn ensemble frame keeps the inner trouser fold separated on bo
   assert.ok(gapMm(pos, true) > .01);
   assert.ok(shell.clearance.reducedVertices > 0);
   assert.equal(shell.clearance.unresolvedPairs, 0);
+  // On this later fold the projection is positive in double precision
+  // but can change sign in the actual Float32 vertex buffer.
+  const tight = frame(112);
+  shell.update(tight);
+  const [i,j,k] = face(5940);
+  const p = v(tight,j), normal = v(tight,k).sub(p).cross(v(tight,i).sub(p)).normalize();
+  assert.ok(normal.dot(v(pos,j).sub(p)) >= 0);
+  assert.ok(normal.dot(v(pos,j+n).sub(p)) <= 0);
+  if (v(pos,j).equals(v(pos,j+n))) assert.ok(shell.clearance.collapsedVertices > 0);
   shell.dispose();
 });
 
@@ -382,6 +391,42 @@ test("close layers leave room for both skins and the open rim without moving the
     }
     shell.dispose();
   }
+});
+
+test("the open cuff stays apart when its incident faces wrap around the offset direction", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  // Cotton arm lift, frame 64. The four faces at display vertex 952
+  // covered 368 degrees in projection even with positive normal dots.
+  const x = Float32Array.from([
+    0,0,0, 7.793,-.666,13.301, -10.781,-1.259,19.481, -19.468,3.869,7.158,
+    -14.180,15.394,7.328, -6.493,3.205,13.646,
+  ], mm => mm * .001);
+  const triangles = [0,1,2, 0,2,3, 0,3,4, 0,4,5];
+  const shell = new ClothShell({ vertices: 6, triangles, seams: [] }, .00055, undefined, 0);
+  for (const thickness of [.00055, 0, .0002, .00055]) {
+    shell.thickness = thickness;
+    shell.update(x);
+    const pos = shell.geometry.attributes.position.array, indices = shell.geometry.index.array;
+    const point = i => new THREE.Vector3().fromArray(pos, 3*i);
+    if (!thickness) {
+      assert.deepEqual([...pos.slice(0, x.length)], [...x]);
+      continue;
+    }
+    assert.ok(point(0).distanceTo(point(6)) > 0);
+    // Include the rim triangles with their duplicated skin vertices.
+    for (let i = 0; i < indices.length; i++) {
+      const a = point(indices[i]), b = point(indices[i - i%3 + (i+1)%3]);
+      const ray = new THREE.Ray(a, b.clone().sub(a).normalize());
+      for (let t = 0; t < indices.length; t += 3) {
+        const tri = [point(indices[t]), point(indices[t+1]), point(indices[t+2])];
+        if (tri.some(v => v.equals(a) || v.equals(b))) continue;
+        const hit = ray.intersectTriangle(...tri, false, new THREE.Vector3());
+        assert.ok(!hit || a.distanceTo(hit) >= a.distanceTo(b) - 1e-9 || a.distanceTo(hit) < 1e-9,
+          `edge ${i} crosses face ${t/3} at thickness ${thickness}`);
+      }
+    }
+  }
+  shell.dispose();
 });
 
 test("a crowded stack retains every layer pair on subsequent updates", async () => {
