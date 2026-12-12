@@ -125,16 +125,17 @@
  },
  "hussar-pelisse": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-c7319a2b9db5",
+   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-362d869d124a",
    "recording": {
-    "sourcePc2Sha256": "bec1c541c55c9a8b0da12225359e96b9d6e5e010dffdd9e2c2e50563df45cb84",
-    "layoutIntegrity": "sha256-eGt8mBhnfBdbm6VX1ysM9SiJoWYnTuJP1eDSyK65Bks=",
-    "geometryIntegrity": "sha256-5P2N4/cD6cAw7yOXr5uJMzaxG0AQIs0oLEsBoxHqXjg="
+    "sourcePc2Sha256": "2658aed4bf3d302c985b472e2736e3211cf5ea787d6d9678cb280d663d21cce0",
+    "layoutIntegrity": "sha256-bf7PtKcLn2qDUWajscfCZkrrZCaapyySguyj39VPJjg=",
+    "geometryIntegrity": "sha256-T+2QqiRuK+J5NtdUkOO+uXmYTiqzv5DVY++k42HxzMA="
    },
    "garments": [
     "trousers",
     "pelisse"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "dark blue wool": "#1d2747",
