@@ -216,13 +216,39 @@ zero sampled crossings with both solvers. Its smallest sampled floor gaps
 were 1.377 mm for VBD and 1.602 mm for NeDO.
 
 Tangential travel of 9 or 15 mm could still move the point of contact away
-from both anchors. Repeating the local search at the predicted plane crossing
+from both anchors. At `083783ed`, repeating the local search at the predicted plane crossing
 keeps the force at the sliding contact. At the predicted location VBD kept
 3.000 and 3.021 mm, guarded NeDO 3.747 and 3.040 mm. Sliding clear of the
 end passed freely, as did the 4 mm near miss. The initial surfaces stay
 unloaded for friction when outside the band. This protects the observed
 reversals. A turn during a solver iteration, a nearly parallel edge or a
 different closest feature can defeat the linear prediction.
+
+The native `accd_chord` check at 1 mm offset limited the uncorrected
+sliding paths to 0.4821 and 0.4695 of their step on edge 0–1 against
+3–4. It admitted all the corrected straight paths in full, checking each
+cross-sheet vertex against each opposite triangle and all nine edge pairs
+per triangle pair. This also held for a flat middle sheet pinched by two
+outer walls. The GPU gaps on either side were 3.081 mm with VBD and
+2.999 mm with NeDO. The intervals checked are straight segments between
+substep endpoints. This does not check the path through solver iterations.
+
+For cost, reset both builds to the same moving cotton positions at
+frame 60 with the form held there and velocities zero. Time one 1/300 s
+substep through position readback. On Chromium SwiftShader in the Linux
+guest below, one warmup and six pairs per solver alternating order gave
+the following milliseconds, median and range.
+
+| Solver | Before swept queries, a378d4a4 | With sliding, 083783ed |
+|---|---:|---:|
+| VBD | 1,080 (920–1,306) | 1,062 (1,001–1,176) |
+| Guarded NeDO | 2,511 (2,346–2,960) | 2,824 (2,402–3,405) |
+
+Both variants had 16.24% peak extension, 4.60% area p95 and no overflow.
+Position hashes matched between builds for NeDO and differed for VBD.
+These short, loaded software trials leave hardware cost unresolved.
+
+#### Earlier pile and synchronization checks
 
 In the 45-frame pile, the unprotected control first crossed at zero-based frame 16
 (edge 14–38 through triangle 256, 155 crossings that frame, 315 at peak). Protected VBD
