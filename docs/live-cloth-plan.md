@@ -161,6 +161,40 @@ and 1600 for the NeDO start. The welded edge joining 1600 to the left front meas
 measures 13.514 mm on the right sleeve and 12.897 mm on the back. These are local
 ease differences. Neither explains the full peak by itself. Preserve both pattern lengths.
 
+#### Friction during an arm lift (ftx-dohe, ftx-1m8l, ftx-912o)
+
+A moving plane could grab the old cloth before it even reached it. With 20 kN/m
+normal stiffness, a 0.1 mm overlap gives 2 N of normal load for friction. Moving
+both surfaces 0.5 mm together gave 12 N in one direction and zero in the other.
+At `a378d4a4` the moving plane, its edge samples and the sphere all give 2 N
+in both directions and zero when initially out of range. Normal response still
+acts at the new surface. The mesh kernel estimates the initial gap along the
+selected end normal. This is exact for translation of a plane. On a rotating
+mesh the closest feature and normal can change.
+
+Native IPC now searches the accepted body hierarchy at the first friction
+freeze and refreshes on the endpoint for further lag rounds. Both integrators
+measure slip over the entire substep even when the initial guess is carried
+with the body. In the first five moving frames, the old WASM solve used
+292, 341, 317, 274 and 387 Newton iterations. The new native solve used
+197, 198, 164, 172 and 161. These are work counts across different builds.
+
+On the same 120-frame cotton motion and ordinary warm-up as above, with
+the same materials and seam lengths, the maxima moved to the back at the
+right underarm. Each frame passed the discrete CPU checks with no reported
+grid overflow. The stretch columns are maxima over the run.
+
+| Solver at a378d4a4 | Held RMS | Minimum signed body gap | Area p95 | Peak | Frame / triangle |
+|---|---:|---:|---:|---:|---:|
+| VBD | 0.88 mm | 1.938 mm | 4.69% | 16.17% | 60 / 272 |
+| Guarded NeDO | 0.52 mm | 1.967 mm | 4.59% | 15.86% | 60 / 272 |
+
+NeDO improved on the starting energy in 596/600 substeps. It rolled back
+37 final proposals. Accumulated energy decreases were 2.39 J in NeDO and
+0.196 J in VBD polish. SwiftShader with serialized readback gives no
+hardware frame-rate evidence. These are synthetic garment results with
+estimated laws. Residual extension still warrants a physical comparison.
+
 In the 45-frame pile, the unprotected control first crossed at zero-based frame 16
 (edge 14–38 through triangle 256, 155 crossings that frame, 315 at peak). Protected VBD
 and guarded NeDO each had zero sampled crossings or overflows, with minimum floor gaps
@@ -218,6 +252,33 @@ on each of the last 18 samples, beginning at source frame 88. At the endpoint th
 map to two welded locations, represented by vertices 41 and 1529. Their incident faces
 leave no common positive direction. Further correction there needs a fold geometry or
 topology change. The replay check excludes the body and the joint outfit.
+
+#### How much room the displayed cloth has (ftx-73j7, ftx-o5ns, ftx-248v)
+
+At `366819f8` the unrefined garment renderer checks nonincident faces
+against one another. A separating plane for the six offset corners of
+each face protects its two skins and the rim between them. Apply the
+smallest allowed fraction to every copy of a welded point. With a 0.4 mm
+gap between two sheets drawn 1 mm thick, the visible gap goes from −0.6
+to +0.008 mm. The diagram and solver retain the original coordinates.
+The live panel indicates local narrowing, collapse and unresolved overlaps.
+Frozen and refined poses also check the inset form triangles. This excludes
+the stand and cap. Moving frames only perform the same-garment check.
+
+An offline check of both layers together with the inset form covered the 49
+sewn frames of the ensemble at 1.1 mm displayed thickness. Only frame 87
+needed extra taper, affecting 33 display vertices across five trouser pairs.
+For triangles 5423 and 3789 the signed projection on the cross product of
+the inner edges was 0.952 mm for the mid-surfaces, −0.125 mm for the old
+shells and +0.019 mm with taper. A negative projection alone does not prove
+a piercing. This check excludes in-between frames and incident folds.
+
+The sleeve close-up at frame 60 also revealed repeating bands in the old
+wrinkle shading. At `0c097098` local crests vary over the flat pattern and
+the filtered wrinkle, seam and hem shading uses only first derivatives.
+The position buffers for this sleeve and the three saved boleros matched
+byte for byte across both shaders and after zooming. Visible relief remains
+an estimate and cannot alter the silhouette.
 
 ### Replay cost and error
 
@@ -294,6 +355,11 @@ cd showcase
 node scripts/pack-geometry-videos.mjs --physical-only
 ./node_modules/.bin/tsc --noEmit --incremental false
 node --test scripts/geometry-video.test.mjs scripts/live-rig.test.mjs
+node --test scripts/live-cloth.test.mjs
+for solver in vbd nedo; do
+  LIVE_IPC_START=1 LIVE_AUDIT_EVERY_FRAME=1 LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=$solver \
+    LIVE_OPTIONS='{"measure":true}' node --test --test-name-pattern='follows a scripted pose' scripts/live-engine.test.mjs
+done
 node --test scripts/live-self.test.mjs
 node --test --test-name-pattern='failed contact|material strain' scripts/live-engine.test.mjs
 # Requires a current staged SIMD package. LIVE_SITE is the local exported site.
