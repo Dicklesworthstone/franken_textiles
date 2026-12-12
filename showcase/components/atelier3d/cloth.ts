@@ -48,6 +48,10 @@ export class ClothShell {
   private readonly press: Float32Array;      // per solver vertex, two numbers
   private readonly edgeReach: Float32Array;  // per solver vertex, mean incident edge length
   private readonly minDot: Float32Array;     // per solver vertex, minimum dot(vertexNormal, incidentFaceNormal)
+  private readonly firstCorner: Int32Array;  // incident faces grouped by the current weld
+  private readonly nextCorner: Int32Array;
+  private readonly faceNormals: Float32Array;
+  private readonly offsetDir: Float32Array;  // independent of the area-weighted lighting normals
   private readonly localHalf: Float32Array;  // per refined vertex, fold-safe half thickness
   private readonly around: Float32Array;     // scratch: neighbour sum (3), neighbour count, edge-length sum
   private readonly weight: Float32Array;     // scratch: triangle area gathered at each vertex
@@ -171,6 +175,10 @@ export class ClothShell {
     this.press = new Float32Array(n * 2);
     this.edgeReach = new Float32Array(n);
     this.minDot = new Float32Array(n);
+    this.firstCorner = new Int32Array(n);
+    this.nextCorner = new Int32Array(this.coarse.length);
+    this.faceNormals = new Float32Array(this.coarse.length);
+    this.offsetDir = new Float32Array(3 * n);
     this.localHalf = new Float32Array(m);
     this.around = new Float32Array(n * 5);
     this.weight = new Float32Array(n);
@@ -374,11 +382,11 @@ export class ClothShell {
       out[t * 3] += x; out[t * 3 + 1] += y; out[t * 3 + 2] += z;
     }
     const position = this.position.array as Float32Array, normal = this.normal.array as Float32Array;
-    const { minDot, localHalf, fold, edgeReach } = this;
+    const { minDot, localHalf, fold, edgeReach, firstCorner, nextCorner, faceNormals, offsetDir } = this;
     if (half > 0) {
-      // Attenuate local shell extrusion where a tight fold bends adjacent faces past ~75° or curvature is high,
-      // so the extruded reverse face can never invert or poke through the front face at sharp creases/gathers.
+      // Limit extrusion at sharp folds. These local tests cannot exclude contact with distant layers.
       minDot.fill(1);
+      firstCorner.fill(-1);
       for (let t = 0; t < coarse.length; t += 3) {
         const ia = coarse[t], ib = coarse[t + 1], ic = coarse[t + 2], a = ia * 3, c = ib * 3, d = ic * 3;
         const ux = points[c] - points[a], uy = points[c + 1] - points[a + 1], uz = points[c + 2] - points[a + 2];
@@ -388,6 +396,11 @@ export class ClothShell {
         if (fl <= 1e-12) continue;
         const inv = 1 / fl;
         const nfx = fx * inv, nfy = fy * inv, nfz = fz * inv;
+        faceNormals[t] = nfx; faceNormals[t + 1] = nfy; faceNormals[t + 2] = nfz;
+        for (let k = t; k < t + 3; k++) {
+          const r = hasSeam ? seamParent[coarse[k]] : coarse[k];
+          nextCorner[k] = firstCorner[r]; firstCorner[r] = k;
+        }
         const da = nfx * normals[a] + nfy * normals[a + 1] + nfz * normals[a + 2];
         const db = nfx * normals[c] + nfy * normals[c + 1] + nfz * normals[c + 2];
         const dc = nfx * normals[d] + nfy * normals[d + 1] + nfz * normals[d + 2];
@@ -406,7 +419,12 @@ export class ClothShell {
         }
       }
       for (let i = 0; i < n; i++) {
-        const foldAtten = Math.max(0, Math.min(1, (minDot[i] - 0.15) / 0.45));
+        const r = hasSeam ? seamParent[i] : i;
+        if (r !== i) { localHalf[i] = localHalf[r]; continue; }
+        const alignment = minDot[i] < 0.6 && m === n ? this.foldDirection(i) : minDot[i];
+        // On the unrefined shell keep a positive, tapered offset as long
+        // as it points out of every incident face. Opposed faces get zero.
+        const foldAtten = Math.max(0, Math.min(1, m === n ? alignment / 0.6 : (alignment - 0.15) / 0.45));
         const curvAtten = 1 / (1 + Math.abs(fold[i]) * half * 3.5);
         localHalf[i] = Math.min(half * foldAtten * curvAtten, 0.12 * (edgeReach[i] || 0.01));
       }
@@ -418,10 +436,13 @@ export class ClothShell {
     }
     for (let v = 0; v < m; v++) {
       const h = localHalf[v], o = v * 3;
+      const adjusted = h > 0 && m === n && minDot[v] < 0.6;
+      const root = adjusted && hasSeam ? seamParent[v] : v;
       for (let j = 0; j < 3; j++) {
         const nv = normals[o + j];
-        position[o + j] = points[o + j] + nv * h; normal[o + j] = nv;
-        position[m * 3 + o + j] = points[o + j] - nv * h; normal[m * 3 + o + j] = -nv;
+        const offset = (adjusted ? offsetDir[3 * root + j] : nv) * h;
+        position[o + j] = points[o + j] + offset; normal[o + j] = nv;
+        position[m * 3 + o + j] = points[o + j] - offset; normal[m * 3 + o + j] = -nv;
       }
     }
     for (let s = 0; s < b; s++) {
@@ -436,6 +457,38 @@ export class ClothShell {
     }
     this.position.needsUpdate = this.normal.needsUpdate = true;
     this.geometry.computeBoundingSphere();
+  }
+
+  // At a crease a large triangle can pull the shading normal behind a smaller
+  // neighbour. Search for a common outward direction across the welded fan.
+  // The bisector of the two most opposed unit normals maximizes their
+  // smaller projection. Keep it only if it also improves the whole fan.
+  private foldDirection(i: number) {
+    const { normals, faceNormals: f, firstCorner, nextCorner, offsetDir, minDot } = this;
+    const o = 3 * i, original = minDot[i];
+    let x = 0, y = 0, z = 0, least = 1;
+    for (let a = firstCorner[i]; a >= 0; a = nextCorner[a]) {
+      const p = a - a % 3;
+      for (let b = nextCorner[a]; b >= 0; b = nextCorner[b]) {
+        const q = b - b % 3;
+        const dot = f[p] * f[q] + f[p + 1] * f[q + 1] + f[p + 2] * f[q + 2];
+        if (dot >= least) continue;
+        least = dot;
+        x = f[p] + f[q]; y = f[p + 1] + f[q + 1]; z = f[p + 2] + f[q + 2];
+      }
+    }
+    const len = Math.hypot(x, y, z) || 1;
+    x /= len; y /= len; z /= len;
+    let best = 1;
+    for (let k = firstCorner[i]; k >= 0; k = nextCorner[k]) {
+      const t = k - k % 3;
+      best = Math.min(best, x * f[t] + y * f[t + 1] + z * f[t + 2]);
+    }
+    const w = best > original ? Math.min(1, (0.6 - original) / 0.45) : 0;
+    offsetDir[o] = normals[o] + w * (x - normals[o]);
+    offsetDir[o + 1] = normals[o + 1] + w * (y - normals[o + 1]);
+    offsetDir[o + 2] = normals[o + 2] + w * (z - normals[o + 2]);
+    return original + w * (best - original);
   }
 
   dispose() { this.geometry.dispose(); }

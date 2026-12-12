@@ -296,7 +296,24 @@ test("the woven shell closes cut edges and keeps both sides welded through a fol
     }
     for (let i = 0; i < 18; i++) assert.ok(Math.abs(.5 * (pos[i] + pos[18 + i]) - points[i]) < 1e-8);
     if (angle === 0) assert.ok(pos[2] - pos[20] > .001);
+    if (angle === 2.9) assert.ok(Math.hypot(pos[3] - pos[21], pos[5] - pos[23]) > 0);
   }
+  // A narrow panel on a much larger one. The area-weighted shading normal
+  // points behind the narrow panel at 120°. Both have a common outward side.
+  const folded = [0,0,0, .02,0,0, .02,.02,0, .02,0,0, .019,0,.001 * Math.sqrt(3), .02,.02,0];
+  garment.update(folded);
+  const xyz = geo.attributes.position.array;
+  for (const v of [1, 2, 3, 5]) {
+    const dx = xyz[3 * v] - xyz[18 + 3 * v], dz = xyz[3 * v + 2] - xyz[20 + 3 * v];
+    assert.ok(dz > 0 && -Math.sqrt(3) * dx - dz > 0, "both panels must have an outward offset");
+    assert.ok(Math.hypot(dx, dz) <= garment.shell.thickness + 1e-8);
+  }
+  for (const offset of [0, 18]) for (const [a, b] of [[1, 3], [2, 5]]) {
+    for (let k = 0; k < 3; k++) assert.equal(xyz[offset + a * 3 + k], xyz[offset + b * 3 + k]);
+  }
+  folded[14] = 0; // Exact 180° reversal has no common outward direction.
+  garment.update(folded);
+  for (let j = 3; j < 6; j++) assert.equal(xyz[j], xyz[j + 18]);
   garment.shell.thickness = 0;
   garment.update(flat.flatMap((x, i) => i % 2 ? [x, 0] : [x]));
   assert.equal(geo.attributes.position.array[2], geo.attributes.position.array[20]);
