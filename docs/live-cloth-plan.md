@@ -58,12 +58,11 @@ solvers by these two checks.
 
 ### Replay cost and error
 
-The original 64×64 FTGV files still drive assembly and the compression lab. The player stops
-the inverse transform at the first sewn frame. FPZ1 carries the original board and the sewn
-sequence, with temporal differences of float bit patterns, zigzag coding, byte planes and zlib.
-The static build checks the source SHA-256 before publishing integrity metadata. Missing or
-invalid precision data selects the full recording. The byte counts include both streams and
-the joint body where applicable. Layout JSON is common to both routes.
+At `f66f5365` the 64×64 FTGV files drove assembly. The player stopped the inverse transform
+at the first sewn frame. FPZ1 carried the original board and sewn sequence with temporal
+differences of float bit patterns, zigzag coding, byte planes and zlib. These are the
+**intermediate** results. Byte counts include both streams and the joint body where applicable.
+Layout JSON is common to both routes.
 
 | Recording | Previous final p95 edge error | Restored frames including board | New bytes | Full recording bytes |
 |---|---:|---:|---:|---:|
@@ -75,6 +74,40 @@ Every restored sample had zero coordinate error. The old errors count each trian
 edge occurrences. The original 98.5% compression figure applies to the atlas corpus alone.
 Chromium also returned matching endpoint geometry for both individual garments when the
 precision response was deliberately withheld, including a switch to diagrams and back.
+
+#### Exact assembly and motion (ftx-ldjj, ftx-zo6a)
+
+The display holds the last independent panels during zip, then cuts to the admitted welded
+state. On the last visible wrap (source frame 69), the atlas displaced trouser vertices by
+2.50 mm at p95 and 6.87 mm at worst. The often larger error in the skipped sample at 84
+(9.13 mm maximum) was a recording error only. Neither measures physical strain.
+
+The player now requests two disjoint FPZ1 windows, one for the board and sewn samples
+and one for all intervening assembly samples. They decode directly into one coordinate
+array. The compression experiment still uses the standalone atlas. The static build
+checks each source SHA-256 before providing integrity metadata. On missing or invalid
+data the player requests the original recording. The cut and sample selection are unchanged.
+
+| Recording | Samples, all exact | Previous bytes | Current bytes | Previous median decode ms (range) | Current median decode ms (range) |
+|---|---:|---:|---:|---:|---:|
+| Bolero | 69 | 190,055 | 392,231 | 52.7 (41.1–65.8) | 8.4 (8.0–9.3) |
+| Trousers | 49 | 291,289 | 998,037 | 40.3 (32.4–68.5) | 12.5 (10.2–13.9) |
+| Coupled outfit | 136 | 1,432,192 | 3,965,970 | 253.7 (193.6–297.8) | 58.0 (51.8–85.0) |
+
+Chromium 159.0.8154.6, 8-vCPU AMD EPYC-Milan Linux guest. One warmup, seven paired trials
+alternating order. Inputs were already resident. The comparison times the assembly atlas
+decode and sewn restoration against both exact windows. It excludes network, the common
+static body, mesh construction and display. The larger transfer can cost more on a slow link.
+Across three additional runs, the largest sampled increase in CDP backing storage was
+5.8/8.8/36.1 MB respectively. Sparse sampling can miss the peak. In the two solo studies,
+30 alternating seeks after five warmups took 3.15/2.60 ms median and 5.5/2.9 ms p95
+for the cloth pose update alone. These are local observations on a shared machine.
+
+The decoder comparison checks every float bit against each original, including both joint
+layers. Chromium loaded the real players, sought forward and back and repeated the exercise
+with missing assembly data. The solo surface digests matched after fallback and the joint
+scene reached its ready state both ways. A matching recording can still contain a
+simulation defect or acquire one during shell extrusion.
 
 ### Reproduction
 
