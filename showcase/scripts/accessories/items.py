@@ -121,7 +121,7 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
     f = [(i, i + 1, n + i + 1) for i in range(n - 1)] + [(i, n + i + 1, n + i) for i in range(n - 1)]
     mesh.add("shako_peak", "leather", peak, v, f)
     if plume:
-        _plume(mesh, "shako_plume", plume, cock + up * 0.015, up, side, front, height=0.11, spread=0.05, strands=90)
+        _plume(mesh, "shako_plume", plume, cock + up * 0.015, up, side, front, height=0.17, spread=0.075, strands=140)
     return z0 + height + (0.13 if plume else 0.02)
 
 
@@ -342,7 +342,7 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36):
     return crown + 0.09
 
 
-def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.2, depth=0.27):
+def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.24, depth=0.2):
     """A flat round bonnet of eight segments, each slashed over a contrasting puff, a black ring beneath and a black
     velvet head band carrying a plume on each side; worn tilted."""
     z0 = fig.band_z(depth)
@@ -351,7 +351,7 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     v, f = band(_scaled_ring(c, base, z0, 1.0, 0.001), _scaled_ring(c, base, z0 + 0.028, 1.0, 0.001), 0.004)
     mesh.add("bonnet_band", "cloth", band_colour, v, f)
     zc = z0 + 0.034
-    tilt = 0.18  # radians, down to the wearer's right
+    tilt = 0.22  # radians, down to the wearer's right
     up = np.array([0.0, 0.0, 1.0])
 
     def at(a, r, h):
@@ -885,3 +885,43 @@ def fur_strip(mesh, fig, pid, colour, *, from_side, to_theta, to_z, width=0.045,
             faces += [(a + i, b + i, b + j), (a + i, b + j, a + j)]
     faces += [(0, 1, 2), (0, 2, 3), (4 * (n - 1), 4 * (n - 1) + 2, 4 * (n - 1) + 1), (4 * (n - 1), 4 * (n - 1) + 3, 4 * (n - 1) + 2)]
     mesh.add(pid, "fur", colour, verts, faces)
+
+
+def slung_pelisse(mesh, fig, *, cloth, fur, braid, side=1):
+    """A hussar's pelisse worn slung over one shoulder (side +1 the wearer's left): its body hanging over that shoulder
+    and down the back to the hip, fur along its front edge and round its collar, a few rows of braid showing."""
+    z_top = fig.neck_z - 0.025
+    z_bot = fig.waist_z - 0.08
+    lo, hi = (0.55, 2.7) if side > 0 else (TAU - 2.7, TAU - 0.55)
+    rows = []
+    zs = np.linspace(z_top, z_bot, 16)
+    for i, z in enumerate(zs):
+        r = fig.outer(z, n=96)
+        lift = 0.022 + 0.02 * (i / (len(zs) - 1))
+        row = []
+        for a in np.linspace(lo, hi, 33):
+            k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
+            d = direction(a)
+            row.append(np.array([fig.axis[0] + d[0] * (r[k] + lift), fig.axis[1] + d[1] * (r[k] + lift), z]))
+        rows.append(row)
+    g = np.array(rows)
+    v = g.reshape(-1, 3)
+    f = []
+    for i in range(len(zs) - 1):
+        for j in range(32):
+            a, b = i * 33 + j, (i + 1) * 33 + j
+            f += [(a, b + 1, b), (a, a + 1, b + 1)]
+    mesh.add("slung_pelisse", "cloth", cloth, v, f)
+    edge = g[:, 0 if side > 0 else -1]
+    fv, ff = tube(edge, 0.016, 10)
+    mesh.add("slung_pelisse_fur", "fur", fur, fv, ff)
+    collar = g[0]
+    cv, cf = tube(collar, 0.016, 10)
+    mesh.add("slung_pelisse_fur", "fur", fur, cv, cf)
+    hem = g[-1]
+    hv, hf = tube(hem, 0.012, 8)
+    mesh.add("slung_pelisse_fur", "fur", fur, hv, hf)
+    for i in range(2, 11, 2):
+        row = g[i, 1:9] + np.array([0, 0, 0])
+        bv, bf = tube(row, 0.003, 5)
+        mesh.add("slung_pelisse_braid", "bullion", braid, bv, bf)

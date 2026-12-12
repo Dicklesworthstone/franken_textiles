@@ -65,8 +65,9 @@ def hussar_dolman(m, f, size):
         top = it.shako(m, f, felt="#0f6e72", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
         fur = "#1e1a18"
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
-    # the pelisse worn slung over the left shoulder: its fur edge from the shoulder down across the left front
-    it.fur_strip(m, f, "slung_pelisse_fur", fur, from_side=1, to_theta=0.45, to_z=w - 0.03, width=0.05, thickness=0.014)
+    # the pelisse worn slung over the left shoulder
+    it.slung_pelisse(m, f, cloth="#141414" if size == "child-5y" else "#0f6e72", fur=fur,
+                     braid=GOLD if size == "child-5y" else SILVER, side=1)
     return top
 
 
@@ -118,7 +119,7 @@ def dress_tunic(m, f, size):
 def landsknecht(m, f, size):
     top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#b3201c", "#e2b62c"],
                           puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
-                          plumes=["#e9c33a", "#d8301f"], radius=0.15)
+                          plumes=["#e9c33a", "#d8301f"], radius=0.24)
     it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.shoes(m, f, colour=BLACK)
     it.front_panel(m, f, "shirt_collar", "cloth", "#f3f0e8", z_lo=f.neck_z - 0.03, z_hi=f.neck_z + 0.005, half_angle=0.9, lift=0.012, rows=3)
