@@ -146,15 +146,20 @@ def renaissance(m, f, size):
 def viking(m, f, size):
     w = f.waist_z
     if size == "child-5y":
-        top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2")
-        it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=0.8, theta_hi=TAU_M(0.8), lift=0.008,
-                      collar=True, flare=0.035, pile=0.035)
+        # photo: the helmet down to the brows, big horns; one shaggy fur cloak over both shoulders hanging to the
+        # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
+        top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2", depth=0.47, horns=1.35)
+        it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.2, back_lo=f.knee_z - 0.09, pile=0.04, opening=0.5)
+        it.belt_tool(m, f, theta=-0.75, waist=w, kind="axe", haft=0.3)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81")
         it.animal_head(m, f, f.neck_z - .082, .85, "#75533d")
     else:
-        top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2")
+        # photo: a round shield on the left arm and a hammer (here in the belt)
+        top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
         it.pelt(m, f, colour="#8a7f70", head_colour="#7d7264")
+        it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
+        it.belt_tool(m, f, theta=-0.75, waist=w, kind="hammer", haft=0.22, iron="#605d59")
     it.lacing(m, f)
     it.shoes(m, f, colour="#3a2617")
     return top
@@ -211,6 +216,7 @@ def main():
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
         it.applied_decor(mesh, drape, packed, trims)
+        it.embroidery(mesh, drape, packed, trims.get("embroidery", "#d9b45a"))
     parts = mesh.document()
     doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
            "frame": "the packed drape's (z up, the wearer facing -y)",
