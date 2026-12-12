@@ -209,6 +209,7 @@ export class LiveEngine {
     this.device = device;
     this.destroyed = false;
     this.lost = false;
+    this.failure = null;
     device.lost.then(info => { this.lost = info; });
     this.rig = parseRig(o.body.header, o.body.bin);
     this.poser = new Poser(this.rig, { maxSpeed: o.maxSpeed ?? 1 });
@@ -265,7 +266,7 @@ export class LiveEngine {
     }, { cell: 0.03, margin: 0.02, bounds: { lo, hi } });
     this.collider.attach(this.sim);
     this.ring = Array.from({ length: 3 }, () => ({
-      buffer: device.createBuffer({ size: this.model.n * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: false,
+      buffer: device.createBuffer({ size: this.model.n * 16 + 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: false,
     }));
     this.latest = { positions: Float32Array.from(this.model.x), frame: -1, time: 0 };
     this.frame = 0;
@@ -292,7 +293,47 @@ export class LiveEngine {
   }
 
   /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
-  canStep() { return !this.destroyed && !this.lost && this.inFlight < 2; }
+  canStep() { return !this.destroyed && !this.lost && !this.failure && this.inFlight < 2; }
+
+  // Both contact flags travel with the coordinates from the same submission.
+  // They persist even if all staging buffers were busy when a drop occurred.
+  stageFrame(enc, slot) {
+    const bytes = this.model.n * 16;
+    enc.copyBufferToBuffer(this.sim.x, 0, slot.buffer, 0, bytes);
+    enc.copyBufferToBuffer(this.collider.dropped, 0, slot.buffer, bytes, 4);
+    if (this.sim.self) enc.copyBufferToBuffer(this.sim.self.overflow, 4, slot.buffer, bytes + 4, 4);
+  }
+
+  async readFrame(slot, frame, time) {
+    slot.busy = true;
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      if (this.destroyed || this.lost || this.failure) return;
+      const n = this.model.n, data = slot.buffer.getMappedRange();
+      const drops = new Uint32Array(data, n * 16, 2);
+      if (drops[0]) this.failure = "Body contact grid overflow. The cloth simulation stopped before displaying an unreliable pose.";
+      else if (drops[1]) this.failure = "Cloth contact overflow. The cloth simulation stopped before displaying an unreliable pose.";
+      if (this.failure || frame < this.latest.frame) return;
+      const raw = new Float32Array(data, 0, n * 4);
+      // Validate the whole frame before touching the reused display array.
+      for (let i = 0; i < raw.length; i += 4) {
+        if (!Number.isFinite(raw[i]) || !Number.isFinite(raw[i + 1]) || !Number.isFinite(raw[i + 2])) {
+          this.failure = "The cloth simulation stopped because a vertex position was not finite.";
+          return;
+        }
+      }
+      const out = this.latest.frame < 0 ? new Float32Array(3 * n) : this.latest.positions;
+      for (let i = 0; i < n; i++) {
+        out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2];
+      }
+      this.latest = { positions: out, frame, time };
+    } catch (error) {
+      if (!this.destroyed && !this.lost) this.failure ??= `Could not read the simulated cloth. ${error.message}`;
+    } finally {
+      if (slot.buffer.mapState === "mapped") slot.buffer.unmap();
+      slot.busy = false;
+    }
+  }
 
   /**
    * Let the exported drape come to rest on this engine's contact model before anyone sees it: `frames` frames at the
@@ -304,6 +345,7 @@ export class LiveEngine {
    * Resolves with the settled positions when the GPU is done; the figure's cloth time (`clothTime`) does not advance.
    */
   async settle(frames = 20, freeFrames = 20) {
+    if (this.failure) throw new Error(this.failure);
     const { device, sim } = this;
     const S = this.substeps;
     for (let f = 0; f < frames + freeFrames; f++) {
@@ -324,10 +366,14 @@ export class LiveEngine {
     }
     await device.queue.onSubmittedWorkDone();
     if (this.destroyed || this.lost) return this.latest.positions;
-    const x = await sim.readPositions();
-    if (this.destroyed || this.lost) return this.latest.positions;
-    this.latest = { positions: x, frame: -1, time: 0 };
-    return x;
+    const slot = this.ring.find(r => !r.busy);
+    if (!slot) throw new Error("No staging buffer available for the settled cloth.");
+    const enc = device.createCommandEncoder({ label: "settled cloth" });
+    this.stageFrame(enc, slot);
+    device.queue.submit([enc.finish()]);
+    await this.readFrame(slot, -1, 0);
+    if (this.failure) throw new Error(this.failure);
+    return this.latest.positions;
   }
 
   /**
@@ -348,30 +394,18 @@ export class LiveEngine {
     const slot = this.ring.find(r => !r.busy);
     const frame = this.frame++;
     this.clothTime += S * this.dt;
-    if (slot) enc.copyBufferToBuffer(this.sim.x, 0, slot.buffer, 0, this.model.n * 16);
+    if (slot) this.stageFrame(enc, slot);
     device.queue.submit([enc.finish()]);
     this.inFlight++;
     device.queue.onSubmittedWorkDone().then(() => { this.inFlight--; }, () => { this.inFlight--; });
     if (!slot) return true; // every staging buffer is still in flight: skip this frame's readback
-    slot.busy = true;
-    const time = this.clothTime;
-    slot.buffer.mapAsync(GPUMapMode.READ).then(() => {
-      if (this.destroyed) { try { slot.buffer.unmap(); } catch {} slot.busy = false; return; }
-      const raw = new Float32Array(slot.buffer.getMappedRange());
-      if (frame > this.latest.frame) {
-        const out = this.latest.frame < 0 ? new Float32Array(3 * this.model.n) : this.latest.positions;
-        for (let i = 0; i < this.model.n; i++) { out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2]; }
-        this.latest = { positions: out, frame, time };
-      }
-      slot.buffer.unmap();
-      slot.busy = false;
-    }, () => { slot.busy = false; });
+    void this.readFrame(slot, frame, this.clothTime);
     return true;
   }
 
   /** Sync production-refined positions (m, 3·n) back into GPU buffers so future drags start from the exact state. */
   syncPositions(x3) {
-    if (this.destroyed || this.lost) return;
+    if (this.destroyed || this.lost || this.failure) return;
     const copy = Float32Array.from(x3);
     this.sim.setPositions(copy);
     const synced = this.frame++;

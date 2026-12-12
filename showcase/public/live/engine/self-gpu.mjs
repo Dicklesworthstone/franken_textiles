@@ -6,12 +6,12 @@
 //    own side of a certified separating plane with the cloth's half thickness to spare (dat.rs vt_division_plane,
 //    ee_division_plane, plane_truncation_t; fractions combined by atomicMin on the f32 bits, which order like the
 //    numbers for t in [0, 1]).
-//  - a lagged penalty ½·k·max(0, r − d)² from the closest other cloth triangle at the substep's start (as body contact,
-//    vertex side only), so the optimizer sees a contact instead of only being truncated at it.
+//  - a lagged penalty ½·k·max(0, r − d)² between a vertex or an edge anchor and another cloth triangle
+//    at the substep's start, with equal and opposite reactions on the two primitives.
 //
 // Candidate pairs come from a hashed grid built every substep from each cloth triangle's box swept from its position
-// at the substep's start to its inertial prediction, grown by the query radius q and half the longest edge (so a
-// vertex, or an edge's midpoint, finds every triangle within q of it). Completeness (dat.rs budget sphere): a vertex
+// at the substep's start to its inertial prediction. The penalty search visits the cells spanned by the current edge.
+// Only DAT adds extra padding for midpoint lookup. Its completeness argument (dat.rs budget sphere): a vertex
 // may end each step at most R = ½·γ·q from its own swept segment, so two primitives farther apart than q in their
 // swept boxes cannot meet within the substep. Unlike a sphere around the start, the segment lets cloth carried by a
 // moving arm keep its speed.
@@ -116,7 +116,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
     let b = bucket(vec3i(x, y, z), S.mask);
     let slot = grid[b] + atomicAdd(&cursor[b], 1u);
-    if (slot < S.capacity) { grid[base + slot] = t; } else { atomicAdd(&overflow[0], 1u); }
+    if (slot < S.capacity) { grid[base + slot] = t; }
+    else { atomicAdd(&overflow[0], 1u); atomicStore(&overflow[1], 1u); }
   } } }
 }`;
 
@@ -417,25 +418,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   x[i] = vec4f(p.xyz + applied[i].xyz, p.w);
 }`;
 
-// Penalty planes at the substep's start, for each vertex and each edge's midpoint: the closest cloth triangle within
+// Penalty planes at the substep's start, for each vertex and each edge anchor: the closest cloth triangle within
 // the query radius that shares no vertex with it, the barycentric coordinates b of its closest point and the unit
 // direction n from that point to the point P (two-sided cloth: the side P is on), after the body planes in the contact
-// buffer: contact[3(n + E) + 3i] = (b, found), [.. + 1] = (n, P's radius), [.. + 2] = (the triangle's vertices as f32
+// buffer: contact[3(n + E) + 3·slot] = (b, weight), [.. + 1] = (n, P's radius), [.. + 2] = (the triangle's vertices as f32
 // numbers, -), i < n a vertex, i = n + e edge e. The solve applies the pair potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))²:
 // to P along n and, weighted by b_j, to the triangle's vertices against it, so the cloth-cloth forces cancel in sum.
 // A force on P alone (the first version) pushed cloth near other cloth along: the held trousers crept 4-7 mm in half a
 // second, and held still (0.2 mm) without cloth-cloth contact. Each triangle vertex finds its pairs in a per-substep
 // list (count, then up to SELF_LIST_CAP points) after the planes, appended here.
-// Vertex planes alone let an edge slide sideways through a neighbouring panel's triangle near a seam while both its
-// ends stay clear (the dolman's underarm); the midpoint planes see that edge-edge approach.
+// An edge can slide through a neighbouring panel with both endpoints and the midpoint clear.
+// Keep the midpoint for face contact, but move the anchor to a closer skew edge pair.
+// For edges the found word is the second endpoint's positive interpolation weight.
 // Per-pair rest exclusion: for each candidate triangle (a, b, c) not incident to point P, PENALTY evaluates the
-// pair's own initial rest distance dRest from the immutable exported pose xRest (clamped to [0.5 mm, r]). Pairs that
+// pair's own initial rest distance dRest from the immutable exported pose xRest (clamped to [1 mm, r]). Pairs that
 // start close in a gather (e.g. trousers waistband) keep their exact rest gap without popping, while distant panels
 // (sleeve vs bodice, hem vs leg) always keep the full cloth-thickness clearance r without being poisoned by an
 // unrelated seam neighbor. Candidates are ranked by signed clearance (d − rPair), so an approaching/penetrating panel
 // always beats a non-penetrating gather neighbor. The lagged normal force lamSelf = k·max(0, rPair − d) is stored in
 // contact[k + 2].w so VBD and VERTEX apply symmetric lagged smoothed Coulomb cloth-cloth friction.
-/** Cloth-cloth penalty planes kept per point (vertex or edge midpoint): primary + opposing fold wall. */
+/** Cloth-cloth penalty planes kept per vertex or edge: primary + opposing fold wall. */
 export const SELF_SLOTS = 2;
 /** Pairs a triangle vertex can take part in per substep (the lists in the contact buffer). */
 export const SELF_LIST_CAP = 95;  // sized for 2 planes/point on tightly piled multi-layer folds
@@ -453,7 +455,8 @@ const PENALTY = DAT_COMMON + /* wgsl */ `
 fn listAppend(v: u32, pSlot: u32) {
   let at = v * (${SELF_LIST_CAP}u + 1u);
   let s = atomicAdd(&lists[at], 1u);
-  if (s < ${SELF_LIST_CAP}u) { atomicStore(&lists[at + 1u + s], pSlot); } else { atomicAdd(&overflow[0], 1u); }
+  if (s < ${SELF_LIST_CAP}u) { atomicStore(&lists[at + 1u + s], pSlot); }
+  else { atomicAdd(&overflow[0], 1u); atomicStore(&overflow[1], 1u); }
 }
 fn sharesAny(a: vec3u, b: vec3u) -> bool {
   return a.x == b.x || a.x == b.y || a.x == b.z || a.y == b.x || a.y == b.y || a.y == b.z || a.z == b.x || a.z == b.y || a.z == b.z;
@@ -484,11 +487,11 @@ fn baryOf(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= S.points) { return; }
-  // the point's ends: a vertex is both, an edge's midpoint has two
+  // A vertex has equal endpoints. For an edge use the deformed span.
   var ea = i; var eb = i;
   if (i >= S.n) { ea = inc[S.edgeList + 2u * (i - S.n)]; eb = inc[S.edgeList + 2u * (i - S.n) + 1u]; }
   let p = 0.5 * (xPrev[ea].xyz + xPrev[eb].xyz);
-  let pRest = 0.5 * (xRest[ea].xyz + xRest[eb].xyz);
+  var alpha0 = 0.0; var alpha1 = 0.0;
   let k0 = 3u * (S.n + S.E) + 3u * (${SELF_SLOTS}u * i);
   let k1 = k0 + 3u;
   // Read previous substep's planes before updating (for temporal side coherence).
@@ -499,9 +502,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let oldN1 = contact[k1 + 1u].xyz;
   let oldT1 = vec3u(u32(contact[k1 + 2u].x), u32(contact[k1 + 2u].y), u32(contact[k1 + 2u].z));
 
-  let b = bucket(cellOf(p, S.cell), S.mask);
+  let lo = min(xPrev[ea].xyz, xPrev[eb].xyz);
+  let hi = max(xPrev[ea].xyz, xPrev[eb].xyz);
+  // Every point of the edge lies in this cell range. A face within query
+  // of any such point is indexed in its cell even across a grid boundary.
+  let c0 = cellOf(lo, S.cell);
+  let c1 = cellOf(hi, S.cell);
   let base = S.mask + 2u;
-  let j1 = min(grid[b + 1u], S.capacity);
 
   // Single-pass 2-slot search: Slot 0 = tightest approaching non-incident cloth triangle (ranked by signed clearance
   // so any slightly crossed sheet preserved by coherentNormal strictly outranks uncrossed sheets); Slot 1 = tightest
@@ -511,42 +518,75 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var nrm0 = vec3f(0.0); var found0 = false; var bt0 = vec3u(0u); var bw0 = vec3f(0.0);
   var bestClear1 = S.query; var bestSigned1 = S.query; var bestR1 = S.penaltyR;
   var nrm1 = vec3f(0.0); var found1 = false; var bt1 = vec3u(0u); var bw1 = vec3f(0.0);
+  for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
+  let b = bucket(vec3i(x, y, z), S.mask);
+  let j1 = min(grid[b + 1u], S.capacity);
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
     if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
     let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
-    let cq = closestOnTri(a, bb, c, p);
-    let d = length(p - cq);
+    if (any(max(a, max(bb, c)) < lo - vec3f(S.query)) || any(min(a, min(bb, c)) > hi + vec3f(S.query))) { continue; }
+    // A triangle can occupy several cells. Visit it only in the first
+    // shared cell of the current boxes (also rejects hash collisions).
+    let firstCell = max(c0, cellOf(min(a, min(bb, c)) - vec3f(S.query), S.cell));
+    if (any(firstCell != vec3i(x, y, z))) { continue; }
+    var cq = closestOnTri(a, bb, c, p);
+    var anchor = p;
+    var alpha = select(0.5, 1.0, ea == eb);
+    var d = length(p - cq);
+    if (ea != eb) {
+      let start = xPrev[ea].xyz;
+      let u = xPrev[eb].xyz - start;
+      let uu = dot(u, u);
+      if (d >= S.query + 0.5 * sqrt(uu)) { continue; }
+      let corners = array<vec3f, 3>(a, bb, c);
+      for (var side = 0u; side < 3u; side++) {
+        let q = corners[side];
+        let w = corners[(side + 1u) % 3u] - q;
+        let n = cross(u, w);
+        let nn = dot(n, n);
+        // Parallel edges retain the face sample. End contacts already have vertex planes.
+        if (nn <= 1e-8 * uu * dot(w, w)) { continue; }
+        let s = dot(cross(q - start, w), n) / nn;
+        let t = dot(cross(q - start, u), n) / nn;
+        if (min(s, t) <= 0.0 || max(s, t) >= 1.0) { continue; }
+        let pa = start + s * u; let pb = q + t * w;
+        let gap = length(pa - pb);
+        if (gap < d) { d = gap; alpha = s; anchor = pa; cq = pb; }
+      }
+    }
     if (d >= S.query) { continue; }
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
-    let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
+    let rest = mix(xRest[ea].xyz, xRest[eb].xyz, alpha);
+    let dRest = length(rest - closestOnTri(ra, rb, rc, rest));
     let rPair = clamp(dRest, 1.0e-3, S.penaltyR);
     let fnorm = featureCross(bb - a, c - a);
-    let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
+    let candN = coherentNormal(anchor, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
     if (dot(candN, candN) <= 0.0) { continue; }
-    let signedD = dot(candN, p - cq);
+    let signedD = dot(candN, anchor - cq);
     let clear = signedD - rPair;
     if (!found0 || clear < bestClear0) {
       if (found0) {
         if (dot(nrm0, candN) < 0.75) {
           if (!found1 || dot(nrm1, candN) >= 0.75 || bestClear0 < bestClear1) {
             bestClear1 = bestClear0; bestSigned1 = bestSigned0; bestR1 = bestR0;
-            found1 = true; bt1 = bt0; bw1 = bw0; nrm1 = nrm0;
+            found1 = true; bt1 = bt0; bw1 = bw0; nrm1 = nrm0; alpha1 = alpha0;
           }
         } else if (found1 && dot(nrm1, candN) >= 0.75) {
           found1 = false; bestClear1 = S.query;
         }
       }
       bestClear0 = clear; bestSigned0 = signedD; bestR0 = rPair;
-      found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN;
+      found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN; alpha0 = alpha;
     } else if (dot(candN, nrm0) < 0.75 && (!found1 || clear < bestClear1)) {
       bestClear1 = clear; bestSigned1 = signedD; bestR1 = rPair;
-      found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN;
+      found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN; alpha1 = alpha;
     }
   }
+  } } }
 
   let lamSelf0 = select(0.0, S.penaltyK * max(0.0, bestR0 - bestSigned0), found0);
-  contact[k0] = vec4f(bw0, select(0.0, 1.0, found0));
+  contact[k0] = vec4f(bw0, select(0.0, alpha0, found0));
   contact[k0 + 1u] = vec4f(nrm0, bestR0);
   contact[k0 + 2u] = vec4f(f32(bt0.x), f32(bt0.y), f32(bt0.z), lamSelf0);
   if (found0) {
@@ -557,7 +597,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let lamSelf1 = select(0.0, S.penaltyK * max(0.0, bestR1 - bestSigned1), found1);
-  contact[k1] = vec4f(bw1, select(0.0, 1.0, found1));
+  contact[k1] = vec4f(bw1, select(0.0, alpha1, found1));
   contact[k1 + 1u] = vec4f(nrm1, bestR1);
   contact[k1 + 2u] = vec4f(f32(bt1.x), f32(bt1.y), f32(bt1.z), lamSelf1);
   if (found1) {
@@ -614,9 +654,8 @@ export class SelfContact {
     const thickness = o.thickness ?? 1e-3, gamma = o.gamma ?? 0.85, query = o.query ?? 0.005;
     const margin = 0.5 * thickness + 1e-6;
     const penaltyR = o.penaltyRadius ?? 2e-3, penaltyK = o.penaltyStiffness ?? 1000;
-    // The penalty kernel queries a point (vertex or midpoint) at xPrev. Every triangle
-    // within query of that point has a swept box containing it after growing by query.
-    // Only DAT searches an entire edge from its midpoint. Leave its longer reach intact.
+    // The penalty kernel walks the deformed edge's cells at xPrev. Only DAT
+    // needs the extra reach to search from a single midpoint.
     const pad = query + (this.truncate ? 0.5 * 1.25 * longest : 0) + margin;
     const cell = Math.max(1.5 * pad, 0.6 * longest);
     const H = nextPow2(4 * T);
@@ -636,6 +675,7 @@ export class SelfContact {
     device.queue.writeBuffer(this.nU, 0, new Uint32Array([n, 0, 0, 0]));
     this.counts = buf(4 * H); this.cursor = buf(4 * H);
     this.grid = buf(4 * (H + 2 + this.capacity));
+    // Word 0 is reset by overflowCount(). Word 1 stays set across skipped readbacks.
     this.overflow = buf(16);
     this.pred = buf(16 * n);
     // Immutable exported rest positions for exact per-pair rest-gap exclusion in PENALTY.

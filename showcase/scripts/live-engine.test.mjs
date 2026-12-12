@@ -6,6 +6,8 @@
 // cloth against itself (every cloth edge through every cloth triangle that shares no vertex with it). Logs telemetry
 // with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
+//                                                    LIVE_AUDIT_EVERY_FRAME=1 checks every submitted pose on the CPU.
+//                                                    This serializes readbacks and cannot measure real-time performance.
 //                                                    LIVE_SHORT_START=1 uses 3+3 settling frames for a cold-start check,
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
 //                                                    LIVE_SOLVER=nedo the learned optimizer (guarded, polished by
@@ -24,7 +26,7 @@ const MANIFEST = new URL(`../public/live/${GARMENT}/manifest.json`, import.meta.
 const SOLVER = process.env.LIVE_SOLVER ?? "vbd";
 const skip = (SOLVER === "nedo" && !existsSync(STAGED) && "weights not staged") || (!existsSync(MANIFEST) && `${GARMENT} not baked`);
 const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
-const CLOTH = process.env.LIVE_CLOTH ?? "default";
+const CLOTH = process.env.LIVE_CLOTH;
 // The experiments' knobs (docs/live-cloth-plan.md): body contact stiffness (N/m), solver and its iterations per substep.
 const OPTIONS = { solver: SOLVER, contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined,
   iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined,
@@ -43,16 +45,76 @@ after(async () => {
   server?.close();
 });
 
+test("a failed contact search or invalid readback preserves the last usable cloth", { skip, timeout: 300_000 }, async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const cases = await page.evaluate(async garment => {
+    const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
+    const get = f => fetch(`/live/${garment}/${f}`);
+    const { form, cloths: [cloth] } = await (await get("manifest.json")).json();
+    const body = { header: await (await get(form.header)).json(),
+      bin: new Uint8Array(await new Response((await get(form.data)).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) };
+    const source = { header: await (await get(cloth.header)).json(), bin: new Uint8Array(await (await get(cloth.data)).arrayBuffer()) };
+    const rows = [];
+    for (const fault of ["body", "self", "vertex", "healthy"]) {
+      const adapter = await webGpuAdapter();
+      const engine = await LiveEngine.create(adapter, { body, garment: source, substeps: 1, iterations: 1, selfContact: fault !== "healthy" });
+      const { device, sim, ring } = engine;
+      // Seed a valid reusable display array. A late vertex failure must not change its prefix.
+      engine.syncPositions(engine.latest.positions);
+      const before = engine.latest.positions.slice();
+      // Hold an earlier, valid GPU result until the failing readback resolves.
+      const early = device.createCommandEncoder();
+      engine.stageFrame(early, ring[2]);
+      device.queue.submit([early.finish()]);
+      if (fault === "body") {
+        device.queue.writeBuffer(engine.collider.gridU, 28, new Uint32Array([1])); // Grid.dims.w
+        await engine.settle(1, 0).then(() => { throw Error("accepted a truncated body grid"); },
+          error => { if (error.message !== engine.failure) throw error; });
+      } else if (fault === "vertex") {
+        device.queue.writeBuffer(sim.x, 0, new Float32Array([99]));
+        device.queue.writeBuffer(sim.x, (engine.model.n - 1) * 16 + 8, new Float32Array([NaN]));
+        const enc = device.createCommandEncoder();
+        engine.stageFrame(enc, ring[0]);
+        device.queue.submit([enc.finish()]);
+        await engine.readFrame(ring[0], 1, 0);
+      } else {
+        if (fault === "self") device.queue.writeBuffer(sim.self.uniform, 16, new Uint32Array([1])); // SelfParams.capacity
+        if (!engine.step()) throw Error("frame was never submitted");
+        await device.queue.onSubmittedWorkDone();
+        while (ring.some(r => r.busy)) await new Promise(resolve => setTimeout(resolve, 1));
+      }
+      if (engine.failure) {
+        await engine.readFrame(ring[2], 1, 0);
+        engine.syncPositions(new Float32Array(before.length));
+        if (engine.step() || !engine.latest.positions.every((v, i) => v === before[i])) throw Error("failed frame changed the display");
+      }
+      rows.push({ fault, adapter: adapter.info?.description || "SwiftShader", submitted: engine.frame,
+        frame: engine.latest.frame, failure: engine.failure });
+      engine.destroy();
+    }
+    return rows;
+  }, GARMENT);
+  console.log(cases);
+  assert.match(cases[0].failure, /Body contact grid overflow/);
+  assert.match(cases[1].failure, /Cloth contact overflow/);
+  assert.match(cases[2].failure, /not finite/);
+  assert.equal(cases[3].failure, null);
+  assert.deepEqual(cases.map(c => c.frame), [0, 0, 0, 1]);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart }) => {
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
     const { skin, forwardKinematics, packTransforms } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const dir = `/live/${garment}/`;
     const manifest = await (await fetch(dir + "manifest.json")).json();
-    const cloth = manifest.cloths.find(c => c.id === clothId) ?? manifest.cloths[0];
+    const cloth = clothId === undefined ? manifest.cloths[0] : manifest.cloths.find(c => c.id === clothId);
+    if (!cloth) throw Error(`No ${clothId} cloth in ${garment}`);
     const [weights, formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
       options.solver === "nedo" ? fetch("/live/nedo-2026-12-05.ftxnedo").then(r => r.arrayBuffer()) : null,
       fetch(dir + manifest.form.header).then(r => r.json()),
@@ -64,29 +126,60 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     if (!adapter) return { error: "no adapter" };
     const engine = await LiveEngine.create(adapter, { ...options, weights: weights ?? undefined, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
     const { model } = engine;
-    // the larger principal stretch of every triangle, as a percentage: median, 95th percentile, largest
-    const stretch = x => {
+    // Keep the historical element percentiles. Area weighting also makes the
+    // result interpretable when a seam has many more triangles per cm².
+    const stretch = (x, { tris, triG, triArea } = model) => {
       const s = [];
-      for (let t = 0; t < model.tris.length / 3; t++) {
-        const [a, b, c] = [model.tris[3 * t], model.tris[3 * t + 1], model.tris[3 * t + 2]];
-        const g = model.triG.subarray(6 * t, 6 * t + 6);
+      let totalArea = 0, peak = null;
+      for (let t = 0; t < tris.length / 3; t++) {
+        const [a, b, c] = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
+        const g = triG.subarray(6 * t, 6 * t + 6);
         const d1 = [0, 1, 2].map(k => x[3 * b + k] - x[3 * a + k]), d2 = [0, 1, 2].map(k => x[3 * c + k] - x[3 * a + k]);
         const f1 = [0, 1, 2].map(k => d1[k] * g[2] + d2[k] * g[4]), f2 = [0, 1, 2].map(k => d1[k] * g[3] + d2[k] * g[5]);
         const c11 = f1[0] ** 2 + f1[1] ** 2 + f1[2] ** 2, c22 = f2[0] ** 2 + f2[1] ** 2 + f2[2] ** 2, c12 = f1[0] * f2[0] + f1[1] * f2[1] + f1[2] * f2[2];
-        s.push(Math.sqrt(0.5 * (c11 + c22) + Math.hypot(0.5 * (c11 - c22), c12)) - 1);
+        const area = triArea[t];
+        if (!(area > 0 && c11 * c22 > c12 ** 2)) throw Error(`Degenerate material triangle ${t}`);
+        const value = Math.sqrt(0.5 * (c11 + c22) + Math.hypot(0.5 * (c11 - c22), c12)) - 1;
+        s.push({ value, area });
+        totalArea += area;
+        if (!peak || value > peak.value) {
+          peak = { value, triangle: t, vertices: [a, b, c], warp: Math.sqrt(c11) - 1, weft: Math.sqrt(c22) - 1,
+            shearCos: c12 / Math.sqrt(c11 * c22) };
+        }
       }
-      s.sort((p, q) => p - q);
-      const at = q => +(100 * s[Math.min(s.length - 1, Math.floor(q * s.length))]).toFixed(2);
-      return { p50: at(0.5), p95: at(0.95), max: at(1) };
+      s.sort((p, q) => p.value - q.value);
+      const pct = value => +(100 * value).toFixed(2);
+      const at = q => pct(s[Math.floor(q * s.length)].value);
+      let area = 0;
+      const area95 = s.find(el => (area += el.area) >= 0.95 * totalArea);
+      return { p50: at(0.5), p95: at(0.95), areaP95: pct(area95.value), max: pct(peak.value),
+        peak: { triangle: peak.triangle, vertices: peak.vertices, warp: pct(peak.warp), weft: pct(peak.weft),
+          shearCos: +peak.shearCos.toFixed(5) } };
     };
+    if (everyFrame) {
+      // Rotate a translated unit material triangle into the yz plane. With
+      // unit yarn lengths and a 60° angle, the principal stretch is √1.5.
+      const tri = { tris: [0,1,2], triArea: [0.5], triG: Float64Array.of(-1,-1, 1,0, 0,1) };
+      const check = (u, v, w, warp, weft, shear, max) => {
+        const row = stretch([2,3,4, 2,3 + u,4, 2,3 + v,4 + w], tri);
+        if (row.max !== max || row.areaP95 !== max || row.peak.warp !== warp ||
+            row.peak.weft !== weft || row.peak.shearCos !== shear) throw Error(`Wrong material strain: ${JSON.stringify(row)}`);
+      };
+      check(1, 0, 1, 0, 0, 0, 0);
+      check(1.1, 0, 1, 10, 0, 0, 10);
+      check(1.2, 0, 1.2, 20, 20, 0, 20);
+      check(1, 0.5, Math.sqrt(0.75), 0, 0, 0.5, 22.47);
+    }
     // as the page does: let the exported drape come to rest on the live contact model first
     if (shortStart) console.log("Cold-start check with 3 damped and 3 free frames");
     const settled = shortStart ? await engine.settle(3, 3) : await engine.settle();
     if (engine.collider.frames !== 1) throw Error("Repeated skinning or grid rebuild on a stationary form");
     const frames = Math.round(seconds / (engine.substeps * engine.dt));
+    if (!Number.isSafeInteger(frames) || frames < 1) throw Error("No motion frames requested");
     const poses = [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
     const holdFrames = Math.ceil(0.15 * frames);
     const log = [];
+    let finalAudit;
     let holdDriftMm = null;
     const t0 = performance.now();
     let lastPose = packTransforms(engine.transforms()), lastMoved = false;
@@ -94,17 +187,20 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       const phase = f / frames;
       const name = poses.find(([until]) => phase < until)[1];
       // as the page does: the pose advances only with a submitted frame (at most two frames on the GPU)
-      while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone();
+      while (!engine.canStep()) {
+        if (engine.failure || engine.lost) throw Error(engine.failure ?? engine.lost.message);
+        await engine.device.queue.onSubmittedWorkDone();
+      }
       const builds = engine.collider.frames;
       engine.poser.approach(engine.poser.preset(name), engine.substeps * engine.dt);
-      engine.step();
+      if (!engine.step()) throw Error(`Missed motion frame ${f}`);
       const current = packTransforms(engine.transforms());
       const moved = lastPose.some((x, i) => x !== current[i]);
       if (engine.collider.frames - builds !== Number(moved || lastMoved)) throw Error("Stale or redundant body sweep");
       lastPose = current;
       lastMoved = moved;
       const held = f === holdFrames - 1;
-      if (held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
+      if (everyFrame || held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
         await engine.device.queue.onSubmittedWorkDone();
         const d = await engine.diagnostics();
         const x = await engine.sim.readPositions();
@@ -113,7 +209,11 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
           for (let k = 0; k < x.length; k++) d2 += (x[k] - settled[k]) ** 2;
           holdDriftMm = 1000 * Math.sqrt(d2 / model.n);
         }
-        const row = { t: +d.time.toFixed(3), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
+        if (engine.failure || engine.lost) throw Error(engine.failure ?? engine.lost.message);
+        if (d.nonFinite || !x.every(Number.isFinite)) throw Error(`Nonfinite cloth at frame ${f}`);
+        if (everyFrame || f === frames - 1) finalAudit = auditFrame(x);
+        const row = { frame: f, t: +d.time.toFixed(3), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
+          audit: finalAudit,
           stretchPct: stretch(x), nonFinite: d.nonFinite, ...(d.logScale ? { logScale: d.logScale.map(v => +v.toFixed(2)) } : {}),
           // NeDO's guard since the start: substeps, those where a proposal beat the start, its last proposal refused
           ...(d.guard ? { guard: { substeps: d.guard.substeps, improved: d.guard.improved, rolledBack: d.guard.rolledBack,
@@ -121,108 +221,124 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
           ...(held ? { holdDriftMm: +holdDriftMm.toFixed(2) } : {}), wall: +((performance.now() - t0) / 1000).toFixed(1) };
         log.push(row);
         console.log(JSON.stringify(row));
-        if (d.nonFinite) break;
-      }
-    }
-    await engine.device.queue.onSubmittedWorkDone();
-    const x = await engine.sim.readPositions();
-    // Independent audit against the CPU-skinned collision surface in the final pose.
-    const col = engine.rig.surfaces.collision;
-    const body = skin(col, forwardKinematics(engine.rig, engine.poser.deltas()).transforms);
-    const T = col.tris.length / 3;
-    const nrm = new Float32Array(body.length);
-    for (let t = 0; t < T; t++) {
-      const [a, b, c] = [col.tris[3 * t], col.tris[3 * t + 1], col.tris[3 * t + 2]];
-      const u = [0, 1, 2].map(k => body[3 * b + k] - body[3 * a + k]), v = [0, 1, 2].map(k => body[3 * c + k] - body[3 * a + k]);
-      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-      for (const p of [a, b, c]) for (let k = 0; k < 3; k++) nrm[3 * p + k] += n[k];
-    }
-    const closest = (p, A, B, C) => {
-      const ab = B.map((v, k) => v - A[k]), ac = C.map((v, k) => v - A[k]), ap = p.map((v, k) => v - A[k]);
-      const dot = (q, r) => q[0] * r[0] + q[1] * r[1] + q[2] * r[2];
-      const d1 = dot(ab, ap), d2 = dot(ac, ap);
-      if (d1 <= 0 && d2 <= 0) return [1, 0, 0];
-      const bp = p.map((v, k) => v - B[k]), d3 = dot(ab, bp), d4 = dot(ac, bp);
-      if (d3 >= 0 && d4 <= d3) return [0, 1, 0];
-      const vc = d1 * d4 - d3 * d2;
-      if (vc <= 0 && d1 >= 0 && d3 <= 0) { const w = d1 / (d1 - d3); return [1 - w, w, 0]; }
-      const cp = p.map((v, k) => v - C[k]), d5 = dot(ab, cp), d6 = dot(ac, cp);
-      if (d6 >= 0 && d5 <= d6) return [0, 0, 1];
-      const vb = d5 * d2 - d1 * d6;
-      if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [1 - w, 0, w]; }
-      const va = d3 * d6 - d5 * d4;
-      if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [0, 1 - w, w]; }
-      const den = 1 / (va + vb + vc);
-      return [1 - (vb + vc) * den, vb * den, vc * den];
-    };
-    let inside = 0, minSigned = Infinity;
-    for (let i = 0; i < engine.model.n; i++) {
-      const p = [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
-      let best = Infinity, bestT = -1, bestW = null;
-      for (let t = 0; t < T; t++) {
-        const [a, b, c] = [col.tris[3 * t], col.tris[3 * t + 1], col.tris[3 * t + 2]];
-        const A = [body[3 * a], body[3 * a + 1], body[3 * a + 2]], B = [body[3 * b], body[3 * b + 1], body[3 * b + 2]], C = [body[3 * c], body[3 * c + 1], body[3 * c + 2]];
-        // quick reject by bounding box distance
-        const lo = [0, 1, 2].map(k => Math.min(A[k], B[k], C[k])), hi = [0, 1, 2].map(k => Math.max(A[k], B[k], C[k]));
-        const dx = Math.max(lo[0] - p[0], 0, p[0] - hi[0]), dy = Math.max(lo[1] - p[1], 0, p[1] - hi[1]), dz = Math.max(lo[2] - p[2], 0, p[2] - hi[2]);
-        if (dx * dx + dy * dy + dz * dz >= best) continue;
-        const w = closest(p, A, B, C);
-        const q = [0, 1, 2].map(k => w[0] * A[k] + w[1] * B[k] + w[2] * C[k]);
-        const d2 = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
-        if (d2 < best) { best = d2; bestT = t; bestW = { w, q }; }
-      }
-      if (bestT < 0) continue;
-      const [a, b, c] = [col.tris[3 * bestT], col.tris[3 * bestT + 1], col.tris[3 * bestT + 2]];
-      const n = [0, 1, 2].map(k => bestW.w[0] * nrm[3 * a + k] + bestW.w[1] * nrm[3 * b + k] + bestW.w[2] * nrm[3 * c + k]);
-      const s = Math.sign((p[0] - bestW.q[0]) * n[0] + (p[1] - bestW.q[1]) * n[1] + (p[2] - bestW.q[2]) * n[2]) || 1;
-      const signed = s * Math.sqrt(best);
-      minSigned = Math.min(minSigned, signed);
-      if (signed < -5e-4) inside++;
-    }
-    // the cloth against itself: edges through triangles that share no vertex with them (Möller–Trumbore)
-    const tris = engine.model.tris, edges = engine.sim.edges, Tc = tris.length / 3;
-    const P = i => [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
-    const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const tbox = [];
-    for (let t = 0; t < Tc; t++) {
-      const v = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map(P);
-      tbox.push([0, 1, 2].map(a => Math.min(v[0][a], v[1][a], v[2][a])), [0, 1, 2].map(a => Math.max(v[0][a], v[1][a], v[2][a])));
-    }
-    let selfCrossings = 0;
-    for (let e = 0; e < edges.length; e += 2) {
-      const a = edges[e], b = edges[e + 1], p = P(a), q = P(b);
-      const lo = [0, 1, 2].map(k => Math.min(p[k], q[k])), hi = [0, 1, 2].map(k => Math.max(p[k], q[k]));
-      for (let t = 0; t < Tc; t++) {
-        const tl = tbox[2 * t], th = tbox[2 * t + 1];
-        if (hi[0] < tl[0] || lo[0] > th[0] || hi[1] < tl[1] || lo[1] > th[1] || hi[2] < tl[2] || lo[2] > th[2]) continue;
-        const tv = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
-        if (tv.includes(a) || tv.includes(b)) continue;
-        const [A, B, C] = tv.map(P);
-        const d = sub3(q, p), e1 = sub3(B, A), e2 = sub3(C, A), h = cross3(d, e2), det = dot3(e1, h);
-        if (Math.abs(det) < 1e-18) continue;
-        const s = sub3(p, A), u = dot3(s, h) / det;
-        if (u < 0 || u > 1) continue;
-        const qv = cross3(s, e1), v = dot3(d, qv) / det;
-        if (v < 0 || u + v > 1) continue;
-        const r = dot3(e2, qv) / det;
-        if (r > 0 && r < 1) selfCrossings++;
+        if (finalAudit && (finalAudit.inside || (engine.sim.self && finalAudit.selfCrossings))) {
+          throw Error(`${garment}/${cloth.id}/${engine.sim.solver} first failed sampled pose: ${JSON.stringify(row)}`);
+        }
       }
     }
     const overflow = engine.sim.self ? await engine.sim.self.overflowCount() : 0;
     const wall = (performance.now() - t0) / 1000;
+    const saved = dump ? Array.from(await engine.sim.readPositions()) : null;
     engine.destroy();
-    return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n, selfCrossings, overflow,
-      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish,
-      x: dump ? Array.from(x) : null };
+    return { log, ...finalAudit, frames, wall, vertices: model.n, overflow, x: saved, cloth: cloth.id,
+      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish };
+
+    // Use the exact submitted pose while the poser is still at this frame.
+    function auditFrame(x) {
+      const col = engine.rig.surfaces.collision;
+      const body = skin(col, forwardKinematics(engine.rig, engine.poser.deltas()).transforms);
+      const T = col.tris.length / 3;
+      const nrm = new Float32Array(body.length);
+      // Each posed triangle has the same bounds for every query vertex.
+      const boxes = new Float64Array(6 * T);
+      for (let t = 0; t < T; t++) {
+        const [a, b, c] = [col.tris[3 * t], col.tris[3 * t + 1], col.tris[3 * t + 2]];
+        for (let k = 0; k < 3; k++) {
+          boxes[6 * t + k] = Math.min(body[3 * a + k], body[3 * b + k], body[3 * c + k]);
+          boxes[6 * t + 3 + k] = Math.max(body[3 * a + k], body[3 * b + k], body[3 * c + k]);
+        }
+        const u = [0, 1, 2].map(k => body[3 * b + k] - body[3 * a + k]), v = [0, 1, 2].map(k => body[3 * c + k] - body[3 * a + k]);
+        const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for (const p of [a, b, c]) for (let k = 0; k < 3; k++) nrm[3 * p + k] += n[k];
+      }
+      const closest = (p, A, B, C) => {
+        const ab = B.map((v, k) => v - A[k]), ac = C.map((v, k) => v - A[k]), ap = p.map((v, k) => v - A[k]);
+        const dot = (q, r) => q[0] * r[0] + q[1] * r[1] + q[2] * r[2];
+        const d1 = dot(ab, ap), d2 = dot(ac, ap);
+        if (d1 <= 0 && d2 <= 0) return [1, 0, 0];
+        const bp = p.map((v, k) => v - B[k]), d3 = dot(ab, bp), d4 = dot(ac, bp);
+        if (d3 >= 0 && d4 <= d3) return [0, 1, 0];
+        const vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) { const w = d1 / (d1 - d3); return [1 - w, w, 0]; }
+        const cp = p.map((v, k) => v - C[k]), d5 = dot(ab, cp), d6 = dot(ac, cp);
+        if (d6 >= 0 && d5 <= d6) return [0, 0, 1];
+        const vb = d5 * d2 - d1 * d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [1 - w, 0, w]; }
+        const va = d3 * d6 - d5 * d4;
+        if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [0, 1 - w, w]; }
+        const den = 1 / (va + vb + vc);
+        return [1 - (vb + vc) * den, vb * den, vc * den];
+      };
+      let inside = 0, minSigned = Infinity, closestPair = null;
+      for (let i = 0; i < engine.model.n; i++) {
+        const p = [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
+        let best = Infinity, bestT = -1, bestW = null;
+        for (let t = 0; t < T; t++) {
+          const j = 6 * t;
+          const dx = Math.max(boxes[j] - p[0], 0, p[0] - boxes[j + 3]);
+          const dy = Math.max(boxes[j + 1] - p[1], 0, p[1] - boxes[j + 4]);
+          const dz = Math.max(boxes[j + 2] - p[2], 0, p[2] - boxes[j + 5]);
+          if (dx * dx + dy * dy + dz * dz >= best) continue;
+          const [a, b, c] = [col.tris[3 * t], col.tris[3 * t + 1], col.tris[3 * t + 2]];
+          const A = [body[3 * a], body[3 * a + 1], body[3 * a + 2]], B = [body[3 * b], body[3 * b + 1], body[3 * b + 2]], C = [body[3 * c], body[3 * c + 1], body[3 * c + 2]];
+          const w = closest(p, A, B, C);
+          const q = [0, 1, 2].map(k => w[0] * A[k] + w[1] * B[k] + w[2] * C[k]);
+          const d2 = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+          if (d2 < best) { best = d2; bestT = t; bestW = { w, q }; }
+        }
+        if (bestT < 0) throw Error(`No body reference for cloth vertex ${i}`);
+        const [a, b, c] = [col.tris[3 * bestT], col.tris[3 * bestT + 1], col.tris[3 * bestT + 2]];
+        const n = [0, 1, 2].map(k => bestW.w[0] * nrm[3 * a + k] + bestW.w[1] * nrm[3 * b + k] + bestW.w[2] * nrm[3 * c + k]);
+        const s = Math.sign((p[0] - bestW.q[0]) * n[0] + (p[1] - bestW.q[1]) * n[1] + (p[2] - bestW.q[2]) * n[2]) || 1;
+        const signed = s * Math.sqrt(best);
+        if (signed < minSigned) { minSigned = signed; closestPair = [i, bestT]; }
+        if (signed < -5e-4) inside++;
+      }
+      // Edges through nonincident triangles (Möller–Trumbore).
+      const tris = engine.model.tris, edges = engine.sim.edges, Tc = tris.length / 3;
+      const P = i => [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
+      const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const tbox = [];
+      for (let t = 0; t < Tc; t++) {
+        const v = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map(P);
+        tbox.push([0, 1, 2].map(a => Math.min(v[0][a], v[1][a], v[2][a])), [0, 1, 2].map(a => Math.max(v[0][a], v[1][a], v[2][a])));
+      }
+      let selfCrossings = 0, firstCrossing = null;
+      for (let e = 0; e < edges.length; e += 2) {
+        const a = edges[e], b = edges[e + 1], p = P(a), q = P(b);
+        const lo = [0, 1, 2].map(k => Math.min(p[k], q[k])), hi = [0, 1, 2].map(k => Math.max(p[k], q[k]));
+        for (let t = 0; t < Tc; t++) {
+          const tl = tbox[2 * t], th = tbox[2 * t + 1];
+          if (hi[0] < tl[0] || lo[0] > th[0] || hi[1] < tl[1] || lo[1] > th[1] || hi[2] < tl[2] || lo[2] > th[2]) continue;
+          const tv = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
+          if (tv.includes(a) || tv.includes(b)) continue;
+          const [A, B, C] = tv.map(P);
+          const d = sub3(q, p), e1 = sub3(B, A), e2 = sub3(C, A), h = cross3(d, e2), det = dot3(e1, h);
+          if (Math.abs(det) < 1e-18) continue;
+          const s = sub3(p, A), u = dot3(s, h) / det;
+          if (u < 0 || u > 1) continue;
+          const qv = cross3(s, e1), v = dot3(d, qv) / det;
+          if (v < 0 || u + v > 1) continue;
+          const r = dot3(e2, qv) / det;
+          if (r > 0 && r < 1) { selfCrossings++; firstCrossing ??= [a, b, t]; }
+        }
+      }
+      return { inside, minSignedMm: minSigned * 1000, closestPair, selfCrossings, firstCrossing };
+    }
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
+    everyFrame: process.env.LIVE_AUDIT_EVERY_FRAME === "1",
     shortStart: process.env.LIVE_SHORT_START === "1" });
   assert.ok(!result.error, result.error);
+  if (process.env.LIVE_AUDIT_EVERY_FRAME === "1") {
+    assert.equal(result.log.length, result.frames);
+    assert.ok(result.log.every((r, i) => r.frame === i && Number.isFinite(r.audit?.minSignedMm)));
+  }
   // LIVE_DUMP=path keeps the final cloth (solver vertices, f32 xyz) for a closer look at a failure
   if (process.env.LIVE_DUMP) writeFileSync(process.env.LIVE_DUMP, Buffer.from(Float32Array.from(result.x).buffer));
   const worst = Math.min(...result.log.map(r => r.clearanceMm));
-  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations${result.polish ? ` + ${result.polish} polish sweeps` : ""}: worst clearance during the run ${worst} mm; ` +
+  console.log(`cloth ${result.cloth}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations${result.polish ? ` + ${result.polish} polish sweeps` : ""}: worst clearance during the run ${worst} mm; ` +
     `held still after settling: ${result.holdDriftMm.toFixed(2)} mm RMS drift; worst p95 stretch ${Math.max(...result.log.map(r => r.stretchPct.p95))}%`);
   console.log(`${result.frames} frames, ${result.vertices} cloth vertices, ${result.wall.toFixed(1)} s wall on SwiftShader; ` +
     `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form; ` +

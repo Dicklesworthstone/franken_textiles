@@ -13,7 +13,6 @@ import { STAGED } from "./stage-nedo-weights.mjs";
 const FRAMES = Number(process.env.LIVE_SELF_FRAMES ?? 45);
 let server, base, browser;
 before(async () => {
-  if (!existsSync(STAGED)) return;
   ({ server, base } = await startServer());
   browser = await launchWebGpu();
 });
@@ -57,6 +56,69 @@ function crossings(x, tris, edges) {
   }
   return count;
 }
+
+test("a transient piercing between clean poses is counted and an incident edge is excluded", () => {
+  const through = x => crossings([0,0,0, 1,0,0, 0,1,0, x,.25,-1, x,.25,1], [0,1,2], [3,4, 0,4]);
+  assert.deepEqual([-.01, .25, .75001].map(through), [0, 1, 0]);
+});
+
+test("skew cloth edges receive contact at the quarter point even when their midpoints miss", async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const results = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const { SELF_SLOTS } = await import("/live/engine/self-gpu.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const rows = [];
+    // An edge 24 mm long above a perpendicular edge at x=6 or 18 mm.
+    // All old samples are at least 6 mm away, outside the 5 mm query.
+    for (const [u, shift] of [[6, 0], [18, 0], [6, -11.8], [18, -12.2]]) {
+      const uv = [0,0, 24,0, 12,10, 0,0, 12,0, 6,10].map(x => x / 1000);
+      // Translate through a cell boundary without changing the contact.
+      const points = [0,0,0, 24,0,0, 12,0,-10, u,-6,1, u,6,1, u,0,11]
+        .map((x, i) => (x + (i % 3 === 0 ? shift : 0)) / 1000);
+      // Start well apart to avoid the gathered-cloth rest exception. Then
+      // translate the opposing triangle, preserving all its edge lengths.
+      const rest = points.map((x, k) => k >= 9 && k % 3 === 2 ? x + .01 : x);
+      const model = buildModel(uv, rest, [0,1,2, 3,4,5], {
+        density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+      const sim = new ClothSim(device, model, { solver: "vbd", gravity: [0,0,0], selfContact: { penaltyRadius: .003 } });
+      await sim.ready;
+      sim.setPositions(Float32Array.from(points));
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+      sim.encodePasses(pass, sim.passes.begin);
+      sim.self.encodeGrid(pass);
+      sim.encodePasses(pass, sim.passes.gradient);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      const planes = new Float32Array(await readBuffer(device, sim.contactBuf, sim.selfLists.offset));
+      const e = sim.edges.findIndex((v, i) => i % 2 === 0 && v === 0 && sim.edges[i + 1] === 1) / 2;
+      if (e < 0) throw Error("Missing test edge");
+      const k = 12 * (model.n + sim.E + SELF_SLOTS * (model.n + e));
+      const grad = await sim.readGradient();
+      const z = Array.from({ length: 6 }, (_, i) => grad[i * 3 + 2]);
+      rows.push({ u, shift, alpha: planes[k + 3], normalZ: planes[k + 6], radius: planes[k + 7], z,
+        bary: Array.from(planes.slice(k, k + 3)), overflow: await sim.self.overflowCount() });
+      sim.destroy();
+    }
+    device.destroy();
+    return rows;
+  });
+  console.log(results);
+  for (const row of results) {
+    assert.ok(Math.abs(row.alpha - row.u / 24) < 1e-5);
+    assert.ok(row.normalZ < -.999);
+    assert.ok(Math.abs(row.radius - .003) < 1e-6);
+    assert.ok(row.bary.every((b, i) => Math.abs(b - [.5, .5, 0][i]) < 1e-5));
+    const [a, b] = row.z;
+    assert.ok(a + b > 0 && Math.abs(b / (a + b) - row.alpha) < 1e-4);
+    assert.ok(Math.abs(row.z.reduce((sum, g) => sum + g, 0)) < 1e-4, "internal normal force must sum to zero");
+    assert.equal(row.overflow, 0);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
 
 test("a sheet piling onto itself on the floor: no cloth-cloth crossing with cloth-cloth contact", { skip: !existsSync(STAGED) && "weights not staged", timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);

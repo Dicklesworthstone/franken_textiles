@@ -101,7 +101,14 @@ $("run").onclick = async () => {
       const engine = await LiveEngine.create(await webGpuAdapter(), { solver, polish, weights: solver === "nedo" ? weightsBytes : undefined, selfContact: selfContact ? {} : false,
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       // at most two frames in flight, as on the page: wait for the queue when both are busy
-      const ms = await time(engine.device, async () => { while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone(); engine.step(); });
+      const ms = await time(engine.device, async () => {
+        while (!engine.canStep()) {
+          if (engine.failure || engine.lost) throw new Error(engine.failure ?? engine.lost.message);
+          await engine.device.queue.onSubmittedWorkDone();
+        }
+        engine.step();
+      });
+      if (engine.failure || engine.lost) throw new Error(engine.failure ?? engine.lost.message);
       const sim = engine.sim;
       row(`${garment}${selfContact ? " + cloth-cloth" : " on the form"}`, solver, engine.model.n, engine.substeps, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, engine.substeps * engine.dt, ms);
       engine.destroy();

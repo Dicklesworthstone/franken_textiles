@@ -37,6 +37,7 @@ interface Engine {
   model: { n: number; weld: Uint32Array | null };
   latest: { positions: Float32Array; frame: number; time: number };
   lost: false | { message: string };
+  failure: string | null;
   transforms(): Affine[];
   canStep(): boolean;
   step(): boolean;
@@ -619,7 +620,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       checker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
       checker.onmessage = (event: MessageEvent) => {
         const reply = event.data;
-        if (!alive || !reply) return;
+        if (!alive || !reply || engine?.failure || engine?.lost) return;
         if (reply.type === "warmed") return;
         if (reply.type === "refined" || reply.type === "refine_error") {
           if (!refinePending || frozen || drag || goal || reply.id !== refineEpoch || !autoRefineRef.current || !engine) return;
@@ -733,8 +734,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       raf = 0;
       // A failed figure (device lost, or the cloth went unstable) stops: nothing is solved or drawn after it.
       if (!alive || !engine || !onScreen || document.hidden || status.phase !== "live") return;
-      if (engine.lost) {
-        Object.assign(status, { phase: "failed", message: "The graphics card stopped the simulation (device lost). Reload the page to start again." });
+      if (engine.failure || engine.lost) {
+        Object.assign(status, { phase: "failed", message: engine.failure ?? "The graphics card stopped the simulation (device lost). Reload the page to start again." });
         publish();
         return;
       }

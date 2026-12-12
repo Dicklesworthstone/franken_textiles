@@ -101,6 +101,7 @@ const GRID_SCAN = GRID_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> G: Grid;
 @group(0) @binding(1) var<storage, read> counts: array<u32>;
 @group(0) @binding(2) var<storage, read_write> offsets: array<u32>;   // n + 1
+@group(0) @binding(3) var<storage, read_write> dropped: array<u32>;
 var<workgroup> partial: array<u32, 256>;
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32) {
@@ -116,6 +117,8 @@ fn main(@builtin(local_invocation_index) li: u32) {
     var run = 0u;
     for (var k = 0u; k < 256u; k++) { let v = partial[k]; partial[k] = run; run += v; }
     offsets[n] = run;
+    // A later smaller sweep cannot undo a step taken without these triangles.
+    if (run > G.dims.w) { dropped[0] = run - G.dims.w; }
   }
   workgroupBarrier();
   var run = partial[li];
@@ -317,6 +320,7 @@ export class BodyCollider {
     this.firstU = buf(16, U);
     this.counts = buf(this.nCells * 4); this.cursor = buf(this.nCells * 4);
     this.grid = buf((this.nCells + 1 + this.capacity) * 4);
+    this.dropped = buf(16);
     this.offsetsView = { buffer: this.grid, offset: 0, size: Math.ceil((this.nCells + 1) * 4 / 4) * 4 };
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
@@ -328,7 +332,7 @@ export class BodyCollider {
       skin: group(this.p.skin, [[0, this.countsU], [1, this.rest], [2, this.bones], [3, this.weights], [4, this.mats], [5, this.body], [6, this.firstU]]),
       clear: group(this.p.clear, [[0, this.gridU], [1, this.counts], [2, this.cursor]]),
       count: group(this.p.count, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, this.body], [5, this.counts]]),
-      scan: group(this.p.scan, [[0, this.gridU], [1, this.counts], [2, this.offsetsView]]),
+      scan: group(this.p.scan, [[0, this.gridU], [1, this.counts], [2, this.offsetsView], [3, this.dropped]]),
     };
     // grid fill writes entries after the offsets inside the same buffer: needs its own entries buffer view at an
     // aligned offset, so entries live in a second buffer and are copied after the offsets each frame.

@@ -356,10 +356,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // same formulas as TRI/HINGE/ELASTIC/VERTEX above. One step is capped at P.c.w metres. Every sweep lowers G (checked
 // against an f64 evaluation of G on the bolero, docs/live-cloth-plan.md).
 const SELF_FNS = /* wgsl */ `
-// Cloth-cloth pairs (self-gpu.mjs PENALTY): SELF_SLOTS planes per point P (vertex i < n, edge midpoint n + e) after the
-// body planes, each 3 vec4: (b, found), (n, r), (tri vertices, lamSelf). Lists per vertex store pSlot = SELF_SLOTS*P + sl.
+// Cloth-cloth pairs (self-gpu.mjs PENALTY): SELF_SLOTS planes per point P (vertex i < n, edge anchor n + e) after the
+// body planes, each 3 vec4: (b, weight or 0 if absent), (n, r), (tri vertices, lamSelf).
+// Lists per vertex store pSlot = SELF_SLOTS*P + sl.
 const SELF_SLOTS: u32 = ${SELF_SLOTS}u;
 fn selfPlane(pSlot: u32) -> u32 { return 3u * (C.n + C.E) + 3u * pSlot; }
+// The two ends traverse the same edge in opposite directions. Use the stored
+// edge order so the normal force and Coulomb reaction have the same lever arm.
+fn selfWeight(k: u32, e: u32, i: u32) -> f32 {
+  let t = contact[k].w;
+  return select(1.0 - t, t, inc[C.eList + 2u * e + 1u] == i);
+}
 fn selfTriPoint(k: u32) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
   return b.x * x[u32(t.x)].xyz + b.y * x[u32(t.y)].xyz + b.z * x[u32(t.z)].xyz;
@@ -373,14 +380,14 @@ fn selfPoint(pSlot: u32) -> vec3f {
   let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return x[p].xyz; }
   let e = p - C.n;
-  return 0.5 * (x[inc[C.eList + 2u * e]].xyz + x[inc[C.eList + 2u * e + 1u]].xyz);
+  return mix(x[inc[C.eList + 2u * e]].xyz, x[inc[C.eList + 2u * e + 1u]].xyz, contact[selfPlane(pSlot)].w);
 }
 fn selfPointDisp(pSlot: u32) -> vec3f {
   let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return x[p].xyz - xPrev[p].xyz; }
   let e = p - C.n;
   let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
-  return 0.5 * ((x[a].xyz - xPrev[a].xyz) + (x[b].xyz - xPrev[b].xyz));
+  return mix(x[a].xyz - xPrev[a].xyz, x[b].xyz - xPrev[b].xyz, contact[selfPlane(pSlot)].w);
 }
 fn selfBary(k: u32, v: u32) -> f32 {
   let b = contact[k]; let t = contact[k + 2u];
@@ -418,14 +425,14 @@ fn selfPointSnap(pSlot: u32) -> vec3f {
   let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return xSnap[p].xyz; }
   let e = p - C.n;
-  return 0.5 * (xSnap[inc[C.eList + 2u * e]].xyz + xSnap[inc[C.eList + 2u * e + 1u]].xyz);
+  return mix(xSnap[inc[C.eList + 2u * e]].xyz, xSnap[inc[C.eList + 2u * e + 1u]].xyz, contact[selfPlane(pSlot)].w);
 }
 fn selfPointDispSnap(pSlot: u32) -> vec3f {
   let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return xSnap[p].xyz - xPrev[p].xyz; }
   let e = p - C.n;
   let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
-  return 0.5 * ((xSnap[a].xyz - xPrev[a].xyz) + (xSnap[b].xyz - xPrev[b].xyz));
+  return mix(xSnap[a].xyz - xPrev[a].xyz, xSnap[b].xyz - xPrev[b].xyz, contact[selfPlane(pSlot)].w);
 }
 fn selfTriPointWithI(k: u32, vSelf: u32, xv: vec3f) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
@@ -677,7 +684,7 @@ fn relax(i: u32) {
         H += (2.0 * cF) * (I3 - outer(sn, sn));
       }
     }
-    // the edges' midpoint pairs: m = (x_i + x_o)/2, half at each end (α = 0.5 -> MM diagonal 2·0.5·k = k)
+    // Edge endpoints use the same MM diagonal 2·α·k as the triangle vertices.
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
       let o = inc[slot + 1u];
@@ -686,16 +693,17 @@ fn relax(i: u32) {
         let qe = selfPlane(SELF_SLOTS * edgePt + sl);
         if (contact[qe].w == 0.0) { continue; }
         let pe = contact[qe + 1u];
-        let d = dot(pe.xyz, 0.5 * (xi + xSnap[o].xyz) - selfTriPointSnap(qe));
-        if (d < pe.w) { f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); }
+        let w = selfWeight(qe, inc[slot], i);
+        let d = dot(pe.xyz, mix(xSnap[o].xyz, xi, w) - selfTriPointSnap(qe));
+        if (d < pe.w) { f += w * ks * (pe.w - d) * pe.xyz; H += (2.0 * w * ks) * outer(pe.xyz, pe.xyz); }
         let lamS = contact[qe + 2u].w;
         if (lamS > 0.0 && muS > 0.0) {
-          let uRel = 0.5 * ((xi - xPrev[i].xyz) + (xSnap[o].xyz - xPrev[o].xyz)) - selfTriDispSnap(qe);
+          let uRel = mix(xSnap[o].xyz - xPrev[o].xyz, xi - xPrev[i].xyz, w) - selfTriDispSnap(qe);
           let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
           let f1y = frictionScale(length(ut), P.c.x);
           let cF = muS * lamS * f1y;
-          f -= (0.5 * cF) * ut;
-          H += cF * (I3 - outer(pe.xyz, pe.xyz));
+          f -= (w * cF) * ut;
+          H += (2.0 * w * cF) * (I3 - outer(pe.xyz, pe.xyz));
         }
       }
     }
@@ -750,9 +758,10 @@ fn relax(i: u32) {
         let qe = selfPlane(SELF_SLOTS * edgePt + sl);
         if (contact[qe].w == 0.0) { continue; }
         let pe = contact[qe + 1u];
-        let d = dot(pe.xyz, 0.5 * (xi + xSnap[inc[slot + 1u]].xyz) - selfTriPointSnap(qe));
-        if (d >= pe.w && d + 0.5 * dot(pe.xyz, dx) < pe.w) {
-          f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); more = true;
+        let w = selfWeight(qe, inc[slot], i);
+        let d = dot(pe.xyz, mix(xSnap[inc[slot + 1u]].xyz, xi, w) - selfTriPointSnap(qe));
+        if (d >= pe.w && d + w * dot(pe.xyz, dx) < pe.w) {
+          f += w * ks * (pe.w - d) * pe.xyz; H += (2.0 * w * ks) * outer(pe.xyz, pe.xyz); more = true;
         }
       }
     }
@@ -970,15 +979,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let qe = selfPlane(SELF_SLOTS * edgePt + sl);
         if (contact[qe].w == 0.0) { continue; }
         let pe = contact[qe + 1u];
-        let d = dot(pe.xyz, 0.5 * (xi + x[o].xyz) - selfTriPoint(qe));
-        if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; en += 0.25 * P.c.z * (pe.w - d) * (pe.w - d); }
+        let w = selfWeight(qe, inc[slot], i);
+        let d = dot(pe.xyz, mix(x[o].xyz, xi, w) - selfTriPoint(qe));
+        if (d < pe.w) { g -= w * P.c.z * (pe.w - d) * pe.xyz; en += 0.5 * w * P.c.z * (pe.w - d) * (pe.w - d); }
         let lamS = contact[qe + 2u].w;
         if (lamS > 0.0 && muS > 0.0) {
-          let uRel = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - selfTriDisp(qe);
+          let uRel = mix(x[o].xyz - xPrev[o].xyz, xi - xPrev[i].xyz, w) - selfTriDisp(qe);
           let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
           let lenUt = length(ut);
-          g += (0.5 * muS * lamS * frictionScale(lenUt, P.c.x)) * ut;
-          en += 0.5 * muS * lamS * frictionPotential(lenUt, P.c.x);
+          g += (w * muS * lamS * frictionScale(lenUt, P.c.x)) * ut;
+          en += w * muS * lamS * frictionPotential(lenUt, P.c.x);
         }
       }
     }
