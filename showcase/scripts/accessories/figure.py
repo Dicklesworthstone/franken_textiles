@@ -91,6 +91,37 @@ class Figure:
             s = pts[np.argsort(np.abs(pts[:, 2] - z))[:40]]
         return np.array([float((s[:, 0].min() + s[:, 0].max()) / 2), float((s[:, 1].min() + s[:, 1].max()) / 2)])
 
+    def leg_sections(self, side, heights, lift, n=48):
+        """Enclose the actual mesh in each slab between rings, including sparsely sampled shins.
+
+        Each ring bounds both its adjoining slabs. Intersect the body edges with the slab planes,
+        then intersect radial rays with the supporting lines of that convex section. An empty
+        vertex band between the knee and ankle must never drop a ring from a boot.
+        """
+        b = self.d.body
+        faces = self.d.body_faces
+        keep = (b[:, 2] < self.floor + 0.44 * (self.top - self.floor)) & ((b[:, 0] - self.axis[0]) * side > 0)
+        faces = faces[keep[faces].all(axis=1)]
+        a, c = b[faces.ravel()], b[np.roll(faces, -1, axis=1).ravel()]
+        delta = c - a
+        points = b[keep]
+        rays = direction(np.arange(n) * TAU / n)[:, :2]
+        dots = rays @ rays.T
+        for i, z in enumerate(heights):
+            lo, hi = heights[max(0, i - 1)], heights[min(i + 1, len(heights) - 1)]
+            parts = [points[(points[:, 2] >= lo) & (points[:, 2] <= hi), :2]]
+            for h in (lo, hi):
+                crosses = (a[:, 2] < h) != (c[:, 2] < h)
+                t = (h - a[crosses, 2]) / delta[crosses, 2]
+                parts.append(a[crosses, :2] + t[:, None] * delta[crosses, :2])
+            xy = np.concatenate(parts)
+            if not len(xy):
+                raise ValueError(f"no leg surface between {lo} and {hi}")
+            centre = (xy.max(0) + xy.min(0)) / 2
+            support = ((xy - centre) @ rays.T).max(0) + lift
+            radius = (support / np.where(dots > 0, dots, np.nan))
+            yield centre, np.nanmin(radius, axis=1), z
+
     def shoulder(self, side):
         """The top of the shoulder over the dressed surface (side +1 the wearer's left)."""
         c = self.dressed
