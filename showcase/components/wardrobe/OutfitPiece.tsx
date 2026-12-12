@@ -73,8 +73,8 @@ export default function OutfitPiece({ id }: { id: string }) {
 
       {(drapes.length > 0 || Object.keys(ensembles).length > 0) && <section className="ow-chapter" aria-labelledby="ow-sewn">
         <div className="ow-chapter-head"><span>{num()}</span><h2 id="ow-sewn">From flat pattern to sewn costume</h2>
-          <p>Watch the pieces fold up, sew together and settle on a child’s form of the same size, drawn by the
-            FrankenTextiles cloth solver. Turn it, zoom in, or switch the size and the garment.</p></div>
+          <p>Turn the finished costume, choose Detail for a closer look, or press Play to watch the pieces sew together
+            and settle on the chart form. Modelled accessories appear in the final frame.</p></div>
         <OutfitDrape outfit={outfit} drapes={drapes} ensembles={ensembles} />
       </section>}
 
