@@ -1200,10 +1200,7 @@
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
       }
-     },
-     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/accessories-697b7c7c549e.json",
-     "head": "smooth",
-     "crown": 1.098
+     }
     }
    },
    "helmet": {
@@ -1275,7 +1272,25 @@
      "fit": "/exhibits/outfits/prussian-tunic/child-5y/tunic/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/child-5y/tunic/preview.svg"
     },
-    "drape": null
+    "drape": {
+     "closed": false,
+     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-83c8d9d05306",
+     "recording": {
+      "sourcePc2Sha256": "379185e2d32c2495b5fbaad6d27c7854dbbcbcfa67ea6f595717c1efbd13ba64",
+      "layoutIntegrity": "sha256-+0NA1XbUqOA1eGtMr0Fbn6wArjr6AiBhg/GBzo500Tw=",
+      "geometryIntegrity": "sha256-lwMwZnLGUrduNr1iiAR00u9qDXh8H3UOJiklK2Aoggo="
+     },
+     "cloths": {
+      "colours": {
+       "dark green wool": "#2f4636",
+       "scarlet wool": "#c02a2a"
+      },
+      "trims": {
+       "soutache": "#c8322e",
+       "embroidery": "#d9b45a"
+      }
+     }
+    }
    },
    "trousers": {
     "program": "zouave_trousers",
@@ -1314,10 +1329,7 @@
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
       }
-     },
-     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/trousers/accessories-942cb6015ace.json",
-     "head": "smooth",
-     "crown": 1.065
+     }
     }
    },
    "cap": {
@@ -1896,7 +1908,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-8a50d9c6090e.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-bdb4dae0e9c8.json",
      "head": "smooth",
      "crown": 1.075
     }
@@ -1974,7 +1986,7 @@
    "undertunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "004",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 103/103 checks",
