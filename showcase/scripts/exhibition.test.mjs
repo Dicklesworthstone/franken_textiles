@@ -1224,6 +1224,24 @@ test("posing shows a reversal at the solver's time, keeping the source and final
   assert.equal(out[1], 2.5);
 });
 
+test("posing a fast second reply starts at the first solver endpoint, including trunk and both arms", async () => {
+  const initial = new Float32Array([0, 0, 0]), first = new Float32Array([1, 0, 0]), second = new Float32Array([2, 0, 0]);
+  const sandbox = { alive: true, performance, target: [40, 36], shownExtra: [0], clothNow: initial, tween: null,
+    status: { shown: [35, 35], live: { steps: 0, clothSeconds: 0, wallSeconds: 0 } }, publish() {} };
+  await posingRoomFunctions(["onWorker"], sandbox);
+  const send = (left, right, extra, cloth) => sandbox.onWorker({
+    data: { type: "state", left, right, extra, cloth, wall: .1, speed: 1, selfContactMm: 1 },
+  });
+  send(37.5, 35, [1], first);
+  assert.equal(sandbox.tween.from, initial);
+  send(40, 36, [2], second);
+  assert.equal(sandbox.tween.from, first);
+  assert.equal(sandbox.tween.to, second);
+  assert.deepEqual([...sandbox.tween.fromPose], [37.5, 35]);
+  assert.deepEqual([...sandbox.tween.fromExtra], [1]);
+  assert.equal(sandbox.status.live.steps, 2);
+});
+
 test("posing quietness retains reversing substeps from older engines", async () => {
   // The middle point moves 2 mm in 10 ms, then returns. Its 50 ms endpoint displacement is zero.
   for (const report of [{}, { lastMove: JSON.stringify({ substeps: 2 }) }]) {

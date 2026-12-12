@@ -239,7 +239,7 @@ export default function PoseScene({ onStatus, command }: {
     let form: Form | null = null;
     let bodyGeometry: THREE.BufferGeometry | null = null, bodyMesh: THREE.Mesh | null = null;
     const formInset = 0.0025;
-    let insetPoints = new Float32Array(0), insetVersion = -1;
+    let insetPoints = new Float32Array(0), posePoints = new Float32Array(0), insetVersion = -1;
     function displayedForm() {
       if (!bodyGeometry?.index) return;
       const p = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
@@ -288,7 +288,7 @@ export default function PoseScene({ onStatus, command }: {
     function setBody(left: number, right: number, extra: number[] = shownExtra) {
       if (!form || !bodyGeometry) return;
       const attribute = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
-      toThree(posed(form, left, right, extra), attribute.array as Float32Array);
+      toThree(posed(form, left, right, extra, posePoints), attribute.array as Float32Array);
       attribute.needsUpdate = true;
       bodyGeometry.computeVertexNormals();
       bodyGeometry.computeBoundingSphere();
@@ -321,7 +321,7 @@ export default function PoseScene({ onStatus, command }: {
         // A trunk move ghosts the whole upper body; an arm move only the arms.
         ghost.geometry.setIndex(trunk ? ghost.all : ghost.arms);
         const attribute = ghost.geometry.getAttribute("position") as THREE.BufferAttribute;
-        toThree(posed(form, target![0], target![1], extra), attribute.array as Float32Array);
+        toThree(posed(form, target![0], target![1], extra, posePoints), attribute.array as Float32Array);
         attribute.needsUpdate = true;
         ghost.geometry.computeVertexNormals();
       }
@@ -642,6 +642,7 @@ export default function PoseScene({ onStatus, command }: {
     readForm(BODY).then(f => {
       if (!alive) return;
       form = f;
+      posePoints = new Float32Array(f.base.length);
       status.angles = f.angles;
       // The form: a plain tailor's form, cut below the waist, on a turned stand.
       bodyGeometry = new THREE.BufferGeometry();
@@ -668,6 +669,7 @@ export default function PoseScene({ onStatus, command }: {
           if (!(head(a) || head(b) || head(c))) kept.push(a, b, c);
         }
         bodyGeometry.setIndex(kept);
+        bodyGeometry.computeVertexNormals();
         // The ghost arms: the arms' own triangles, drawn faintly where the visitor is pulling them.
         const armTriangles: number[] = [];
         for (let t = 0; t < kept.length; t += 3) if (armOf[kept[t]] || armOf[kept[t + 1]] || armOf[kept[t + 2]]) armTriangles.push(kept[t], kept[t + 1], kept[t + 2]);
@@ -866,12 +868,18 @@ export default function PoseScene({ onStatus, command }: {
       if (orbit.update()) dirty = true;
       // Draw the accepted trajectory and its form at the same instant.
       if (garment && tween) {
-        const f = Math.min(1, (now - tween.began) / tween.span);
+        // A worker reply can land after the browser stamped this animation frame.
+        const f = Math.max(0, Math.min(1, (now - tween.began) / tween.span));
         const n = tween.to.length;
         prepareBlend(n);
         sampleMove(tween.from, tween.to, tween.samples, f, blend);
-        setBody(tween.fromPose[0] + (tween.toPose[0] - tween.fromPose[0]) * f, tween.fromPose[1] + (tween.toPose[1] - tween.fromPose[1]) * f,
-          tween.toExtra.map((v, k) => (tween!.fromExtra[k] ?? v) + (v - (tween!.fromExtra[k] ?? v)) * f));
+        // Cloth keeps moving during a still hold. Leave the form's positions,
+        // normals and inset valid until an arm or a trunk channel actually moves.
+        const left = tween.fromPose[0] + (tween.toPose[0] - tween.fromPose[0]) * f;
+        const right = tween.fromPose[1] + (tween.toPose[1] - tween.fromPose[1]) * f;
+        const extra = tween.toExtra.map((v, k) => (tween!.fromExtra[k] ?? v) + (v - (tween!.fromExtra[k] ?? v)) * f);
+        if (left !== status.shown[0] || right !== status.shown[1] || extra.length !== shownExtra.length ||
+            extra.some((v, k) => v !== shownExtra[k])) setBody(left, right, extra);
         garment.update(toThree(blend, renderCloth));
         if (f >= 1) { tween = null; if (target) showGhost(); else if (ghost) { ghost.mesh.visible = false; } }
         dirty = true;
