@@ -1856,6 +1856,7 @@ fn local_start_repair(
                     let (count, distance) = displacement(&candidate.solver.x);
                     if distance <= spacing {
                         candidate.start_backtracked_from = scene.start_backtracked_from;
+                        candidate.start_layer_separation = scene.start_layer_separation;
                         candidate.start_local_repair = Some((count, distance / MM));
                         return Ok(Some(candidate));
                     }
@@ -2059,6 +2060,7 @@ pub(crate) fn build_scene_resolved_with_options(
                     // (latest admitted wins), as a garment's own start can need one from before its legs crossed.
                     let passes = outfit_layer_passes(&scene, pattern);
                     let mut layer_refusal = None;
+                    let mut layer_base = None;
                     if next_scene.is_none() && !passes.is_empty() {
                         let clearance = params.thickness + params.dhat;
                         let spacing = material.options.spacing * MM;
@@ -2184,35 +2186,28 @@ pub(crate) fn build_scene_resolved_with_options(
                             && let Some((start, moved, max_mm)) =
                                 separated_start(&scene, &passes, clearance, spacing, &tree, &plain)
                         {
-                            let layered = build(scene.mesh.clone(), Some(start), None)?;
-                            let mut budget =
-                                crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
-                            let work = relaxation.repulsion_work().unwrap_or(&mut budget);
-                            if let Some(mut candidate) = local_start_repair(
-                                &layered,
-                                &plain,
-                                &tree,
-                                layered.solver.x.clone(),
-                                spacing,
-                                work,
-                                &mut rebuild,
-                            )? {
-                                candidate.start_layer_separation = Some((moved, max_mm));
-                                candidate.start_backtracked_from = scene.start_backtracked_from;
-                                next_scene = Some(candidate);
-                            }
+                            let mut base = build(scene.mesh.clone(), Some(start), None)?;
+                            base.start_layer_separation = Some((moved, max_mm));
+                            base.start_backtracked_from = scene.start_backtracked_from;
+                            layer_base = Some(base);
                         }
                     }
-                    if next_scene.is_none() && passes.is_empty() && lap_refusal.is_none() {
+                    // An ordered outfit can still touch the displayed body where
+                    // it differs from the collider. Use the same bounded retry
+                    // and full readmission as a single garment.
+                    if next_scene.is_none()
+                        && (layer_base.is_some() || (passes.is_empty() && lap_refusal.is_none()))
+                    {
+                        let base = layer_base.as_ref().unwrap_or(&scene);
                         let mut budget =
                             crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
                         let work = relaxation.repulsion_work().unwrap_or(&mut budget);
-                        let mut positions = scene.solver.x.clone();
+                        let mut positions = base.solver.x.clone();
                         if let Some(display) = display_contact.as_deref() {
                             display.clear_start_band(&mut positions, work)?;
                         }
                         next_scene = local_start_repair(
-                            &scene,
+                            base,
                             &plain,
                             &tree,
                             positions,
@@ -5467,6 +5462,75 @@ mod grain_tests {
                 .check(&limited.positions(), &limited.mesh.faces, 87)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_layered_start_also_clears_the_displayed_body() {
+        // A second skin crosses the inner layer after the coincident panels
+        // have been put in order. Both repairs must survive admission.
+        let panel = |id, layer| {
+            json!({
+                "id":id,"outfit_layer":layer,"cut":{"qty":1},"grain":[[10,0],[10,20]],
+                "vertices":{"a":[0,0],"b":[20,0],"c":[20,20],"d":[0,20]},
+                "edges":[{"id":"a","from":"a","to":"b"},{"id":"b","from":"b","to":"c"},
+                    {"id":"c","from":"c","to":"d"},{"id":"d","from":"d","to":"a"}],
+                "placement":{"part":"torso","radius_mm":100,"y0_landmark":"waist","x0":10}
+            })
+        };
+        let pattern = Pattern::new(json!({
+            "schema":"fabric-pattern/1","units":"mm","seams":[],
+            "pieces":[panel("inner", 0), panel("outer", 1)]
+        }));
+        let surface = |y: f64, slope: f64| {
+            [
+                Vec3::new(-0.1, y - slope, 0.4),
+                Vec3::new(0.1, y + slope, 0.4),
+                Vec3::new(0., y, 0.6),
+            ]
+        };
+        let faces = [[0, 1, 2]];
+        let opts = crate::run::DrapeOptions {
+            spacing: 10.,
+            self_contact: Some(ContactParams {
+                dhat: 0.003,
+                thickness: 0.002,
+                ..crate::run::DrapeOptions::default().contact
+            }),
+            ..crate::run::DrapeOptions::default()
+        };
+        let build = |display: Option<&mut crate::animation::ReplayContact>| {
+            build_scene_resolved_with_options(
+                &pattern,
+                build_garment(&pattern, opts.spacing).unwrap(),
+                &DummyFrames,
+                (&surface(-0.07, 0.), &faces),
+                &crate::material::resolve(&pattern, &opts).unwrap(),
+                &[],
+                display,
+                SceneBuildOptions::default(),
+            )
+            .unwrap()
+        };
+        let original = build(None);
+        assert!(original.start_layer_separation.is_some());
+        assert!(original.start_local_repair.is_none());
+        let mut display =
+            crate::animation::ReplayContact::new(&surface(-0.09, 0.009), &faces).unwrap();
+        assert!(
+            display
+                .check(&original.positions(), &original.mesh.faces, 87)
+                .is_err()
+        );
+        let recovered = build(Some(&mut display));
+        assert_eq!(
+            recovered.start_layer_separation,
+            original.start_layer_separation
+        );
+        assert!(recovered.start_local_repair.is_some());
+        assert_eq!(recovered.mesh.verts2d, original.mesh.verts2d);
+        display
+            .check(&recovered.positions(), &recovered.mesh.faces, 87)
+            .unwrap();
     }
 
     #[test]
