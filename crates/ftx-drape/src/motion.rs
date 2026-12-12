@@ -597,7 +597,6 @@ fn advance_body_inner<S: Clone>(
             step = h * (0.8 * safe.fraction).min(0.5);
             continue;
         }
-        let previous_body = c.body.vertices.clone();
         let mut trial = work.clone();
         // Only the substep that lands on the target is held to the solver's own tolerance.
         if end_time != duration_s
@@ -612,8 +611,8 @@ fn advance_body_inner<S: Clone>(
             .body
             .refit_vertices(end)?;
         let solved = match &guess {
-            Some(guess) => trial.step_at_body_with_guess(h, Some(&previous_body), guess),
-            None => trial.step_at_body(h, Some(&previous_body)),
+            Some(guess) => trial.step_at_body_with_guess(h, Some(c), guess),
+            None => trial.step_at_body(h, Some(c)),
         };
         trial.tol = work.tol;
         let (solve, max_speed_m_s) = match solved {

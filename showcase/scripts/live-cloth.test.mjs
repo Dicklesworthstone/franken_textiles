@@ -20,6 +20,60 @@ after(async () => {
   server?.close();
 });
 
+test("lagged friction uses the starting gap while the normal plane follows the moving form", async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const samples = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { BodyCollider } = await import("/live/engine/body-gpu.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const s = sheet(3, 3, 0.005);
+    const model = buildModel(s.uv, s.x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40), bending: 1e-5 });
+    const sim = new ClothSim(device, model, { contact: { radius: 0.002, stiffness: 20000, friction: 0.4 } });
+    const plane = sheet(2, 2, 0.03);
+    const body = new BodyCollider(device, {
+      rest: Float32Array.from(plane.x), tris: Uint32Array.from(plane.tris), k: 1, boneCount: 1,
+      bones: new Uint32Array(4), weights: new Float32Array(4).fill(1),
+    }, { bounds: { lo: [-0.02, -0.02, -0.01], hi: [0.02, 0.02, 0.01] } });
+    body.attach(sim);
+    await Promise.all([sim.ready, body.ready]);
+    const result = [];
+    let start = 0;
+    for (const [dz, gap] of [[0, 0.0019], [0.0005, 0.0019], [-0.0005, 0.0019], [0.0005, 0.0022]]) {
+      const end = start + dz;
+      sim.setPositions(s.x.map((x, i) => i % 3 === 2 ? start + gap : x));
+      sim.setColliders({ spheres: [{ c0: [0, 0, start - 0.01], c1: [0, 0, end - 0.01], r: 0.01 }] });
+      body.setPose(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, end]), 1);
+      for (const mesh of [false, true]) {
+        const enc = device.createCommandEncoder();
+        if (mesh) body.encodeFrame(enc);
+        const pass = enc.beginComputePass();
+        sim.encodePasses(pass, mesh ? sim.colliderPassFor(0) : sim.passes.collide);
+        pass.end();
+        device.queue.submit([enc.finish()]);
+        const rows = new Float32Array(await readBuffer(device, sim.contactBuf, (sim.n + sim.E) * 48));
+        const load = i => rows[i * 12 + 7];
+        const loads = mesh ? Array.from({ length: sim.n + sim.E }, (_, i) => load(i)) : [load(4)];
+        result.push({ mesh, dz, gap, end, plane: rows[4 * 12 + 2], travel: rows[4 * 12 + 10],
+          min: Math.min(...loads), max: Math.max(...loads) });
+      }
+      start = end;
+    }
+    body.destroy(); sim.destroy(); device.destroy();
+    return result;
+  });
+  console.log(samples);
+  assert.equal(samples.length, 8);
+  for (const s of samples) {
+    const expected = 20000 * Math.max(0, 0.002 - s.gap);
+    assert.ok(Math.abs(s.plane - s.end) < 1e-7 && Math.abs(s.travel - s.dz) < 1e-7);
+    assert.ok(Math.abs(s.min - expected) < 1e-4 && Math.abs(s.max - expected) < 1e-4, JSON.stringify(s));
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("GPU membrane + hinge gradient equals the f64 reference of the production element formulas", { skip: !existsSync(STAGED) && "weights not staged" }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const result = await page.evaluate(async () => {

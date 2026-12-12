@@ -7,6 +7,8 @@
 // with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
 //                                                    LIVE_AUDIT_EVERY_FRAME=1 checks every submitted pose on the CPU.
+//                                                    LIVE_IPC_START=1 starts motion from the page's checked opening
+//                                                    with zero velocity (same initial state for both GPU solvers).
 //                                                    LIVE_IPC_FRAME=62 also settles this zero-based sample at fixed
 //                                                    pose in the production worker (requires the staged wasm).
 //                                                    This serializes readbacks and cannot measure real-time performance.
@@ -132,7 +134,7 @@ test("material strain distinguishes tension, shear, rigid rotation and collapse"
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame, ipcFrame }) => {
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame, ipcFrame, ipcStart }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
     const { skin, forwardKinematics, packTransforms } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -152,9 +154,52 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const engine = await LiveEngine.create(adapter, { ...options, weights: weights ?? undefined, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
     const { model } = engine;
     const stretch = x => engine.strain(x);
-    // as the page does: let the exported drape come to rest on the live contact model first
+    async function checkedAt(x, frame) {
+      const opening = frame === null;
+      const worker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
+      try {
+        const { report, seconds } = await new Promise((resolve, reject) => {
+          worker.onerror = e => reject(Error(e.message));
+          worker.onmessage = ({ data }) => {
+            if (data.id !== frame) return;
+            if (data.type === (opening ? "refined" : "certified")) resolve(data);
+            if (data.type === "error" || data.type === "refine_error") reject(Error(data.message));
+          };
+          worker.postMessage({ type: opening ? "refine" : "certify", id: frame, header: dir + cloth.header, cloth: x,
+            tris: model.tris, stateHash: garmentHeader.source.session.state_sha256,
+            collision: skin(engine.rig.surfaces.collision, engine.transforms()),
+            settings: opening ? { max_steps: 24, settle_speed_m_s: 0.004, quiet_steps: 2, repair: { max_displacement_m: 0.015 } }
+              : { repair: { max_displacement_m: 0.01 } } });
+        });
+        const { cloth: output, ...summary } = report;
+        console.log(JSON.stringify({ fixedPose: frame, seconds, ...summary }));
+        if (report.refusal || !report.admitted || !report.settled || !report.converged || report.flags.length ||
+            !(report.self_contact_mm > 0) || output?.length !== x.length || !output.every(Number.isFinite)) {
+          throw Error(`No confirmed IPC endpoint for ${frame ?? "opening"}`);
+        }
+        const checked = Float32Array.from(output);
+        if (!checked.every(Number.isFinite)) throw Error("IPC endpoint overflowed f32");
+        const audit = auditFrame(checked);
+        console.log(JSON.stringify({ fixedPose: frame, audit, stretchPct: stretch(checked) }));
+        if (audit.selfCrossings || audit.inside) throw Error(`IPC endpoint crossed at ${frame ?? "opening"}`);
+        return checked;
+      } finally { worker.terminate(); }
+    }
+    if (shortStart && ipcStart) throw Error("Choose a cold start or a checked start");
     if (shortStart) console.log("Cold-start check with 3 damped and 3 free frames");
-    const settled = shortStart ? await engine.settle(3, 3) : await engine.settle();
+    let settled;
+    if (ipcStart) {
+      // The opening is taken from the saved mesh. Complete the first batch
+      // and read its contact flags before accepting the production state.
+      [settled] = await Promise.all([checkedAt(Float32Array.from(model.x), null), engine.settle(5, 0)]);
+      engine.syncPositions(settled);
+      const initial = await engine.sim.readPositions();
+      if (initial.some((v, i) => v !== settled[i])) throw Error("GPU did not start at the checked pose");
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", initial));
+      console.log("IPC opening sha256", Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""));
+    } else {
+      settled = shortStart ? await engine.settle(3, 3) : await engine.settle();
+    }
     if (engine.collider.frames !== 1) throw Error("Repeated skinning or grid rebuild on a stationary form");
     const frames = Math.round(seconds / (engine.substeps * engine.dt));
     if (!Number.isSafeInteger(frames) || frames < 1) throw Error("No motion frames requested");
@@ -196,7 +241,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         if (d.nonFinite || !x.every(Number.isFinite)) throw Error(`Nonfinite cloth at frame ${f}`);
         const audit = everyFrame || f === frames - 1 || f === ipcFrame ? auditFrame(x) : undefined;
         if (f === frames - 1) finalAudit = audit;
-        const row = { frame: f, t: +d.time.toFixed(3), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
+        const row = { frame: f, t: +engine.clothTime.toFixed(6), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
           audit,
           stretchPct: stretch(x), nonFinite: d.nonFinite, ...(d.logScale ? { logScale: d.logScale.map(v => +v.toFixed(2)) } : {}),
           // NeDO's guard since the start: substeps, those where a proposal beat the start, its last proposal refused
@@ -208,30 +253,8 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         if (audit && (audit.inside || (engine.sim.self && audit.selfCrossings))) {
           throw Error(`${garment}/${cloth.id}/${engine.sim.solver} first failed sampled pose: ${JSON.stringify(row)}`);
         }
-        if (f === ipcFrame) {
-          // Hold this exact body sample and use the manual check's stricter quiet
-          // criterion. The returned state never feeds back into the trajectory.
-          const worker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
-          try {
-            const { report, seconds } = await new Promise((resolve, reject) => {
-              worker.onerror = e => reject(Error(e.message));
-              worker.onmessage = ({ data }) => {
-                if (data.type === "certified" && data.id === f) resolve(data);
-                if (data.type === "error") reject(Error(data.message));
-              };
-              worker.postMessage({ type: "certify", id: f, header: dir + cloth.header, cloth: x, tris: model.tris,
-                stateHash: garmentHeader.source.session.state_sha256, collision: skin(engine.rig.surfaces.collision, engine.transforms()),
-                settings: { repair: { max_displacement_m: 0.01 } } });
-            });
-            const { cloth: checked, ...summary } = report;
-            console.log(JSON.stringify({ fixedPose: f, seconds, ...summary }));
-            if (report.refusal || !report.admitted || !report.settled || !report.converged || report.flags.length ||
-                !(report.self_contact_mm > 0) || checked.length !== x.length) throw Error(`No confirmed IPC endpoint for frame ${f}`);
-            const ipc = auditFrame(checked);
-            console.log(JSON.stringify({ fixedPose: f, audit: ipc, stretchPct: stretch(checked) }));
-            if (ipc.selfCrossings || ipc.inside) throw Error(`IPC endpoint crossed at frame ${f}`);
-          } finally { worker.terminate(); }
-        }
+        // The manual check must leave the live trajectory untouched.
+        if (f === ipcFrame) await checkedAt(x, f);
       }
     }
     const overflow = engine.sim.self ? await engine.sim.self.overflowCount() : 0;
@@ -336,6 +359,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       return { inside, minSignedMm: minSigned * 1000, closestPair, selfCrossings, firstCrossing };
     }
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
+    ipcStart: process.env.LIVE_IPC_START === "1",
     ipcFrame: process.env.LIVE_IPC_FRAME === undefined ? null : Number(process.env.LIVE_IPC_FRAME),
     everyFrame: process.env.LIVE_AUDIT_EVERY_FRAME === "1",
     shortStart: process.env.LIVE_SHORT_START === "1" });

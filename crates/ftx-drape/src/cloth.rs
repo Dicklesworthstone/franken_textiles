@@ -6212,7 +6212,7 @@ impl Solver {
     pub(crate) fn step_at_body(
         &mut self,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
     ) -> Result<SolveReport, Refusal> {
         self.check_liquid_mass()?;
         self.model.check_attached_mass()?;
@@ -6245,7 +6245,7 @@ impl Solver {
     pub(crate) fn step_at_body_with_guess(
         &mut self,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
         guess: &[Vec3],
     ) -> Result<SolveReport, Refusal> {
         if guess.len() != self.x.len() {
@@ -6515,14 +6515,14 @@ impl Solver {
         Ok(())
     }
 
-    fn step_inner(&mut self, h: f64, body_start: Option<&[Vec3]>) -> Result<SolveReport, Refusal> {
+    fn step_inner(&mut self, h: f64, body_start: Option<&Contact>) -> Result<SolveReport, Refusal> {
         self.step_inner_with_guess(h, body_start, None)
     }
 
     fn step_inner_with_guess(
         &mut self,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
         guess: Option<&[Vec3]>,
     ) -> Result<SolveReport, Refusal> {
         self.step_inner_from_source(h, body_start, guess, None)
@@ -6531,7 +6531,7 @@ impl Solver {
     fn step_inner_from_source(
         &mut self,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
         guess: Option<&[Vec3]>,
         accepted_positions: Option<&[Vec3]>,
     ) -> Result<SolveReport, Refusal> {
@@ -6580,11 +6580,7 @@ impl Solver {
             })
             .collect();
         if let Some(c) = &mut self.contact {
-            if let Some(b) = body_start {
-                c.update_lag_motion(&x0, &x0, h, Some(b));
-            } else {
-                c.update_lag(&x0, &x0, h);
-            }
+            c.update_lag_motion(&x0, None, h, body_start);
         }
         let ctx = StepContext::ImplicitEuler {
             xt: &xt,
@@ -6635,11 +6631,7 @@ impl Solver {
             if !c.has_friction() {
                 break;
             }
-            if let Some(b) = body_start {
-                c.update_lag_motion(&x0, &self.x, h, Some(b));
-            } else {
-                c.update_lag(&x0, &self.x, h);
-            }
+            c.update_lag_motion(&x0, Some(&self.x), h, body_start);
             let again = match self.minimize_ctx(ctx) {
                 Ok(rep) => rep,
                 Err(e) => {
@@ -6690,7 +6682,7 @@ impl Solver {
         &mut self,
         h: f64,
         rho_inf: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
         guess: Option<&[Vec3]>,
     ) -> Result<SolveReport, Refusal> {
         let params = GeneralizedAlphaParams::new(rho_inf)?;
@@ -6723,7 +6715,7 @@ impl Solver {
             let endpoint_body =
                 if let (Some(start), Some(contact)) = (body_start, &mut self.contact) {
                     let mut accepted_body = contact.body.clone();
-                    accepted_body.refit_vertices(start.to_vec())?;
+                    accepted_body.refit_vertices(start.body.vertices.clone())?;
                     Some(std::mem::replace(&mut contact.body, accepted_body))
                 } else {
                     None
@@ -6839,11 +6831,7 @@ impl Solver {
             damping: damping_step.as_ref(),
         };
         if let Some(c) = &mut self.contact {
-            if let Some(b) = body_start {
-                c.update_lag_motion(&x0, &x0, h, Some(b));
-            } else {
-                c.update_lag(&x0, &x0, h);
-            }
+            c.update_lag_motion(&x0, None, h, body_start);
         }
         // Friction, inertia and the velocity corrector retain accepted x₀/v₀/a₀; only the
         // Newton coordinates use the carried guess. Both the endpoint and elastic midpoint
@@ -6881,11 +6869,7 @@ impl Solver {
             if !c.has_friction() {
                 break;
             }
-            if let Some(b) = body_start {
-                c.update_lag_motion(&x0, &self.x, h, Some(b));
-            } else {
-                c.update_lag(&x0, &self.x, h);
-            }
+            c.update_lag_motion(&x0, Some(&self.x), h, body_start);
             let again = match self.minimize_ctx(ctx) {
                 Ok(rep) => rep,
                 Err(e) => {
@@ -8629,8 +8613,13 @@ mod strategy_and_integrator_tests {
                     .map(|(f, m)| -*f / *m)
                     .collect()
             };
-            let body_start = actual.contact.as_ref().unwrap().body.vertices.clone();
-            let body_end: Vec<_> = body_start.iter().map(|p| *p + delta).collect();
+            let body_start = actual.contact.clone().unwrap();
+            let body_end: Vec<_> = body_start
+                .body
+                .vertices
+                .iter()
+                .map(|p| *p + delta)
+                .collect();
             let guess: Vec<_> = x0.iter().map(|p| *p + delta).collect();
             let mut initialized = actual.clone();
             initialized.set_acceleration(a0.clone()).unwrap();
@@ -8664,7 +8653,7 @@ mod strategy_and_integrator_tests {
                 };
                 initialized.contact.as_mut().unwrap().update_lag_motion(
                     &x0,
-                    &x0,
+                    None,
                     h,
                     Some(&body_start),
                 );
@@ -8716,9 +8705,14 @@ mod strategy_and_integrator_tests {
     #[test]
     fn generalized_alpha_carried_refusal_restores_endpoint_body_and_cold_acceleration() {
         let mut original = generalized_alpha_contact_sheet();
-        let body_start = original.contact.as_ref().unwrap().body.vertices.clone();
+        let body_start = original.contact.clone().unwrap();
         let delta = Vec3::new(0.0001, 0., 0.00005);
-        let target: Vec<_> = body_start.iter().map(|p| *p + delta).collect();
+        let target: Vec<_> = body_start
+            .body
+            .vertices
+            .iter()
+            .map(|p| *p + delta)
+            .collect();
         let valid_guess: Vec<_> = original.x.iter().map(|p| *p + delta).collect();
         original
             .contact
@@ -8740,7 +8734,7 @@ mod strategy_and_integrator_tests {
                     guess.pop();
                 }
                 "body_start" => {
-                    start.pop();
+                    start.body.vertices.pop();
                 }
                 "non_finite" => guess[1].z = f64::NAN,
                 "newton" => solver.max_newton = 0,

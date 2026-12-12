@@ -6,7 +6,7 @@ use ftx_pattern::material_relaxation::{CompiledRelaxation, IntegrationScheme, Me
 use ftx_pattern::material_response::{CompiledMembrane, StrainDomain};
 use serde_json::{Value, json};
 
-use super::{ClothModel, SolveReport, Solver};
+use super::{ClothModel, Contact, SolveReport, Solver};
 use crate::elements::{CompressionModel, Local, Membrane, MembraneElement, effective_strain};
 
 #[cfg(test)]
@@ -251,7 +251,7 @@ impl Solver {
     pub(super) fn relaxing_step(
         &mut self,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
         guess: Option<&[Vec3]>,
     ) -> Result<SolveReport, Refusal> {
         self.relaxing_step_from_source(h, body_start, guess, None)
@@ -260,7 +260,7 @@ impl Solver {
     pub(super) fn relaxing_step_from_source(
         &mut self,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Contact>,
         guess: Option<&[Vec3]>,
         accepted_positions: Option<&[Vec3]>,
     ) -> Result<SolveReport, Refusal> {
@@ -861,8 +861,13 @@ mod carried_start_tests {
         for plastic in [false, true] {
             let mut original = sheet(plastic);
             let x0 = original.x.clone();
-            let body_start = original.contact.as_ref().unwrap().body.vertices.clone();
-            let body_end: Vec<_> = body_start.iter().map(|p| *p + translation).collect();
+            let body_start = original.contact.clone().unwrap();
+            let body_end: Vec<_> = body_start
+                .body
+                .vertices
+                .iter()
+                .map(|p| *p + translation)
+                .collect();
             let raw_guess: Vec<_> = x0.iter().map(|p| *p + translation).collect();
             let guess = original.keep_fixed(&raw_guess);
             assert_eq!(
@@ -895,11 +900,11 @@ mod carried_start_tests {
                 .contact
                 .as_mut()
                 .unwrap()
-                .update_lag_motion(&x0, &x0, h, Some(&body_start));
+                .update_lag_motion(&x0, None, h, Some(&body_start));
             let expected_energy = expected.potential(&guess, Some((&xt, h))).unwrap();
             expected.contact.as_mut().unwrap().update_lag_motion(
                 &guess,
-                &guess,
+                None,
                 h,
                 Some(&body_start),
             );

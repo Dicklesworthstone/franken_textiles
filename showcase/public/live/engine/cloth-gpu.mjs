@@ -1039,10 +1039,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (i >= C.n) { return; }
   let p = xPrev[i].xyz;
   var bestD = 1e30;
+  var startD = 1e30;
   var cp = vec3f(0.0); var cn = vec3f(0.0, 0.0, 1.0); var motion = vec3f(0.0);
   var found = false;
   if (K.floorZ.y != 0.0) {
-    bestD = p.z - K.floorZ.x; cp = vec3f(p.x, p.y, K.floorZ.x); cn = vec3f(0.0, 0.0, 1.0); found = true;
+    bestD = p.z - K.floorZ.x; startD = bestD;
+    cp = vec3f(p.x, p.y, K.floorZ.x); cn = vec3f(0.0, 0.0, 1.0); found = true;
   }
   for (var s = 0u; s < C.nColl; s++) {
     let e = K.sph[2u * s];
@@ -1052,6 +1054,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let d = len - e.w;
     if (d < bestD) {
       bestD = d;
+      startD = length(p - b.xyz) - e.w;
       cn = select(vec3f(0.0, 0.0, 1.0), rel / len, len > 1e-12);
       cp = e.xyz + e.w * cn;
       motion = e.xyz - b.xyz;
@@ -1059,7 +1062,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   let r = P.a.z;
-  let lam = P.a.w * max(0.0, r - bestD);
+  let lam = P.a.w * max(0.0, r - startD);
   contact[3u * i] = vec4f(cp, select(0.0, 1.0, found));
   contact[3u * i + 1u] = vec4f(cn, lam);
   contact[3u * i + 2u] = vec4f(motion, 0.0);

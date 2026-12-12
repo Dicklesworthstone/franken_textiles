@@ -2793,16 +2793,20 @@ impl Contact {
 
     /// Freezes the friction pairs (normal forces, tangent bases, contact weights) at `x` for a step of
     /// size `h` starting at `x_start` (IPC lagged friction).
+    #[cfg(test)]
     pub(crate) fn update_lag(&mut self, x_start: &[Vec3], x: &[Vec3], h: f64) {
-        self.update_lag_motion(x_start, x, h, None);
+        self.update_lag_motion(x_start, Some(x), h, None);
     }
 
+    /// Before Newton, freeze the load on the accepted **pair** of surfaces.
+    /// A refresh (`Some(iterate)`) uses the new cloth and the endpoint body.
+    /// In both cases slip spans the full motion of the same material points.
     pub(crate) fn update_lag_motion(
         &mut self,
         x_start: &[Vec3],
-        x: &[Vec3],
+        iterate: Option<&[Vec3]>,
         h: f64,
-        body_start: Option<&[Vec3]>,
+        body_start: Option<&Self>,
     ) {
         self.lag.clear();
         self.lag_x = x_start.to_vec();
@@ -2810,15 +2814,19 @@ impl Contact {
         if !self.has_friction() {
             return;
         }
-        // Normal forces, tangents and contact weights from `x` (the latest iterate); slip is measured
-        // from the start of the step.
-        for pair in self.candidates(x, None, self.activation_range()) {
+        let x = iterate.unwrap_or(x_start);
+        let initial = body_start.filter(|_| iterate.is_none());
+        let candidates = initial
+            .unwrap_or(self)
+            .candidates(x, None, self.activation_range());
+        let body = initial.map_or(&self.body, |c| &c.body);
+        for pair in candidates {
             let p = self.pair_params(pair);
             let active_mu = self.pair_stick_slip(pair).map_or(p.mu, |s| s.mu_s);
             if active_mu <= 0.0 {
                 continue;
             }
-            let st = stencil(pair, x, &self.body, &self.cloth);
+            let st = stencil(pair, x, body, &self.cloth);
             let (kind, beta) = classify(pair, &st.pts);
             let d2 = squared_distance_f64(st.pts, kind);
             let d = d2.sqrt();
@@ -2848,7 +2856,12 @@ impl Contact {
                 tangent: tangent_basis(n),
                 lambda,
                 body_slip: body_start.filter(|_| !pair.is_self_contact()).map(|start| {
-                    let d = motion::body_delta(pair, start, &self.body.vertices, &self.body);
+                    let d = motion::body_delta(
+                        pair,
+                        &start.body.vertices,
+                        &self.body.vertices,
+                        &self.body,
+                    );
                     (0..4)
                         .map(|i| d[i] * beta[i])
                         .fold(Vec3::ZERO, |a, b| a + b)
@@ -3243,6 +3256,55 @@ mod tests {
             kappa: 10.0,
             mu: 0.3,
             eps_v: 1e-3,
+        }
+    }
+
+    #[test]
+    fn moving_lag_keeps_accepted_load_then_refreshes_at_the_endpoint() {
+        let plane = Body::new(
+            vec![
+                Vec3::new(-0.1, -0.1, 0.0),
+                Vec3::new(0.1, -0.1, 0.0),
+                Vec3::new(0.0, 0.1, 0.0),
+            ],
+            vec![[0, 1, 2]],
+            0.02,
+        )
+        .unwrap();
+        let x = [
+            Vec3::new(-0.01, -0.01, 0.001),
+            Vec3::new(0.01, -0.01, 0.001),
+            Vec3::new(0.0, 0.01, 0.001),
+        ];
+        let mut start = Contact::new(plane, params(), vec![[0, 1, 2]], |a, b| {
+            (x[a] - x[b]).norm()
+        });
+        let h = 0.01;
+        start.update_lag(&x, &x, h);
+        assert_eq!(start.lag.len(), 3);
+        // Withdrawal takes every old cloth point beyond activation at the
+        // endpoint. Approach moves the old points through the offset.
+        for dz in [-0.002, 0.0008] {
+            let delta = Vec3::new(0.001, 0.0, dz);
+            let mut end = start.clone();
+            let vertices = start.body.vertices.iter().map(|p| *p + delta).collect();
+            end.body.refit_vertices(vertices).unwrap();
+            end.update_lag_motion(&x, None, h, Some(&start));
+            let carried = x.map(|p| p + delta);
+            assert_eq!(end.lag.len(), start.lag.len());
+            for (f, original) in end.lag.iter().zip(&start.lag) {
+                assert_eq!(f.pair, original.pair);
+                assert_eq!(f.lambda, original.lambda);
+                let (_, g, _) = end.friction_local(f, &carried);
+                assert!(g.iter().all(|v| v.abs() < 1e-12));
+                let (_, sliding, _) = end.friction_local(f, &x);
+                assert!(sliding.iter().any(|v| v.abs() > 1e-6));
+            }
+            end.update_lag_motion(&x, Some(&carried), h, Some(&start));
+            assert_eq!(end.lag.len(), 3);
+            let separated = carried.map(|p| p + Vec3::new(0.0, 0.0, 0.002));
+            end.update_lag_motion(&x, Some(&separated), h, Some(&start));
+            assert!(end.lag.is_empty());
         }
     }
 

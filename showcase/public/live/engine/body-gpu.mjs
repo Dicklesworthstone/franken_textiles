@@ -222,7 +222,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let qMoved = old0.xyz + old2.xyz;
     let oldD = dot(old1.xyz, p - qMoved);
     if (old0.w != 0.0 && oldD < 0.0) {
-      let lam = P.a.w * max(0.0, P.a.z - oldD);
+      let lam = P.a.w * max(0.0, P.a.z - dot(old1.xyz, p - old0.xyz));
       contact[3u * i] = vec4f(qMoved, 1.0);
       contact[3u * i + 1u] = vec4f(old1.xyz, lam);
     } else {
@@ -247,7 +247,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     nrm = s * rel / dist;
     signedD = s * dist;
   }
-  let lam = P.a.w * max(0.0, P.a.z - signedD);
+  // The normal penalty acts on the end plane. Freeze Coulomb's load at
+  // the start of the substep, along that plane's normal. Comparing the
+  // old cloth with q1 would add k times the arm's travel to the load.
+  let startD = signedD + dot(nrm, q1 - q0);
+  let lam = P.a.w * max(0.0, P.a.z - startD);
   contact[3u * i] = vec4f(q1, 1.0);
   contact[3u * i + 1u] = vec4f(nrm, lam);
   contact[3u * i + 2u] = vec4f(q1 - q0, 0.0);
