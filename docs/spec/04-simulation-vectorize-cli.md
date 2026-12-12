@@ -181,9 +181,10 @@ Rules:
 - Each point is in its piece's drafted frame. On a `.L` instance, x is mirrored, as for internal marks.
 - A button through a buttonhole pairs the button's centre on the underlap with the buttonhole's end nearest the edge
   on the overlap. A hook and eye meeting edge to edge pairs two points on the two free edges.
-- A point within 1e-3 mm of the outline must lie on an edge that no seam sews. It becomes a boundary sample of that
-  edge. If one of its own segment's end samples, other than the edge's two end samples, lies within `0.25·spacing`, that
-  sample moves onto the point; otherwise the point is inserted between the two.
+- A point within 1 mm of the sampled outline must lie on an edge that no seam sews. The 1 mm allows for a point on a
+  curved edge, which lies off the straight chords between samples. The point moves onto the nearest chord and becomes
+  a boundary sample of that edge. If one of its own segment's end samples, other than the edge's two end samples, lies
+  within `0.25·spacing`, that sample moves onto the point; otherwise the point is inserted between the two.
 - A point inside the outline becomes a pinned interior vertex: CVT never moves it. Grid points within `0.5·spacing` of
   it are dropped.
 - A point on a sewn edge or outside the outline refuses. So do a pair that joins a point to itself, an unknown instance,

@@ -1916,10 +1916,15 @@ fn authored_closures(pattern: &Pattern, simulated: &[&str]) -> Result<Vec<Closur
     Ok(ends)
 }
 
-/// Places one instance's closure points on its outline (spec 04 §2.8). A point within 1e-3 mm of the outline must
-/// lie on an unsewn edge: it takes the place of the edge's nearest interior sample when that is within a quarter
-/// spacing (so no sliver edge is made), otherwise it is inserted between samples. Points inside the outline are
-/// left for the interior; points outside refuse. Returns whether any edge's samples changed.
+/// How near the sampled outline a closure point is taken to lie on it (mm): an authored point on a curved edge lies
+/// up to a chord's sagitta off the straight segments between samples (spec 04 §2.8).
+const CLOSURE_ON_OUTLINE_MM: f64 = 1.0;
+
+/// Places one instance's closure points on its outline (spec 04 §2.8). A point within [`CLOSURE_ON_OUTLINE_MM`] of
+/// the sampled outline must lie on an unsewn edge: it moves onto the nearest outline segment and takes the place of
+/// that segment's nearer interior sample when that is within a quarter spacing (so no sliver edge is made),
+/// otherwise it is inserted between the two. Points inside the outline are left for the interior; points outside
+/// refuse. Returns whether any edge's samples changed.
 fn anchor_boundary_closure_points(
     inst_id: &str,
     edge_samples: &mut [(String, String, Vec<Vec2>, bool)],
@@ -1951,7 +1956,7 @@ fn anchor_boundary_closure_points(
         let Some((d, ei, si, proj)) = best else {
             continue;
         };
-        if d > 1e-3 {
+        if d > CLOSURE_ON_OUTLINE_MM {
             if !point_in_polygon(*p, &outline) {
                 return Err(Refusal::new(
                     RefusalCode::OutOfRange,
@@ -3018,6 +3023,20 @@ mod tests {
         // Without closures the mesh is the one the pattern always made.
         let plain = build_garment(&Pattern::new(closed_fronts(json!([]))), 12.0).unwrap();
         assert_eq!(plain.pairs.len(), seam_pairs);
+    }
+
+    #[test]
+    fn a_closure_point_on_a_curved_free_edge_joins_the_sampled_outline() {
+        // `rect`'s right edge is a quad curve bowed in to x = 97 at its middle: the point lies on the curve, off the
+        // straight chords between the outline's samples.
+        let doc = json!({"schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [rect("A", 100.0, 50.0), rect("B", 80.0, 50.0)], "seams": [],
+            "closures": [{"id": "hook", "a": "A", "b": "B", "points": [[[97, 25], [40, 25]]]}]});
+        let g = build_garment(&Pattern::new(doc), 12.0).unwrap();
+        let &(a, b) = g.pairs.last().unwrap();
+        assert!(g.index[&("A".to_string(), "right".to_string())].contains(&a));
+        assert!(norm2(g.verts2d[a] - Vec2::new(97.0, 25.0)) < CLOSURE_ON_OUTLINE_MM);
+        assert!(norm2(g.verts2d[b] - Vec2::new(40.0, 25.0)) < 1e-9);
     }
 
     #[test]
