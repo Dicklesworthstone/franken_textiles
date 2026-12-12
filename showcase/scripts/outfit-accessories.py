@@ -35,6 +35,7 @@ def zouave(m, f, size):
         it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), lift=0.016)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), lift=0.02)
         it.cross_strap(m, f, colour=BROWN, from_side=1, to_theta=-0.75, to_z=w, width=0.02)
+        it.shoes(m, f, colour=BLACK)
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
         it.front_panel(m, f, "vest", "cloth", "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.04, half_angle=0.5, lift=0.006)
@@ -42,6 +43,7 @@ def zouave(m, f, size):
         it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), lift=0.014)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), lift=0.018)
         it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=1.4, to_z=w, width=0.018)
+        it.shoes(m, f, colour=BLACK)
     return top
 
 
@@ -77,6 +79,7 @@ def hussar_pelisse(m, f, size):
     if size == "child-5y":
         it.waistband(m, f, "brocade_belt", "bullion", "#b8923e", centre=w + 0.01, width=0.05, lift=0.01, thickness=0.003)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
+    it.shoes(m, f, colour=BLACK)
     return None
 
 
@@ -130,6 +133,7 @@ def landsknecht(m, f, size):
 def renaissance(m, f, size):
     top = it.beret(m, f, crown="#2f62c7", band_colour="#2e8a55", piping="#e98fb4", puffs="#e98fb4")
     it.bow(m, f, colour="#ec8fb9", centre=f.waist_z + 0.03)
+    it.shoes(m, f, colour="#3b2a20")
     return top
 
 
@@ -143,12 +147,20 @@ def viking(m, f, size):
     else:
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2")
         it.pelt(m, f, colour="#8a7f70", head_colour="#7d7264")
+    it.shoes(m, f, colour="#3a2617")
     return top
 
 
 def TAU_M(a):
     return 2 * math.pi - a
 
+
+# The underlay seen through each slashed piece (the right and left cloth of a pair cut in two): from the patterns'
+# underlay pieces and the photos.
+SLASH_UNDERLAYS = {
+    "landsknecht": {"doublet::front": ("#e2bd45", "#efe7d2"), "doublet::sleeve_lower": ("#e2bd45", "#efe7d2")},
+    "renaissance-dress": {"dress::stomacher": "#ec8fb9", "dress::sleeve_lower": "#ec8fb9"},
+}
 
 OUTFITS = {"zouave": zouave, "zouave-turban": zouave_turban, "hussar-dolman": hussar_dolman,
            "hussar-pelisse": hussar_pelisse, "prussian-tunic": prussian, "generals-tunic": generals,
@@ -172,6 +184,13 @@ def main():
     mesh = Mesh()
     top = OUTFITS[outfit](mesh, fig, size)
     it.applied_fur(mesh, drape)
+    under = SLASH_UNDERLAYS.get(outfit)
+    if under:
+        try:
+            pattern = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
+        it.slashes(mesh, drape, pattern, under)
     if colours:
         it.applied_overlays(mesh, drape, colours)
     parts = mesh.document()

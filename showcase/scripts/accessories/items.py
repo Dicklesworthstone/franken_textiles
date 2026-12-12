@@ -1078,9 +1078,86 @@ def applied_overlays(mesh, drape, colours, lift=0.0026, step=0.003, grid=0.004):
         if not len(tri):
             continue
         p3, n3 = _map_flat(drape, host, pts)
-        verts = p3 + n3 * lift
+        # braid and lace sit over the facings they edge
+        verts = p3 + n3 * (lift + (0.0008 if _kind_of(label) == "bullion" else 0.0))
         # keep each triangle's winding facing out (its normal along the cloth's)
         a, b, c = verts[tri[:, 0]], verts[tri[:, 1]], verts[tri[:, 2]]
         flip = np.einsum("ij,ij->i", np.cross(b - a, c - a), n3[tri].mean(axis=1)) < 0
         tri[flip] = tri[flip][:, ::-1]
         mesh.add(f"applied_{label.replace(' ', '_')}", _kind_of(label), colour, verts, tri)
+
+
+def overlay_polygon(mesh, drape, instance, poly, pid, material, colour, lift, step=0.002, grid=0.003, puff=0.0):
+    """A polygon given on the flat cut (board coordinates, metres) laid on the settled host instance as a smooth layer
+    `lift` proud of the cloth (and `puff` more at its middle)."""
+    from scipy.spatial import Delaunay
+    lo, hi = drape.panels[instance]
+    faces = drape.faces
+    host = faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]
+    if len(poly) < 3 or not len(host):
+        return False
+    rim = _resample(poly, step)
+    lo2, hi2 = poly.min(0), poly.max(0)
+    gx, gy = np.meshgrid(np.arange(lo2[0] + grid / 2, hi2[0], grid), np.arange(lo2[1] + grid / 2, hi2[1], grid))
+    inner = np.stack([gx.ravel(), gy.ravel()], 1)
+    inner = inner[_inside(inner, poly)] if len(inner) else inner
+    if len(inner):
+        dist = np.min(np.linalg.norm(inner[:, None, :] - rim[None, :, :], axis=2), axis=1)
+        inner, dist = inner[dist > grid * 0.45], dist[dist > grid * 0.45]
+    pts = np.concatenate([rim, inner]) if len(inner) else rim
+    depth = np.concatenate([np.zeros(len(rim)), dist / max(dist.max(), 1e-9)]) if len(inner) else np.zeros(len(rim))
+    try:
+        tri = Delaunay(pts).simplices
+    except Exception:  # noqa: BLE001  (a degenerate outline: nothing to lay)
+        return False
+    tri = tri[_inside(pts[tri].mean(axis=1), poly)]
+    if not len(tri):
+        return False
+    p3, n3 = _map_flat(drape, host, pts)
+    verts = p3 + n3 * (lift + puff * np.sqrt(depth))[:, None]
+    a, b, c = verts[tri[:, 0]], verts[tri[:, 1]], verts[tri[:, 2]]
+    flip = np.einsum("ij,ij->i", np.cross(b - a, c - a), n3[tri].mean(axis=1)) < 0
+    tri[flip] = tri[flip][:, ::-1]
+    mesh.add(pid, material, colour, verts, tri)
+    return True
+
+
+def _piece_to_board(drape, piece, instance):
+    """The map from a piece's own frame (mm) to the flat cut of one of its instances (m): a translation, after mirroring x
+    for a `.L` instance, found by matching the piece's corners to the instance's flat points."""
+    lo, hi = drape.panels[instance]
+    flat = drape.flat[lo:hi]
+    corners = np.array(list(piece["vertices"].values()), dtype=np.float64) / 1000.0
+    mirror = instance.endswith(".L")
+    if mirror:
+        corners = corners * np.array([-1.0, 1.0])
+    offset = flat.min(0) - corners.min(0)
+    for _ in range(3):
+        moved = corners + offset
+        near = flat[np.argmin(np.linalg.norm(moved[:, None, :] - flat[None, :, :], axis=2), axis=1)]
+        offset = offset + np.median(near - moved, axis=0)
+    return lambda pts: (np.asarray(pts, dtype=np.float64) / 1000.0) * (np.array([-1.0, 1.0]) if mirror else 1.0) + offset
+
+
+def slashes(mesh, drape, pattern, underlay, lift=0.0034, puff=0.004):
+    """The slashes cut in a piece (a closed lens mark around a cut line) as openings showing the underlay puffing
+    through: each lens laid on the draped piece in the underlay's colour, a little proud at its middle. `underlay` maps a
+    piece id (as packed, `doublet::front`) to its colour, or to (right, left) for a pair cut in two cloths."""
+    count = 0
+    # a garment draped alone packs its pieces without the garment's prefix (`sleeve_lower`, not `dress::sleeve_lower`)
+    by_name = {**underlay, **{k.split("::")[-1]: v for k, v in underlay.items()}}
+    for piece in pattern["pieces"]:
+        colour = by_name.get(piece["id"])
+        if not colour:
+            continue
+        marks = piece.get("internal", [])
+        cuts = [np.asarray(m["pts"], dtype=np.float64) for m in marks if m.get("kind") == "cut" and len(m.get("pts", [])) == 2]
+        lenses = [np.asarray(m["pts"], dtype=np.float64) for m in marks
+                  if m.get("kind") == "draw" and len(m.get("pts", [])) >= 8 and any(_inside(c.mean(0, keepdims=True), np.asarray(m["pts"], dtype=np.float64))[0] for c in cuts)]
+        for instance in [k for k in drape.panels if k == piece["id"] or k.startswith(piece["id"] + ".")]:
+            to_board = _piece_to_board(drape, piece, instance)
+            c = colour if isinstance(colour, str) else colour[1 if instance.endswith(".L") else 0]
+            for lens in lenses:
+                if overlay_polygon(mesh, drape, instance, to_board(lens), "slashes_" + c.lstrip("#"), "cloth", c, lift, puff=puff):
+                    count += 1
+    return count
