@@ -385,7 +385,7 @@ parts (torso, head, arms, legs) taken together as one triangle soup.
 | Step | Rule |
 |---|---|
 | Groups | Union-find over all sewing pairs. Each connected component of paired vertices is one sewing group, so a shoulder tip shared by three seams has one target. |
-| Target | The group's mean position m. If `sd(m) < 8 mm` (clearance 0.008 m), replace it with `q + n·0.008`. |
+| Target | The group's mean position m. If `sd(m) < 8 mm` (clearance 0.008 m), replace it with `q + n·0.008`. A seam may name the side that stays, `presew: "a"` or `"b"` (native extension). Its groups then take the mean of that side's members only, so the other side's samples move onto it. An example is a gathered crown drawn onto a band the head holds, where the mean would lift the band off the head. Any other `presew` value refuses. |
 | Seam displacement | `disp[v] = 1.0·(m − P[v])` for every group member. Group members are fixed. |
 | Spread | Jacobi harmonic smoothing on the triangle-edge graph, **400** iterations. A free vertex (not fixed, degree > 0) takes the mean of its neighbours' displacements from the previous iteration. |
 | Closures | A group made only of closure vertices (§2.8) is not fixed and drives no spreading. After the spread its members move to its target. A button then pinches the two layers it joins at one point. Fixed, a row of buttons down a lap would spread its pull over the whole lap and draw both layers into one surface. |

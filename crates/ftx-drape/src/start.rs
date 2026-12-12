@@ -502,8 +502,9 @@ fn degrees(n: usize, edges: &[(usize, usize)]) -> Vec<f64> {
 
 /// Pre-sew (spec 04 §4.2): every sewing group moves to its mean (pushed to `clearance` outside the body
 /// when closer), the rest of each piece follows by harmonic spreading, then everything is pushed out to
-/// `0.6·clearance`. A closure's group moves to its mean too but does not drive the spreading (§2.8). Returns the
-/// pre-sewn positions and the groups.
+/// `0.6·clearance`. A closure's group moves to its mean too but does not drive the spreading (§2.8). A group on a seam
+/// that names the side that stays (`presew`) moves to that side's mean instead. Returns the pre-sewn positions and
+/// the groups.
 #[must_use]
 pub fn presew(
     mesh: &GarmentMesh,
@@ -523,9 +524,19 @@ pub fn presew(
         .iter()
         .flat_map(|&(a, b)| [a, b])
         .collect();
+    // A seam that names the side that stays (`presew`, §4.2) has its group meet at that side's samples.
+    let mut stays = std::collections::BTreeSet::new();
+    for seam in &mesh.seams {
+        match seam.presew_stays {
+            Some(crate::garment::SeamSide::A) => stays.extend(seam.side_a.iter().copied()),
+            Some(crate::garment::SeamSide::B) => stays.extend(seam.side_b.iter().copied()),
+            None => {}
+        }
+    }
     let mut pinches = Vec::new();
     for g in &groups {
-        let mut m = mean(wrapped, g);
+        let staying: Vec<usize> = g.iter().copied().filter(|v| stays.contains(v)).collect();
+        let mut m = mean(wrapped, if staying.is_empty() { g } else { &staying });
         let near = body.nearest(m);
         if (m - near.point).dot(near.normal) < clearance {
             m = near.point + near.normal * clearance;
@@ -1988,6 +1999,75 @@ mod tests {
                 assert_eq!(*p, wrapped[i], "vertex {i}: a closure moves no other cloth");
             }
         }
+    }
+
+    #[test]
+    fn presew_moves_a_seam_onto_the_side_that_stays() {
+        // A crown's rim sewn to a band: with `presew: "b"` the band stays where it was wrapped and the rim comes to it.
+        let panel = |id: &str| {
+            serde_json::json!({"id": id, "cut": {"qty": 1}, "grain": [[10, 10], [10, 40]],
+                "vertices": {"a": [0, 0], "b": [80, 0], "c": [80, 60], "d": [0, 60]},
+                "edges": [{"id": "e0", "from": "a", "to": "b"}, {"id": "e1", "from": "b", "to": "c"},
+                    {"id": "e2", "from": "c", "to": "d"}, {"id": "e3", "from": "d", "to": "a"}],
+                "placement": {"part": "torso"}})
+        };
+        let doc = |presew: Option<&str>| {
+            let mut seam = serde_json::json!({"id": "join", "a": "crown/e0", "b": "band/e2"});
+            if let Some(side) = presew {
+                seam["presew"] = serde_json::json!(side);
+            }
+            serde_json::json!({"schema": "fabric-pattern/1", "units": "mm",
+                "pieces": [panel("crown"), panel("band")], "seams": [seam]})
+        };
+        let mesh = crate::garment::build_garment(&ftx_pattern::Pattern::new(doc(Some("b"))), 10.0)
+            .unwrap();
+        let wrapped: Vec<Vec3> = mesh
+            .verts2d
+            .iter()
+            .zip(&mesh.owner)
+            .map(|(p, &o)| Vec3::new(p.x * MM, p.y * MM, 0.2 + 0.05 * o as f64))
+            .collect();
+        let (q, _) = presew(
+            &mesh,
+            &wrapped,
+            &flat_body(),
+            PRESEW_CLEARANCE,
+            PRESEW_ITERS,
+        );
+        let band = mesh.instances.iter().position(|i| i == "band").unwrap();
+        let (lo, hi) = mesh.inst_range[band];
+        for i in lo..hi {
+            assert!((q[i] - wrapped[i]).norm() < 1e-15, "band vertex {i} stays");
+        }
+        for &(a, b) in &mesh.seams[0].pairs {
+            assert!(
+                (q[a] - wrapped[b]).norm() < 1e-12,
+                "the crown's seam sample lands on the band's"
+            );
+        }
+        // Without `presew` both sides meet halfway, as the reference does.
+        let plain =
+            crate::garment::build_garment(&ftx_pattern::Pattern::new(doc(None)), 10.0).unwrap();
+        let (q, _) = presew(
+            &plain,
+            &wrapped,
+            &flat_body(),
+            PRESEW_CLEARANCE,
+            PRESEW_ITERS,
+        );
+        let (a, b) = plain.seams[0].pairs[0];
+        assert!((q[a] - (wrapped[a] + wrapped[b]) * 0.5).norm() < 1e-12);
+        let bad = ftx_pattern::Pattern::new({
+            let mut d = doc(Some("b"));
+            d["seams"][0]["presew"] = serde_json::json!("both");
+            d
+        });
+        assert!(
+            crate::garment::build_garment(&bad, 10.0)
+                .unwrap_err()
+                .message
+                .contains("presew must be")
+        );
     }
 
     fn flat_body() -> NearestTree {

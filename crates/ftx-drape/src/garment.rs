@@ -268,6 +268,18 @@ pub struct SeamRecord {
     /// Optional authored pressed-seam dihedral rest angle `θ₀ ∈ (−π, π)` (rad) from
     /// `seam.crease_angle_deg` (FTX-27a native extension; requires [`crate::BendingModel::DiscreteShells`]).
     pub crease_angle_rad: Option<f64>,
+    /// `seam.presew` (spec 04 §4.2, native extension): the side that stays put in pre-sew while the other side's
+    /// samples move onto it (a gathered crown drawn onto a band the head holds). `None`: both meet at their mean.
+    pub presew_stays: Option<SeamSide>,
+}
+
+/// One side of a seam.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeamSide {
+    /// Side `a`.
+    A,
+    /// Side `b`.
+    B,
 }
 
 /// One authored interior crease or fold edge on the flat mesh (FTX-27a native extension).
@@ -2418,6 +2430,20 @@ pub fn build_garment_with_options(
             s.0.get("crease_angle_deg"),
             &format!("seam {}", s.id_text()),
         )?;
+        let presew_stays = match s.0.get("presew") {
+            None => None,
+            Some(Value::String(side)) if side == "a" => Some(SeamSide::A),
+            Some(Value::String(side)) if side == "b" => Some(SeamSide::B),
+            Some(other) => {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!(
+                        "seam {}: presew must be \"a\" or \"b\" (the side that stays), not {other}",
+                        s.id_text()
+                    ),
+                ));
+            }
+        };
         seam_info.push((
             s.id_text(),
             ia.id.clone(),
@@ -2428,6 +2454,7 @@ pub fn build_garment_with_options(
             ratio,
             gather_relief,
             crease_angle_rad,
+            presew_stays,
         ));
     }
 
@@ -2630,7 +2657,9 @@ pub fn build_garment_with_options(
     }
 
     let pos = |id: &str| ids.iter().position(|x| *x == id).unwrap_or(0);
-    for (sid, ia, ea, ib, eb, rev, ratio, gather_relief, crease_angle_rad) in seam_info {
+    for (sid, ia, ea, ib, eb, rev, ratio, gather_relief, crease_angle_rad, presew_stays) in
+        seam_info
+    {
         let pa = path_indices(&mesh.index, &ia, &ea);
         let mut pb = path_indices(&mesh.index, &ib, &eb);
         if rev {
@@ -2660,6 +2689,7 @@ pub fn build_garment_with_options(
             ratio,
             gather_relief,
             crease_angle_rad,
+            presew_stays,
         });
     }
     // Closure pairs follow the seam pairs and weld exactly as they do (spec 04 §2.8).
