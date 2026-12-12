@@ -130,41 +130,66 @@ test("skew cloth edges receive contact at the quarter point even when their midp
   await page.close();
 });
 
-test("fast opposing edges retain their order across a single substep outside the initial query", async () => {
+for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch outside the initial query with ${solver}`, {
+  skip: solver === "nedo" && !existsSync(STAGED) && "weights not staged",
+}, async () => {
   const { page, errors } = await webGpuPage(browser, base);
-  const rows = await page.evaluate(async () => {
+  const rows = await page.evaluate(async solver => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
     const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
-    // Edge 0–1 and edge 3–4 meet at 1/4 and 1/2. From a 6 mm
-    // separation they would cross at 2/3 of this 1/300 s step.
-    const uv = [0,0, 24,0, 12,10, 0,0, 12,0, 6,10].map(x => x / 1000);
-    const x = [0,0,0, 24,0,0, 12,0,-10, 6,-6,6, 6,6,6, 6,0,16].map(x => x / 1000);
-    const model = buildModel(uv, x, [0,1,2, 3,4,5], {
-      density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
-    const sim = new ClothSim(device, model, { solver: "vbd", gravity: [0,0,0], dt: 1/300, damping: 0,
-      iterations: 14, selfContact: { penaltyRadius: .003, penaltyStiffness: 20000 } });
-    await sim.ready;
-    const rows = [];
-    for (const [a,b] of [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7]]) {
-      sim.setPositions(x);
-      device.queue.writeBuffer(sim.v, 0, Float32Array.from({ length: 24 }, (_, k) => k % 4 === 2 ? (k < 12 ? a : b) : 0));
-      sim.step(1);
-      const y = await sim.readPositions();
-      const gapMm = 1000 * ((y[11] + y[14]) / 2 - (.75 * y[2] + .25 * y[5]));
-      rows.push({ a, b, gapMm, x: Array.from(y), overflow: await sim.self.overflowCount() });
+    let nedo;
+    if (solver === "nedo") {
+      const { parseFtxnedo } = await import("/live/engine/nedo-weights.mjs");
+      nedo = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
     }
-    sim.destroy();
+    // Edge 0–1 and edge 3–4 meet at 1/4 and 1/2. From a 6 mm
+    // separation they would cross at 2/3 of this 1/300 s step. Sliding
+    // moves the meeting point along edge 0–1 or off its end entirely.
+    const rows = [];
+    for (const pinch of [false, true]) {
+      const uv = [0,0, 24,0, 12,10, 0,0, 12,0, 6,10];
+      const x = [0,0,0, 24,0,0, 12,0,-10, 6,-6,6, 6,6,6, 6,0,16], tris = [0,1,2, 3,4,5];
+      if (pinch) {
+        // Turn the middle sheet flat and bring two outer walls in symmetrically.
+        x[7] = 10; x[8] = 0;
+        x.push(6,-6,-6, 6,6,-6, 6,0,-16);
+        uv.push(0,0, 12,0, 6,10);
+        tris.push(6,7,8);
+      }
+      const start = x.map(v => v / 1000);
+      const model = buildModel(uv.map(v => v / 1000), start, tris, {
+        density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+      const sim = new ClothSim(device, model, { solver, nedo, gravity: [0,0,0], dt: 1/300, damping: 0,
+        selfContact: { penaltyRadius: .003, penaltyStiffness: 20000 } });
+      await sim.ready;
+      const speeds = [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7], [0,-2.7,2.7], [0,-2.7,4.5], [0,-2.7,-6.3]];
+      for (const [a,b,slide = 0] of pinch ? speeds.slice(0, 1) : speeds) {
+        sim.setPositions(start);
+        device.queue.writeBuffer(sim.v, 0, Float32Array.from({ length: 4 * model.n }, (_, k) => {
+          if (k % 4 === 0 && k >= 12) return slide;
+          return k % 4 === 2 ? (k < 12 ? a : k < 24 ? b : -b) : 0;
+        }));
+        sim.step(1);
+        rows.push({ a, b, slide, tris, edges: Array.from(sim.edges),
+          x: Array.from(await sim.readPositions()), overflow: await sim.self.overflowCount() });
+      }
+      sim.destroy();
+    }
     device.destroy();
     return rows;
-  });
-  for (const { a, b, gapMm, x, overflow } of rows) {
+  }, solver);
+  for (const { a, b, slide, tris, edges, x, overflow } of rows) {
     const freeMm = 6 + (b - a) * 1000 / 300;
+    const alpha = (6 + slide * 1000 / 300 * (2/3)) / 24;
+    const middle = (1 - alpha)*x[2] + alpha*x[5];
+    const gapMm = 1000 * ((x[11] + x[14]) / 2 - middle);
     assert.ok(x.every(Number.isFinite));
     assert.equal(overflow, 0);
-    assert.ok(gapMm > 1, JSON.stringify({ a, b, freeMm, gapMm }));
-    if (freeMm >= 3) assert.ok(Math.abs(gapMm - freeMm) < .001, "no load on a near miss, translation or separation");
-    assert.equal(crossings(x, [0,1,2, 3,4,5], [0,1,1,2,2,0,3,4,4,5,5,3], true).count, 0);
+    if (freeMm >= 3 || alpha < 0) assert.ok(Math.abs(gapMm - freeMm) < .001, "a clear pass should remain free");
+    else assert.ok(gapMm > 1, JSON.stringify({ a, b, slide, gapMm }));
+    if (tris.length === 9) assert.ok(1000 * (middle - (x[20] + x[23]) / 2) > 1, "lower wall passed through");
+    assert.equal(crossings(x, tris, edges, true).count, 0);
   }
   assert.deepEqual(errors, []);
   await page.close();

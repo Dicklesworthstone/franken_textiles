@@ -483,6 +483,32 @@ fn baryOf(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
   let l = max(vec3f(1.0 - v - w, v, w), vec3f(0.0));
   return l / (l.x + l.y + l.z);
 }
+// The midpoint covers a face and each interior skew pair supplies a
+// possible closer edge sample. Endpoints have their own vertex queries.
+struct SamplePair { p: vec3f, q: vec3f, alpha: f32, d: f32 }
+fn samplePair(start: vec3f, finish: vec3f, edge: bool, a: vec3f, b: vec3f, c: vec3f, reach: f32) -> SamplePair {
+  let p = 0.5 * (start + finish);
+  let cq = closestOnTri(a, b, c, p);
+  var best = SamplePair(p, cq, select(1.0, 0.5, edge), length(p - cq));
+  let u = finish - start;
+  let uu = dot(u, u);
+  if (!edge || best.d >= reach + 0.5 * sqrt(uu)) { return best; }
+  let corners = array<vec3f, 3>(a, b, c);
+  for (var side = 0u; side < 3u; side++) {
+    let q = corners[side];
+    let w = corners[(side + 1u) % 3u] - q;
+    let n = cross(u, w);
+    let nn = dot(n, n);
+    if (nn <= 1e-8 * uu * dot(w, w)) { continue; }
+    let s = dot(cross(q - start, w), n) / nn;
+    let t = dot(cross(q - start, u), n) / nn;
+    if (min(s, t) <= 0.0 || max(s, t) >= 1.0) { continue; }
+    let pa = start + s * u; let pb = q + t * w;
+    let gap = length(pa - pb);
+    if (gap < best.d) { best = SamplePair(pa, pb, s, gap); }
+  }
+  return best;
+}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
@@ -490,7 +516,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // A vertex has equal endpoints. For an edge use the deformed span.
   var ea = i; var eb = i;
   if (i >= S.n) { ea = u32(xRest[i].x); eb = u32(xRest[i].y); }
-  let p = 0.5 * (xPrev[ea].xyz + xPrev[eb].xyz);
   var alpha0 = 0.0; var alpha1 = 0.0;
   let k0 = 3u * (S.n + S.E) + 3u * (${SELF_SLOTS}u * i);
   let k1 = k0 + 3u;
@@ -541,51 +566,40 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let da = ta - a; let db = tb - bb; let dc = tc - c;
     let travel = edgeTravel + sqrt(max(dot(da, da), max(dot(db, db), dot(dc, dc))));
     let reach = max(S.query, travel);
-    var cq = closestOnTri(a, bb, c, p);
-    var anchor = p;
-    var alpha = select(0.5, 1.0, ea == eb);
-    var d = length(p - cq);
-    if (ea != eb) {
-      let start = xPrev[ea].xyz;
-      let u = xPrev[eb].xyz - start;
-      let uu = dot(u, u);
-      if (d >= reach + 0.5 * sqrt(uu)) { continue; }
-      let corners = array<vec3f, 3>(a, bb, c);
-      for (var side = 0u; side < 3u; side++) {
-        let q = corners[side];
-        let w = corners[(side + 1u) % 3u] - q;
-        let n = cross(u, w);
-        let nn = dot(n, n);
-        // Parallel edges retain the face sample. End contacts already have vertex planes.
-        if (nn <= 1e-8 * uu * dot(w, w)) { continue; }
-        let s = dot(cross(q - start, w), n) / nn;
-        let t = dot(cross(q - start, u), n) / nn;
-        if (min(s, t) <= 0.0 || max(s, t) >= 1.0) { continue; }
-        let pa = start + s * u; let pb = q + t * w;
-        let gap = length(pa - pb);
-        if (gap < d) { d = gap; alpha = s; anchor = pa; cq = pb; }
-      }
-    }
+    let pair = samplePair(xPrev[ea].xyz, xPrev[eb].xyz, ea != eb, a, bb, c, reach);
+    let d = pair.d;
     if (d >= reach) { continue; }
-    let weights = baryOf(a, bb, c, cq);
+    var alpha = pair.alpha;
+    var weights = baryOf(a, bb, c, pair.q);
     var rankD = d;
     if (d >= S.query) {
-      // Outside the ordinary query, retain a plane only if these two
-      // anchors predict a side reversal close to each other. This does
-      // not certify curved paths or a change of closest feature.
       let end = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
-      let delta = anchor - cq;
+      let delta = pair.p - pair.q;
       rankD = dot(delta, end) / d;
-      if (rankD >= 0.0 || length(mix(delta, end, d / (d - rankD))) > S.penaltyR) { continue; }
+      if (rankD >= 0.0) { continue; }
+      let time = d / (d - rankD);
+      if (length(mix(delta, end, time)) > S.penaltyR) {
+        // A sliding pair can meet away from both initial anchors. Refit
+        // at the predicted plane crossing and keep the original side.
+        let at = mix(a, ta, time); let bt = mix(bb, tb, time); let ct = mix(c, tc, time);
+        let hit = samplePair(mix(xPrev[ea].xyz, xt[ea].xyz, time), mix(xPrev[eb].xyz, xt[eb].xyz, time),
+          ea != eb, at, bt, ct, S.penaltyR);
+        if (hit.d >= S.penaltyR) { continue; }
+        alpha = hit.alpha;
+        weights = baryOf(at, bt, ct, hit.q);
+        let next = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
+        rankD = dot(delta, next) / d;
+        if (rankD >= 0.0) { continue; }
+      }
     }
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
     let rest = mix(xRest[ea].xyz, xRest[eb].xyz, alpha);
     let dRest = length(rest - closestOnTri(ra, rb, rc, rest));
     let rPair = clamp(dRest, 1.0e-3, S.penaltyR);
     let fnorm = featureCross(bb - a, c - a);
-    let candN = coherentNormal(anchor, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
+    let candN = coherentNormal(pair.p, pair.q, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
     if (dot(candN, candN) <= 0.0) { continue; }
-    let signedD = dot(candN, anchor - cq);
+    let signedD = dot(candN, pair.p - pair.q);
     // Rank the predicted crossing without preloading friction at a distance.
     let clear = select(signedD, rankD, d >= S.query) - rPair;
     if (!found0 || clear < bestClear0) {
