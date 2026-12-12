@@ -161,7 +161,7 @@ export interface Fabric {
   thickness: number;
   /** How strongly the fibres return soft light at grazing angles: about 0.3 for a smooth cotton, 0.9 for a napped wool. */
   nap?: number;
-  /** Wavelength in millimetres of the fine wrinkles drawn where the cloth is compressed. A stiffer cloth wrinkles wider. */
+  /** Characteristic spacing in mm of the fine wrinkles drawn where the cloth is compressed. */
   wrinkleMm?: number;
   /** Surface optical finish: matte woven yarn (default), lustrous silk/satin, or pebbled semi-gloss leather. */
   finish?: "woven" | "silk" | "leather";
@@ -248,15 +248,19 @@ vec3 clothBump(vec3 at, vec3 n, vec2 dh){
   vec3 bumped = abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2);
   return dot(bumped, bumped) > 1e-30 ? normalize(bumped) : n;
 }
-// Each crest grows and dies along the cloth. Anchor the envelope and
-// local phase in the pattern so they follow the sleeve as it turns.
+// Two elongated fields in the pattern frame. A periodic carrier makes a
+// long compressed patch look pleated even when the solver found no pleats.
+// Skew the two grids in opposite directions so short crests can taper and
+// branch without lining up along grid rows or sliding as the sleeve turns.
 vec3 clothWrinkle(vec2 at, vec2 across){
   vec2 uv = vec2(dot(at, across), dot(at, vec2(-across.y, across.x))) / wrinkleLength;
-  float envelope = smoothstep(.2, .83, clothNoise(uv * vec2(.71, .27)));
-  float phase = 6.2832 * (uv.x + clothNoise(uv * vec2(.34, .23) + 13.5));
-  float seen = 1. - smoothstep(1., 2.4, fwidth(phase));
-  float crest = envelope * cos(phase);
-  return vec3(vec2(dFdx(crest), dFdy(crest)) * seen, .5 * (envelope - crest * seen));
+  vec2 broad = vec2(1.37 * uv.x + .18 * uv.y, .32 * uv.y - .08 * uv.x);
+  vec2 fine = vec2(2.11 * uv.x - .23 * uv.y, .48 * uv.y + .11 * uv.x);
+  vec2 relief = 2. * vec2(clothNoise(broad), clothNoise(fine + 13.5)) - 1.;
+  vec2 footprint = vec2(length(fwidth(broad)), length(fwidth(fine)));
+  vec2 weights = vec2(.85, .52) * (1. - smoothstep(vec2(.32), vec2(.82), footprint));
+  vec2 gradient = vec2(dot(weights, dFdx(relief)), dot(weights, dFdy(relief)));
+  return vec3(gradient, max(0., -dot(weights, relief)));
 }
 ` + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>${print ? `
   diffuseColor.rgb *= texture2D(clothPrint, clothMetres * ${(1 / PRINT_TILE_M).toFixed(4)}).rgb;` : ""}
@@ -273,16 +277,15 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   // (a radius of 10 cm or more) is left alone, and a fold 2 to 3 cm in radius is fully shaded.
   float bend = ${reverse ? "-" : ""}clothFold;
   diffuseColor.rgb *= 1. - .34 * smoothstep(9., 42., bend) + .07 * smoothstep(9., 42., -bend);
-  // Wrinkles finer than the solver's mesh. Where the surface is shorter than its flat pattern by a fraction e,
-  // the missing length is drawn as ripples of slope 2√e across the direction of shortening. Four fixed
-  // directions are blended, because a ripple phase taken along a turning direction does not stay regular.
+  // Blend fixed pattern directions by local shortening. Rotating the sampling
+  // grid with the strain eigenvectors would drag the texture across a crease.
   float pressed = length(clothPress);
   vec2 lean = clothPress / max(pressed, 1e-6);            // (cos 2θ, sin 2θ) of the shortened direction
   vec4 share = pow(max(vec4(lean.x, lean.y, -lean.x, -lean.y), 0.), vec4(2.));
   vec3 ripple = share.x * clothWrinkle(clothMetres, vec2(1., 0.)) + share.y * clothWrinkle(clothMetres, vec2(.7071, .7071))
     + share.z * clothWrinkle(clothMetres, vec2(0., 1.)) + share.w * clothWrinkle(clothMetres, vec2(-.7071, .7071));
-  // The slope of a sinusoid is 2π times its amplitude over wavelength.
-  // Fade in as that amplitude approaches half a drawn yarn pitch. A fixed
+  // Use a reference sinusoid of slope 2√e for the amplitude scale only.
+  // Fade in as its amplitude approaches half a drawn yarn pitch. A fixed
   // 2% strain cutoff erased nearly all the shortening in the sewn bolero.
   // This changes the lighting only, never the contact surface.
   float slope = 2. * sqrt(min(pressed, .3));
@@ -293,6 +296,6 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   ${inject?.colour ?? ""}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
   normal = clothBump(-vViewPosition, normal, wrinkleDelta);`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-6-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-7-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }
