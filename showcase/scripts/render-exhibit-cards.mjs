@@ -33,18 +33,9 @@ const captures = [
   ["measuring", "/measuring/", ".ms-photo-frame", 1, false],
   ["altering", "/altering/", ".al-drawing", 1, false],
   ["fitting", "/fitting/", ".fi-canvas", 1, false],
-  // The children's costumes with an admitted drape (the other cards are pattern sheets, made by
-  // scripts/stage-outfit-patterns.mjs). Reduced motion opens the stage on the sewn garment.
-  ["outfit-zouave", "/wardrobe/outfits/zouave/", ".mk-canvas canvas", .9, true],
-  ["outfit-zouave-turban", "/wardrobe/outfits/zouave-turban/", ".mk-canvas canvas", .9, true],
-  ["outfit-hussar-dolman", "/wardrobe/outfits/hussar-dolman/", ".mk-canvas canvas", .9, true],
-  ["outfit-hussar-pelisse", "/wardrobe/outfits/hussar-pelisse/", ".mk-canvas canvas", .9, true],
-  ["outfit-prussian-tunic", "/wardrobe/outfits/prussian-tunic/", ".mk-canvas canvas", .9, true],
-  ["outfit-generals-tunic", "/wardrobe/outfits/generals-tunic/", ".mk-canvas canvas", .9, true],
-  ["outfit-dress-tunic", "/wardrobe/outfits/dress-tunic/", ".mk-canvas canvas", .9, true],
-  ["outfit-viking", "/wardrobe/outfits/viking/", ".mk-canvas canvas", .9, true],
-  ["outfit-landsknecht", "/wardrobe/outfits/landsknecht/", ".mk-canvas canvas", .9, true],
-  ["outfit-renaissance-dress", "/wardrobe/outfits/renaissance-dress/", ".mk-canvas canvas", .9, true],
+  ...["zouave", "zouave-turban", "hussar-dolman", "hussar-pelisse", "prussian-tunic", "generals-tunic",
+    "dress-tunic", "viking", "landsknecht", "renaissance-dress"]
+    .map(id => ["outfit-" + id, "/wardrobe/outfits/" + id + "/", ".mk-canvas canvas", 1, true]),
 ];
 // Index entries that already have a film still or a review picture: name, source file and, where the
 // picture is not near 3:2, the 3:2 part of it to use (in source pixels).
@@ -97,8 +88,9 @@ const save = async (folder, name, image, quality) => {
   console.log(`${folder}/${name}.webp ${bytes.length} bytes`);
 };
 const source = file => resolve(import.meta.dirname, "..", file);
+const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
 
-for (const [name, file, part] of drawings) {
+for (const [name, file, part] of only ? [] : drawings) {
   // At 72 dpi a millimetre is 72/25.4 px. Lines are dark on white, so thicken them on the negative.
   const scale = 72 / 25.4;
   const region = Object.fromEntries(Object.entries(part).map(([key, value]) => [key, Math.round(value * scale)]));
@@ -112,8 +104,8 @@ for (const [name, file, part] of drawings) {
   const paper = [251, 248, 241], ink = [32, 44, 51];
   await save("home", name, sharp(lines).linear(paper.map((p, k) => (p - ink[k]) / 255), ink), 84);
 }
-for (const [name, file, part] of details) await save("home", name, sharp(source(file)).extract(part), 92);
-for (const name of portraits) {
+for (const [name, file, part] of only ? [] : details) await save("home", name, sharp(source(file)).extract(part), 92);
+for (const name of only ? [] : portraits) {
   const poster = sharp(source(`public/media/construction-${name}.jpg`));
   const { width, height } = await poster.metadata();
   const cut = Math.round(height * portrait.width / portrait.height);
@@ -122,8 +114,8 @@ for (const name of portraits) {
 }
 // `home` as a second argument stops here: those pictures need no served site.
 if (process.argv[3] === "home") process.exit(0);
-for (const [name, file] of strips) await save("cards", name, sharp(source(file)).resize(416), 80);
-for (const [name, file, part] of stills) {
+for (const [name, file] of only ? [] : strips) await save("cards", name, sharp(source(file)).resize(416), 80);
+for (const [name, file, part] of only ? [] : stills) {
   const picture = part ? sharp(source(file)).extract(part) : sharp(source(file));
   await save("index", name, picture.resize(thumb.width, thumb.height, { fit: "cover" }), 80);
 }
@@ -134,7 +126,6 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXE
 try {
   const context = await browser.newContext({ userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0",
     viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
-  const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
   for (const [name, route, selector, share, isCard] of captures.filter(c => !only || only.has(c[0]))) {
     const page = await context.newPage();
     page.setDefaultTimeout(120000);
@@ -144,6 +135,31 @@ try {
     // The 3D views' zoom buttons and drag hint sit over the canvas; a card shows the scene alone.
     await page.addStyleTag({ content: ".view-tools,.view-hint,.fi-turn{display:none!important}" });
     await page.evaluate(() => document.fonts.ready);
+    if (name.startsWith("outfit-")) {
+      // Two views of the same recording. Keep every pixel of the full height, from plume to sole.
+      await page.waitForFunction(() => {
+        const bar = document.querySelector(".ow-drape input[type=range]");
+        return bar && !bar.disabled && bar.value === bar.max && document.querySelector("canvas[data-frame]");
+      });
+      const tag = await page.locator(".ow-drape-tag").innerText();
+      if (!/^(Whole outfit|Dress) ·/.test(tag)) throw Error(name + " has no complete costume on stage: " + tag);
+      const portrait = async width => sharp(await stage.screenshot()).resize(width, card.height, { fit: "cover" }).png().toBuffer();
+      // Fit the actual portrait aperture, including both outstretched hands.
+      const canvas = page.locator(".ow-drape .mk-canvas");
+      await canvas.evaluate(el => { el.style.width = el.clientHeight * 410 / 560 + "px"; el.style.justifySelf = "center"; });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const full = await portrait(410);
+      await canvas.evaluate(el => { el.style.width = ""; el.style.justifySelf = ""; });
+      await page.getByRole("group", { name: "View", exact: true }).getByRole("button", { name: "Detail" }).click();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const detail = await portrait(428);
+      const paired = await sharp({ create: { ...card, channels: 3, background: "#e6dfce" } })
+        .composite([{ input: full, left: 0, top: 0 }, { input: detail, left: 412, top: 0 }]).png().toBuffer();
+      await save("cards", name.replace("outfit-", "costume-"), sharp(paired), 91);
+      await save("index", name, sharp(paired).resize(thumb.width, thumb.height), 84);
+      await page.close();
+      continue;
+    }
     // The stages fill in after their data and solver results arrive; a quiet network and a pause cover both.
     await page.waitForLoadState("networkidle").catch(() => {});
     await page.waitForTimeout(4000);
