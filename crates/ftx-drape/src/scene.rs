@@ -1462,8 +1462,16 @@ fn separate_lapped_torso_positions(
                        cyl_pts: &[(f64, f64, f64)],
                        th0: f64,
                        h0: f64,
-                       r0: f64|
+                       r0: f64,
+                       reach: f64|
      -> Option<[Vec2; 3]> {
+        // A triangle wholly outside either strip cannot reach the query disk.
+        // Test height before unwrapping, but test arc length only in the query's
+        // chart so triangles spanning the back seam still reach both sides.
+        let [a, b, c] = t.map(|v| cyl_pts[v].1 - h0);
+        if (a > reach && b > reach && c > reach) || (a < -reach && b < -reach && c < -reach) {
+            return None;
+        }
         let d0 = wrap_diff(cyl_pts[t[0]].0, th0);
         // Reject triangles on the far side of the torso so a back triangle straddling θ = ±π
         // never unwraps across 0 and falsely matches a front vertex.
@@ -1472,11 +1480,11 @@ fn separate_lapped_torso_positions(
         }
         let d1 = d0 + wrap_diff(cyl_pts[t[1]].0, cyl_pts[t[0]].0);
         let d2 = d0 + wrap_diff(cyl_pts[t[2]].0, cyl_pts[t[0]].0);
-        Some([
-            Vec2::new(d0 * r0, cyl_pts[t[0]].1 - h0),
-            Vec2::new(d1 * r0, cyl_pts[t[1]].1 - h0),
-            Vec2::new(d2 * r0, cyl_pts[t[2]].1 - h0),
-        ])
+        let [u, v, w] = [d0 * r0, d1 * r0, d2 * r0];
+        if (u > reach && v > reach && w > reach) || (u < -reach && v < -reach && w < -reach) {
+            return None;
+        }
+        Some([Vec2::new(u, a), Vec2::new(v, b), Vec2::new(w, c)])
     };
 
     // Pass 1: Tuck unsewn overhanging `inner` vertices inward behind `outer` whenever `inner`
@@ -1499,7 +1507,7 @@ fn separate_lapped_torso_positions(
         }
         let mut r_outer_min = f64::INFINITY;
         for &t in &outer_tris {
-            let Some(tri_uv) = project_tri(t, &outer_cyl, th_v, h_v, r_v) else {
+            let Some(tri_uv) = project_tri(t, &outer_cyl, th_v, h_v, r_v, pad) else {
                 continue;
             };
             let (d, weights) = point_triangle_2d_closest(Vec2::ZERO, tri_uv);
@@ -1556,7 +1564,7 @@ fn separate_lapped_torso_positions(
         }
         let mut r_need = r_u;
         for &t in &inner_tris {
-            let Some(tri_uv) = project_tri(t, &inner_cyl, th_u, h_u, r_u) else {
+            let Some(tri_uv) = project_tri(t, &inner_cyl, th_u, h_u, r_u, outer_pad) else {
                 continue;
             };
             let (d, weights) = point_triangle_2d_closest(Vec2::ZERO, tri_uv);
@@ -2058,7 +2066,7 @@ pub(crate) fn build_scene_resolved_with_options(
                         // (the scene, the layer moves and largest move in mm, the leg moves and largest in mm)
                         type Layered = (Scene, usize, f64, usize, f64);
                         let mut layered =
-                            |base: &StartState, welded: Vec<Vec3>| -> Result<Layered, Refusal> {
+                            |base: &StartState, welded: Vec<_>, lift| -> Result<Layered, Refusal> {
                                 let mut bases = vec![(welded.clone(), 0usize, 0.0_f64)];
                                 if let Some(owners) = &legs {
                                     bases.extend(separate_leg_position_candidates(
@@ -2071,7 +2079,7 @@ pub(crate) fn build_scene_resolved_with_options(
                                     let (positions, moved, max_move) = match separated_positions(
                                         &scene,
                                         &passes,
-                                        clearance,
+                                        lift,
                                         spacing,
                                         &tree,
                                         positions.clone(),
@@ -2117,7 +2125,7 @@ pub(crate) fn build_scene_resolved_with_options(
                             candidate.start_leg_separation = (legs > 0).then_some((legs, legs_mm));
                             candidate
                         };
-                        match layered(&scene.start, scene.solver.x.clone()) {
+                        match layered(&scene.start, scene.solver.x.clone(), clearance) {
                             Ok(found) => {
                                 let mut candidate = repaired(found);
                                 candidate.start_backtracked_from = scene.start_backtracked_from;
@@ -2155,7 +2163,7 @@ pub(crate) fn build_scene_resolved_with_options(
                                     for (v, &w) in scene.weld.iter().enumerate() {
                                         welded[w] = checkpoint.relaxed[v];
                                     }
-                                    layered(checkpoint, welded)
+                                    layered(checkpoint, welded, clearance)
                                 },
                             )?;
                             if let Some((_, found)) = found {
@@ -2166,6 +2174,35 @@ pub(crate) fn build_scene_resolved_with_options(
                                 note.push_str(
                                     " The same layers on each earlier relaxation checkpoint were refused too.",
                                 );
+                            }
+                        }
+                        // Radial clearance can leave a sloping shoulder or a fold less
+                        // than one cloth thickness apart in the surface normal. Only
+                        // after exhausting the original starts, try one mesh pitch
+                        // between panels. The contact law and admission stay fixed.
+                        if next_scene.is_none() && spacing > (2.0 * clearance).max(LAP_GAP_MM * MM)
+                        {
+                            match layered(&scene.start, scene.solver.x.clone(), spacing * 0.5) {
+                                Ok(found) => {
+                                    let mut candidate = repaired(found);
+                                    candidate.start_backtracked_from = scene.start_backtracked_from;
+                                    next_scene = Some(candidate);
+                                }
+                                Err(e)
+                                    if matches!(
+                                        e.code,
+                                        RefusalCode::IntersectingStart
+                                            | RefusalCode::IntersectingTrajectory
+                                    ) =>
+                                {
+                                    if let Some(note) = layer_refusal.as_mut() {
+                                        note.push_str(&format!(
+                                            " One mesh pitch apart: {}",
+                                            e.message
+                                        ));
+                                    }
+                                }
+                                Err(e) => return Err(e),
                             }
                         }
                     }
@@ -6844,6 +6881,18 @@ mod grain_tests {
                 r_out < 0.20,
                 "antipodal back triangle must not blow out front outer radius: r_out={r_out}"
             );
+        }
+        // Put the same panels across the ±π cut, where a direct min/max of
+        // the angles would discard part of the back. The box is symmetric.
+        let turn = |p: Vec3| Vec3::new(-p.x, -p.y, p.z);
+        let back: Vec<_> = input.iter().copied().map(turn).collect();
+        let (rotated, moves, _) = separate_lapped_torso_positions(
+            &back, &weld, &mesh, &frame, 0, 1, 0.006, 0.012, &tree, true,
+        )
+        .expect("layers across the angular seam");
+        assert_eq!(moves, moved);
+        for (q, p) in rotated.iter().zip(out) {
+            assert!((*q - turn(p)).norm() < 1e-10);
         }
     }
 }
