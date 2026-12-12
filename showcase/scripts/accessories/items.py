@@ -662,20 +662,20 @@ def epaulettes(mesh, fig, *, field, metal, fringe, crescent=True):
         up = np.array([0.0, 0.0, 1.0])
         centre = sh + up * 0.006 + out * 0.02
         v, f = sphere(1.0, 6, 20, squash=0.18)
-        v *= np.array([0.035, 0.03, 0.035])
+        v *= np.array([0.046, 0.04, 0.046])
         mesh.add("epaulette_field", "cloth", field, v + centre, f)
         if crescent:
             t = np.linspace(-math.pi * 0.55, math.pi * 0.55, 18)
-            pts = [centre + out * 0.03 * np.cos(a) * 1.0 + fwd * 0.03 * np.sin(a) for a in t]
-            v, f = tube(pts, 0.0045, 7)
+            pts = [centre + out * 0.04 * np.cos(a) * 1.0 + fwd * 0.04 * np.sin(a) for a in t]
+            v, f = tube(pts, 0.006, 8)
             mesh.add("epaulette_crescent", "bullion", metal, v, f)
         strap = [centre - out * 0.025 + fwd * 0.0, centre - out * 0.075 + up * 0.004]
         v, f = tube(np.linspace(strap[0], strap[1], 5), 0.006, 6)
         mesh.add("epaulette_strap", "bullion", metal, v * np.array([1, 1, 1]), f)
-        for a in np.linspace(-math.pi * 0.6, math.pi * 0.6, 22):
-            top = centre + out * 0.032 * math.cos(a) + fwd * 0.032 * math.sin(a) - up * 0.004
-            bottom = top + out * 0.008 * math.cos(a) - up * 0.045
-            v, f = tube(np.linspace(top, bottom, 4), 0.0018, 5)
+        for a in np.linspace(-math.pi * 0.62, math.pi * 0.62, 34):
+            top = centre + out * 0.043 * math.cos(a) + fwd * 0.043 * math.sin(a) - up * 0.004
+            bottom = top + out * 0.012 * math.cos(a) - up * 0.065
+            v, f = tube(np.linspace(top, bottom, 5), 0.0026, 6)
             mesh.add("epaulette_fringe", "bullion", fringe, v, f)
 
 
@@ -766,19 +766,19 @@ def profile_body(fig, z):
     return profile(sel[off <= limit + 1e-9], fig.axis, z, 0.01, n=96)
 
 
-def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar=True):
+def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar=True, flare=0.05):
     """Fur over the shoulders and down the back to `z_lo`, between two angles (a half-circle cloak from the neck):
     a shell outside the dressed surface; the stage gives it its hair."""
     rows = []
     zs = np.linspace(fig.neck_z - 0.02, z_lo, 18)
     for i, z in enumerate(zs):
         r = fig.outer(z, n=96)
-        flare = lift + 0.012 + 0.05 * (i / (len(zs) - 1)) ** 1.5
+        spread = lift + 0.006 + flare * (i / (len(zs) - 1)) ** 1.5
         row = []
         for a in np.linspace(theta_lo, theta_hi, 41):
             k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
             d = direction(a)
-            row.append(np.array([fig.axis[0] + d[0] * (r[k] + flare), fig.axis[1] + d[1] * (r[k] + flare), z]))
+            row.append(np.array([fig.axis[0] + d[0] * (r[k] + spread), fig.axis[1] + d[1] * (r[k] + spread), z]))
         rows.append(row)
     g = np.array(rows).reshape(-1, 3)
     f = []
@@ -797,19 +797,33 @@ def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar
 
 
 def pelt(mesh, fig, *, colour, head_colour):
-    """A grey pelt laid over the shoulders, its head on the chest and its tail down the back."""
-    fur_mantle(mesh, fig, "pelt", colour, z_lo=fig.neck_z - 0.22, theta_lo=-2.4, theta_hi=2.4, lift=0.004, collar=True)
-    p, d = fig.outer_point(fig.neck_z - 0.15, 0.35, 0.03)
+    """A grey wolf pelt laid round the shoulders and over the upper back, one side hanging down the left front with the
+    stuffed head at its end, snout down."""
+    # the pelt wrapped round the neck and shoulders: a thick roll of fur, lowest at the back
+    c = np.array([fig.axis[0], fig.axis[1], fig.neck_z - 0.03])
+    r = fig.outer(fig.neck_z - 0.04, n=96)
+    roll = []
+    for a in np.linspace(0.45, TAU - 0.45, 40):
+        k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
+        dip = 0.025 * (1 - math.cos(a)) / 2
+        roll.append(np.array([c[0], c[1], c[2] - dip]) + direction(a) * (r[k] + 0.018))
+    v, f = tube(roll, 0.03, 14)
+    mesh.add("pelt", "fur", colour, v, f)
+    end_z = fig.waist_z + 0.04
+    fur_strip(mesh, fig, "pelt", colour, from_side=1, to_theta=0.32, to_z=end_z, width=0.085, thickness=0.016, lift=0.006)
+    p, d = fig.outer_point(end_z - 0.035, 0.32, 0.03)
     up = np.array([0.0, 0.0, 1.0])
     side = np.cross(up, d)
-    v, f = sphere(1.0, 8, 14)
-    v *= np.array([0.045, 0.035, 0.06])
+    v, f = sphere(1.0, 10, 16)
+    v *= np.array([0.038, 0.032, 0.042])
     _place(mesh, "pelt_head", "fur", head_colour, (v, f), p, side, d, up)
-    v, f = cylinder(0.022, 0.06, 12, radius_top=0.004)
-    _place(mesh, "pelt_head", "fur", head_colour, (v, f), p - up * 0.05, side, d, -up)
-    for s in (-1, 1):
-        ear = p + up * 0.05 + side * s * 0.03
-        v, f = cylinder(0.012, 0.025, 6, radius_top=0.001)
+    v, f = cylinder(0.024, 0.065, 14, radius_top=0.009)
+    _place(mesh, "pelt_head", "fur", head_colour, (v, f), p - up * 0.025 + d * 0.006, side, d, -up)
+    v, f = sphere(0.009, 5, 8)
+    mesh.add("pelt_nose", "leather", "#1a1714", v + p - up * 0.095 + d * 0.008, f)
+    for s_ in (-1, 1):
+        ear = p + up * 0.03 + side * s_ * 0.024
+        v, f = cylinder(0.012, 0.03, 8, radius_top=0.002)
         mesh.add("pelt_head", "fur", head_colour, v + ear, f)
 
 
@@ -927,3 +941,49 @@ def slung_pelisse(mesh, fig, *, cloth, fur, braid, side=1):
         row = g[i, 1:9] + np.array([0, 0, 0])
         bv, bf = tube(row, 0.003, 5)
         mesh.add("slung_pelisse_braid", "bullion", braid, bv, bf)
+
+
+FUR_COLOURS = {"brown fur": "#6e4f35", "black fur": "#1c1917", "dark brown fur": "#3f2b1f", "grey fur": "#8d8579"}
+
+
+def _inside(points, poly):
+    """Even-odd point-in-polygon for many points."""
+    x, y = points[:, 0], points[:, 1]
+    res = np.zeros(len(points), dtype=bool)
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        cross = ((yi > y) != (yj > y)) & (x < (xj - xi) * (y - yi) / np.where(yj - yi == 0, 1e-30, yj - yi) + xi)
+        res ^= cross
+        j = i
+    return res
+
+
+def applied_fur(mesh, drape, lift=0.0025):
+    """Every applied fur strip (a fur collar, front edges, cuffs, a hem band) as fur over exactly the host cloth it
+    covers: the host's settled triangles inside the strip's outline, lifted along their normals."""
+    faces = drape.faces
+    normals = np.zeros_like(drape.cloth)
+    tri = drape.cloth[faces]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    for k in range(3):
+        np.add.at(normals, faces[:, k], n)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    count = 0
+    for patch in drape.patches:
+        cloth = patch.get("cloth", "")
+        if "fur" not in cloth or patch["instance"] not in drape.panels:
+            continue
+        lo, hi = drape.panels[patch["instance"]]
+        poly = np.asarray(patch["outline"], dtype=np.float64).reshape(-1, 2)
+        host = faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]
+        centroids = drape.flat[host].mean(axis=1)
+        keep = host[_inside(centroids, poly)]
+        if not len(keep):
+            continue
+        used, local = np.unique(keep, return_inverse=True)
+        verts = drape.cloth[used] + normals[used] * lift
+        mesh.add(f"fur_{cloth.replace(' ', '_')}", "fur", FUR_COLOURS.get(cloth, "#5b4330"), verts, local.reshape(-1, 3))
+        count += len(keep)
+    return count

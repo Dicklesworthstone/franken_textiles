@@ -136,12 +136,12 @@ def viking(m, f, size):
     w = f.waist_z
     if size == "child-5y":
         top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2")
-        it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=1.05, theta_hi=TAU_M(1.05), lift=0.01,
-                      collar=False)
+        it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=0.8, theta_hi=TAU_M(0.8), lift=0.008,
+                      collar=True, flare=0.035)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
     else:
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2")
-        it.pelt(m, f, colour="#8d8579", head_colour="#9a8f80")
+        it.pelt(m, f, colour="#8a7f70", head_colour="#7d7264")
     return top
 
 
@@ -164,6 +164,7 @@ def main():
     fig = Figure(drape, STATURE[size])
     mesh = Mesh()
     top = OUTFITS[outfit](mesh, fig, size)
+    it.applied_fur(mesh, drape)
     parts = mesh.document()
     doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
            "frame": "the packed drape's (z up, the wearer facing -y)",
