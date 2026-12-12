@@ -346,6 +346,33 @@ and 2.59% for silk. For 16 mm cotton it was 2.75% and 3.13%.
 The arms only begin to rise in this test. Keep the full lift results
 above as the evidence for underarm strain.
 
+#### Moving the independently sewn cotton openings (ftx-poj2)
+
+Start from those two accepted 35° cotton exports with zero velocity.
+Use the default live solver settings in Chromium SwiftShader, self-contact
+on, five 1/300 s steps per frame, and keep solver history throughout.
+At 1 rad/s, target rest for frames 0–17, arms up for 18–59, wave for
+60–95 and rest for 96–119. These are targets. The arms have moved
+only 0.7 rad by frame 59. No settling claim follows from the return.
+
+| Solver and spacing | Frames captured | Worst area p95 | Peak extension | Closest solver sample | Frames crossing the full display surface |
+|---|---:|---:|---:|---:|---|
+| VBD 12 mm | 120 | 4.46% | 18.24% at 61 | 1.93 mm | none detected |
+| VBD 16 mm | 69 | 4.66% | 16.20% at 60 | 1.98 mm | 35 and 39 |
+| Guarded NeDO 16 mm | 22 | 0.34% | 2.26% at 19 | 1.99 mm | none in the prefix |
+
+Both 16 mm runs were interrupted. The NeDO prefix covers only four
+frames of arm motion. At equal frame counts VBD peaked at 3.17% in
+those first 22 frames. Each VBD maximum over the captured lift is on
+the back panel by the armhole. Refinement leaves that strain unresolved.
+
+The native replay triangle check tested the welded vertices against all
+19,980 skinned display triangles before the renderer's inset. On both
+failed frames, cloth triangle 1091 crossed body triangle 7237 despite
+positive solver samples. The drawn 16 mm shell had no unresolved pairs
+against the inset form over the 69 frames. The inset is a display choice.
+These endpoint tests cannot rule out crossings between frames.
+
 #### Live sweep work and contact order (ftx-5yyl, ftx-80hp)
 
 The previous strain and bend are fixed during each substep. In a
