@@ -10,7 +10,7 @@
 //    at the substep's start, with equal and opposite reactions on the two primitives.
 //
 // Candidate pairs come from a hashed grid built every substep from each cloth triangle's box swept from its position
-// at the substep's start to its inertial prediction. The penalty search visits the cells spanned by the current edge.
+// at the substep's start to its inertial prediction. Penalty queries sweep the edge over the same interval.
 // Only DAT adds extra padding for midpoint lookup. Its completeness argument (dat.rs budget sphere): a vertex
 // may end each step at most R = ½·γ·q from its own swept segment, so two primitives farther apart than q in their
 // swept boxes cannot meet within the substep. Unlike a sphere around the start, the segment lets cloth carried by a
@@ -449,7 +449,7 @@ const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(4) var<storage, read> grid: array<u32>;
 @group(0) @binding(5) var<storage, read_write> contact: array<vec4f>;
 @group(0) @binding(6) var<storage, read> xRest: array<vec4f>;
-@group(0) @binding(7) var<storage, read> inc: array<u32>;
+@group(0) @binding(7) var<storage, read> xt: array<vec4f>;
 @group(0) @binding(8) var<storage, read_write> lists: array<atomic<u32>>;
 @group(0) @binding(9) var<storage, read_write> overflow: array<atomic<u32>>;
 fn listAppend(v: u32, pSlot: u32) {
@@ -489,7 +489,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (i >= S.points) { return; }
   // A vertex has equal endpoints. For an edge use the deformed span.
   var ea = i; var eb = i;
-  if (i >= S.n) { ea = inc[S.edgeList + 2u * (i - S.n)]; eb = inc[S.edgeList + 2u * (i - S.n) + 1u]; }
+  if (i >= S.n) { ea = u32(xRest[i].x); eb = u32(xRest[i].y); }
   let p = 0.5 * (xPrev[ea].xyz + xPrev[eb].xyz);
   var alpha0 = 0.0; var alpha1 = 0.0;
   let k0 = 3u * (S.n + S.E) + 3u * (${SELF_SLOTS}u * i);
@@ -502,8 +502,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let oldN1 = contact[k1 + 1u].xyz;
   let oldT1 = vec3u(u32(contact[k1 + 2u].x), u32(contact[k1 + 2u].y), u32(contact[k1 + 2u].z));
 
-  let lo = min(xPrev[ea].xyz, xPrev[eb].xyz);
-  let hi = max(xPrev[ea].xyz, xPrev[eb].xyz);
+  let startLo = min(xPrev[ea].xyz, xPrev[eb].xyz);
+  let startHi = max(xPrev[ea].xyz, xPrev[eb].xyz);
+  let lo = min(startLo, min(xt[ea].xyz, xt[eb].xyz));
+  let hi = max(startHi, max(xt[ea].xyz, xt[eb].xyz));
+  let edgeTravel = max(length(xt[ea].xyz - xPrev[ea].xyz), length(xt[eb].xyz - xPrev[eb].xyz));
   // Every point of the edge lies in this cell range. A face within query
   // of any such point is indexed in its cell even across a grid boundary.
   let c0 = cellOf(lo, S.cell);
@@ -525,11 +528,19 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let v = tri[grid[base + j]].xyz;
     if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
     let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
-    if (any(max(a, max(bb, c)) < lo - vec3f(S.query)) || any(min(a, min(bb, c)) > hi + vec3f(S.query))) { continue; }
+    let ta = xt[v.x].xyz; let tb = xt[v.y].xyz; let tc = xt[v.z].xyz;
+    let triLo = min(min(a, min(bb, c)), min(ta, min(tb, tc)));
+    let triHi = max(max(a, max(bb, c)), max(ta, max(tb, tc)));
+    if (any(triHi < lo - vec3f(S.query)) || any(triLo > hi + vec3f(S.query))) { continue; }
     // A triangle can occupy several cells. Visit it only in the first
-    // shared cell of the current boxes (also rejects hash collisions).
-    let firstCell = max(c0, cellOf(min(a, min(bb, c)) - vec3f(S.query), S.cell));
+    // shared cell of the swept boxes (also rejects hash collisions).
+    let firstCell = max(c0, cellOf(triLo - vec3f(S.query), S.cell));
     if (any(firstCell != vec3i(x, y, z))) { continue; }
+    // The largest motion of a pair of material points is bounded by the
+    // two largest corner motions. Most candidates need no extra reach.
+    let da = ta - a; let db = tb - bb; let dc = tc - c;
+    let travel = edgeTravel + sqrt(max(dot(da, da), max(dot(db, db), dot(dc, dc))));
+    let reach = max(S.query, travel);
     var cq = closestOnTri(a, bb, c, p);
     var anchor = p;
     var alpha = select(0.5, 1.0, ea == eb);
@@ -538,7 +549,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let start = xPrev[ea].xyz;
       let u = xPrev[eb].xyz - start;
       let uu = dot(u, u);
-      if (d >= S.query + 0.5 * sqrt(uu)) { continue; }
+      if (d >= reach + 0.5 * sqrt(uu)) { continue; }
       let corners = array<vec3f, 3>(a, bb, c);
       for (var side = 0u; side < 3u; side++) {
         let q = corners[side];
@@ -555,7 +566,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         if (gap < d) { d = gap; alpha = s; anchor = pa; cq = pb; }
       }
     }
-    if (d >= S.query) { continue; }
+    if (d >= reach) { continue; }
+    let weights = baryOf(a, bb, c, cq);
+    var rankD = d;
+    if (d >= S.query) {
+      // Outside the ordinary query, retain a plane only if these two
+      // anchors predict a side reversal close to each other. This does
+      // not certify curved paths or a change of closest feature.
+      let end = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
+      let delta = anchor - cq;
+      rankD = dot(delta, end) / d;
+      if (rankD >= 0.0 || length(mix(delta, end, d / (d - rankD))) > S.penaltyR) { continue; }
+    }
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
     let rest = mix(xRest[ea].xyz, xRest[eb].xyz, alpha);
     let dRest = length(rest - closestOnTri(ra, rb, rc, rest));
@@ -564,7 +586,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let candN = coherentNormal(anchor, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
     if (dot(candN, candN) <= 0.0) { continue; }
     let signedD = dot(candN, anchor - cq);
-    let clear = signedD - rPair;
+    // Rank the predicted crossing without preloading friction at a distance.
+    let clear = select(signedD, rankD, d >= S.query) - rPair;
     if (!found0 || clear < bestClear0) {
       if (found0) {
         if (dot(nrm0, candN) < 0.75) {
@@ -577,10 +600,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
       }
       bestClear0 = clear; bestSigned0 = signedD; bestR0 = rPair;
-      found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN; alpha0 = alpha;
+      found0 = true; bt0 = v; bw0 = weights; nrm0 = candN; alpha0 = alpha;
     } else if (dot(candN, nrm0) < 0.75 && (!found1 || clear < bestClear1)) {
       bestClear1 = clear; bestSigned1 = signedD; bestR1 = rPair;
-      found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN; alpha1 = alpha;
+      found1 = true; bt1 = v; bw1 = weights; nrm1 = candN; alpha1 = alpha;
     }
   }
   } } }
@@ -654,7 +677,7 @@ export class SelfContact {
     const thickness = o.thickness ?? 1e-3, gamma = o.gamma ?? 0.85, query = o.query ?? 0.005;
     const margin = 0.5 * thickness + 1e-6;
     const penaltyR = o.penaltyRadius ?? 2e-3, penaltyK = o.penaltyStiffness ?? 1000;
-    // The penalty kernel walks the deformed edge's cells at xPrev. Only DAT
+    // The penalty kernel walks the swept edge's cells. Only DAT
     // needs the extra reach to search from a single midpoint.
     const pad = query + (this.truncate ? 0.5 * 1.25 * longest : 0) + margin;
     const cell = Math.max(1.5 * pad, 0.6 * longest);
@@ -678,10 +701,15 @@ export class SelfContact {
     // Word 0 is reset by overflowCount(). Word 1 stays set across skipped readbacks.
     this.overflow = buf(16);
     this.pred = buf(16 * n);
-    // Immutable exported rest positions for exact per-pair rest-gap exclusion in PENALTY.
-    this.xRest = buf(16 * n);
-    const xr = new Float32Array(4 * n);
+    // The immutable rest positions and edge indices share a binding so
+    // the inertial prediction fits WebGPU's eight-storage-buffer limit.
+    this.xRest = buf(16 * points);
+    const xr = new Float32Array(4 * points);
     for (let i = 0; i < n; i++) { xr[4 * i] = x[3 * i]; xr[4 * i + 1] = x[3 * i + 1]; xr[4 * i + 2] = x[3 * i + 2]; }
+    for (let i = n; i < points; i++) {
+      xr[4 * i] = sim.edges[2 * (i - n)];
+      xr[4 * i + 1] = sim.edges[2 * (i - n) + 1];
+    }
     device.queue.writeBuffer(this.xRest, 0, xr);
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
@@ -704,7 +732,7 @@ export class SelfContact {
       { p: p.fill, g: group(p.fill, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.cursor], [5, this.grid], [6, this.overflow]]), n: nt },
       { p: p.clearLists, g: group(p.clearLists, [[0, this.nU], [1, sim.contactBuf, L.offset, L.size]]), n: nv },
       { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf, 0, L.offset],
-        [6, this.xRest], [7, sim.inc], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
+        [6, this.xRest], [7, sim.xt], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
     ];
     // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
     const truncation = dx => [

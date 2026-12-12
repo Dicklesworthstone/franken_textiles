@@ -130,6 +130,46 @@ test("skew cloth edges receive contact at the quarter point even when their midp
   await page.close();
 });
 
+test("fast opposing edges retain their order across a single substep outside the initial query", async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const rows = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    // Edge 0–1 and edge 3–4 meet at 1/4 and 1/2. From a 6 mm
+    // separation they would cross at 2/3 of this 1/300 s step.
+    const uv = [0,0, 24,0, 12,10, 0,0, 12,0, 6,10].map(x => x / 1000);
+    const x = [0,0,0, 24,0,0, 12,0,-10, 6,-6,6, 6,6,6, 6,0,16].map(x => x / 1000);
+    const model = buildModel(uv, x, [0,1,2, 3,4,5], {
+      density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+    const sim = new ClothSim(device, model, { solver: "vbd", gravity: [0,0,0], dt: 1/300, damping: 0,
+      iterations: 14, selfContact: { penaltyRadius: .003, penaltyStiffness: 20000 } });
+    await sim.ready;
+    const rows = [];
+    for (const [a,b] of [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7]]) {
+      sim.setPositions(x);
+      device.queue.writeBuffer(sim.v, 0, Float32Array.from({ length: 24 }, (_, k) => k % 4 === 2 ? (k < 12 ? a : b) : 0));
+      sim.step(1);
+      const y = await sim.readPositions();
+      const gapMm = 1000 * ((y[11] + y[14]) / 2 - (.75 * y[2] + .25 * y[5]));
+      rows.push({ a, b, gapMm, x: Array.from(y), overflow: await sim.self.overflowCount() });
+    }
+    sim.destroy();
+    device.destroy();
+    return rows;
+  });
+  for (const { a, b, gapMm, x, overflow } of rows) {
+    const freeMm = 6 + (b - a) * 1000 / 300;
+    assert.ok(x.every(Number.isFinite));
+    assert.equal(overflow, 0);
+    assert.ok(gapMm > 1, JSON.stringify({ a, b, freeMm, gapMm }));
+    if (freeMm >= 3) assert.ok(Math.abs(gapMm - freeMm) < .001, "no load on a near miss, translation or separation");
+    assert.equal(crossings(x, [0,1,2, 3,4,5], [0,1,1,2,2,0,3,4,4,5,5,3], true).count, 0);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("a sheet piling onto itself on the floor: no cloth-cloth crossing with cloth-cloth contact", { skip: !existsSync(STAGED) && "weights not staged", timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
