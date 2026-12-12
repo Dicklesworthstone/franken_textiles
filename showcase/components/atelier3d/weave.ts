@@ -215,6 +215,10 @@ export function clothMaterial(fabric: Fabric, reverse = false, inject?: ClothSha
     color: reverse ? fabric.lining : print ? "#ffffff" : fabric.colour,
     map: maps.colour, normalMap: maps.normal, normalScale: new THREE.Vector2(normalDepth, normalDepth),
     roughness, metalness: 0, specularIntensity,
+    // The highlight of a filament yarn follows the grain even as the sleeve
+    // turns. Use the pattern UV frame. This is an appearance control only.
+    anisotropy: isSilk && !reverse ? sheen : 0,
+    anisotropyRotation: Math.PI / 2,
     clearcoat: isLeather ? 0.12 : 0, clearcoatRoughness: 0.48,
     sheen, sheenRoughness, sheenColor: fabric.sheen,
     side: THREE.FrontSide, envMapIntensity: isLeather || isSilk ? 1.05 : 0.9,
@@ -240,7 +244,8 @@ float clothNoise(vec2 p){
 vec3 clothBump(vec3 at, vec3 n, float h){
   vec3 sx = dFdx(at), sy = dFdy(at), r1 = cross(sy, n), r2 = cross(n, sx);
   float det = dot(sx, r1);
-  return normalize(abs(det) * n - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2));
+  vec3 bumped = abs(det) * n - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+  return dot(bumped, bumped) > 1e-30 ? normalize(bumped) : n;
 }
 // One family of parallel wrinkles across a fixed pattern direction. Returns (height, shade) for unit slope.
 vec2 clothWrinkle(vec2 at, vec2 across){
@@ -255,8 +260,10 @@ vec2 clothWrinkle(vec2 at, vec2 across){
   diffuseColor.rgb *= .93 + .14 * mottle;${isLeather ? "" : `
   // Yarn-to-yarn unevenness: faint streaks along warp and weft, faded out before they alias.
   vec2 yarn = clothMetres * yarnsPerMetre;
-  float streaks = clothNoise(vec2(yarn.x, clothMetres.y * 9.)) + clothNoise(vec2(clothMetres.x * 9., yarn.y)) - 1.;
-  diffuseColor.rgb *= 1. + .11 * streaks * (1. - smoothstep(.35, 1.1, max(fwidth(yarn.x), fwidth(yarn.y))));`}
+  vec2 streaks = vec2(clothNoise(vec2(yarn.x, clothMetres.y * 9.)), clothNoise(vec2(clothMetres.x * 9., yarn.y))) - .5;
+  // Filter warp and weft separately. At a grazing angle one can still be resolved.
+  vec2 resolved = 1. - smoothstep(vec2(.35), vec2(1.1), fwidth(yarn));
+  diffuseColor.rgb *= 1. + .11 * dot(streaks, resolved);`}
   // The bottom of a fold sees less of the room than a ridge does. Curvature is in 1/m: a body's own roundness
   // (a radius of 10 cm or more) is left alone, and a fold 2 to 3 cm in radius is fully shaded.
   float bend = ${reverse ? "-" : ""}clothFold;

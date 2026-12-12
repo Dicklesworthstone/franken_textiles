@@ -12,6 +12,8 @@ import { deflateSync, gunzipSync, inflateSync } from "node:zlib";
 import { test } from "node:test";
 import ts from "typescript";
 import { runInNewContext } from "node:vm";
+import * as THREE from "three";
+import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const showcaseRoot = join(here, "..");
@@ -26,7 +28,7 @@ async function loadTsModule(relPath, extraMocks = {}) {
     if (extraMocks[id]) return extraMocks[id];
     throw new Error(`Unexpected require('${id}') in ${relPath}`);
   };
-  runInNewContext(out, { exports: mod.exports, module: mod, require: req });
+  runInNewContext(out, { exports: mod.exports, module: mod, require: req, DecompressionStream, Uint8Array, ArrayBuffer });
   return mod.exports;
 }
 
@@ -183,6 +185,27 @@ test("10-bit 3W×H luma shader math & live 4-neighbor finite-difference normals 
 
 test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and decode cleanly", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const { restorePhysicalFrames, decodeFtxgvResponse } = await loadTsModule("components/geometry-video/streamLoader.ts", { "./codec": codec });
+  async function checkRecording(name, packed, stride, first, reference, source) {
+    const bytes = await readFile(join(showcaseRoot, `public/exhibits/${name}.fp32z`));
+    assert.deepEqual(bytes.subarray(16, 48), createHash("sha256").update(source).digest());
+    const restore = (data, start = first) => restorePhysicalFrames(packed, new Response(data), stride, start);
+    await assert.rejects(restore(bytes, first + 1), /Mismatched/);
+    await assert.rejects(restorePhysicalFrames(packed, new Response(bytes), stride + 1, first), /Mismatched/);
+    const corrupt = Buffer.from(bytes);
+    corrupt[0] ^= 1;
+    await assert.rejects(restore(corrupt), /Mismatched/);
+    await assert.rejects(restore(bytes.subarray(0, 47)), /Mismatched/);
+    await assert.rejects(restore(bytes.subarray(0, bytes.length - 4)));
+    const assembly = packed.slice(stride, first * stride);
+    await restore(bytes);
+    const got = Buffer.from(packed.buffer, packed.byteOffset, packed.byteLength);
+    assert.equal(got.length, reference.length);
+    assert.equal(Buffer.compare(got.subarray(0, stride * 4), reference.subarray(0, stride * 4)), 0);
+    assert.deepEqual(packed.subarray(stride, first * stride), assembly);
+    assert.equal(Buffer.compare(got.subarray(first * stride * 4), reference.subarray(first * stride * 4)), 0);
+    return bytes.length;
+  }
   const manifest = JSON.parse(await readFile(join(showcaseRoot, "public/exhibits/geometry-video-manifest.json"), "utf8"));
   assert.equal(manifest.display_transport_only, true);
   assert.equal(manifest.totals.exhibitsCount, 24);
@@ -193,12 +216,20 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
     const { meta, frames } = await loadExhibit(name);
     const zlibBytes = await readFile(join(showcaseRoot, `public/exhibits/${name}.ftxgv`));
     const raw = inflateSync(zlibBytes);
-    const { atlas, frames: dec } = codec.decodeStandaloneStream(meta, new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+    const { atlas, frames: dec, packed } = codec.decodeStandaloneStream(meta, new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
     assert.equal(dec.length, frames.length);
     const lastRef = frames[frames.length - 1];
     const lastDec = dec[dec.length - 1];
     const { maxCrackMm } = codec.applySeamWeldAndMeasure(lastDec, lastRef, atlas.seamPairs, meta.vertices, false);
     assert.equal(maxCrackMm, 0, `${name}.ftxgv seam crack must be 0.0000 mm`);
+    const first = meta.frames.findIndex(f => f >= meta.phases.fold + meta.phases.zip - 1);
+    const prefix = await decodeFtxgvResponse(meta, new Response(zlibBytes), { firstSewn: first, total: frames.length });
+    assert.deepEqual(prefix.packed, packed.subarray(0, first * meta.vertices * 3));
+    await assert.rejects(decodeFtxgvResponse(meta, new Response(zlibBytes), { firstSewn: first, total: frames.length + 1 }), /Mismatched/);
+    packed.fill(0, prefix.packed.length);
+    const source = await readFile(join(showcaseRoot, `public/exhibits/${name}.bin`));
+    const precision = await checkRecording(name, packed, meta.vertices * 3, first, source, source);
+    assert.ok(precision + zlibBytes.length < source.length / 3);
   }
 
   // Verify CoupledScene compact payload (ensemble-body.bin.gz + ensemble-{upper,lower}.ftxgv)
@@ -223,6 +254,43 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
   const lDec = codec.decodeStandaloneStream(trousersMeta, inflateSync(lowerGv));
   assert.equal(uDec.frames.length, jointMeta.frames);
   assert.equal(lDec.frames.length, jointMeta.frames);
+  const stride = 3 * (boleroMeta.vertices + trousersMeta.vertices);
+  const joint = new Float32Array(stride * jointMeta.frames);
+  for (let f = 0; f < jointMeta.frames; f++) {
+    joint.set(uDec.frames[f], f * stride);
+    joint.set(lDec.frames[f], f * stride + boleroMeta.vertices * 3);
+  }
+  const precision = await checkRecording("poses/ensemble", joint, stride, jointMeta.phases.fold + jointMeta.phases.zip - 1,
+    fullUnpacked.subarray(bodyUnpacked.byteLength), fullGz);
+  assert.ok(precision + bodyGz.length + upperGv.length + lowerGv.length < fullGz.length / 4);
+});
+
+test("the woven shell closes cut edges and keeps both sides welded through a fold", async () => {
+  const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
+  const { dressCloth } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": cloth, "./weave": weave });
+  const mesh = { vertices: 6, triangles: [0, 1, 2, 3, 4, 5], seams: [{ side_a: [1, 2], side_b: [3, 5] }], weld: [0, 1, 2, 1, 3, 2] };
+  const flat = [0, 0, .02, 0, .02, .02, .02, 0, .04, 0, .02, .02];
+  const garment = dressCloth(mesh, flat, weave.fabrics.greenWool);
+  const geo = garment.mesh.geometry;
+  assert.equal(geo.groups[2].count, 4 * 6);
+  for (const angle of [0, 1.2, 2.9, 0]) {
+    const points = flat.flatMap((x, i) => i % 2 ? [x, 0] : [x]);
+    points[12] = .02 + .02 * Math.cos(angle);
+    points[14] = .02 * Math.sin(angle);
+    garment.update(points);
+    const pos = geo.attributes.position.array;
+    assert.ok(pos.every(Number.isFinite) && geo.attributes.normal.array.every(Number.isFinite));
+    for (const offset of [0, 18]) for (const [a, b] of [[1, 3], [2, 5]]) {
+      for (let k = 0; k < 3; k++) assert.equal(pos[offset + a * 3 + k], pos[offset + b * 3 + k]);
+    }
+    for (let i = 0; i < 18; i++) assert.ok(Math.abs(.5 * (pos[i] + pos[18 + i]) - points[i]) < 1e-8);
+    if (angle === 0) assert.ok(pos[2] - pos[20] > .001);
+  }
+  garment.shell.thickness = 0;
+  garment.update(flat.flatMap((x, i) => i % 2 ? [x, 0] : [x]));
+  assert.equal(geo.attributes.position.array[2], geo.attributes.position.array[20]);
+  garment.dispose();
 });
 
 test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN propagation", async () => {

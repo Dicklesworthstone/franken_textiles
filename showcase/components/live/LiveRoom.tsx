@@ -138,7 +138,7 @@ export default function LiveRoom() {
               {GARMENTS.map(x => <button key={x.id} type="button" aria-pressed={garment === x.id}
                 onClick={() => { if (x.id !== garment) { setStatus({ phase: "checking" }); setGarment(x.id); setPose("rest"); setCloths([]); setCloth(x.defaultCloth); } }}>{x.name}</button>)}
             </div>
-            <p className="live-note">Each is the site&rsquo;s own sewn garment on {g.form}, exactly as the production solver left it.</p>
+            <p className="live-note">Each preview starts from a sewn garment on {g.form} and settles under GPU contact.</p>
 
             <h2 className="live-h2">Pose</h2>
             <div className="live-chips" role="group" aria-label="Poses">
@@ -154,7 +154,7 @@ export default function LiveRoom() {
                 {cloths.map(c => <button key={c.id} type="button" aria-pressed={cloth === c.id}
                   onClick={() => { if (c.id !== cloth) { setStatus({ phase: "checking" }); setCloth(c.id); setPose("rest"); } }}>{clothName(garment, c)}</button>)}
               </div>
-              <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver.</p>
+              <p className="live-note">Mass and bending vary by cloth. The preview uses estimates for some properties, including friction and layer clearance.</p>
             </>}
 
             <h2 className="live-h2">Solver</h2>
@@ -166,8 +166,9 @@ export default function LiveRoom() {
               <button type="button" aria-pressed={autoRefine} onClick={() => setAutoRefine(true)}>Refine (IPC)</button>
               <button type="button" aria-pressed={!autoRefine} onClick={() => setAutoRefine(false)}>GPU only</button>
             </div>
-            <p className="live-note">While moving, your GPU runs {nedo ? "the guarded NeDO learned optimizer polished by block descent" : "vertex block descent"} on principal compression softening and Discrete Shells bending.
-              {autoRefine ? " When a pose comes to rest, the production IPC solver refines it in the background and syncs the equilibrium back." : " Background production IPC refinement is paused."}</p>
+            <p className="live-note">During motion, your GPU runs {nedo ? "the guarded NeDO learned optimizer polished by block descent" : "vertex block descent"} with compression softening and Discrete Shells bending.
+              {autoRefine ? " At rest, the preview switches to the production result only if the cloth settles and passes contact checks." : " Background production IPC refinement is paused."}</p>
+            {status.refine?.phase === "skipped" && <p className="live-note">Keeping the GPU preview. {status.refine.reason}</p>}
 
             <h2 className="live-h2">Check</h2>
             <p className="live-note">Freeze the pose and let the production solver, the one that drafts and drapes every
@@ -178,7 +179,9 @@ export default function LiveRoom() {
             {status.check?.phase === "done" && <div className="live-verdict">
               <p><b>{status.check.settled ? "Settled." : "Not yet settled."}</b> The production solver took {status.check.steps} steps
                 and {status.check.newton} Newton iterations ({status.check.seconds?.toFixed(1)} s). Its drape is within{" "}
-                {status.check.differenceMm?.toFixed(1)} mm of the live one; residual force {status.check.residualN?.toExponential(1)} N.
+                {status.check.differenceMm?.toFixed(1)} mm of the live one. Residual force was {status.check.residualN?.toExponential(1)} N.
+                {" "}The nominal cloth-to-cloth offset was {status.check.selfContactMm?.toFixed(2)} mm.
+                {status.check.unconverged ? ` The solver missed its tolerance on ${status.check.unconverged} of those steps.` : ""}
                 {status.check.repaired ? ` To admit the pose it first moved the cloth clear of the form by up to ${status.check.repaired.maxMm.toFixed(1)} mm.` : ""}
                 {status.check.settled ? "" : " Let the cloth come to rest before checking for a closer match."}</p>
               <div className="live-chips" role="group" aria-label="Cloth on show">
@@ -201,18 +204,18 @@ export default function LiveRoom() {
               <div><dt>Refinement</dt><dd>{!autoRefine ? "Off (GPU only)"
                 : status.refine?.phase === "running" ? "Refining (IPC)…"
                 : status.refine?.phase === "done" ? `IPC · Δ ${status.refine.differenceMm?.toFixed(1) ?? "0.0"} mm (${status.refine.seconds?.toFixed(1) ?? "0"} s)`
-                : status.refine?.phase === "skipped" ? "Skipped (not admitted)"
+                : status.refine?.phase === "skipped" ? "GPU preview"
                 : "Ready on pause"}</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
               <div><dt>Clearance</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
             </dl>
-            <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy (principal
-              compression softening + Discrete Shells bending + Rayleigh internal damping), colour by colour, in WebGPU
+            <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy
+              (compression softening, Discrete Shells bending and Rayleigh internal damping), colour by colour, in WebGPU
               compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024. The neural
               optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs guarded by the
-              same monotone energy check and polished by block descent; stationary poses refine automatically with the
-              production IPC solver in WebAssembly.</p>
+              same monotone energy check and polished by block descent. The production IPC solver checks stationary poses
+              in WebAssembly when refinement is enabled.</p>
           </aside>
         </div>
       </div>

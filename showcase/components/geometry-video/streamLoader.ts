@@ -15,6 +15,34 @@ import {
 /** Maximum permitted uncompressed `.ftxgv` payload size (64 MiB) to refuse ZLIB bombs. */
 export const MAX_FTGV_RAW_BYTES = 64 * 1024 * 1024;
 
+/** Restore the board and sewn poses in an SRI-verified replay. The intervening
+ * assembly stays on the atlas. The caller discards the entire result on error. */
+export async function restorePhysicalFrames(
+  packed: Float32Array, response: Response, stride: number, first: number,
+) {
+  if (!Number.isSafeInteger(stride) || stride < 3 || stride % 3 || packed.length % stride) {
+    throw new Error("Mismatched FPZ1 garment stride");
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const head = new DataView(bytes.buffer);
+  const count = packed.length / stride;
+  if (bytes.length < 48 || head.getUint32(0) !== 0x46505a31 || head.getUint32(4, true) !== stride ||
+      head.getUint32(8, true) !== count || head.getUint32(12, true) !== first || first < 1 || first >= count) {
+    throw new Error("Mismatched FPZ1 garment recording");
+  }
+  const words = (1 + count - first) * stride;
+  const planes = await inflateZlibBrowser(bytes.subarray(48), Math.min(4 * words, MAX_FTGV_RAW_BYTES));
+  if (planes.length !== 4 * words) throw new Error("Incomplete FPZ1 garment recording");
+  const bits = new Uint32Array(packed.buffer, packed.byteOffset, packed.length);
+  for (let i = 0; i < words; i++) {
+    const zig = planes[i] | (planes[words + i] << 8) | (planes[2 * words + i] << 16) | (planes[3 * words + i] << 24);
+    const at = i < stride ? i : i + (first - 1) * stride;
+    const prev = i < 2 * stride ? 0 : bits[at - stride];
+    bits[at] = prev + ((zig >>> 1) ^ -(zig & 1));
+    if (!Number.isFinite(packed[at])) throw new Error("Invalid FPZ1 garment coordinate");
+  }
+}
+
 /** Decompress RFC 1950 ZLIB bytes using native browser `DecompressionStream("deflate")`. */
 export async function inflateZlibBrowser(
   zlibBytes: ArrayBuffer | Uint8Array,
@@ -63,9 +91,13 @@ export async function inflateZlibBrowser(
 export async function decodeFtxgvResponse(
   mesh: GarmentMeshDescriptor,
   response: Response,
+  assembly?: { firstSewn: number; total: number },
 ): Promise<{ atlas: PatternAtlas; frames: Float32Array[]; packed: Float32Array; compressedBytes: number }> {
   const buf = await response.arrayBuffer();
   const raw = await inflateZlibBrowser(buf);
-  const { atlas, frames, packed } = decodeStandaloneStream(mesh, raw);
+  if (assembly && (raw.length < 48 || new DataView(raw.buffer, raw.byteOffset).getUint32(12, true) !== assembly.total)) {
+    throw new Error("Mismatched FTGV recording length");
+  }
+  const { atlas, frames, packed } = decodeStandaloneStream(mesh, raw, assembly?.firstSewn);
   return { atlas, frames, packed, compressedBytes: buf.byteLength };
 }

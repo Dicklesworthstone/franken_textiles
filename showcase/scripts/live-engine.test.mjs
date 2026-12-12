@@ -6,6 +6,7 @@
 // cloth against itself (every cloth edge through every cloth triangle that shares no vertex with it). Logs telemetry
 // with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
+//                                                    LIVE_SHORT_START=1 uses 3+3 settling frames for a cold-start check,
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
 //                                                    LIVE_SOLVER=nedo the learned optimizer (guarded, polished by
 //                                                    block descent), LIVE_ITERS=n its passes or block-descent sweeps
@@ -45,9 +46,9 @@ after(async () => {
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump }) => {
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
-    const { skin, forwardKinematics } = await import("/live/engine/rig.mjs");
+    const { skin, forwardKinematics, packTransforms } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const dir = `/live/${garment}/`;
     const manifest = await (await fetch(dir + "manifest.json")).json();
@@ -79,20 +80,29 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       return { p50: at(0.5), p95: at(0.95), max: at(1) };
     };
     // as the page does: let the exported drape come to rest on the live contact model first
-    const settled = await engine.settle();
+    if (shortStart) console.log("Cold-start check with 3 damped and 3 free frames");
+    const settled = shortStart ? await engine.settle(3, 3) : await engine.settle();
+    if (engine.collider.frames !== 1) throw Error("Repeated skinning or grid rebuild on a stationary form");
     const frames = Math.round(seconds / (engine.substeps * engine.dt));
     const poses = [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
     const holdFrames = Math.ceil(0.15 * frames);
     const log = [];
     let holdDriftMm = null;
     const t0 = performance.now();
+    let lastPose = packTransforms(engine.transforms()), lastMoved = false;
     for (let f = 0; f < frames; f++) {
       const phase = f / frames;
       const name = poses.find(([until]) => phase < until)[1];
       // as the page does: the pose advances only with a submitted frame (at most two frames on the GPU)
       while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone();
+      const builds = engine.collider.frames;
       engine.poser.approach(engine.poser.preset(name), engine.substeps * engine.dt);
       engine.step();
+      const current = packTransforms(engine.transforms());
+      const moved = lastPose.some((x, i) => x !== current[i]);
+      if (engine.collider.frames - builds !== Number(moved || lastMoved)) throw Error("Stale or redundant body sweep");
+      lastPose = current;
+      lastMoved = moved;
       const held = f === holdFrames - 1;
       if (held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
         await engine.device.queue.onSubmittedWorkDone();
@@ -206,7 +216,8 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n, selfCrossings, overflow,
       self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish,
       x: dump ? Array.from(x) : null };
-  }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP });
+  }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
+    shortStart: process.env.LIVE_SHORT_START === "1" });
   assert.ok(!result.error, result.error);
   // LIVE_DUMP=path keeps the final cloth (solver vertices, f32 xyz) for a closer look at a failure
   if (process.env.LIVE_DUMP) writeFileSync(process.env.LIVE_DUMP, Buffer.from(Float32Array.from(result.x).buffer));

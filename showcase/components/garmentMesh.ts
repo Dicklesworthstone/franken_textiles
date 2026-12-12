@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { publishedGeometry } from "./replayAsset";
-import { decodeFtxgvResponse } from "./geometry-video/streamLoader";
+import { decodeFtxgvResponse, restorePhysicalFrames } from "./geometry-video/streamLoader";
 import { dressCloth } from "./atelier3d/garment";
 import { fabrics } from "./atelier3d/weave";
 import {cuttingTable,sampleIndex} from "./construction/replay";
@@ -48,12 +48,19 @@ export function weaveTexture() {
 export async function loadGarment(garment: Garment, signal: AbortSignal) {
   const root = `/exhibits/${garment}`;
   const data: Exhibit = await publishedGeometry(root + ".json", signal).then((r) => r.json());
-  // Prefer compact standalone .ftxgv v2 Geometry Video (~17–23 KB, 98.5% smaller than raw FP32 .bin)
-  // when published with SRI and DecompressionStream is available, falling back seamlessly to .bin.
+  // Use the atlas for assembly only. Rest coordinates set the weave and the
+  // sewn poses must preserve the recording's folds and contact clearances.
   if (typeof DecompressionStream !== "undefined") {
     try {
-      const gvResp = await publishedGeometry(root + ".ftxgv", signal);
-      const { packed } = await decodeFtxgvResponse(data, gvResp);
+      const [gvResp, precision] = await Promise.all([
+        publishedGeometry(root + ".ftxgv", signal), publishedGeometry(root + ".fp32z", signal),
+      ]);
+      const firstSewn = data.frames.findIndex(f => f >= data.phases.fold + data.phases.zip - 1);
+      const total = data.frames.length;
+      const { packed: assembly } = await decodeFtxgvResponse(data, gvResp, { firstSewn, total });
+      const packed = new Float32Array(total * data.vertices * 3);
+      packed.set(assembly);
+      await restorePhysicalFrames(packed, precision, data.vertices * 3, firstSewn);
       return createGarmentMesh(data, packed);
     } catch (err) {
       if (signal.aborted) throw err;
@@ -119,6 +126,7 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
   const dressed = dressCloth({ vertices: data.vertices, triangles: data.triangles, seams: Object.values(data.seams), panels: data.panels },
     flat, onBody ? fabrics.greenWool : fabrics.madderWool, { sewn: endpoint, edge: onBody ? "braid" : "hem" });
   const shell = dressed.shell;
+  const displayThickness = shell.thickness;
   shell.attribute("color", panelColors, 3, true);
   const contactColors = loads && new Float32Array(stride);
   if (loads && contactColors) {
@@ -230,7 +238,12 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
       lastFrame = index;
       lastSpread = separation;
     }
-    if (moved) shell.update(position.array);
+    const thickness = mode === "cloth" && !showWire ? displayThickness : 0;
+    if (moved || thickness !== shell.thickness) {
+      shell.thickness = thickness;
+      shell.detail = sampledFrame >= data.phases.fold + data.phases.zip - 1 ? 1 : 0;
+      shell.update(position.array);
+    }
     if (!onBody) {
       const scale = 1.66 / Math.max(size.y + size.z * 0.16, Math.hypot(size.x, size.z) / aspect, 0.001);
       group.scale.setScalar(scale);

@@ -2,7 +2,33 @@
 // membrane triangles with shape-function gradients, cotangent bending hinges, lumped masses) from flat rest
 // coordinates, in the layout that `WebDrapeSession.live_export` writes for real garments. Ports of
 // crates/ftx-drape/src/elements.rs `MembraneElement::new`, `Hinge::from_rest_triangles` (isometric case) and
-// `Membrane::orthotropic`. Used for test sheets; garments come from the exported production model.
+// `Membrane::orthotropic`. Garments come from the exported production model.
+
+/** Preview compression ratios are model assumptions. Use the same rule in the
+ * worker and GPU preview, leaving mixed materials and baked softening alone. */
+export function legacyCompression(header) {
+  if ((header.compression_model ?? "axis_aligned") !== "axis_aligned" ||
+      !header.materials?.every(m => (m.compression?.[0] ?? 1) >= .99 && (m.compression?.[1] ?? 1) >= .99)) return null;
+  const grams = header.source?.fabric?.areal_g_m2;
+  const b = header.bending ?? 1e-5;
+  if (grams == null) return b >= 2e-4 ? .16 : b >= 7e-5 ? .06 : b < 2e-5 ? .04 : .05;
+  return grams >= 650 && b >= 2e-4 ? .16 : grams >= 300 && b >= 7e-5 ? .06 : grams < 160 ? .04 : .05;
+}
+
+/** Never change checkpoint contact settings on resume. The posed copy can
+ * request a new offset after the original state has been restored. */
+export function upgradedSessionSettings(header, base) {
+  const s = { ...base };
+  const comp = legacyCompression(header);
+  if (!s.compression_model && comp !== null) {
+    s.compression_model = "principal";
+    s.compression = comp;
+  }
+  if (!s.bending_model && (header.bending_model ?? "quadratic") !== "discrete_shells") {
+    s.bending_model = "discrete_shells";
+  }
+  return s;
+}
 
 /** Plane-stress stiffness (Voigt e11, e22, g12) from warp/weft moduli (N/m), Poisson ratio and shear (N/m). */
 export function orthotropic(e1, e2, nu12, g12, compression = 1, transition = 1e-3) {

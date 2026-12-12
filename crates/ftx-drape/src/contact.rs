@@ -463,11 +463,7 @@ pub(crate) fn aabb(points: &[Vec3]) -> (Vec3, Vec3) {
 
 /// A swept primitive contains both endpoints of every vertex trajectory, not just its start shape.
 fn swept_box(ids: &[usize], x: &[Vec3], p: Option<&[Vec3]>) -> (Vec3, Vec3) {
-    let mut pts: Vec<Vec3> = ids.iter().map(|&i| x[i]).collect();
-    if let Some(p) = p {
-        pts.extend(ids.iter().map(|&i| x[i] + p[i]));
-    }
-    aabb(&pts)
+    padded_span(ids, x, p, 0.0)
 }
 
 /// Each box grown by half of `pad` on every side, so two boxes overlap iff they come within `pad`.
@@ -1206,6 +1202,7 @@ pub struct Contact {
     lag_x: Vec<Vec3>,
     lag_h: f64,
     near: NearCache,
+    near_self: NearCache,
 }
 
 // A liquid-domain qualification freezes physical interfaces and contact policy, not body motion
@@ -1547,6 +1544,7 @@ impl Contact {
             lag_h: 1.0,
             creases: Vec::new(),
             near: NearCache::default(),
+            near_self: NearCache::default(),
         }
     }
 
@@ -1992,6 +1990,72 @@ impl Contact {
     }
 
     fn self_candidates(&self, x: &[Vec3], p: Option<&[Vec3]>, pad: f64) -> Vec<Pair> {
+        // Both primitives move. Bound *each* endpoint of each swept chord by half the spare
+        // reach, including motion since the anchor. The intervening chord is in the same box.
+        if let Some(list) = self.near_self.current() {
+            let limit = (list.pad - pad - NEAR_MARGIN_M) * 0.5;
+            let within = |v: Vec3| v.x.abs() <= limit && v.y.abs() <= limit && v.z.abs() <= limit;
+            if limit >= 0.0
+                && pad >= 0.0
+                && x.len() == list.anchor.len()
+                && self.cloth.triangles == list.triangles
+                && self.cloth.edges == list.edges
+                && x.iter()
+                    .zip(&list.anchor)
+                    .enumerate()
+                    .all(|(i, (&v, &a))| within(v - a) && p.is_none_or(|p| within((v + p[i]) - a)))
+            {
+                return self.self_pairs_within(&list.pairs, x, p, pad);
+            }
+        }
+        let reach = pad + NEAR_SKIN_M;
+        // Stay on the fresh path outside garment scales where the rounding allowance
+        // might no longer cover both padded boxes. Swept misses keep the last static list.
+        if p.is_some()
+            || !(0.0..=1.0).contains(&pad)
+            || !x
+                .iter()
+                .all(|v| v.x.abs() < 1e4 && v.y.abs() < 1e4 && v.z.abs() < 1e4)
+        {
+            return self.fresh_self_candidates(x, p, pad);
+        }
+        let pairs = self.fresh_self_candidates(x, None, reach);
+        let out = self.self_pairs_within(&pairs, x, None, pad);
+        self.near_self.store(NearList {
+            body: self.body.generation,
+            triangles: self.cloth.triangles.clone(),
+            edges: self.cloth.edges.clone(),
+            anchor: x.to_vec(),
+            pad: reach,
+            pairs,
+        });
+        out
+    }
+
+    fn self_pairs_within(
+        &self,
+        pairs: &[Pair],
+        x: &[Vec3],
+        p: Option<&[Vec3]>,
+        pad: f64,
+    ) -> Vec<Pair> {
+        // Match the BVH's half-padding on *both* boxes, even at a one-ulp boundary.
+        let span = |ids: &[usize]| padded_span(ids, x, p, pad * 0.5);
+        let verts: Vec<_> = (0..x.len()).map(|i| span(&[i])).collect();
+        let tris: Vec<_> = self.cloth.triangles.iter().map(|t| span(t)).collect();
+        let edges: Vec<_> = self.cloth.edges.iter().map(|e| span(e)).collect();
+        pairs
+            .iter()
+            .copied()
+            .filter(|&pair| match pair {
+                Pair::SelfVertexTri { cv, ct } => crate::bvh::overlaps(verts[cv], tris[ct]),
+                Pair::SelfEdgeEdge { a, b } => crate::bvh::overlaps(edges[a], edges[b]),
+                _ => false,
+            })
+            .collect()
+    }
+
+    fn fresh_self_candidates(&self, x: &[Vec3], p: Option<&[Vec3]>, pad: f64) -> Vec<Pair> {
         let verts: Vec<_> = (0..x.len()).map(|i| swept_box(&[i], x, p)).collect();
         let tris: Vec<_> = self
             .cloth
@@ -4038,6 +4102,85 @@ mod tests {
             )
             .unwrap();
         (contact, x, p)
+    }
+
+    #[test]
+    fn self_list_matches_fresh_bvh_for_two_moving_layers() {
+        let (mut contact, x, mut p) = ccd_layered_patch(9);
+        let pad = 0.003;
+        contact.near_self = NearCache::default();
+        contact.self_candidates(&x, None, pad);
+        let first = contact.near_self.current().unwrap();
+        for dz in [0.0016, 0.0024, 0.006, 0.0] {
+            for (i, v) in p.iter_mut().enumerate() {
+                *v = Vec3::new(0.0, 0.0, if i < x.len() / 2 { dz } else { -dz });
+            }
+            let pairs = contact.self_candidates(&x, Some(&p), pad);
+            assert_eq!(pairs, contact.fresh_self_candidates(&x, Some(&p), pad));
+            if dz == 0.0016 {
+                let moved: Vec<_> = x.iter().zip(&p).map(|(&a, &b)| a + b).collect();
+                assert_eq!(
+                    contact.self_candidates(&moved, None, pad),
+                    contact.fresh_self_candidates(&moved, None, pad)
+                );
+                assert!(
+                    pairs
+                        .iter()
+                        .any(|pair| matches!(pair, Pair::SelfVertexTri { cv, ct }
+                    if *cv < x.len() / 2 && contact.cloth.triangles[*ct][0] >= x.len() / 2))
+                );
+            }
+        }
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &contact.near_self.current().unwrap()
+        ));
+        contact.cloth.edges.reverse();
+        contact.cloth.triangles.reverse();
+        for d in [pad, 0.006, 0.006_f64.next_down(), 0.006_f64.next_up()] {
+            assert_eq!(
+                contact.self_candidates(&x, None, d),
+                contact.fresh_self_candidates(&x, None, d)
+            );
+        }
+        assert!(!std::sync::Arc::ptr_eq(
+            &first,
+            &contact.near_self.current().unwrap()
+        ));
+    }
+
+    #[test]
+    #[ignore = "manual layered self-contact timing, run in release with --nocapture"]
+    fn self_list_timing() {
+        let (contact, mut x, _) = ccd_layered_patch(33);
+        // The sheets are within the barrier search, with nonempty moving-layer work.
+        let half = x.len() / 2;
+        for v in &mut x[half..] {
+            v.z -= 0.004;
+        }
+        let pad = 0.003;
+        let expected = contact.fresh_self_candidates(&x, None, pad);
+        assert!(!expected.is_empty());
+        assert_eq!(contact.self_candidates(&x, None, pad), expected);
+        for trial in 0..7 {
+            for reuse in [false, true] {
+                let start = std::time::Instant::now();
+                for _ in 0..10 {
+                    let pairs = if reuse {
+                        contact.self_candidates(&x, None, pad)
+                    } else {
+                        contact.fresh_self_candidates(&x, None, pad)
+                    };
+                    assert_eq!(pairs, expected);
+                }
+                eprintln!(
+                    "trial={trial} reuse={reuse} vertices={} pairs={} ten_queries={:?}",
+                    x.len(),
+                    expected.len(),
+                    start.elapsed()
+                );
+            }
+        }
     }
 
     #[test]

@@ -614,8 +614,11 @@ export class SelfContact {
     const thickness = o.thickness ?? 1e-3, gamma = o.gamma ?? 0.85, query = o.query ?? 0.005;
     const margin = 0.5 * thickness + 1e-6;
     const penaltyR = o.penaltyRadius ?? 2e-3, penaltyK = o.penaltyStiffness ?? 1000;
-    const pad = query + 0.5 * 1.25 * longest + margin;
-    const cell = 1.5 * pad;
+    // The penalty kernel queries a point (vertex or midpoint) at xPrev. Every triangle
+    // within query of that point has a swept box containing it after growing by query.
+    // Only DAT searches an entire edge from its midpoint. Leave its longer reach intact.
+    const pad = query + (this.truncate ? 0.5 * 1.25 * longest : 0) + margin;
+    const cell = Math.max(1.5 * pad, 0.6 * longest);
     const H = nextPow2(4 * T);
     this.H = H;
     this.capacity = T * 64;

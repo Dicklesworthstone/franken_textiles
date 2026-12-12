@@ -11,6 +11,7 @@ import { gunzipSync } from "node:zlib";
 import { after, before, test } from "node:test";
 import { launchWebGpu, startServer, webGpuPage, SHOWCASE } from "./live/webgpu-harness.mjs";
 import { STAGED } from "./stage-nedo-weights.mjs";
+import { upgradedSessionSettings } from "../public/live/engine/cloth-mesh.mjs";
 
 const PKG = process.env.LIVE_PKG;
 const GARMENT = process.env.LIVE_GARMENT ?? "bolero";
@@ -33,19 +34,19 @@ after(async () => {
   server?.close();
 });
 
-test(`GPU membrane + hinge gradient equals the production solver's on the ${GARMENT}`, { skip, timeout: 600_000 }, async () => {
+for (const live of [false, true]) test(`GPU membrane + hinge gradient equals production on the ${live ? "live" : "baked"} ${GARMENT}`, { skip, timeout: 600_000 }, async () => {
   // Reference: the production gradient, from the same session the live garment was exported from.
   const wasm = await import(path.join(PKG, "ftx_wasm.js"));
   globalThis.ftxProgress = () => {};
   await wasm.default({ module_or_path: readFileSync(path.join(PKG, "ftx_wasm_bg.wasm")) });
   const header = JSON.parse(readFileSync(path.join(DIR, CLOTH.header), "utf8"));
-  console.log(`${GARMENT} ${CLOTH.id}: compression ${header.compression_model}, bending ${header.bending_model}, ` +
-    `unsupported [${header.unsupported.join(", ")}]`);
   const s = header.source.session;
+  const settings = live ? upgradedSessionSettings(header, s.settings) : s.settings;
+  console.log(GARMENT, CLOTH.id, settings.compression_model ?? header.compression_model, settings.bending_model ?? header.bending_model);
   const at = p => (p.startsWith("/") ? path.join(SHOWCASE, "public", p) : path.join(DIR, p));
   const state = gunzipSync(readFileSync(at(s.state)));
   const session = wasm.WebDrapeSession.resume(readFileSync(at(s.form_header), "utf8"), gunzipSync(readFileSync(at(s.form_data))),
-    readFileSync(at(s.pattern), "utf8"), JSON.stringify(s.settings), s.left, s.right,
+    readFileSync(at(s.pattern), "utf8"), JSON.stringify(settings), s.left, s.right,
     new Float64Array(state.buffer, state.byteOffset, s.state_count));
   const blob = readFileSync(path.join(DIR, CLOTH.data));
   const xa = header.arrays.x;
@@ -58,17 +59,19 @@ test(`GPU membrane + hinge gradient equals the production solver's on the ${GARM
   session.free();
 
   const { page, errors } = await webGpuPage(browser, base);
-  const rows = await page.evaluate(async ({ states, url }) => {
+  const rows = await page.evaluate(async ({ states, url, live }) => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
-    const { garmentModel } = await import("/live/engine/live-engine.mjs");
+    const { garmentModel, upgradeLegacyClothModel } = await import("/live/engine/live-engine.mjs");
     const { parseFtxnedo } = await import("/live/engine/nedo-weights.mjs");
     const w = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
     const header = await (await fetch(url.header)).json();
     const bin = new Uint8Array(await (await fetch(url.data)).arrayBuffer());
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
     const out = [];
+    const raw = garmentModel(header, bin);
+    const baseModel = live ? upgradeLegacyClothModel(header, bin, raw) : raw;
     for (const { x, reference } of states) {
-      const model = { ...garmentModel(header, bin), x: Float32Array.from(x), v: null };
+      const model = { ...baseModel, x: Float32Array.from(x), v: null };
       const sim = new ClothSim(device, model, { nedo: { W: w.W, D: w.D, params: w.params } });
       await sim.ready;
       sim.writePhys([0, 0, 0]);   // no gravity; x̃ = x so inertia is zero; contact planes are inactive (never computed)
@@ -89,7 +92,7 @@ test(`GPU membrane + hinge gradient equals the production solver's on the ${GARM
     }
     device.destroy();
     return out;
-  }, { states, url: { header: `/live/${GARMENT}/${CLOTH.header}`, data: `/live/${GARMENT}/${CLOTH.data}` } });
+  }, { live, states, url: { header: `/live/${GARMENT}/${CLOTH.header}`, data: `/live/${GARMENT}/${CLOTH.data}` } });
   for (const [k, r] of rows.entries()) {
     console.log(`${k ? "perturbed" : "exported"} state: max |GPU − production| ${r.worst.toExponential(2)} N of ${r.scale.toExponential(2)} N ` +
       `(rel ${(r.worst / r.scale).toExponential(2)}; worst component ${r.at}: ${r.got} vs ${r.want})`);

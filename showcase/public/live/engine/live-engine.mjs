@@ -9,6 +9,7 @@
 // WebDrapeSession.live_export, plus display topology).
 
 import { ClothSim } from "./cloth-gpu.mjs";
+import { legacyCompression } from "./cloth-mesh.mjs";
 import { BodyCollider } from "./body-gpu.mjs";
 import { parseFtxnedo } from "./nedo-weights.mjs";
 import { parseRig, forwardKinematics, packTransforms } from "./rig.mjs";
@@ -100,19 +101,18 @@ export function reconstructDiscreteShells(header, blob, model) {
  * `discrete_shells` (e.g. `sundress`) pass through untouched.
  */
 export function upgradeLegacyClothModel(header, blob, model) {
-  const stats = fabricMetrics(model);
-  const allUnsoftened = model.materials.every(m => (m.compression?.[0] ?? 1) >= 0.99 && (m.compression?.[1] ?? 1) >= 0.99);
-  const needsComp = model.compressionModel === "axis_aligned" && allUnsoftened;
+  const comp = legacyCompression(header);
   const needsBend = model.bendingModel !== "discrete_shells";
-  if (!needsComp && !needsBend) return model;
+  if (comp === null && !needsBend) return model;
   const next = { ...model };
-  if (needsComp) {
-    const comp = stats.isLeather ? 0.16 : stats.isHeavy ? 0.06 : stats.areal < 0.16 ? 0.04 : 0.05;
+  if (comp !== null) {
     next.compressionModel = "principal";
     next.materials = model.materials.map(m => ({
       ...m,
       compression: [comp, comp],
-      transition: Math.max(m.transition ?? 0.01, 0.005),
+      // Keep the production blend width. Widening it makes the preview artificially
+      // stiff on the compressive side before a fold starts.
+      transition: m.transition ?? 0.001,
     }));
   }
   if (needsBend) {
@@ -277,6 +277,20 @@ export class LiveEngine {
   /** Bone transforms of the current pose (for drawing the form with the same skin). */
   transforms() { return forwardKinematics(this.rig, this.poser.deltas()).transforms; }
 
+  // The body buffers store a sweep. After a change we must encode the first
+  // stationary frame too, or the previous movement and its friction repeat.
+  // Cloth queries still run every substep, even on a reused body grid.
+  encodeBody(encoder) {
+    const pose = packTransforms(this.transforms());
+    const same = this.lastBodyPose?.length === pose.length && pose.every((x, i) => x === this.lastBodyPose[i]);
+    if (same && this.bodyStill && this.bodySubsteps === this.substeps) return;
+    this.collider.setPose(pose, this.substeps);
+    this.collider.encodeFrame(encoder);
+    this.bodyStill = !this.lastBodyPose || same;
+    this.lastBodyPose = pose;
+    this.bodySubsteps = this.substeps;
+  }
+
   /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
   canStep() { return !this.destroyed && !this.lost && this.inFlight < 2; }
 
@@ -294,9 +308,8 @@ export class LiveEngine {
     const S = this.substeps;
     for (let f = 0; f < frames + freeFrames; f++) {
       if (this.destroyed || this.lost) return this.latest.positions;
-      this.collider.setPose(packTransforms(this.transforms()), S);
       const enc = device.createCommandEncoder({ label: `live settle ${f}` });
-      this.collider.encodeFrame(enc);
+      this.encodeBody(enc);
       for (let s = 0; s < S; s++) {
         const pass = enc.beginComputePass();
         sim.encodeSubstep(pass, s, true);
@@ -326,9 +339,8 @@ export class LiveEngine {
     if (!this.canStep()) return false;
     const { device } = this;
     const S = this.substeps;
-    this.collider.setPose(packTransforms(this.transforms()), S);
     const enc = device.createCommandEncoder({ label: `live frame ${this.frame}` });
-    this.collider.encodeFrame(enc);
+    this.encodeBody(enc);
     const pass = enc.beginComputePass();
     for (let s = 0; s < S; s++) this.sim.encodeSubstep(pass, s);
     this.sim.encodePasses(pass, this.sim.passes.diag);

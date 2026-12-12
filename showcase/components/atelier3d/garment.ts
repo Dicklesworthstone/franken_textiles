@@ -50,21 +50,28 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
   // A sewn seam is a shallow ditch with a row of topstitching beside it.
   float seamWidth = max(fwidth(seamMetres), 0.00012);
   float ditch = 1. - smoothstep(0., .0012 + seamWidth, seamMetres);
-  diffuseColor.rgb *= 1. - .40 * ditch;
+  float seamResolved = 1. - smoothstep(.001, .004, seamWidth);
+  diffuseColor.rgb *= 1. - .40 * ditch * seamResolved;
+  // Modulate the existing bump field in metres. Relief is shaded in pattern
+  // space and fades below a pixel without moving the contact surface.
+  wrinkleHeight -= .00028 * ditch * seamResolved;
   float topstitch = 1. - smoothstep(.0004, .0004 + seamWidth, abs(seamMetres - .0052));
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.28 + .015, topstitch * .5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.28 + .015, topstitch * .5 * seamResolved);
   float edgeWidth = max(fwidth(edgeMetres), 0.00012);
+  float edgeResolved = 1. - smoothstep(.001, .004, edgeWidth);
   ${edge === "braid" ? `
   // A bound edge, with two rows of couched cord.
   float binding = 1. - smoothstep(.0062 - edgeWidth, .0062 + edgeWidth, edgeMetres);
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * .46, binding);
   float cord = 1. - smoothstep(.0007, .0007 + edgeWidth, min(abs(edgeMetres - .0016), abs(edgeMetres - .0046)));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.62, .40, .16), cord * .95);` : `
+  wrinkleHeight += .00045 * cord * edgeResolved;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.62, .40, .16), cord * .95 * edgeResolved);` : `
   // A turned hem: the fold is slightly proud and a single row of stitching holds it.
   float hem = 1. - smoothstep(.0118 - edgeWidth, .0118 + edgeWidth, edgeMetres);
   diffuseColor.rgb *= 1. + .05 * hem;
   float hemStitch = 1. - smoothstep(.0004, .0004 + edgeWidth, abs(edgeMetres - .0105));
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + .015, hemStitch * .5);`}`,
+  wrinkleHeight += (.00023 * hem - .00012 * hemStitch) * edgeResolved;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + .015, hemStitch * .5 * edgeResolved);`}`,
 });
 
 /**
@@ -73,9 +80,9 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
  * flat pattern in metres (two numbers per vertex), which is what lays the weave along the grain.
  */
 export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, fabric: Fabric, options: DressOptions = {}) {
-  // Keep levels = 0 (exact solver triangles, no curved Phong overshoot); extrude face/reverse/rim only to the
-  // requested clearance-safe physical thickness.
-  const shell = new ClothShell(topology, options.thickness ?? 0, options.sewn, 0);
+  // Retain the solver triangles. Match the live viewer's conservative visual
+  // allowance for face, reverse and hem. This is independent of IPC thickness.
+  const shell = new ClothShell(topology, options.thickness ?? Math.min(fabric.thickness * 0.55, 0.0011), options.sewn, 0);
   shell.attribute("uv", flat, 2);
   shell.rest(flat);
   const n = topology.vertices, count = new Map<number, number>();
@@ -115,7 +122,10 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
   const reverse = clothMaterial(fabric, true, hook(options.edge ?? "hem", tintAmount));
   // Lines drawn on the cloth must not fight with it for depth.
   for (const { material } of [face, reverse]) { material.polygonOffset = true; material.polygonOffsetFactor = 1; material.polygonOffsetUnits = 1; }
-  const materials: THREE.Material[] = [face.material, reverse.material, face.material];
+  // Across a cut edge the front and back UVs coincide. A tangent-space
+  // normal map or silk highlight there has no well-defined tangent frame.
+  const rim = new THREE.MeshStandardMaterial({ color: fabric.colour, roughness: 1 });
+  const materials: THREE.Material[] = [face.material, reverse.material, rim];
   const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>(shell.geometry, materials);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;   // the cloth moves every frame; the camera always frames the whole exhibit
@@ -129,6 +139,6 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     wrinkleGain: face.uniforms.wrinkleGain,
     /** Move the garment to the solver's vertex positions (y up). */
     update: (points: ArrayLike<number>) => shell.update(points),
-    dispose() { shell.dispose(); face.dispose(); reverse.dispose(); },
+    dispose() { shell.dispose(); face.dispose(); reverse.dispose(); rim.dispose(); },
   };
 }

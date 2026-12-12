@@ -18,6 +18,8 @@
 // Every reply carries its request's id: a page that has moved on to another pose ignores the replies of an older one.
 // certify works on a copy, so one resumed session serves every check and background refinement of that garment.
 
+import { upgradedSessionSettings } from "./cloth-mesh.mjs";
+
 const PKG = "/live/engine/wasm/";
 let wasm = null;
 const sessions = new Map();  // garment header URL -> Promise of its resumed session (dropped again if it fails)
@@ -50,25 +52,6 @@ function engine(progress) {
 async function sha256(data) {
   const d = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(d), b => b.toString(16).padStart(2, "0")).join("");
-}
-
-// Match live-engine.mjs `upgradeLegacyClothModel`: legacy baked sessions (`bolero`, `dolman`, `trousers`) omitted
-// `compression_model` / `bending_model`, defaulting to unsoftened axis-aligned rubber compression and quadratic bending.
-// Upgrade them to principal compression softening + Discrete Shells dihedral bending while keeping `self_contact_mm`
-// identical to the checkpoint so resume never fails on a pre-existing checkpoint clearance.
-function upgradedSessionSettings(header, base) {
-  const s = { ...(base ?? {}) };
-  const allUnsoftened = Array.isArray(header.materials)
-    && header.materials.every(m => (m.compression?.[0] ?? 1) >= 0.99 && (m.compression?.[1] ?? 1) >= 0.99);
-  if (!s.compression_model && (header.compression_model ?? "axis_aligned") === "axis_aligned" && allUnsoftened) {
-    const b = header.bending ?? 1e-5;
-    s.compression_model = "principal";
-    s.compression = b >= 2e-4 ? 0.16 : b >= 7e-5 ? 0.06 : b < 2e-5 ? 0.04 : 0.05;
-  }
-  if (!s.bending_model && (header.bending_model ?? "quadratic") !== "discrete_shells") {
-    s.bending_model = "discrete_shells";
-  }
-  return s;
 }
 
 function session(headerUrl, progress) {
@@ -116,7 +99,13 @@ onmessage = async ({ data: message }) => {
     const s = await session(message.header, progress);
     progress("the production solver is settling the pose");
     const t0 = performance.now();
-    const report = JSON.parse(s.certify(message.collision, message.cloth, JSON.stringify(message.settings ?? {})));
+    // Old bolero checkpoints had no self-contact. Resume them unchanged, then request
+    // the live engine's 1 mm fallback on the posed copy. Thicker bakes retain their own gap.
+    const settings = { ...message.settings, fallback_self_contact_mm: 1 };
+    const report = JSON.parse(s.certify(message.collision, message.cloth, JSON.stringify(settings)));
+    if (!report.refusal && !(report.self_contact_mm > 0)) {
+      throw new Error("The solver did not confirm cloth self-contact. Reload to update the pose checker.");
+    }
     postMessage({ type: isRefine ? "refined" : "certified", id, report, seconds: (performance.now() - t0) / 1000 });
   } catch (error) {
     postMessage({ type: isRefine ? "refine_error" : "error", id, message: String(error?.message ?? error) });

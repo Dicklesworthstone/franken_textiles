@@ -1650,6 +1650,9 @@ impl LiveArrays {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CertifySettings {
+    /// Full cloth-to-cloth offset (mm) for legacy checkpoints without self-contact.
+    /// Applied only to the posed copy. Existing contact and crease offsets take precedence.
+    pub fallback_self_contact_mm: Option<f64>,
     /// Time step of each settling step (s); the drape's own (1/24 s) by default.
     pub step_s: f64,
     /// Most settling steps (1 to 512; 48 by default, two seconds of cloth time).
@@ -1669,6 +1672,7 @@ pub struct CertifySettings {
 impl Default for CertifySettings {
     fn default() -> Self {
         Self {
+            fallback_self_contact_mm: None,
             step_s: DrapeOptions::default().step,
             max_steps: 48,
             settle_speed_m_s: 1e-3,
@@ -2206,6 +2210,7 @@ impl Session {
     ) -> Result<Value, String> {
         let started = clock();
         let CertifySettings {
+            fallback_self_contact_mm,
             step_s,
             max_steps,
             settle_speed_m_s,
@@ -2213,6 +2218,10 @@ impl Session {
             newton_strategy,
             repair,
         } = settings;
+        if fallback_self_contact_mm.is_some_and(|mm| !(mm > 0.0 && mm <= 100.0 && mm * 1e-3 > 0.0))
+        {
+            return Err("fallback_self_contact_mm must be positive and at most 100 mm".into());
+        }
         if !step_s.is_finite() || !(1e-4..=0.1).contains(&step_s) {
             return Err("the settling step must lie between 0.0001 and 0.1 s".into());
         }
@@ -2348,7 +2357,22 @@ impl Session {
             repaired = summary;
             cloth = outcome.cloth;
         }
+        let existing = contact.self_contact_params();
         solver.x = cloth;
+        // Resume must match the recorded contact state. Only now do we have the actual
+        // pose from which to derive one-ring crease offsets and rebuild the Newton pattern.
+        if existing.is_none()
+            && let Some(mm) = fallback_self_contact_mm
+        {
+            let params = ftx_drape::contact::ContactParams {
+                thickness: mm * 1e-3,
+                ..DrapeOptions::default().contact
+            };
+            solver = match solver.with_self_contact(params) {
+                Ok(solver) => solver,
+                Err(why) => return Ok(refused("self_contact", &why, Vec::new(), json!({}))),
+            };
+        }
         solver.v.fill(Vec3::ZERO);
         solver.reset_acceleration();
         solver.newton_strategy = newton_strategy;
@@ -2386,6 +2410,17 @@ impl Session {
                 }
             }
         }
+        // The GPU consumes these rounded coordinates. Do not approve an f64 endpoint
+        // whose displayed copy closes a gap or crosses a layer.
+        let output: Vec<f32> = flat(&solver.x).collect();
+        let contact = solver.contact.as_ref().ok_or("contact")?;
+        if solver_refusal.is_none() && contact.self_contact_params().is_some() {
+            let rounded = points_f32(&output, "the settled cloth")?;
+            if let Some((check, why)) = admission_refusal(contact, &rounded) {
+                let (offending, counts) = offending_vertices(contact, &rounded);
+                return Ok(refused(check, &why, offending, counts));
+            }
+        }
         let settled = quiet >= quiet_steps && solver_refusal.is_none();
         let mut flags = Vec::new();
         if solver_refusal.is_some() {
@@ -2400,7 +2435,8 @@ impl Session {
             "schema": LIVE_CERTIFY_SCHEMA,
             "admitted": true,
             "settled": settled,
-            "cloth": solver.x.iter().flat_map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect::<Vec<_>>(),
+            "cloth": output,
+            "self_contact_mm": contact.self_contact_params().map(|p| p.thickness * 1000.0),
             "residual_n": last.map(|r| r.residual),
             "correction_m_s": last.map(|r| r.last_step / step_s),
             "tolerance_m_s": solver.tol,
@@ -3663,6 +3699,55 @@ mod tests {
             worst <= 1e-6 * scale,
             "elastic gradient mismatch: worst {worst} of {scale}"
         );
+    }
+
+    #[test]
+    fn live_check_enables_contact_only_on_the_posed_copy() {
+        let mut session = session(0.015);
+        let body: Vec<_> =
+            flat(&session.scene.solver.contact.as_ref().unwrap().body.vertices).collect();
+        let cloth: Vec<_> = flat(&session.scene.solver.x).collect();
+        let settings = CertifySettings {
+            fallback_self_contact_mm: Some(1.0),
+            ..CertifySettings::default()
+        };
+        let report = session.certify(&body, &cloth, settings, || 0.0).unwrap();
+        assert_eq!(report["self_contact_mm"], 1.0, "{report}");
+        assert_eq!(report["settled"], true, "{report}");
+        assert!(
+            session
+                .scene
+                .solver
+                .contact
+                .as_ref()
+                .unwrap()
+                .self_contact_params()
+                .is_none()
+        );
+        let mut collapsed = cloth.clone();
+        collapsed.copy_within(0..3, 3);
+        let refusal = session
+            .certify(&body, &collapsed, settings, || 0.0)
+            .unwrap();
+        assert_eq!(refusal["admitted"], false, "{refusal}");
+        assert!(refusal["cloth"].is_null());
+        session.scene.solver = session
+            .scene
+            .solver
+            .with_self_contact(ftx_drape::contact::ContactParams {
+                thickness: 0.002,
+                ..DrapeOptions::default().contact
+            })
+            .unwrap();
+        let report = session.certify(&body, &cloth, settings, || 0.0).unwrap();
+        assert_eq!(report["self_contact_mm"], 2.0, "{report}");
+        for mm in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let invalid = CertifySettings {
+                fallback_self_contact_mm: Some(mm),
+                ..settings
+            };
+            assert!(session.certify(&body, &cloth, invalid, || 0.0).is_err());
+        }
     }
 
     #[test]

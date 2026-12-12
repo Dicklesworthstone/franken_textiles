@@ -1538,7 +1538,7 @@ export function encodeSequenceStream(
   };
 }
 
-function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos?: number): Float32Array[] {
+function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos?: number, prefix?: number): Float32Array[] {
   if (bytes.length < 48 || bytes[0] !== 0x46 || bytes[1] !== 0x54 || bytes[2] !== 0x47 || bytes[3] !== 0x56) {
     throw new Error("Invalid FTGV Geometry Video stream header");
   }
@@ -1562,6 +1562,9 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
   const simulate420 = (flags & FLAG_SIMULATE_420) !== 0;
   const hasFlatUv = (flags & FLAG_EMBED_FLAT_UV) !== 0;
   const frameCount = view.getUint32(12, true);
+  if (prefix !== undefined && (!Number.isInteger(prefix) || prefix < 1 || prefix > frameCount)) {
+    throw new Error("Invalid FTGV frame prefix");
+  }
   const bbox: BBox3 = {
     min: [view.getFloat32(16, true), view.getFloat32(20, true), view.getFloat32(24, true)],
     max: [view.getFloat32(28, true), view.getFloat32(32, true), view.getFloat32(36, true)],
@@ -1596,7 +1599,7 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
   ]);
 
   const outFrames: Float32Array[] = [];
-  for (let fi = 0; fi < frameCount; fi++) {
+  for (let fi = 0; fi < (prefix ?? frameCount); fi++) {
     if (weldSeams && maskBytes > 0) {
       if (cur.pos + maskBytes > bytes.length) throw new Error("Truncated FTGV seam mask");
       for (let m = 0; m < maskBytes; m++) seamMask[m] ^= bytes[cur.pos++];
@@ -1607,7 +1610,9 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
       const blockLen = p.w * p.h;
       const scanOrder = panelScans[pi];
       for (let c = 0; c < 3; c++) {
-        const curQ = fi === 0 ? new Float64Array(blockLen) : new Float64Array(prevQ[pi][c]);
+        // The scan visits each coefficient at most once, so its old value is
+        // still available when adding the temporal delta. Runs remain untouched.
+        const curQ = prevQ[pi][c];
         let s = 0;
         let ended = false;
         while (cur.pos < bytes.length) {
@@ -1621,7 +1626,7 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
             if (s >= blockLen) throw new Error("Corrupt FTGV DCT coefficient overflow");
             const delta = readSignedVarint(bytes, cur);
             const idx = scanOrder[s];
-            const next = (fi === 0 ? 0 : prevQ[pi][c][idx]) + delta;
+            const next = curQ[idx] + delta;
             if (!Number.isSafeInteger(next) || Math.abs(next) > MAX_SAFE_DCT_INT) {
               throw new Error("DCT coefficient accumulator overflow in FTGV stream");
             }
@@ -1630,7 +1635,6 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
           }
         }
         if (!ended) throw new Error("Unexpected EOF in FTGV DCT channel");
-        prevQ[pi][c] = curQ;
         const deq = new Float64Array(blockLen);
         for (let i = 0; i < blockLen; i++) {
           const v = curQ[i] * qStep;
@@ -1667,10 +1671,12 @@ export function decodeSequenceStream(atlas: PatternAtlas, bytes: Uint8Array): Fl
 /**
  * Decode a standalone `.ftxgv` raw bitstream with `FLAG_EMBED_FLAT_UV` set from `mesh` topology
  * alone (zero frame-0 `.bin` needed!), returning both the reconstructed `PatternAtlas` and packed frames.
+ * A prefix decodes and validates only those frames, for players with a separate lossless tail.
  */
 export function decodeStandaloneStream(
   mesh: GarmentMeshDescriptor,
   rawBytes: Uint8Array,
+  prefix?: number,
 ): { atlas: PatternAtlas; frames: Float32Array[]; packed: Float32Array } {
   if (rawBytes.length < 48 || rawBytes[0] !== 0x46 || rawBytes[1] !== 0x54 || rawBytes[2] !== 0x47 || rawBytes[3] !== 0x56) {
     throw new Error("Invalid FTGV Geometry Video stream header");
@@ -1693,7 +1699,7 @@ export function decodeStandaloneStream(
   const cur = { pos: 48 };
   const { flatUv, tiles, seamReversed } = readEmbeddedFlatUv(rawBytes, cur);
   const atlas = buildPatternAtlasWithExplicitTiles(mesh, flatUv, width, height, tiles, seamReversed);
-  const frames = decodeSequenceInternal(atlas, rawBytes, cur.pos);
+  const frames = decodeSequenceInternal(atlas, rawBytes, cur.pos, prefix);
   const stride = mesh.vertices * 3;
   const packed = new Float32Array(frames.length * stride);
   for (let fi = 0; fi < frames.length; fi++) packed.set(frames[fi], fi * stride);

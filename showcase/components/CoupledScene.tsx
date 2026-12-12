@@ -1,7 +1,7 @@
 "use client";
 
 import { publishedGeometry, replayAsset } from "./replayAsset";
-import { decodeFtxgvResponse } from "./geometry-video/streamLoader";
+import { decodeFtxgvResponse, restorePhysicalFrames } from "./geometry-video/streamLoader";
 import {useEffect,useRef} from "react";
 import * as T from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -44,24 +44,26 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
     const disposables:{dispose():void}[]=[];
     async function loadEnsembleData(upper: { vertices: number; triangles: number[]; panels: Record<string, [number, number]>; seams: Record<string, { side_a: number[]; side_b: number[] }> }, lower: { vertices: number; triangles: number[]; panels: Record<string, [number, number]>; seams: Record<string, { side_a: number[]; side_b: number[] }> }) {
       const n = upper.vertices + lower.vertices;
-      // Prefer compact static body + two standalone .ftxgv cloth streams (~307 KB vs 7.5 MB ensemble.gz, -96%),
-      // falling back seamlessly to exact FP32 ensemble.gz when unavailable.
+      // Keep both layers in the same recorded coordinate system at every sewn pose.
       if (typeof DecompressionStream !== "undefined") {
         try {
-          const [bodyResp, upperResp, lowerResp] = await Promise.all([
+          const [bodyResp, upperResp, lowerResp, precision] = await Promise.all([
             publishedGeometry("/exhibits/poses/ensemble-body.bin.gz", signal),
             publishedGeometry("/exhibits/poses/ensemble-upper.ftxgv", signal),
             publishedGeometry("/exhibits/poses/ensemble-lower.ftxgv", signal),
+            publishedGeometry("/exhibits/poses/ensemble.fp32z", signal),
           ]);
           const bodyRaw = new Uint8Array(await bodyResp.arrayBuffer());
           const bodyBuf = (bodyRaw[0] === 31 && bodyRaw[1] === 139)
             ? await new Response(new Blob([bodyRaw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
             : bodyRaw.buffer.slice(bodyRaw.byteOffset, bodyRaw.byteOffset + bodyRaw.byteLength);
+          const firstSewn = joint.phases.fold + joint.phases.zip - 1;
+          const assembly = { firstSewn, total: joint.frames };
           const [{ frames: uFrames }, { frames: lFrames }] = await Promise.all([
-            decodeFtxgvResponse(upper, upperResp),
-            decodeFtxgvResponse(lower, lowerResp),
+            decodeFtxgvResponse(upper, upperResp, assembly),
+            decodeFtxgvResponse(lower, lowerResp, assembly),
           ]);
-          if (uFrames.length === joint.frames && lFrames.length === joint.frames) {
+          if (uFrames.length === firstSewn && lFrames.length === firstSewn) {
             const head = new DataView(bodyBuf);
             const bn = head.getUint32(0, true), bi = head.getUint32(4, true);
             if (bodyBuf.byteLength !== 8 + bn * 12 + bi * 4) throw Error("Corrupt ensemble body slice");
@@ -69,13 +71,14 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
             const bodyIndex = new Uint32Array(bodyBuf, 8 + bn * 12, bi);
             const packed = new Float32Array(n * 3 * joint.frames);
             const uStride = upper.vertices * 3, lStride = lower.vertices * 3;
-            for (let f = 0; f < joint.frames; f++) {
+            for (let f = 0; f < firstSewn; f++) {
               if (uFrames[f].length !== uStride || lFrames[f].length !== lStride) {
                 throw Error("Mismatched outfit stream stride");
               }
               packed.set(uFrames[f], f * n * 3);
               packed.set(lFrames[f], f * n * 3 + uStride);
             }
+            await restorePhysicalFrames(packed, precision, n * 3, firstSewn);
             return { bodyXYZ, bodyIndex, packed };
           }
         } catch (err) {
@@ -129,6 +132,7 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
         const board=new T.Box3(),tracking=index<joint.phases.fold;
         upright(index*n*3,n,xyz);if(tracking)arrange(xyz);
         for(const {garment,start,points} of garments){
+          garment.shell.detail=index>=joint.phases.fold+joint.phases.zip-1?1:0;
           points.set(xyz.subarray(start*3,start*3+points.length));garment.update(points);
           if(tracking)board.union(new T.Box3().setFromBufferAttribute(new T.BufferAttribute(points,3)));
         }

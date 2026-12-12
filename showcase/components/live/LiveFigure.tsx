@@ -69,6 +69,7 @@ export type LiveStatus = {
   /** The production solver's check of a frozen live pose. */
   check?: { phase: "running" | "done" | "refused" | "error"; line?: string; settled?: boolean; residualN?: number;
     steps?: number; newton?: number; seconds?: number; differenceMm?: number; offending?: number; message?: string;
+    unconverged?: number; selfContactMm?: number;
     /** certify's repair moved this many vertices (by up to maxMm) before settling */
     repaired?: { vertices: number; maxMm: number } };
   /** Automatic background refinement of a stationary live GPU pose using the production IPC solver (ftx-wasm). */
@@ -226,6 +227,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let engine: Engine | null = null;
     let rigModule: RigModule | null = null;
     let goal: number[] | null = null;
+    const history = new Map<number, Affine[]>();  // GPU frame -> bone transforms it was solved with
     let raf = 0;
 
     (async () => {
@@ -260,6 +262,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // the exported drape comes to rest on the live contact model before it is shown (live-engine.mjs settle)
       const settled = await engine.settle();
       if (!alive) return;  // the effect's cleanup destroyed it
+      history.set(engine.latest.frame, engine.transforms());
       build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header, settled);
       Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n });
       publish();
@@ -298,49 +301,34 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let meshOf: Uint32Array | null = null;       // display mesh vertex -> solver vertex
     let meshPoints = new Float32Array(0);
     let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
-    const history = new Map<number, Affine[]>();  // GPU frame -> bone transforms it was solved with
     let sessionUrl = "";                           // the garment header whose source.session the check resumes
     // The pose frozen for a check; `id` matches the worker's replies to this check (an older one's are ignored).
     let frozen: { id: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
     let checks = 0;
     let checker: Worker | null = null;
     let clothColour = "#2f5d3a";
-    // Background production-physics refinement state: after a pose settles on the GPU, refine with ftx-wasm IPC
-    // without blocking interaction, smoothly cross-fade into the refined cloth, and sync it back into the GPU engine.
+    // The worker checks an endpoint. Interpolating between two clear states can push a
+    // fold through the next layer, especially when a drag interrupts the transition.
     let refineEpoch = 0;
     let refinePending = false;
     let refineDirty = true;
     let idleRefined = false;
     let idleSince = performance.now();
+    let lastPoseFrame = -1;
     let refineStartCloth: Float32Array | null = null;
     let refineTransforms: Affine[] | null = null;
-    let blend: { from: Float32Array; to: Float32Array; start: number; durationMs: number; transforms: Affine[] } | null = null;
-    let blendScratch = new Float32Array(0);
     let hasPosed = false;
-
-    function currentBlendedCloth(now: number): Float32Array | null {
-      if (!blend) return null;
-      const u = Math.min(1, Math.max(0, (now - blend.start) / blend.durationMs));
-      const t = 1 - (1 - u) * (1 - u) * (1 - u);
-      if (blendScratch.length !== blend.to.length) blendScratch = new Float32Array(blend.to.length);
-      for (let i = 0; i < blend.to.length; i++) {
-        blendScratch[i] = blend.from[i] + (blend.to[i] - blend.from[i]) * t;
-      }
-      return blendScratch;
-    }
+    let drawnTransforms: Affine[] | undefined;
+    let drawnCloth: Float32Array | undefined;
+    let drawnFrame = -2;
 
     function invalidateRefine(markDirty = true) {
-      if (blend && engine) {
-        const mid = currentBlendedCloth(performance.now());
-        if (mid) engine.syncPositions(mid);
-      }
       refineEpoch++;
       refinePending = false;
       refineStartCloth = null;
       refineTransforms = null;
       if (markDirty) refineDirty = true;
       idleRefined = false;
-      blend = null;
       idleSince = performance.now();
       if (status.refine) {
         status.refine = undefined;
@@ -512,9 +500,6 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }, Float32Array.from(flat, v => v / 1000), material.look, {
         sewn: toThree(meshXyz),
         edge: material.edge ?? "braid",
-        // Physical cloth thickness (face + reverse + cut-edge hem/braid rim, excluding sewn seams via weld)
-        // scaled safely below body contact + plaster inset (4.5 mm) and self-contact barrier (3.0 mm).
-        thickness: Math.min(material.look.thickness * 0.55, 0.0011),
       });
       garment.tintAmount.value = 0;
       writeClothPoints(settled);
@@ -609,7 +594,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       switch (r.refusal.check) {
         case "body_crossing": return `the cloth crosses the form (${(n.crossing_cloth_edges ?? 0) + (n.pierced_cloth_triangles ?? 0) + (n.inside_body ?? 0)} places, shown in rust).`;
         case "body_offset": return `the cloth comes closer to the form than the solver's clearance at ${n.within_offset ?? "some"} places, shown in rust.`;
-        case "self_contact": return "the cloth passes through itself.";
+        case "self_contact": return "the cloth layers cross or lack the required clearance.";
         case "body_surface": return "the form's surface crosses itself in this pose.";
         default: return (r.refusal.message ?? "the state was not admitted.").replace(/\s*\([A-Za-z]+ \{[^)]*\}\)/g, "");
       }
@@ -637,7 +622,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         if (!alive || !reply) return;
         if (reply.type === "warmed") return;
         if (reply.type === "refined" || reply.type === "refine_error") {
-          if (frozen || drag || goal || reply.id !== refineEpoch || !autoRefineRef.current || !engine) return;
+          if (!refinePending || frozen || drag || goal || reply.id !== refineEpoch || !autoRefineRef.current || !engine) return;
           refinePending = false;
           refineDirty = false;
           if (reply.type === "refine_error") {
@@ -651,6 +636,12 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             publish();
             return;
           }
+          if (!r.admitted || !r.settled || !r.converged || !Array.isArray(r.flags) || r.flags.length || !(r.self_contact_mm > 0)
+              || r.cloth?.length !== 3 * engine.model.n || !r.cloth.every(Number.isFinite)) {
+            status.refine = { phase: "skipped", reason: "The solver could not confirm a settled, contact-checked pose.", seconds: reply.seconds };
+            publish();
+            return;
+          }
           const refined = Float32Array.from(r.cloth);
           const baseline = refineStartCloth ?? engine.latest.positions;
           let worst = 0;
@@ -658,7 +649,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             worst = Math.max(worst, Math.hypot(refined[i] - baseline[i], refined[i + 1] - baseline[i + 1], refined[i + 2] - baseline[i + 2]));
           }
           const xforms = refineTransforms ?? history.get(engine.latest.frame) ?? engine.transforms();
-          blend = { from: engine.latest.positions.slice(), to: refined, start: performance.now(), durationMs: 320, transforms: xforms };
+          engine.syncPositions(refined);
+          history.set(engine.latest.frame, xforms);
+          idleRefined = true;
+          refineStartCloth = refineTransforms = null;
+          status.clearanceMm = undefined;
           status.refine = { phase: "done", settled: r.settled, steps: r.steps, newton: r.newton_iterations,
             seconds: reply.seconds, differenceMm: worst * 1000 };
           publish();
@@ -679,7 +674,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
               worst = Math.max(worst, Math.hypot(checked[i] - frozen.live[i], checked[i + 1] - frozen.live[i + 1], checked[i + 2] - frozen.live[i + 2]));
             }
             frozen.checked = checked;
-            status.check = { phase: "done", settled: r.settled, residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
+            status.check = { phase: "done", settled: r.settled && r.converged && r.flags?.length === 0,
+              unconverged: r.unconverged_steps, selfContactMm: r.self_contact_mm,
+              residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
               seconds: reply.seconds, differenceMm: worst * 1000,
               repaired: r.repaired?.vertices ? { vertices: r.repaired.vertices, maxMm: 1000 * r.repaired.max_displacement_m } : undefined };
             status.showing = "checked";
@@ -707,8 +704,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
     function check() {
       if (!engine || !rigModule || !sessionUrl) return;
-      const liveNow = blend ? blend.to.slice() : engine.latest.positions.slice();
-      const transforms = blend ? blend.transforms : (history.get(engine.latest.frame) ?? engine.transforms());
+      const liveNow = engine.latest.positions.slice();
+      const transforms = history.get(engine.latest.frame) ?? engine.transforms();
       invalidateRefine(false);
       frozen = { id: ++checks, live: liveNow, transforms, checked: null };
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
@@ -725,6 +722,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       if (garment) garment.tintAmount.value = 0;
       status.check = undefined;
       status.showing = undefined;
+      refineDirty = true;
       idleSince = performance.now();
       publish();
     }
@@ -745,22 +743,24 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // so a slow GPU slows the posing down with it instead of letting the form outrun the cloth.
       // Once background production IPC refinement settles a stationary pose, pause redundant idle GPU steps until
       // the user drags or selects another pose (zero resting drift or energy pumping).
-      const stepping = !frozen && !idleRefined && !blend;
+      const stepping = !frozen && !idleRefined;
       if (stepping && engine.canStep()) {
         const clothDt = engine.substeps * engine.dt;
+        if (drag || goal) lastPoseFrame = engine.frame;
         if (drag) {
           engine.poser.solve(drag.target, clothDt);
           idleSince = now;
         } else if (goal) {
           if (engine.poser.approach(goal, clothDt)) { goal = null; idleSince = now; }
         }
-        history.set(engine.frame, engine.transforms());
+        const unchanged = engine.frame !== lastPoseFrame && history.get(engine.frame - 1);
+        history.set(engine.frame, unchanged || engine.transforms());
         engine.step();
       }
       // After the pose sits still for a short beat, ask the production IPC worker to refine the live approximation.
       const settleWaitMs = hasPosed ? 750 : 1400;
       if (stepping && !drag && !goal && autoRefineRef.current && sessionUrl && rigModule
-          && refineDirty && !refinePending && now - idleSince >= settleWaitMs) {
+          && engine.latest.frame >= lastPoseFrame && refineDirty && !refinePending && now - idleSince >= settleWaitMs) {
         const transforms = history.get(engine.latest.frame) ?? engine.transforms();
         const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
         const liveCloth = engine.latest.positions.slice();
@@ -771,7 +771,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         publish();
         ensureWorker().postMessage({
           type: "refine",
-          id: refineEpoch,
+          id: ++refineEpoch,
           header: sessionUrl,
           collision,
           cloth: liveCloth,
@@ -781,11 +781,10 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const frame = engine.frame - 1;
       // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
       const shown = engine.latest.frame;
-      const transforms = frozen ? frozen.transforms
-        : blend ? blend.transforms
-        : history.get(shown) ?? history.get(frame) ?? engine.transforms();
-      if (!frozen && !blend) for (const k of history.keys()) if (k < shown) history.delete(k);
-      if (bodyGeometry && rigModule) {
+      const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame) ?? engine.transforms();
+      if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
+      if (bodyGeometry && rigModule && transforms !== drawnTransforms) {
+        drawnTransforms = transforms;
         displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
         const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
         toThree(displayRows, pos.array as Float32Array);
@@ -800,26 +799,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           capRig.cap.quaternion.setFromRotationMatrix(turn);
         }
       }
-      if (garment) {
-        if (frozen) {
-          const x = status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live;
-          writeClothPoints(x);
-        } else if (blend) {
-          const elapsed = now - blend.start;
-          if (elapsed >= blend.durationMs) {
-            const settledRefined = blend.to;
-            engine.syncPositions(settledRefined);
-            history.set(engine.latest.frame, blend.transforms);
-            writeClothPoints(settledRefined);
-            blend = null;
-            idleRefined = true;
-          } else {
-            const mid = currentBlendedCloth(now);
-            if (mid) writeClothPoints(mid);
-          }
-        } else if (shown >= 0) {
-          writeClothPoints(engine.latest.positions);
-        }
+      // Readbacks reuse the same typed array. A new frame or a comparison toggle
+      // changes the surface. Turning the camera and waiting on the GPU do not.
+      const cloth = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live)
+        : engine.latest.positions;
+      if (garment && (cloth !== drawnCloth || (!frozen && shown !== drawnFrame))) {
+        writeClothPoints(cloth);
+        drawnCloth = cloth;
+        drawnFrame = shown;
       }
       orbit.update();
       renderer.render(scene, camera);
@@ -835,7 +822,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           diagBusy = true;
           engine.diagnostics().then(d => {
             diagBusy = false;
-            if (!alive) return;
+            if (!alive || idleRefined) return;
             status.clearanceMm = Number.isFinite(d.minDistance) ? d.minDistance * 1000 : undefined;
             if (d.nonFinite) Object.assign(status, { phase: "failed", message: "The cloth simulation went unstable; reload to start again." });
             publish();

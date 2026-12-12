@@ -2,6 +2,120 @@
 
 Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-ruyy`). Owner of the GPU path: GoldenFalcon.
 
+## Drape reality check, 2026-12-11
+
+The most visible replay defect was introduced **after** simulation. The last trouser frame had
+zero seam cracks, yet the atlas changed triangle edge lengths by 21.87% at p95 relative to the
+recording. This measures transport error. Physical stretch requires the flat pattern as reference.
+
+| Goal | Evidence and limit | Next decision |
+|---|---|---|
+| 1. Start from an identifiable pattern, form and fabric | The bolero has eight local checkpoints. The rig reproduces both baked meshes within 0.003 mm. Tape extrapolation remains `MODEL_FIT`. Fabric mass and bending have sources in `doll/materials.ts`, with estimates identified separately. | Keep the pattern, garment size, pose and initial state fixed when substituting specimens (`ftx-tm8`). |
+| 2. Preserve native contact and convergence | `ftx-os1w` uses a second candidate list for cloth pairs. Both moving endpoints must remain within half the spare search distance. Misses use the full BVH. The same half-padded boxes, sorted pairs and narrow phase still decide contact. | Benchmark whole garments separately. G2 history in `FEATURE_PARITY.md` does not establish today's device budgets. |
+| 3. Keep moving cloth stable | VBD is the default. NeDO retains its energy guard and VBD polish. Both use the exported transition width and a smaller point-query grid for penalty contact. The 45-frame pile produced 315 crossings unprotected and zero with either solver, with zero grid overflow on SwiftShader. | A final frame cannot rule out a transient crossing. Measure signed clearance at every frame and after reversals (`ftx-ghx5`). |
+| 4. Check stationary poses independently | All eight old boleros resumed with self-contact disabled. `ftx-6con` enables a nominal 1 mm offset on the posed copy when absent. Existing offsets and local crease exceptions remain. The worker tests the rounded output. Only a clean settled result for the current pose replaces the GPU state. | Keep refusals visible. A linear blend between two checked endpoints has no clearance guarantee. |
+| 5. Preserve the recorded surface | `ftx-est6` restores the board and all sewn coordinates bit-for-bit. `ftx-mtqw` gives cut edges a rim, leaves welded edges joined and keeps diagrams on the solver surface. The viewer already used zero subdivision. Its earlier default thickness was zero. | Check the extruded skins against the body and adjacent layers too. The display allowance, wrinkle shading and filament highlight are visual estimates. |
+| 6. Establish physical realism and speed | The solver has known-answer tests, the network has pinned oracles and the replay has exact coordinates. The same-garment physical comparison and a hardware GPU frame-time distribution remain open. | Keep `ftx-w384` for cross-path regression and `ftx-ghx5` for device and physical trials. Fit still requires a muslin or dressed photograph. G5 remains separate. |
+
+### Measurements on the same bolero
+
+Chromium ran the actual worker with a fresh SIMD build, starting at the recorded base pose on the
+synthetic rig. The automatic refinement budget was 24 steps, with two consecutive converged steps
+below 4 mm/s required. All three returned zero flags and zero unconverged steps. The final column
+compares membrane and hinge forces on the exported state and a seeded perturbation, taking the
+worse maximum component error divided by the maximum reference component. Contact is disabled
+in that gradient test. It is enabled in the refinement.
+
+| Cloth | Steps | Final max speed (mm/s) | Residual (N) | GPU vs production gradient |
+|---|---:|---:|---:|---:|
+| Cotton shirting | 6 | 1.655 | 0.02674 | 8.28e-6 |
+| Linen | 12 | 1.825 | 0.02183 | 7.32e-6 |
+| Silk | 17 | 3.445 | 0.00343 | 8.00e-6 |
+
+The separate one-step admission probe on all eight materials returned `step_limit` in every case.
+The live GPU contact law is a penalty approximation. The production check uses the IPC barrier.
+The two share elastic terms but a force comparison alone cannot qualify the full trajectory.
+
+The stationary body grid is reusable only if **both ends** of its last sweep match the current
+packed transform. The first held frame after motion still needs a rebuild to clear the previous
+velocity. A two-frame start followed by hold, move, hold twice, return and hold twice gave
+cumulative rebuild counts `1,1,2,3,3,4,5,5` on cotton VBD and silk NeDO. Both had finite
+coordinates and zero overflow. The solver continues to query the moving cloth every substep.
+
+Before the stationary grid optimization, the 21-frame silk NeDO motion check finished at
+1.99 mm minimum signed body distance, zero final self crossings and zero grid overflow. The
+held drift was 0.25 mm RMS and the highest sampled p95 stretch was 0.35%. The separate sweep
+check above exercised the optimization on both solvers. Longer two-second pose sequences
+were interrupted before their final CPU audits. A partial cotton run reached 6.65% p95
+stretch during arm elevation, with a 19.85% peak on one triangle. The short runs do not
+qualify that pose. Keep the longer motion and an independent outer-shell audit open.
+
+After the grid change, a cold start on cotton VBD used three damped and three free frames
+instead of the usual 20 of each. Its 12 motion frames finished with 1.99 mm minimum signed
+body distance, zero final crossings and zero overflow. Held drift was 0.81 mm RMS and
+sampled p95 stretch reached 0.45%. The different starts and durations preclude ranking
+solvers by these two checks.
+
+### Replay cost and error
+
+The original 64×64 FTGV files still drive assembly and the compression lab. The player stops
+the inverse transform at the first sewn frame. FPZ1 carries the original board and the sewn
+sequence, with temporal differences of float bit patterns, zigzag coding, byte planes and zlib.
+The static build checks the source SHA-256 before publishing integrity metadata. Missing or
+invalid precision data selects the full recording. The byte counts include both streams and
+the joint body where applicable. Layout JSON is common to both routes.
+
+| Recording | Previous final p95 edge error | Restored frames including board | New bytes | Full recording bytes |
+|---|---:|---:|---:|---:|
+| Bolero | 8.08% | 40 | 190,055 | 1,665,936 |
+| Trousers | 21.87% | 20 | 291,289 | 2,259,684 |
+| Coupled outfit | 10.55% upper, 18.76% lower | 50 | 1,432,192 | 7,826,656 |
+
+Every restored sample had zero coordinate error. The old errors count each triangle's three
+edge occurrences. The original 98.5% compression figure applies to the atlas corpus alone.
+Chromium also returned matching endpoint geometry for both individual garments when the
+precision response was deliberately withheld, including a switch to diagrams and back.
+
+### Reproduction
+
+On an 8-vCPU AMD EPYC-Milan Linux guest with rustc 1.100.0-nightly (908501772), seven release
+trials of ten stationary queries on two 33×33 sheets 2 mm apart, 3 mm search, returned the same
+81,602 ordered pairs. Median time was 124.86 ms fresh (107.68–128.43) and 9.56 ms with reuse
+(7.75–26.63). This isolates repeated candidate search. No end-to-end speedup is inferred.
+
+```sh
+cargo test --locked --release -p ftx-drape --lib self_list_ -- --include-ignored --nocapture
+cargo test --locked --release -p ftx-drape --lib -- --test-threads=2
+cargo test -p ftx-drape --test kat --test kat_contact --test kat_realism --test self_contact
+cargo test -p ftx-conformance --test solver_work_ledger
+cargo test -p ftx-wasm --lib live_check_enables_contact
+cargo test -p ftx-wasm --lib certify_settles_the_sessions
+cargo clippy -p ftx-drape -p ftx-wasm --all-targets -- -D warnings
+cargo build --target wasm32-unknown-unknown -p ftx-wasm
+cd showcase
+node scripts/pack-geometry-videos.mjs --physical-only
+./node_modules/.bin/tsc --noEmit --incremental false
+node --test scripts/geometry-video.test.mjs scripts/live-self.test.mjs
+node --test scripts/live-nedo-parity.test.mjs scripts/live-rig.test.mjs
+LIVE_CLOTH=silk LIVE_SOLVER=nedo LIVE_SECONDS=0.35 node --test scripts/live-engine.test.mjs
+LIVE_SHORT_START=1 LIVE_CLOTH=shirting LIVE_SECONDS=0.2 node --test scripts/live-engine.test.mjs
+# LIVE_PKG points at the freshly built wasm-bindgen web package.
+for cloth in shirting linen silk; do
+  LIVE_CLOTH="$cloth" LIVE_PKG="$LIVE_PKG" node --test scripts/live-gradient-parity.test.mjs
+done
+```
+
+The release library passed 736 tests plus the separately invoked timing case. The four integration
+targets passed 28 active cases and left four long cases ignored. Both session tests, all four
+solver-work checks, scoped Clippy, the wasm build, TypeScript, eight geometry tests and seven rig
+and NeDO tests passed. The production worker used an isolated SIMD package built with the flags
+in `scripts/stage-live-engine.sh`. The build regenerates the ignored browser package.
+
+The workspace checks at `83df8989` have independent failures. Both `cargo test` and
+`cargo clippy --all-targets -- -D warnings` stop at the missing `layered` field in
+`crates/ftx-cli/tests/elastic_study_workflow.rs`. `cargo fmt --check` reports
+`crates/ftx-drape/src/study/fitted.rs:201`. Both edited Rust files pass rustfmt.
+
 ## Status (2026-12-09)
 
 - Solver (2026-12-07, evening): the live figure no longer solves the cloth with NeDO. The maintainer saw the garments
