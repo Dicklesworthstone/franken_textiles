@@ -170,6 +170,13 @@ or 65,536 targets across the combined outfit refuse. This models attached point/
 it supplies no rigid accessory geometry, contact shape or thermal property. See
 [attached-mass.md](attached-mass.md) for the unchanged source observation and targeting contract.
 
+A garment worn fastened declares where in its root `closures` (spec 04 §2.8): one pair of points per
+button or hook, welded in the drape as a seam pair is, so a buttoned tunic drapes closed over the
+trousers instead of hanging open. The composer prefixes each closure's instances with the garment ID,
+as it does the seams' (`tunic::front.R`), so a closure always stays within its garment. The composition
+receipt maps each source closure ID to its assembled one (`garments[].closures`). A closure naming an
+instance its garment does not have refuses.
+
 ## Scope and limits
 
 This is a simultaneous start/sew/settle solve, not sequential dressing or a physical dressing robot.
