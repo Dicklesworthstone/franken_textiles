@@ -204,6 +204,71 @@ were 1.902 and 1.970 mm respectively. Neither run had a sampled piercing.
 NeDO improved on the start in 599/600 substeps with four final rollbacks,
 2.70 J total decrease and 0.229 J additional decrease during the polish.
 
+#### Matching the production motion (ftx-912o)
+
+The native comparison resumed the synthetic standing bolero via
+`Session::resume_posed` at 35° with the same ordered triangles, checked
+positions and zero velocities. Opening SHA-256 over the 1,066 f32 triples
+was `f002721147e8ae6b37f6609477d78c067a455c6d0f1b86f65c0a53ee69b38cff`.
+Use 121 collision poses, the opening followed by each submitted frame,
+as successive keys of the motion channel. Their largest coordinate
+difference from CPU skinning was 7.451 nm. Advance one key per 1/60 s,
+with five 1/300 s steps, 20 mm carry range, the 16 mm mesh, principal
+compression at 0.04 and discrete shells. The IPC barrier uses 1.5 mm body
+offset, 1 mm self offset and a 1 mm activation band. Live contact uses
+2 and 3 mm penalty radii respectively. Damping also differs.
+
+| Checked start, 120 frames | Held RMS | Minimum signed body gap | Worst area p95 | Peak | Frame / triangle |
+|---|---:|---:|---:|---:|---:|
+| Native IPC | 0.30 mm | 2.462 mm | 5.19% | 17.60% | 59 / 1600 |
+| VBD | 1.22 mm | 1.902 mm | 4.70% | 16.25% | 60 / 272 |
+| Guarded NeDO | 1.66 mm | 1.970 mm | 4.69% | 15.99% | 60 / 272 |
+
+Peak extension already differed at frame 0, with 4.62%, 2.28% and
+2.45% respectively. The IPC maximum on the left sleeve had −1.84% warp,
++10.51% weft and shear cosine 0.24018. One frame later all three peaked
+at the right underarm on triangle 272 with 12.91%, 13.02% and 12.89%
+weft extension. The independent CPU test found no body intrusion or
+cloth piercing on any of the 360 samples. The separate skin and rim
+audit found no piercing on the 120 IPC frames, with up to five collapsed
+display vertices. The fastest change of face normal was 97.53° between
+samples 58 and 59 on triangle 1536. Two such changes exceeded 90°.
+No sampled face collapsed. A change of normal can come from rotation.
+
+IPC accepted all 600 steps, using 20,805 Newton iterations with 142
+collision-limited corrections and no line-search failures or rejected
+trials. A second run reproduced the first 39 frames byte for byte. Motion
+was still decaying on return to rest. No physical calibration follows from
+agreement between synthetic runs. Timestep, mesh, seam and material
+sensitivity remain separate checks.
+
+#### One frame of timestep and material sensitivity (ftx-poj2)
+
+Start both live solvers at the native frame 59 positions, zero velocity,
+the standing rig after its 60 submitted targets, and advance to frame 60
+with `083783ed`. The table measures the change in position relative to
+each solver's control over that 1/60 s interval. An independent CPU audit
+found no piercing on any of the 16 resulting endpoints.
+
+| Change | VBD RMS, mm | NeDO RMS, mm | VBD peak | NeDO peak |
+|---|---:|---:|---:|---:|
+| Cotton control | 0 | 0 | 15.09% | 14.48% |
+| Ten steps at 1/600 s instead of five at 1/300 s | 1.061 | 1.509 | 14.82% | 13.60% |
+| Air damping off | 0.051 | 0.133 | 15.06% | 14.43% |
+| Double the body penalty stiffness | 0.476 | 0.681 | 15.36% | 14.89% |
+| Double bending rigidity | 0.105 | 0.386 | 15.09% | 14.52% |
+| Linen material inputs | 0.385 | 0.748 | 15.14% | 14.66% |
+| Silk material inputs | 0.462 | 0.587 | 14.81% | 14.16% |
+
+The last three comparisons used a second cotton control. Both yielded
+the same rounded peaks. The linen and silk trials replaced only masses,
+membrane law and bending rigidity from the corresponding exports. Flat
+shape gradients, areas, welds, hinges and triangles matched. Damping,
+contact parameters and sweep counts stayed at cotton settings. All peaks
+remained on triangle 272. The shorter timestep changed these endpoints
+more than the other probes. This narrow test cannot establish convergence
+or the behaviour of a garment settled in another material.
+
 #### Sliding edges at speed (ftx-xjal, ftx-8t9g)
 
 Two skew edges closing 9 mm in 1/300 s from a 6 mm gap could swap sides
@@ -214,6 +279,11 @@ along the inertial prediction. The one-moving and two-moving controls then
 both retained 3.000 mm to the displayed precision. The 45-frame pile kept
 zero sampled crossings with both solvers. Its smallest sampled floor gaps
 were 1.377 mm for VBD and 1.602 mm for NeDO.
+
+On the ordinary 120-frame arm lift at this revision, VBD and NeDO reached
+16.09% and 16.06% peak extension respectively. Worst area p95 was 4.65%
+and 4.72%, minimum sampled body gap 1.931 and 1.971 mm. Both passed the
+discrete audits. These trials preceded the sliding refit below.
 
 Tangential travel of 9 or 15 mm could still move the point of contact away
 from both anchors. At `083783ed`, repeating the local search at the predicted plane crossing
@@ -232,6 +302,12 @@ per triangle pair. This also held for a flat middle sheet pinched by two
 outer walls. The GPU gaps on either side were 3.081 mm with VBD and
 2.999 mm with NeDO. The intervals checked are straight segments between
 substep endpoints. This does not check the path through solver iterations.
+
+At 9 m/s the free motion went through the other sheet and ended clear
+of it. Both endpoints passed a static crossing check while the 30% sample
+failed. With protection the ending gaps were 3.000 mm on VBD and 3.017 mm
+on NeDO. After the sliding refit the 45-frame pile also passed on both
+solvers with minimum floor gaps of 1.422 and 1.609 mm respectively.
 
 For cost, reset both builds to the same moving cotton positions at
 frame 60 with the form held there and velocities zero. Time one 1/300 s
