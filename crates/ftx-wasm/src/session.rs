@@ -752,6 +752,8 @@ pub struct Session {
     arms: [f64; 2],
     /// The arm angles the garment was sewn (or resumed) in.
     sewn_arms: [f64; 2],
+    /// Crease offsets derived from the held pose cannot be replayed as a sew checkpoint.
+    added_motion_contact: bool,
     /// Each pose channel's present value, in the body's channel order.
     extra: Vec<f64>,
     replay: Vec<f32>,
@@ -894,6 +896,7 @@ impl Session {
             scene: run.scene,
             arms: [left_deg, right_deg],
             sewn_arms: [left_deg, right_deg],
+            added_motion_contact: false,
             replay,
             summary,
             motion,
@@ -937,6 +940,7 @@ impl Session {
             scene,
             arms: [left_deg, right_deg],
             sewn_arms: [left_deg, right_deg],
+            added_motion_contact: false,
             replay: Vec::new(),
             summary,
             motion,
@@ -981,8 +985,11 @@ impl Session {
     /// resumed scene is built.
     ///
     /// # Errors
-    /// The session has moved away from that pose.
+    /// The session has moved away from that pose or added contact after sewing.
     pub fn checkpoint(&mut self) -> Result<DrapeState, String> {
+        if self.added_motion_contact {
+            return Err("checkpoint the sewn state before enabling motion self-contact".into());
+        }
         if self.arms != self.sewn_arms || self.extra != self.body.channel_bases() {
             return Err(format!(
                 "a checkpoint is taken in the pose the garment was sewn in (arms {}° and {}°, every channel at its base)",
@@ -1352,6 +1359,38 @@ impl Session {
         &self.last_move
     }
 
+    /// Require cloth contact for subsequent motion, keeping any law the garment was sewn with.
+    /// Returns the actual thickness in mm. The original sew receipt stays unchanged.
+    ///
+    /// # Errors
+    /// Invalid fallback thickness or a held pose that cannot admit contact. Refusal leaves
+    /// the session untouched. Save any sew checkpoint before adding motion-only contact.
+    pub fn ensure_motion_self_contact(&mut self, fallback_mm: f64) -> Result<f64, String> {
+        if !(fallback_mm > 0.0 && fallback_mm <= 100.0 && fallback_mm * 1e-3 > 0.0) {
+            return Err("motion self-contact must be positive and at most 100 mm".into());
+        }
+        let solver = &mut self.scene.solver;
+        let contact = solver
+            .contact
+            .as_ref()
+            .ok_or("motion requires body contact")?;
+        if let Some(params) = contact.self_contact_params() {
+            return Ok(params.thickness * 1000.0);
+        }
+        // Rebuild the contact pattern once from the exact accepted positions. In particular,
+        // enabling this on resume's temporary start would change the checkpoint's meaning.
+        let params = ftx_drape::contact::ContactParams {
+            thickness: fallback_mm * 1e-3,
+            ..DrapeOptions::default().contact
+        };
+        *solver = solver
+            .clone()
+            .with_self_contact(params)
+            .map_err(|e| e.to_string())?;
+        self.added_motion_contact = true;
+        Ok(params.thickness * 1000.0)
+    }
+
     /// Moves the arms to these angles over `seconds` of cloth time and returns every substep the solver
     /// accepted: for each, its time since the move began (s) and then the cloth's mesh-vertex xyz (m).
     /// Angles are clamped to the body's sampled range. The same angles as now let the cloth settle.
@@ -1452,6 +1491,8 @@ impl Session {
                 .collect::<Vec<_>>()
         };
         self.last_move = json!({
+            "self_contact_mm": self.scene.solver.contact.as_ref()
+                .and_then(|c| c.self_contact_params()).map(|p| p.thickness * 1000.0),
             "trials": report.trials,
             "substeps": report.samples.len(),
             "rejected_before_solve": report.rejected_before_solve,
@@ -3699,6 +3740,42 @@ mod tests {
             worst <= 1e-6 * scale,
             "elastic gradient mismatch: worst {worst} of {scale}"
         );
+    }
+
+    #[test]
+    fn motion_contact_uses_the_held_cloth_once_and_preserves_the_sew_receipt() {
+        let mut session = session(0.015);
+        let before = session.cloth();
+        let summary = session.summary.clone();
+        let velocity = session.scene.solver.v.clone();
+        let checkpoint = session.checkpoint().unwrap();
+        for mm in [0.0, -1.0, f64::NAN, f64::INFINITY, 101.0] {
+            assert!(session.ensure_motion_self_contact(mm).is_err());
+        }
+        assert_eq!(session.checkpoint().unwrap().x, checkpoint.x);
+        assert_eq!(session.ensure_motion_self_contact(1.0).unwrap(), 1.0);
+        assert_eq!(session.ensure_motion_self_contact(2.0).unwrap(), 1.0);
+        assert_eq!(session.summary, summary);
+        assert_eq!(session.cloth(), before);
+        assert_eq!(session.scene.solver.v, velocity);
+        assert!(session.checkpoint().is_err());
+        session.advance(45.0, 35.0, 0.25).unwrap();
+        assert_eq!(session.last_move()["self_contact_mm"], 1.0);
+        assert_eq!(session.arms(), [45.0, 35.0]);
+    }
+
+    #[test]
+    fn rejected_motion_contact_leaves_the_held_state_intact() {
+        let mut session = session(0.015);
+        let x = &mut session.scene.solver.x;
+        x[1] = x[0];
+        let before = session.cloth();
+        assert!(session.ensure_motion_self_contact(1.0).is_err());
+        assert_eq!(session.cloth(), before);
+        assert!(session.last_move().is_null());
+        assert!(!session.added_motion_contact);
+        let contact = session.scene.solver.contact.as_ref().unwrap();
+        assert!(contact.self_contact_params().is_none());
     }
 
     #[test]

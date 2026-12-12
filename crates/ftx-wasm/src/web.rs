@@ -1305,6 +1305,17 @@ impl WebDrapeSession {
         self.inner.display_triangles()
     }
 
+    /// Enable cloth contact at the held pose and return its actual thickness in mm.
+    /// Existing offsets are retained. Call after saving or restoring the sew checkpoint.
+    ///
+    /// # Errors
+    /// Invalid fallback thickness or a pose that cannot admit cloth contact.
+    pub fn ensure_motion_self_contact(&mut self, fallback_mm: f64) -> Result<f64, JsError> {
+        self.inner
+            .ensure_motion_self_contact(fallback_mm)
+            .map_err(|e| JsError::new(&e))
+    }
+
     /// Moves the arms to these angles over `seconds` of cloth time. Returns each accepted substep as its
     /// time (s) followed by the cloth's positions; the same angles as now let the cloth settle.
     ///
