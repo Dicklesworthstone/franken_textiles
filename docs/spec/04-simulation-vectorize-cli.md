@@ -183,8 +183,10 @@ Rules:
   on the overlap. A hook and eye meeting edge to edge pairs two points on the two free edges.
 - A point within 1 mm of the sampled outline must lie on an edge that no seam sews. The 1 mm allows for a point on a
   curved edge, which lies off the straight chords between samples. The point moves onto the nearest chord and becomes
-  a boundary sample of that edge. If one of its own segment's end samples, other than the edge's two end samples, lies
-  within `0.25·spacing`, that sample moves onto the point; otherwise the point is inserted between the two.
+  a boundary sample of that edge. The nearer of its own segment's end samples within `0.5·spacing` moves onto the point.
+  That sample may not be one of the edge's two end samples or one another closure point already took. Otherwise the
+  point is inserted between the two. Hooks every 10 mm on an edge sampled every 10 mm therefore each take a sample
+  instead of leaving 2 mm edges.
 - A point inside the outline becomes a pinned interior vertex: CVT never moves it. Grid points within `0.5·spacing` of
   it are dropped.
 - A point on a sewn edge or outside the outline refuses. So do a pair that joins a point to itself, an unknown instance,

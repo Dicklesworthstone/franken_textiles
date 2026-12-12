@@ -1926,7 +1926,8 @@ const CLOSURE_ON_OUTLINE_MM: f64 = 1.0;
 
 /// Places one instance's closure points on its outline (spec 04 §2.8). A point within [`CLOSURE_ON_OUTLINE_MM`] of
 /// the sampled outline must lie on an unsewn edge: it moves onto the nearest outline segment and takes the place of
-/// that segment's nearer interior sample when that is within a quarter spacing (so no sliver edge is made),
+/// that segment's nearer end sample when that is within half a spacing and is neither a pattern corner nor another
+/// closure point's (so no short edge is made: hooks every 10 mm on an edge sampled every 10 mm each take a sample);
 /// otherwise it is inserted between the two. Points inside the outline are left for the interior; points outside
 /// refuse. Returns whether any edge's samples changed.
 fn anchor_boundary_closure_points(
@@ -1936,6 +1937,7 @@ fn anchor_boundary_closure_points(
     spacing: f64,
 ) -> Result<bool, Refusal> {
     let mut changed = false;
+    let mut claimed: Vec<Vec2> = Vec::new();
     for p in points.iter_mut() {
         let outline: Vec<Vec2> = edge_samples
             .iter()
@@ -1983,29 +1985,31 @@ fn anchor_boundary_closure_points(
         }
         if let Some(existing) = pts.iter().find(|q| norm2(**q - proj) <= 1e-3) {
             *p = *existing;
+            claimed.push(*p);
             continue;
         }
-        // Only the segment's own ends may move onto the point (the outline keeps its order), and never the edge's
-        // end samples: they are pattern corners and the neighbouring edges' first samples.
+        // Only the segment's own ends may move onto the point (the outline keeps its order), never the edge's end
+        // samples (pattern corners and the neighbouring edges' first samples) and never another closure point's.
         let last = pts.len() - 1;
         let near = [si, si + 1]
             .into_iter()
-            .filter(|&j| j >= 1 && j < last)
+            .filter(|&j| j >= 1 && j < last && claimed.iter().all(|c| norm2(*c - pts[j]) > 1e-3))
             .map(|j| (norm2(pts[j] - proj), j))
-            .filter(|&(dist, _)| dist <= 0.25 * spacing)
+            .filter(|&(dist, _)| dist <= 0.5 * spacing)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         match near {
             Some((_, j)) => pts[j] = proj,
             None => pts.insert(si + 1, proj),
         }
         *p = proj;
+        claimed.push(proj);
         changed = true;
     }
     Ok(changed)
 }
 
 /// Two closure pairs whose points are mesh neighbours would weld into one edge carrying every triangle on those
-/// neighbour edges: more than two is no surface (welded points 1 mm in from both edges, a hook every 10 mm). Points
+/// neighbour edges: more than two is no surface (welded points a few mm inside both edges, a hook every 10 mm). Points
 /// on both unsewn edges weld like a seam (one triangle each side) and pass.
 fn refuse_closures_welding_shared_edges(
     mesh: &GarmentMesh,
@@ -2659,7 +2663,7 @@ pub fn build_garment_with_options(
         });
     }
     // Closure pairs follow the seam pairs and weld exactly as they do (spec 04 §2.8).
-    for end in closure_ends.chunks_exact(2) {
+    for end in closure_ends.as_chunks::<2>().0 {
         let (Some(a), Some(b)) = (end[0].vertex, end[1].vertex) else {
             return Err(Refusal::new(
                 RefusalCode::DegenerateGeometry,
@@ -3096,6 +3100,29 @@ mod tests {
         let g = build_garment(&Pattern::new(hooks(100.0)), 12.0).unwrap();
         let seam_pairs: usize = g.seams.iter().map(|s| s.pairs.len()).sum();
         assert_eq!(g.pairs.len(), seam_pairs + 2);
+    }
+
+    #[test]
+    fn dense_hooks_on_a_free_edge_take_its_samples_instead_of_leaving_short_edges() {
+        let ys = [4.8, 14.4, 24.0, 33.6, 43.2];
+        let points: Vec<Value> = ys
+            .iter()
+            .map(|&y| json!([[100.0, y], [100.0, y]]))
+            .collect();
+        let doc = closed_fronts(json!([{"id": "hooks", "a": "F.R", "b": "F.L", "points": points}]));
+        let g = build_garment(&Pattern::new(doc), 10.0).unwrap();
+        let edge = &g.index[&("F.R".to_string(), "front".to_string())];
+        let lengths: Vec<f64> = edge
+            .windows(2)
+            .map(|w| norm2(g.verts2d[w[1]] - g.verts2d[w[0]]))
+            .collect();
+        assert!(lengths.iter().all(|&l| l >= 4.0), "{lengths:?}");
+        for &y in &ys {
+            assert!(
+                edge.iter()
+                    .any(|&v| norm2(g.verts2d[v] - Vec2::new(100.0, y)) < 1e-9)
+            );
+        }
     }
 
     #[test]
