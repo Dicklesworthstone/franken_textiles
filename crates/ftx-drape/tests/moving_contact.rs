@@ -784,9 +784,33 @@ fn valid_body_motion_retains_legal_shared_features_and_reports_audit_work() {
         Body::new(vertices, vec![[0, 1, 2], [0, 2, 3]], 0.1).unwrap();
     let report = advance_body(&mut s, &target, 0.01, MotionOptions::default()).unwrap();
     assert_eq!(report.samples.len(), 1);
-    // Three exact face-pair audits and two nonincident vertex/triangle CCD pairs.
-    assert_eq!(report.pairs_tested, 5);
+    // The two endpoints each need one face-pair audit, plus two nonincident
+    // vertex/triangle CCD pairs. Landing on the target reuses its audit.
+    assert_eq!(report.pairs_tested, 4);
     assert_eq!(s.contact.as_ref().unwrap().body.vertices, target);
+
+    let held = s.clone();
+    let options = MotionOptions {
+        max_step_s: 0.01,
+        ..MotionOptions::default()
+    };
+    let hold = advance_body_carried(&mut s, &target, 0.03, options, 0.02).unwrap();
+    assert_eq!(hold.samples.len(), 3);
+    // One face pair and two swept pairs, even over three still substeps.
+    assert_eq!(hold.pairs_tested, 3);
+    let mut limited = held.clone();
+    let refusal = advance_body(
+        &mut limited,
+        &target,
+        0.03,
+        MotionOptions {
+            max_pairs: 1,
+            ..options
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::BudgetExceeded);
+    assert_eq!(format!("{limited:?}"), format!("{held:?}"));
 }
 
 #[test]

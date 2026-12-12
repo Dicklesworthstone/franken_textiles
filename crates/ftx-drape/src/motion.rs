@@ -445,7 +445,14 @@ fn advance_body_inner<S: Clone>(
         ));
     }
     let start_audit = original.body.audit_self_intersections(options.max_pairs)?;
-    let target_audit = audit_surface(target, &original.body.triangles, options.max_pairs)?;
+    // These exact endpoints and the topology are fixed for this request. Count
+    // only queries actually run, even when a trial to the target is retried.
+    let stationary = original.body.vertices == target;
+    let mut audited_pairs = start_audit.pairs_tested as u64;
+    if !stationary {
+        audited_pairs +=
+            audit_surface(target, &original.body.triangles, options.max_pairs)?.pairs_tested as u64;
+    }
     let initial_bound = original.motion_bound(
         &solver.x,
         &solver.x,
@@ -462,6 +469,9 @@ fn advance_body_inner<S: Clone>(
     let start_body = original.body.vertices.clone();
     let triangles = original.body.triangles.clone();
     let carry = match carry_radius_m {
+        // Keep the same warm-start path without building a nearest-point tree
+        // to interpolate a field of zero displacements.
+        Some(_) if stationary => Some(vec![Vec3::ZERO; solver.x.len()]),
         Some(radius) => Some(carry_field(
             &solver.x,
             &start_body,
@@ -503,9 +513,7 @@ fn advance_body_inner<S: Clone>(
     let mut coupled = state.clone();
     let mut report = MotionReport {
         trials: 0,
-        pairs_tested: start_audit.pairs_tested as u64
-            + target_audit.pairs_tested as u64
-            + initial_bound.pairs_tested as u64,
+        pairs_tested: audited_pairs + initial_bound.pairs_tested as u64,
         samples: Vec::new(),
         rejected_before_solve: 0,
         rejected_unsolved: 0,
@@ -513,6 +521,7 @@ fn advance_body_inner<S: Clone>(
         rejected_newton_iterations: 0,
     };
     let mut time = 0.0;
+    let mut stationary_sweep_checked = false;
     let mut step = options.max_step_s.min(duration_s);
     while time < duration_s {
         if report.trials == options.max_trials {
@@ -564,14 +573,21 @@ fn advance_body_inner<S: Clone>(
         }
         // Subdivision cannot repair an invalid point on the prescribed body trajectory. Refuse
         // the entire request, including any prior internally accepted cloth or thermal steps.
-        let endpoint_audit = audit_surface(&end, &triangles, options.max_pairs)?;
-        report.pairs_tested += endpoint_audit.pairs_tested as u64;
-        let body_safe = c.body.self_motion_bound(&end, options.max_pairs)?;
-        report.pairs_tested += body_safe.pairs_tested as u64;
-        if body_safe.fraction < 1.0 {
-            report.rejected_before_solve += 1;
-            step = h * (0.8 * body_safe.fraction).min(0.5);
-            continue;
+        if !stationary && end_time != duration_s {
+            let endpoint_audit = audit_surface(&end, &triangles, options.max_pairs)?;
+            report.pairs_tested += endpoint_audit.pairs_tested as u64;
+        }
+        // Even an unmoving body must pass the swept feature and budget tests
+        // once. Only that body's self-query repeats. Cloth still moves below.
+        if !stationary_sweep_checked {
+            let body_safe = c.body.self_motion_bound(&end, options.max_pairs)?;
+            report.pairs_tested += body_safe.pairs_tested as u64;
+            if body_safe.fraction < 1.0 {
+                report.rejected_before_solve += 1;
+                step = h * (0.8 * body_safe.fraction).min(0.5);
+                continue;
+            }
+            stationary_sweep_checked = stationary;
         }
         // With a carry, Newton starts from the cloth moved along with the body over this substep and
         // the bound covers that joint chord; otherwise the body sweeps toward cloth at rest.

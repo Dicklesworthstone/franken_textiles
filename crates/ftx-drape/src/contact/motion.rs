@@ -13,11 +13,14 @@ pub struct MotionBound {
 }
 
 fn bounds(ids: &[usize], start: &[Vec3], end: &[Vec3]) -> (Vec3, Vec3) {
-    aabb(
-        &ids.iter()
-            .flat_map(|&i| [start[i], end[i]])
-            .collect::<Vec<_>>(),
-    )
+    // A swept vertex, edge or triangle has at most six endpoint positions.
+    // Keep the reduction order without a heap allocation for every feature.
+    let mut points = [Vec3::ZERO; 6];
+    for (i, &v) in ids.iter().enumerate() {
+        points[2 * i] = start[v];
+        points[2 * i + 1] = end[v];
+    }
+    aabb(&points[..2 * ids.len()])
 }
 
 // Round outward after padding: a boundary touch must survive the broad phase.
