@@ -116,11 +116,18 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       buttonFront={["generals-tunic", "dress-tunic", "landsknecht", "zouave-turban"].includes(outfit.id) ? "L" : undefined}
       head={shown.accessories ? "smooth" : shown.head} accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
-      <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}{shown.accessories ? " · accessories and trims modelled" : ""}</p>
+      <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}
+        {!ensembles[wearer] && garments.length > 1 ? " · garments draped separately" : ""}
+        {shown.accessories ? " · accessories and trims modelled" : ""}</p>
     </SolverDrape>
     <div className="ow-drape-controls">
       {sizes.length > 1 && <div role="group" aria-label="Size">{sizes.map(w =>
-        <button key={w.id} type="button" aria-pressed={w.id === wearer} onClick={() => setWearer(w.id)}>{w.label}</button>)}</div>}
+        <button key={w.id} type="button" aria-pressed={w.id === wearer} onClick={() => {
+          if (w.id !== wearer) {
+            setWearer(w.id);
+            setGarment(drapes.find(d => d.wearer === w.id)!.garment);
+          }
+        }}>{w.label}</button>)}</div>}
       {garments.length > 1 && <div role="group" aria-label="Garment">{garments.map(d =>
         <button key={d.garment} type="button" aria-pressed={d.garment === shown.garment} onClick={() => setGarment(d.garment)}>{d.name}</button>)}</div>}
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>

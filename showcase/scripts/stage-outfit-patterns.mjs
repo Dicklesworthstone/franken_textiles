@@ -178,7 +178,8 @@ if (root === "--accessories-only") {
   for (const [outfit, sizes] of Object.entries(garments)) {
     if (selected.size && !selected.has(outfit)) continue;
     for (const [wearer, pieces] of Object.entries(sizes)) {
-      const entry = staged[outfit]?.[wearer] ?? Object.values(pieces).find(p => p.drape?.accessories)?.drape;
+      const principal = Object.keys(OUTFITS[outfit].garments)[0];
+      const entry = staged[outfit]?.[wearer] ?? pieces[principal]?.drape;
       if (!entry) continue;
       const base = path.join(SITE, "public", entry.source);
       const bytes = readFileSync(base + ".json");
@@ -334,10 +335,11 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}), ...(worn ?? {}), cloths };
       console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})${closed ? ", front closed" : ""}`);
     } else {
-      // No whole outfit in this size: its modelled pieces (a beret, a pelt, a bow) go on the first garment draped.
-      const first = Object.entries(data[outfit][wearer]).find(([, e]) => e.drape);
-      if (first) {
-        const [garment, e] = first;
+      // Only the principal garment anchors a solo look. If the tunic failed
+      // admission, the trousers alone cannot position its belt and headgear.
+      const garment = Object.keys(garments)[0];
+      const e = data[outfit][wearer][garment];
+      if (e?.drape) {
         const worn = accessoriesOf(outfit, wearer, path.join(SITE, "public", e.drape.source), path.join(PUBLIC, outfit, wearer, garment),
           `/exhibits/outfits/${outfit}/${wearer}/${garment}`, e.drape.cloths);
         if (worn) Object.assign(e.drape, worn);

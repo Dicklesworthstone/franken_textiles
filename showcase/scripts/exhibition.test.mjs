@@ -38,6 +38,11 @@ test("the costume viewer opens dressed at either size and can replay the cut", a
       assert.equal(await bar.inputValue(), "0");
       await stage.locator(".mk-steps button").last().click();
       assert.equal(await bar.inputValue(), await bar.getAttribute("max"));
+      if (age === "Age 5") {
+        // Looking at one garment must not hide the next size's complete look.
+        await stage.getByRole("button", { name: "Parade tunic", exact: true }).click();
+        assert.ok((await stage.locator(".ow-drape-tag").innerText()).includes("Parade tunic · Age 5"));
+      }
     }
   } finally { await page.close(); }
 });
