@@ -342,7 +342,7 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36):
     return crown + 0.09
 
 
-def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.24, depth=0.2):
+def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.24, depth=0.3):
     """A flat round bonnet of eight segments, each slashed over a contrasting puff, a black ring beneath and a black
     velvet head band carrying a plume on each side; worn tilted."""
     z0 = fig.band_z(depth)
@@ -350,8 +350,8 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     c = fig.head_centre
     v, f = band(_scaled_ring(c, base, z0, 1.0, 0.001), _scaled_ring(c, base, z0 + 0.028, 1.0, 0.001), 0.004)
     mesh.add("bonnet_band", "cloth", band_colour, v, f)
-    zc = z0 + 0.034
-    tilt = 0.22  # radians, down to the wearer's right
+    zc = z0 + 0.05
+    tilt = 0.16  # radians, down to the wearer's right
     up = np.array([0.0, 0.0, 1.0])
 
     def at(a, r, h):
@@ -363,10 +363,12 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     for k in range(8):
         a0, a1 = TAU * k / 8, TAU * (k + 1) / 8
         rows = []
+        # a soft bonnet: domed over the head, its rim drooping
+        crown_h = lambda u: 0.045 * (1 - u ** 2) - 0.05 * u ** 3 + 0.004
         for u in np.linspace(0, 1, 6):
             rr = radius * u
-            rows.append([at(a, rr, 0.03 * (1 - u ** 2) + 0.004) for a in np.linspace(a0, a1, 6)])
-        under = [[at(a, radius * u, -0.006 * u) for a in np.linspace(a0, a1, 6)] for u in np.linspace(0, 1, 6)]
+            rows.append([at(a, rr, crown_h(u)) for a in np.linspace(a0, a1, 6)])
+        under = [[at(a, radius * u, crown_h(u) - 0.008 - 0.012 * (1 - u)) for a in np.linspace(a0, a1, 6)] for u in np.linspace(0, 1, 6)]
         for grid, pid in ((rows, f"bonnet_top_{k}"), (under, "bonnet_ring")):
             g = np.array(grid).reshape(-1, 3)
             ff = []
@@ -375,7 +377,7 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
                     a_, b_ = i * 6 + j, (i + 1) * 6 + j
                     ff += [(a_, b_, b_ + 1), (a_, b_ + 1, a_ + 1)]
             mesh.add(pid, "cloth", segments[k % len(segments)] if pid != "bonnet_ring" else ring_colour, g, ff)
-        mid = at((a0 + a1) / 2, radius * 0.62, 0.03 * (1 - 0.62 ** 2) + 0.007)
+        mid = at((a0 + a1) / 2, radius * 0.62, 0.045 * (1 - 0.62 ** 2) - 0.05 * 0.62 ** 3 + 0.008)
         v, f = sphere(0.013, 5, 10, squash=0.45)
         d = direction((a0 + a1) / 2)
         v[:, 0] *= 1.7
