@@ -195,6 +195,35 @@ NeDO improved on the starting energy in 596/600 substeps. It rolled back
 hardware frame-rate evidence. These are synthetic garment results with
 estimated laws. Residual extension still warrants a physical comparison.
 
+Starting both live solvers at the same checked opening changes those numbers.
+With the first six IPC settling steps, the opening had 4.63% peak extension,
+0.38% area p95 and 0.02674 N force residual. On the same 120 submitted poses,
+VBD reached 16.25% peak and 4.70% area p95. Guarded NeDO reached 15.99% and
+4.69%. Both peaks occurred on face 272 at frame 60. Minimum sampled body gaps
+were 1.902 and 1.970 mm respectively. Neither run had a sampled piercing.
+NeDO improved on the start in 599/600 substeps with four final rollbacks,
+2.70 J total decrease and 0.229 J additional decrease during the polish.
+
+#### Sliding edges at speed (ftx-xjal, ftx-8t9g)
+
+Two skew edges closing 9 mm in 1/300 s from a 6 mm gap could swap sides
+outside a 5 mm query. The old VBD result was −3 mm even with no grid
+overflow. At `5297d078` both primitives contribute their maximum corner
+travel to the query bound. Track the initial side and look for a reversal
+along the inertial prediction. The one-moving and two-moving controls then
+both retained 3.000 mm to the displayed precision. The 45-frame pile kept
+zero sampled crossings with both solvers. Its smallest sampled floor gaps
+were 1.377 mm for VBD and 1.602 mm for NeDO.
+
+Tangential travel of 9 or 15 mm could still move the point of contact away
+from both anchors. Repeating the local search at the predicted plane crossing
+keeps the force at the sliding contact. At the predicted location VBD kept
+3.000 and 3.021 mm, guarded NeDO 3.747 and 3.040 mm. Sliding clear of the
+end passed freely, as did the 4 mm near miss. The initial surfaces stay
+unloaded for friction when outside the band. This protects the observed
+reversals. A turn during a solver iteration, a nearly parallel edge or a
+different closest feature can defeat the linear prediction.
+
 In the 45-frame pile, the unprotected control first crossed at zero-based frame 16
 (edge 14–38 through triangle 256, 155 crossings that frame, 315 at peak). Protected VBD
 and guarded NeDO each had zero sampled crossings or overflows, with minimum floor gaps
@@ -267,11 +296,35 @@ the stand and cap. Moving frames only perform the same-garment check.
 
 An offline check of both layers together with the inset form covered the 49
 sewn frames of the ensemble at 1.1 mm displayed thickness. Only frame 87
-needed extra taper, affecting 33 display vertices across five trouser pairs.
+needed extra taper between nonincident triangles, affecting 33 display vertices across five trouser pairs.
 For triangles 5423 and 3789 the signed projection on the cross product of
 the inner edges was 0.952 mm for the mid-surfaces, −0.125 mm for the old
 shells and +0.019 mm with taper. A negative projection alone does not prove
-a piercing. This check excludes in-between frames and incident folds.
+a piercing.
+
+Testing the actual skin and rim edges in both directions exposed two more
+cases. On the moving cotton cuff at frame 64, the faces at vertex 952
+projected through 368° around the selected axis. Four piercings remained
+even at 2.5% thickness. At `976abee7` the missing sector constrains the
+direction and leaves 0.115 mm between skins at this corner. On ensemble
+frame 112, rounding an almost closed crease to float32 pushed a corner
+1.12 nm through face 5940 of the trousers. That caused eight edge hits.
+The shell now reports and collapses the unrepresentable offset at the
+whole weld. This affected two vertices in frames 108–112. Up to nine
+vertices per sewn sample had zero offset including other crease tapers.
+After both fixes, independent segment tests detected no piercings over
+65 moving cotton poses and the 49 sewn samples, including the inset form.
+They exclude coplanar overlap, endpoints within a nanometre and motion
+between samples.
+
+This extra protection costs CPU time. On the 8-vCPU AMD EPYC-Milan Linux
+guest, Node 26.15.0, a paired `ClothShell.update` comparison against
+`d1fb36f2` used these 65 cotton poses with 1,166 display vertices at
+0.55 mm thickness, without the form. After one warm traversal, four passes
+alternated order per pose. Over 188 moving samples per version the median
+went from 0.87 to 2.21 ms, p95 from 10.85 to 34.18 ms with concurrent jobs.
+Only the final cuff pose changed geometry. These timings exclude the solver
+and rendering and are sensitive to host contention.
 
 The sleeve close-up at frame 60 also revealed repeating bands in the old
 wrinkle shading. At `0c097098` local crests vary over the flat pattern and
@@ -357,8 +410,10 @@ node scripts/pack-geometry-videos.mjs --physical-only
 node --test scripts/geometry-video.test.mjs scripts/live-rig.test.mjs
 node --test scripts/live-cloth.test.mjs
 for solver in vbd nedo; do
+  opts='{}'
+  if [ "$solver" = nedo ]; then opts='{"measure":true}'; fi
   LIVE_IPC_START=1 LIVE_AUDIT_EVERY_FRAME=1 LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=$solver \
-    LIVE_OPTIONS='{"measure":true}' node --test --test-name-pattern='follows a scripted pose' scripts/live-engine.test.mjs
+    LIVE_OPTIONS="$opts" node --test --test-name-pattern='follows a scripted pose' scripts/live-engine.test.mjs
 done
 node --test scripts/live-self.test.mjs
 node --test --test-name-pattern='failed contact|material strain' scripts/live-engine.test.mjs
