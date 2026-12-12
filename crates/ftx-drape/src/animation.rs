@@ -622,6 +622,42 @@ impl ReplayContact {
         })
     }
 
+    /// The displayed skin may extend beyond a trimmed collider at a cuff. Only correct
+    /// points within the same narrow band as the wrap push-out. The display is a soup,
+    /// so a distant negative dot product cannot classify a point as being inside it.
+    pub(crate) fn clear_start_band(
+        &self,
+        x: &mut [Vec3],
+        work: &mut crate::start::RepulsionWork,
+    ) -> Result<(), Refusal> {
+        use crate::start::RELAX_CLEARANCE;
+        let pad = Vec3::new(RELAX_CLEARANCE, RELAX_CLEARANCE, RELAX_CLEARANCE);
+        let mut candidates = Vec::new();
+        for p in x {
+            let bounds = (*p - pad, *p + pad);
+            self.index.query(bounds, &mut candidates);
+            work.spend(candidates.len())?;
+            let mut search = crate::nearest::NearestSearch::new();
+            for &i in &candidates {
+                if !crate::bvh::overlaps(bounds, self.boxes[i]) {
+                    continue;
+                }
+                let [a, b, c] = self.triangles[i];
+                if (b - a).cross(c - a).norm2() > 0.0 {
+                    search.consider(*p, i, [a, b, c]);
+                }
+            }
+            // Resolve ties before testing the clearance. Two faces at the edge
+            // of the band can otherwise disagree by a rounding unit.
+            let near = search.finish(*p);
+            let signed = (*p - near.point).dot(near.normal);
+            if near.distance < RELAX_CLEARANCE && signed < RELAX_CLEARANCE {
+                *p += near.normal * (RELAX_CLEARANCE - signed);
+            }
+        }
+        Ok(())
+    }
+
     /// A cloth vertex crossing the open interior of a static body face along the accepted
     /// step's chord. A coplanar slide, boundary touch or zero-length path is admissible.
     /// Source face order determines which witness is retained. Shared vertices are tested once.
@@ -918,6 +954,25 @@ pub fn sync_viewer_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_start_push_uses_the_outward_face_at_a_shared_edge() {
+        use crate::start::{RELAX_CLEARANCE, RepulsionWork, SelfRepulsionOptions};
+        let skin = [
+            Vec3::new(0., -1., 0.),
+            Vec3::new(0., 1., 0.),
+            Vec3::new(-1., 0., 0.),
+            Vec3::new(0., 0., -1.),
+        ];
+        let far = Vec3::new(0.1, 0., 0.);
+        for faces in [[[0, 1, 2], [1, 0, 3]], [[1, 0, 3], [0, 1, 2]]] {
+            let display = ReplayContact::new(&skin, &faces).unwrap();
+            let mut points = [Vec3::new(0.003, 0., 0.001), far];
+            let mut work = RepulsionWork::new(SelfRepulsionOptions::default());
+            display.clear_start_band(&mut points, &mut work).unwrap();
+            assert_eq!(points, [Vec3::new(RELAX_CLEARANCE, 0., 0.001), far]);
+        }
+    }
 
     #[test]
     fn displayed_hand_crossing_refuses_even_with_clear_neighbouring_poses() {

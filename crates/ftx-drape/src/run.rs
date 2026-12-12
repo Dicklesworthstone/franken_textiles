@@ -2257,6 +2257,22 @@ fn add_run_fields(
         scene.start_leg_separation,
         scene.start_lap_separation,
     );
+    if let Some((moved, max_mm)) = scene.start_local_repair {
+        o.insert(
+            "start_local_repair".into(),
+            json!({
+                "basis": "local_fold_and_display_clearance",
+                "welded_vertices_moved": moved,
+                "maximum_displacement_mm": max_mm,
+            }),
+        );
+        o.get_mut("flags")
+            .and_then(Value::as_array_mut)
+            .expect("metrics flags exist")
+            .push(json!(
+                "local folds or display clearance required a repaired starting placement"
+            ));
+    }
     if let Some((moves, max_mm)) = scene.start_layer_separation {
         // Only a layered outfit request reaches this repair; it is recorded beside any other start repair.
         o.insert(

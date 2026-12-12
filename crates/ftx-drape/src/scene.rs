@@ -733,6 +733,8 @@ pub struct Scene {
     /// A layered outfit's garment-layer start repair (lapped fronts included), as welded-vertex moves summed over
     /// its passes and the largest single displacement in mm.
     pub start_layer_separation: Option<(usize, f64)>,
+    /// Local fold and display clearance recovery, as welded vertices moved and maximum move (mm).
+    pub start_local_repair: Option<(usize, f64)>,
     /// Start repairs that were tried and refused, in words, for the refusal of the start they could not replace.
     pub start_repairs_refused: Vec<String>,
     /// The cloth offset the contact ramps up to (m).
@@ -1763,6 +1765,129 @@ fn start_with_positions(
     Some(start)
 }
 
+/// Only unfold a crossing if its two faces are immediate mesh neighbours. Moving
+/// arbitrary overlapping panels toward their own centres cannot decide layer order.
+fn mark_crossed_folds(
+    cloth: &crate::contact::ClothTopology,
+    x: &[Vec3],
+    active: &mut [bool],
+    work: &mut crate::start::RepulsionWork,
+) -> Result<bool, Refusal> {
+    use ftx_core::intersection::{IntersectionKind, indexed_triangle_pair, validate_mesh};
+    validate_mesh(x, &cloth.triangles)?;
+    let boxes: Vec<_> = cloth
+        .triangles
+        .iter()
+        .map(|t| crate::contact::aabb(&t.map(|v| x[v])))
+        .collect();
+    let index = crate::bvh::QueryBvh::build(&boxes);
+    let mut candidates = Vec::new();
+    let mut crossed = false;
+    for (i, &bounds) in boxes.iter().enumerate() {
+        index.query(bounds, &mut candidates);
+        work.spend(candidates.len())?;
+        for &j in &candidates {
+            if j <= i || !crate::bvh::overlaps(bounds, boxes[j]) {
+                continue;
+            }
+            let (a, b) = (cloth.triangles[i], cloth.triangles[j]);
+            if indexed_triangle_pair(x, a, b) != Some(IntersectionKind::Crossing) {
+                continue;
+            }
+            crossed = true;
+            if a.iter().any(|&u| {
+                b.iter()
+                    .any(|v| cloth.neighbours[u].binary_search(v).is_ok())
+            }) {
+                for v in a.into_iter().chain(b) {
+                    active[v] = true;
+                }
+            }
+        }
+    }
+    Ok(crossed)
+}
+
+/// Last kinematic retry, before initializing material history. The full scene rebuild
+/// remains authoritative even when the mid-surfaces have stopped crossing.
+fn local_start_repair(
+    scene: &Scene,
+    plain: &[(usize, usize)],
+    body: &NearestTree,
+    mut x: Vec<Vec3>,
+    spacing: f64,
+    work: &mut crate::start::RepulsionWork,
+    mut rebuild: impl FnMut(&StartState) -> Result<Scene, Refusal>,
+) -> Result<Option<Scene>, Refusal> {
+    let cloth = &scene
+        .solver
+        .contact
+        .as_ref()
+        .expect("body contact exists")
+        .cloth;
+    let mut active = vec![false; x.len()];
+    let displacement = |positions: &[Vec3]| {
+        positions
+            .iter()
+            .zip(&scene.solver.x)
+            .map(|(&p, &q)| (p - q).norm())
+            .filter(|&d| d != 0.0)
+            .fold((0, 0.0_f64), |(n, max), d| (n + 1, max.max(d)))
+    };
+    for pass in 0..=8 {
+        let (moves, max) = displacement(&x);
+        if max > spacing {
+            break;
+        }
+        if !mark_crossed_folds(cloth, &x, &mut active, work)?
+            && moves > 0
+            && let Some(start) = start_with_positions(&scene.start, scene, &x, plain)
+        {
+            match rebuild(&start) {
+                Ok(mut candidate) => {
+                    let (count, distance) = displacement(&candidate.solver.x);
+                    if distance <= spacing {
+                        candidate.start_backtracked_from = scene.start_backtracked_from;
+                        candidate.start_local_repair = Some((count, distance / MM));
+                        return Ok(Some(candidate));
+                    }
+                }
+                Err(e)
+                    if matches!(
+                        e.code,
+                        RefusalCode::IntersectingStart | RefusalCode::IntersectingTrajectory
+                    ) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if pass == 8 || !active.contains(&true) {
+            break;
+        }
+        // Include one ring once. Repeated dilation would smooth the rest of the sleeve.
+        if pass == 0 {
+            for (i, marked) in active.clone().into_iter().enumerate() {
+                if marked {
+                    for &v in &cloth.neighbours[i] {
+                        active[v] = true;
+                    }
+                }
+            }
+        }
+        let previous = x.clone();
+        for (i, neighbours) in cloth.neighbours.iter().enumerate() {
+            if active[i] {
+                let centre = neighbours
+                    .iter()
+                    .fold(Vec3::ZERO, |sum, &v| sum + previous[v])
+                    / neighbours.len() as f64;
+                x[i] += (centre - previous[i]) * 0.5;
+                body.push_out(&mut x[i..=i], crate::start::RELAX_CLEARANCE);
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_scene_resolved_with_options(
     pattern: &Pattern,
@@ -1806,7 +1931,9 @@ pub(crate) fn build_scene_resolved_with_options(
     };
     let mut scene = build(mesh, None, Some(&mut relaxation))?;
     if let Some(params) = material.options.self_contact {
-        let mut admit = |candidate: &Scene| -> Result<(), Refusal> {
+        let admit = |candidate: &Scene,
+                     display: Option<&mut crate::animation::ReplayContact>|
+         -> Result<(), Refusal> {
             candidate
                 .solver
                 .contact
@@ -1814,7 +1941,7 @@ pub(crate) fn build_scene_resolved_with_options(
                 .expect("body contact exists")
                 .clone()
                 .with_self_contact(&candidate.solver.x, params)?;
-            if let Some(display) = display_contact.as_deref_mut() {
+            if let Some(display) = display {
                 display.check(
                     &candidate.positions(),
                     &candidate.mesh.faces,
@@ -1823,7 +1950,7 @@ pub(crate) fn build_scene_resolved_with_options(
             }
             Ok(())
         };
-        match admit(&scene) {
+        match admit(&scene, display_contact.as_deref_mut()) {
             Err(e)
                 if matches!(
                     e.code,
@@ -1847,7 +1974,7 @@ pub(crate) fn build_scene_resolved_with_options(
                 let mut rebuild = |start: &StartState| {
                     // Explicit checkpoints cannot start another relaxation/recovery path.
                     let candidate = build(scene.mesh.clone(), Some(start.clone()), None)?;
-                    admit(&candidate)?;
+                    admit(&candidate, display_contact.as_deref_mut())?;
                     Ok(candidate)
                 };
                 let replacement = earlier_relaxed_start(
@@ -2041,6 +2168,29 @@ pub(crate) fn build_scene_resolved_with_options(
                                 );
                             }
                         }
+                    }
+                    if next_scene.is_none() && passes.is_empty() && lap_refusal.is_none() {
+                        let mut budget =
+                            crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
+                        let work = relaxation.repulsion_work().unwrap_or(&mut budget);
+                        let mut positions = scene.solver.x.clone();
+                        if let Some(display) = display_contact.as_deref() {
+                            display.clear_start_band(&mut positions, work)?;
+                        }
+                        next_scene = local_start_repair(
+                            &scene,
+                            &plain,
+                            &tree,
+                            positions,
+                            material.options.spacing * MM,
+                            work,
+                            |start| {
+                                let candidate =
+                                    build(scene.mesh.clone(), Some(start.clone()), None)?;
+                                admit(&candidate, display_contact.as_deref_mut())?;
+                                Ok(candidate)
+                            },
+                        )?;
                     }
                     if let Some(candidate) = next_scene {
                         scene = candidate;
@@ -2668,6 +2818,7 @@ fn build_scene_inner(
         start_leg_separation: None,
         start_lap_separation: None,
         start_layer_separation: None,
+        start_local_repair: None,
         start_repairs_refused: Vec::new(),
         target_thickness: contact.thickness,
         solver,
@@ -3401,6 +3552,7 @@ mod grain_tests {
             start_leg_separation: None,
             start_lap_separation: None,
             start_layer_separation: None,
+            start_local_repair: None,
             start_repairs_refused: Vec::new(),
             target_thickness: 0.,
             solver,
@@ -5170,6 +5322,117 @@ mod grain_tests {
         let body = Body::new(vertices, triangles, 0.01).unwrap();
         assert!(body.closed);
         (mesh, start, vec![0, 1, 2], model, body, tree)
+    }
+
+    #[test]
+    fn local_fold_recovery_distinguishes_a_fold_from_independent_layers() {
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(0.02, 0., 0.),
+            Vec3::new(0., 0.02, 0.),
+            Vec3::new(0.005, 0.005, -0.003),
+            Vec3::new(0.005, 0.005, 0.003),
+            Vec3::new(0.025, 0.005, 0.),
+        ];
+        let contact = |corner| {
+            Contact::new(
+                Body::empty(),
+                crate::run::DrapeOptions::default().contact,
+                vec![[0, 1, 2], [corner, 3, 4]],
+                |_, _| 0.01,
+            )
+        };
+        let mut work = crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
+        let mut mask = [false; 6];
+        assert!(mark_crossed_folds(&contact(5).cloth, &points, &mut mask, &mut work).unwrap());
+        assert_eq!(mask, [false; 6]);
+        assert!(mark_crossed_folds(&contact(0).cloth, &points, &mut mask, &mut work).unwrap());
+        assert_eq!(mask, [true, true, true, true, true, false]);
+
+        let mut folded = points;
+        folded[3].z = 0.001;
+        assert!(
+            !mark_crossed_folds(&contact(0).cloth, &folded, &mut [false; 6], &mut work).unwrap()
+        );
+        let mut limited = crate::start::RepulsionWork::new(SelfRepulsionOptions {
+            max_candidate_checks: 1,
+            ..SelfRepulsionOptions::default()
+        });
+        let err = mark_crossed_folds(&contact(0).cloth, &points, &mut mask, &mut limited)
+            .expect_err("a last retry cannot renew exhausted work");
+        assert_eq!(err.code, RefusalCode::BudgetExceeded);
+    }
+
+    #[test]
+    fn local_start_repair_clears_display_after_all_checkpoints_cross() {
+        // A horizontal panel over a flat collider. The full skin slopes 1 mm
+        // through the panel. Every ordinary relaxation checkpoint is identical.
+        let pattern = Pattern::new(json!({
+            "schema":"fabric-pattern/1","units":"mm","seams":[],"pieces":[{
+                "id":"panel","cut":{"qty":1},"grain":[[10,0],[10,20]],
+                "vertices":{"a":[0,0],"b":[20,0],"c":[20,20],"d":[0,20]},
+                "edges":[{"id":"a","from":"a","to":"b"},{"id":"b","from":"b","to":"c"},
+                    {"id":"c","from":"c","to":"d"},{"id":"d","from":"d","to":"a"}],
+                "placement":{"part":"torso","plane":true,"y0_landmark":"waist","x0":10,"y0":10}
+            }]
+        }));
+        let surface = |z: f64, slope: f64| {
+            [
+                Vec3::new(-0.1, -0.1, z - slope),
+                Vec3::new(0.1, -0.1, z + slope),
+                Vec3::new(0., 0.1, z),
+            ]
+        };
+        let faces = [[0, 1, 2]];
+        let collider = surface(0.45, 0.);
+        let mut display =
+            crate::animation::ReplayContact::new(&surface(0.5, 0.01), &faces).unwrap();
+        let build = |spacing, check: Option<&mut crate::animation::ReplayContact>| {
+            let opts = crate::run::DrapeOptions {
+                spacing,
+                self_contact: Some(crate::run::DrapeOptions::default().contact),
+                ..crate::run::DrapeOptions::default()
+            };
+            build_scene_resolved_with_options(
+                &pattern,
+                build_garment(&pattern, spacing).unwrap(),
+                &DummyFrames,
+                (&collider, &faces),
+                &crate::material::resolve(&pattern, &opts).unwrap(),
+                &[],
+                check,
+                SceneBuildOptions::default(),
+            )
+            .unwrap()
+        };
+        let original = build(10., None);
+        assert_eq!(original.start_local_repair, None);
+        assert!(
+            display
+                .check(&original.positions(), &original.mesh.faces, 87)
+                .is_err()
+        );
+        let recovered = build(10., Some(&mut display));
+        let (count, peak) = recovered.start_local_repair.unwrap();
+        assert_eq!(count, original.solver.x.len());
+        assert!((5.7..5.9).contains(&peak));
+        assert_eq!(recovered.weld, original.weld);
+        assert_eq!(recovered.mesh.verts2d, original.mesh.verts2d);
+        assert_eq!(recovered.start.presewn, original.start.presewn);
+        assert!(
+            recovered.start.block_p95.last().unwrap() > original.start.block_p95.last().unwrap()
+        );
+        assert_eq!(recovered.start.relaxed, recovered.positions());
+        display
+            .check(&recovered.positions(), &recovered.mesh.faces, 87)
+            .unwrap();
+        let limited = build(5., Some(&mut display));
+        assert_eq!(limited.start_local_repair, None);
+        assert!(
+            display
+                .check(&limited.positions(), &limited.mesh.faces, 87)
+                .is_err()
+        );
     }
 
     #[test]

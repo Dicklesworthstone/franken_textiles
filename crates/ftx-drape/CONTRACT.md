@@ -341,11 +341,19 @@ failures stop the whole search, even if an earlier candidate passed or leg separ
 The scene-owned relaxation context carries one monotone candidate counter through initial work,
 coarse replay, fine replay and later contact recovery; explicit checkpoints cannot renew it.
 Focused tests cover exhaustion after an admissible incumbent and exact cached/uncached replay.
-Final execution of these new regressions remains pending after compiler SIGKILL and executor loss.
 Any selected start must still pass physical contact, self-contact and displayed-body admission before
 dynamics. The original rejected iteration count survives subsequent self-contact or leg-start repair.
 The synthetic closed-body regression verifies this formerly unreachable recovery path; it does not
 qualify the unchanged 385 mm sleeve on Anny or establish physical garment fit.
+
+**Local sewn folds (ftx-upyp).** After the other start repairs fail, a single garment with
+self-contact can clear the nearby displayed skin and relax locally crossed faces and their
+immediate neighbours. The shared candidate budget covers the skin and cloth queries.
+At most eight half-steps are allowed, with displacement bounded by one mesh spacing.
+The replacement must pass the same scene, material and contact checks. The report gives
+the actual start strain and `start_local_repair` gives the number of welded vertices moved
+and largest move in mm. This changes initial placement only. Sewing, trajectory admission
+and numerical settling can still fail.
 
 **Optional convergence-driven subdivision.** `DrapeOptions.time_subdivision` connects the existing
 transactional `Solver::step_subdivided` to ordinary sewing, gravity and settling. Explicit

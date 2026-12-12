@@ -139,20 +139,20 @@ fn default_repulsion_candidate_checks(value: &usize) -> bool {
     *value == DEFAULT_SELF_REPULSION_CANDIDATE_CHECKS
 }
 
-struct RepulsionWork {
+pub(crate) struct RepulsionWork {
     remaining: usize,
     limit: usize,
 }
 
 impl RepulsionWork {
-    fn new(options: SelfRepulsionOptions) -> Self {
+    pub(crate) fn new(options: SelfRepulsionOptions) -> Self {
         Self {
             remaining: options.max_candidate_checks,
             limit: options.max_candidate_checks,
         }
     }
 
-    fn spend(&mut self, count: usize) -> Result<(), Refusal> {
+    pub(crate) fn spend(&mut self, count: usize) -> Result<(), Refusal> {
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| {
             Refusal::new(
                 RefusalCode::BudgetExceeded,
@@ -725,6 +725,10 @@ impl StartRelaxation {
 
     pub(crate) fn options(&self) -> Option<SelfRepulsionOptions> {
         self.options
+    }
+
+    pub(crate) fn repulsion_work(&mut self) -> Option<&mut RepulsionWork> {
+        self.prepared.as_mut().map(|prepared| &mut prepared.work)
     }
 
     #[cfg(test)]

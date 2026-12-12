@@ -39,8 +39,7 @@ function length3(x: number, y: number, z: number) {
 
 // Two per-vertex readings of the solver's surface are passed to the material, which uses them for shading
 // detail the solver's mesh is too coarse to carry as geometry:
-//   `fold`  the surface's curvature at the vertex in 1/m, from how far its neighbours rise above it along
-//           its normal: positive in the bottom of a fold seen from the face, negative on a ridge;
+//   `fold`  the surface's mean curvature in 1/m, positive at the bottom of a fold and negative on a ridge;
 //   `press` how much the cloth is shortened relative to its flat pattern, and in which pattern direction,
 //           as (amount·cos 2θ, amount·sin 2θ) so that it interpolates without a sign.
 
@@ -60,7 +59,8 @@ export class ClothShell {
   private readonly out: Float32Array;        // per outline slot, pointing away from the piece
   private readonly position: THREE.BufferAttribute;
   private readonly normal: THREE.BufferAttribute;
-  private readonly fold: Float32Array;       // per solver vertex
+  private readonly fold: Float32Array;       // local sag estimate for the thickness taper
+  private readonly shade: Float32Array;      // mean curvature for fold lighting only
   private readonly press: Float32Array;      // per solver vertex, two numbers
   private readonly edgeReach: Float32Array;  // per solver vertex, mean incident edge length
   private readonly minDot: Float32Array;     // per solver vertex, minimum dot(vertexNormal, incidentFaceNormal)
@@ -69,7 +69,7 @@ export class ClothShell {
   private readonly faceNormals: Float32Array;
   private readonly offsetDir: Float32Array;  // independent of the area-weighted lighting normals
   private readonly localHalf: Float32Array;  // per refined vertex, fold-safe half thickness
-  private readonly around: Float32Array;     // scratch: neighbour sum (3), neighbour count, edge-length sum
+  private readonly around: Float32Array;     // neighbour sum (3), count, edge lengths, integrated curvature, area
   private readonly weight: Float32Array;     // scratch: triangle area gathered at each vertex
   private readonly seamParent: Int32Array;   // scratch: union-find roots for active sewn seam junctions
   private readonly buckets = new Int32Array(32 ** 3);
@@ -209,6 +209,7 @@ export class ClothShell {
     this.normals = new Float32Array(m * 3);
     this.out = new Float32Array(b * 3);
     this.fold = new Float32Array(n);
+    this.shade = new Float32Array(n);
     this.press = new Float32Array(n * 2);
     this.edgeReach = new Float32Array(n);
     this.minDot = new Float32Array(n);
@@ -218,7 +219,7 @@ export class ClothShell {
     this.faceNormals = new Float32Array(this.coarse.length + 3);
     this.offsetDir = new Float32Array(3 * n);
     this.localHalf = new Float32Array(m);
-    this.around = new Float32Array(n * 5);
+    this.around = new Float32Array(n * 7);
     this.weight = new Float32Array(n);
     this.seamParent = Int32Array.from({ length: n }, (_, i) => i);
     this.nextFace = new Int32Array(8 * this.coarse.length / 3);
@@ -282,22 +283,34 @@ export class ClothShell {
 
   /** Measure `fold` and `press` on the solver's own triangles and hand them to the geometry. */
   private measure(hasSeam: boolean) {
-    const { n, coarse, points, normals, fold, press, around, weight, restInverse, seamParent } = this;
+    const { n, coarse, points, normals, fold, shade, press, around, weight, restInverse, seamParent } = this;
     around.fill(0); press.fill(0); weight.fill(0);
     // Vertex `i` hears from the other two of its triangle, `j` and `k`, along edges of the given total length.
     // An interior edge is heard twice, which a mean ignores. (A function, so the loop below allocates nothing:
     // it runs for every triangle on every frame.)
-    const hear = (i: number, j: number, k: number, lengths: number) => {
-      const o5 = i * 5, p = j * 3, q = k * 3;
-      around[o5] += points[p] + points[q]; around[o5 + 1] += points[p + 1] + points[q + 1]; around[o5 + 2] += points[p + 2] + points[q + 2];
-      around[o5 + 3] += 2; around[o5 + 4] += lengths;
+    const hear = (i: number, j: number, k: number, lengths: number, bend: number, area: number) => {
+      const at = i * 7, p = j * 3, q = k * 3;
+      around[at] += points[p] + points[q]; around[at + 1] += points[p + 1] + points[q + 1]; around[at + 2] += points[p + 2] + points[q + 2];
+      around[at + 3] += 2; around[at + 4] += lengths;
+      around[at + 5] += bend; around[at + 6] += area;
     };
     for (let t = 0, o = 0; t < coarse.length; t += 3, o += 4) {
       const ia = coarse[t], ib = coarse[t + 1], ic = coarse[t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
       const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
       const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
       const ab = length3(ux, uy, uz), bc = length3(vx - ux, vy - uy, vz - uz), ca = length3(vx, vy, vz);
-      hear(ia, ib, ic, ab + ca); hear(ib, ic, ia, bc + ab); hear(ic, ia, ib, ca + bc);
+      // Mean curvature is -½ the surface divergence of the interpolated normal.
+      // Contract its differences along u,v with the inverse metric. Weight by
+      // twice the area so a skinny triangle cannot dominate a sleeve's shading.
+      const area = length3(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      const dx = normals[b] - normals[a], dy = normals[b+1] - normals[a+1], dz = normals[b+2] - normals[a+2];
+      const ex = normals[c] - normals[a], ey = normals[c+1] - normals[a+1], ez = normals[c+2] - normals[a+2];
+      const du = dx*ux + dy*uy + dz*uz, ev = ex*vx + ey*vy + ez*vz;
+      const mixed = dx*vx + dy*vy + dz*vz + ex*ux + ey*uy + ez*uz;
+      const bend = area > 1e-12 ? -.5 * (du*ca*ca + ev*ab*ab - mixed*(ux*vx + uy*vy + uz*vz)) / area : 0;
+      hear(ia, ib, ic, ab + ca, bend, area);
+      hear(ib, ic, ia, bc + ab, bend, area);
+      hear(ic, ia, ib, ca + bc, bend, area);
       if (!restInverse) continue;
       // The pattern-to-surface stretch: columns F1, F2 are where the pattern's x and y directions go.
       const p = restInverse[o], q = restInverse[o + 1], r = restInverse[o + 2], s = restInverse[o + 3];
@@ -308,7 +321,7 @@ export class ClothShell {
       const half = (c11 - c22) / 2, root = Math.hypot(half, c12), least = Math.max(0, (c11 + c22) / 2 - root);
       const amount = Math.max(0, 1 - Math.sqrt(least));     // 0.2 means a fifth shorter than the pattern
       // The shortest direction is at right angles to the longest, so its doubled angle is opposite.
-      const turn = root > 1e-12 ? 1 / root : 0, area = length3(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      const turn = root > 1e-12 ? 1 / root : 0;
       const x = -half * turn * amount * area, y = -c12 * turn * amount * area;
       press[ia * 2] += x; press[ia * 2 + 1] += y; weight[ia] += area;
       press[ib * 2] += x; press[ib * 2 + 1] += y; weight[ib] += area;
@@ -318,22 +331,23 @@ export class ClothShell {
     if (hasSeam) {
       for (let i = 0; i < n; i++) {
         const r = seamParent[i];
-        if (r !== i) for (let k = 0; k < 5; k++) around[r * 5 + k] += around[i * 5 + k];
+        if (r !== i) for (let k = 0; k < 7; k++) around[r * 7 + k] += around[i * 7 + k];
       }
       for (let i = 0; i < n; i++) {
         const r = seamParent[i];
-        if (r !== i) for (let k = 0; k < 5; k++) around[i * 5 + k] = around[r * 5 + k];
+        if (r !== i) for (let k = 0; k < 7; k++) around[i * 7 + k] = around[r * 7 + k];
       }
     }
     for (let i = 0; i < n; i++) {
-      const o5 = i * 5, count = around[o5 + 3] || 1, reach = around[o5 + 4] / count || 1, a = i * 3;
+      const at = i * 7, count = around[at + 3] || 1, reach = around[at + 4] / count || 1, a = i * 3;
       this.edgeReach[i] = reach;
-      const lift = (around[o5] / count - points[a]) * normals[a] + (around[o5 + 1] / count - points[a + 1]) * normals[a + 1] + (around[o5 + 2] / count - points[a + 2]) * normals[a + 2];
+      const lift = (around[at] / count - points[a]) * normals[a] + (around[at + 1] / count - points[a + 1]) * normals[a + 1] + (around[at + 2] / count - points[a + 2]) * normals[a + 2];
       fold[i] = 2 * lift / (reach * reach);      // a curvature in 1/m, so it does not depend on the mesh size
+      shade[i] = around[at + 5] / (around[at + 6] || 1);
       const area = weight[i] || 1;
       press[i * 2] *= this.detail / area; press[i * 2 + 1] *= this.detail / area;
     }
-    this.attribute("fold", fold, 1, true);
+    this.attribute("fold", shade, 1, true);
     this.attribute("press", press, 2, true);
   }
 

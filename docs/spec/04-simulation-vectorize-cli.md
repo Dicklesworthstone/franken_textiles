@@ -444,7 +444,7 @@ fit remain separate requirements.
 
 A display-only crossing can therefore recover through the same checkpoints even when the collision
 proxy's cloth-contact admission passed. The replacement uses the original rest geometry and source
-materials. With no passing checkpoint the original state is retained for the ordinary refusal and
+materials. If all checkpoints and subsequent placement repairs fail, keep the original state for the refusal and
 its pictures. The later trajectory audit remains required; an earlier clear start does not certify
 that sewing or draping will succeed. Body-only requests retain their prior behavior.
 
@@ -455,6 +455,17 @@ vertices owned exclusively by one leg. Leave bilateral and non-leg welds in plac
 sides by the requested self-contact thickness plus activation distance. Reject moves larger than
 one mesh spacing. Rebuild and apply the full body, material and self-contact admission, then sew
 and settle normally. Record the moved vertex count and maximum displacement when accepted.
+
+On the synthetic 35° bolero with wrist-trimmed contact, 15 of 19 proper edge piercings at
+12 mm were within one mesh edge of the opposite triangle. The full hand also crossed the
+cuff. After the ordinary start repairs fail, a single garment may retry with the same
+4.8 mm push-out clearance on nearby outward-facing display surfaces. On locally crossing
+faces, relax welded positions halfway toward their neighbours' mean and push them outside
+the collider. Include one surrounding ring on the first pass to avoid pinching at the
+boundary. Try at most eight passes and reject displacements beyond one mesh spacing.
+Apply this only to the initial placement. Recompute start strain, report moved vertices
+and maximum displacement, and require the usual material, body, self-contact and display
+checks. No change to cut lengths, thicknesses, saved positions or the trajectory audit.
 
 ## 5. Dynamics contract (what any solver must provide)
 

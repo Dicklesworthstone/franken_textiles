@@ -311,6 +311,41 @@ body was pierced at physical frame 87. Six Lloyd passes at 12, 14 and
 The uniform 12 mm repulsion trial exhausted 32 million candidate checks.
 Keep these separate from the accepted opening used for the motion study.
 
+#### Fresh openings on the motion form (ftx-upyp, ftx-poj2)
+
+The local start repair in spec 04 now admits these same independent
+cuts at 35° on both arms. Each run uses 12 sewing steps, 36 gravity
+steps and up to 48 extra settling steps, 1 mm self-contact, principal
+compression and discrete shells. The gap is the minimum reported
+among nearby cloth pairs. Extension is the largest principal extension
+of the exported triangles at the last endpoint, measured by
+`materialStrain`. The repair column counts displaced welded vertices.
+
+| Fabric and spacing | Repair / total | Largest move | Gap | Extension | Outcome |
+|---|---:|---:|---:|---:|---|
+| Cotton 16 mm | 87 / 1066 | 5.06 mm | 1.85 mm | 3.19% | passed |
+| Cotton 14 mm | 134 / 1399 | 12.61 mm | 3.93 mm | 1.65% | passed |
+| Cotton 12 mm | 190 / 1882 | 7.40 mm | 2.49 mm | 2.05% | passed |
+| Cotton 10 mm | 271 / 2694 | 5.95 mm | 1.08 mm | 2.72% | passed |
+| Cotton 8 mm | 300 / 4172 | 7.05 mm | 1.53 mm | 1.60% | failed to settle |
+| Linen 12 mm | 190 / 1882 | 7.40 mm | 2.17 mm | 2.06% | passed |
+| Silk 12 mm | 190 / 1882 | 7.40 mm | 1.81 mm | 2.22% | passed |
+
+All seven passed the contact audit. The last three 8 mm steps reached
+3.65 mm/s against a 1 mm/s limit. Initial local distortions remain large.
+The 12 mm cotton start had 92.6% maximum edge strain before sewing,
+1.98% afterwards. These are synthetic stationary openings. The motion
+peak and agreement with physical fabric still require separate tests.
+
+A separate WebGPU check loaded each fresh export with zero velocity.
+Advance the poser toward rest, arms up, arms up, rest for one frame
+each, with five 1/300 s substeps per frame and self-contact enabled.
+Peak extension across the four frames for VBD and guarded NeDO was
+2.61% and 2.71% for 12 mm cotton, 2.70% and 2.27% for linen, 2.10%
+and 2.59% for silk. For 16 mm cotton it was 2.75% and 3.13%.
+The arms only begin to rise in this test. Keep the full lift results
+above as the evidence for underarm strain.
+
 #### Live sweep work and contact order (ftx-5yyl, ftx-80hp)
 
 The previous strain and bend are fixed during each substep. In a

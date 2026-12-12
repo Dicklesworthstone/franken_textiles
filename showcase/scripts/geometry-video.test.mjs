@@ -393,6 +393,54 @@ test("close layers leave room for both skins and the open rim without moving the
   }
 });
 
+test("fold lighting measures the same mean curvature across sleeve diagonals and uneven rows", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const radius = .04, columns = 16;
+  for (const detail of [0, 1]) for (const reverse of [false, true]) {
+    const x = [], triangles = [];
+    for (const y of [-.06, -.008, 0, .027, .045]) for (let i = 0; i < columns; i++) {
+      const a = 2 * Math.PI * i / columns;
+      x.push(radius * Math.sin(a), y, radius * Math.cos(a));
+    }
+    for (let row = 0; row < 4; row++) for (let i = 0; i < columns; i++) {
+      const a = columns * row + i, b = columns * row + (i + 1) % columns;
+      const c = a + columns, d = b + columns;
+      if (i % 2) triangles.push(a, b, c, c, b, d);
+      else triangles.push(a, b, d, a, d, c);
+    }
+    if (reverse) triangles.reverse();
+    const shell = new ClothShell({ vertices: x.length / 3, triangles, seams: [] }, .001, x, detail);
+    shell.update(x);
+    const bend = shell.geometry.getAttribute("fold");
+    const expected = (reverse ? 1 : -1) / (2 * radius);
+    for (let i = 2 * columns; i < 3 * columns; i++) {
+      assert.ok(Math.abs(bend.getX(i) - expected) < .001, `vertex ${i} got ${bend.getX(i)} per metre`);
+    }
+    shell.dispose();
+  }
+});
+
+test("a moving crease lights the ridge and valley with opposite signs and clears when flat", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const x = [], triangles = [];
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 5; i++) {
+    x.push((i - 2) * .02, row * .02, 0);
+    const a = row * 5 + i;
+    if (row < 2 && i < 4) triangles.push(a, a+1, a+6, a, a+6, a+5);
+  }
+  const shell = new ClothShell({ vertices: 15, triangles, seams: [] }, .001, x, 1);
+  for (const slope of [-1, 1, 0]) {
+    for (let i = 0; i < 15; i++) x[3*i + 2] = slope * Math.abs(x[3*i]);
+    shell.update(x);
+    const bend = shell.geometry.getAttribute("fold");
+    assert.equal(bend.getX(5), 0);
+    assert.equal(bend.getX(9), 0);
+    if (slope) assert.ok(slope * bend.getX(7) > Math.abs(bend.getX(6)));
+    else assert.equal(bend.getX(7), 0);
+  }
+  shell.dispose();
+});
+
 test("rounded sleeve follows a cylinder, keeps its weld and yields to a nearby form", async () => {
   const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   // Three panels on a 40 mm cylinder. Each has its own cut vertices.

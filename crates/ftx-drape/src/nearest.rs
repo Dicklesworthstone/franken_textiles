@@ -80,6 +80,61 @@ fn box_distance2(p: Vec3, lo: Vec3, hi: Vec3) -> f64 {
     dx * dx + dy * dy + dz * dz
 }
 
+/// Shared face selection for the collision tree and the displayed-skin index.
+/// At a common edge the closest point alone does not determine the outward normal.
+pub(crate) struct NearestSearch {
+    distance2: f64,
+    signed: f64,
+    point: Vec3,
+    normal: Vec3,
+    triangle: usize,
+}
+
+impl NearestSearch {
+    const TIE: f64 = 1e-12;
+
+    pub(crate) fn new() -> Self {
+        Self {
+            distance2: f64::INFINITY,
+            signed: f64::NEG_INFINITY,
+            point: Vec3::ZERO,
+            normal: Vec3::ZERO,
+            triangle: 0,
+        }
+    }
+
+    pub(crate) fn consider(&mut self, p: Vec3, t: usize, [a, b, c]: [Vec3; 3]) {
+        let (w, _) = point_triangle_closest(p, a, b, c);
+        let q = a * w[0] + b * w[1] + c * w[2];
+        let d2 = (p - q).norm2();
+        if d2 > self.distance2 * (1.0 + Self::TIE) {
+            return;
+        }
+        let normal = (b - a).cross(c - a).normalized();
+        let sd = (p - q).dot(normal);
+        if d2 < self.distance2 * (1.0 - Self::TIE) || sd > self.signed {
+            self.distance2 = d2.min(self.distance2);
+            self.signed = sd;
+            self.point = q;
+            self.normal = normal;
+            self.triangle = t;
+        }
+    }
+
+    pub(crate) fn finish(self, p: Vec3) -> Nearest {
+        Nearest {
+            point: self.point,
+            normal: self.normal,
+            triangle: self.triangle,
+            distance: if self.distance2.is_infinite() {
+                f64::INFINITY
+            } else {
+                (p - self.point).norm()
+            },
+        }
+    }
+}
+
 impl NearestTree {
     /// Builds the tree (median splits on the longest axis of the triangle centroids).
     ///
@@ -163,35 +218,16 @@ impl NearestTree {
     /// The nearest point of the surface to `p`.
     #[must_use]
     pub fn nearest(&self, p: Vec3) -> Nearest {
-        const TIE: f64 = 1e-12;
-        // (distance², triangle, point, normal, signed distance)
-        let mut best = (
-            f64::INFINITY,
-            0usize,
-            Vec3::ZERO,
-            Vec3::ZERO,
-            f64::NEG_INFINITY,
-        );
+        let mut best = NearestSearch::new();
         let mut stack = vec![0usize];
         while let Some(id) = stack.pop() {
             let n = &self.nodes[id];
-            if box_distance2(p, n.lo, n.hi) > best.0 * (1.0 + TIE) {
+            if box_distance2(p, n.lo, n.hi) > best.distance2 * (1.0 + NearestSearch::TIE) {
                 continue;
             }
             if n.end - n.start <= LEAF {
                 for &t in &self.order[n.start..n.end] {
-                    let [a, b, c] = self.triangles[t].map(|v| self.vertices[v]);
-                    let (w, _) = point_triangle_closest(p, a, b, c);
-                    let q = a * w[0] + b * w[1] + c * w[2];
-                    let d2 = (p - q).norm2();
-                    if d2 > best.0 * (1.0 + TIE) {
-                        continue;
-                    }
-                    let normal = (b - a).cross(c - a).normalized();
-                    let sd = (p - q).dot(normal);
-                    if d2 < best.0 * (1.0 - TIE) || sd > best.4 {
-                        best = (d2.min(best.0), t, q, normal, sd);
-                    }
+                    best.consider(p, t, self.triangles[t].map(|v| self.vertices[v]));
                 }
                 continue;
             }
@@ -209,12 +245,7 @@ impl NearestTree {
                 stack.push(r);
             }
         }
-        Nearest {
-            point: best.2,
-            normal: best.3,
-            triangle: best.1,
-            distance: (p - best.2).norm(),
-        }
+        best.finish(p)
     }
 
     /// Signed distance `(p − q)·n` to the nearest triangle (positive outside an outward-wound surface).
