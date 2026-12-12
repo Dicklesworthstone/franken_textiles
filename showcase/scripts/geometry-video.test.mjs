@@ -209,6 +209,9 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
     const count = packed.length / stride;
     const decode = (a, b, n = count) => decodeRecording(new Response(a), new Response(b), stride, n, first);
     await assert.rejects(decode(bytes, prefix), /Mismatched/);
+    const stale = Buffer.from(prefix);
+    stale[47] ^= 1;
+    await assert.rejects(decode(stale, bytes), /Mismatched FPZ1 recording sources/);
     await assert.rejects(decode(prefix.subarray(0, 47), bytes), /Mismatched/);
     await assert.rejects(decode(prefix, bytes, 1e12), /Mismatched/);
     const exact = await decode(prefix, bytes);

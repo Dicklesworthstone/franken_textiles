@@ -40,7 +40,7 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
       Object.assign(camera,{left:-half*a,right:half*a,top:half,bottom:-half});camera.updateProjectionMatrix();renderer.setSize(w,h,false);draw();};
     const observer=new ResizeObserver(resize);observer.observe(el);resize();
     const studio=lightStudio(renderer,scene,"warm");
-    const body=new T.BufferGeometry(),form=formMaterial(undefined,{inset:.0025});
+    const inset=.0025,body=new T.BufferGeometry(),form=formMaterial(undefined,{inset});
     const disposables:{dispose():void}[]=[];
     async function loadEnsembleData(upper: { vertices: number; triangles: number[]; panels: Record<string, [number, number]>; seams: Record<string, { side_a: number[]; side_b: number[] }> }, lower: { vertices: number; triangles: number[]; panels: Record<string, [number, number]>; seams: Record<string, { side_a: number[]; side_b: number[] }> }) {
       const n = upper.vertices + lower.vertices;
@@ -96,6 +96,11 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
       // The first native sample supplies flat pattern coordinates. Bolero vertices come first.
       if(packed.length!==n*3*joint.frames)throw Error("Mismatched native outfit cache");
       const last=(joint.frames-1)*n*3;
+      // The form stays fixed throughout the recording. Match the inset used by
+      // its shader once, and constrain both skins only while the form is visible.
+      const {position,normal}=body.attributes;
+      const surface={points:Float32Array.from(position.array,(v,i)=>v-inset*normal.array[i]),triangles:bodyIndex};
+      let displayed=-1;
       // Right-handed Z-up, front -Y → right-handed Y-up, front +Z.
       const upright=(from:number,count:number,out=new Float32Array(count*3))=>{
         for(let i=0;i<count*3;i+=3){out[i]=packed[from+i];out[i+1]=packed[from+i+2];out[i+2]=-packed[from+i+1];}
@@ -104,7 +109,8 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
         const flat=new Float32Array(layout.vertices*2);
         for(let i=0;i<layout.vertices;i++){flat[i*2]=packed[(start+i)*3];flat[i*2+1]=packed[(start+i)*3+2];}
         const garment=dressCloth({vertices:layout.vertices,triangles:layout.triangles,seams:Object.values(layout.seams),panels:layout.panels},
-          flat,fabric,{sewn:upright(last+start*3,layout.vertices),edge});
+          flat,fabric,{sewn:upright(last+start*3,layout.vertices),edge,roundOutline:true,
+            form:()=>figure.visible?surface:undefined});
         scene.add(garment.mesh);disposables.push(garment);
         return {garment,start,points:new Float32Array(layout.vertices*3)};
       });
@@ -113,14 +119,17 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
         for(const [a,b] of Object.values(layout.panels) as number[][])ranges.push([a+start,b+start]);
       const arrange=cuttingTable(upright(0,n,xyz),ranges);
       update.current=()=>{const index=displayFrame(Math.round((joint.frames-1)*step.current/135),joint.phases);
+        // All zip ticks hold the same wrapped panels, including on a reverse scrub.
+        if(index===displayed)return;
+        displayed=index;
         const board=new T.Box3(),tracking=index<joint.phases.fold;
+        figure.visible=floor.mesh.visible=!tracking;
         upright(index*n*3,n,xyz);if(tracking)arrange(xyz);
         for(const {garment,start,points} of garments){
           garment.shell.detail=index>=joint.phases.fold+joint.phases.zip-1?1:0;
           points.set(xyz.subarray(start*3,start*3+points.length));garment.update(points);
           if(tracking)board.union(new T.Box3().setFromBufferAttribute(new T.BufferAttribute(points,3)));
         }
-        figure.visible=floor.mesh.visible=!tracking;
         const focus=tracking?board.getCenter(new T.Vector3()):middle;
         const span=tracking?board.getSize(new T.Vector3()):extent;
         tall=Math.max(extent.y*.54,span.y*.58);wide=tracking?Math.hypot(span.x,span.z)*.57:Math.max(extent.x,extent.z)*.56;

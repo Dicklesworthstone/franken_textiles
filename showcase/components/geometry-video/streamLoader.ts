@@ -25,14 +25,19 @@ export async function decodeRecording(
     throw new Error("Mismatched garment sample ranges");
   }
   const packed = new Float32Array(total * stride);
-  await Promise.all([
+  const [tailSource, assemblySource] = await Promise.all([
     restorePhysicalFrames(packed, sewn, stride, firstSewn),
     restorePhysicalFrames(packed.subarray(stride, firstSewn * stride), assembly, stride, 1),
   ]);
+  // Equal dimensions alone cannot identify a sew. A stale assembly can
+  // otherwise jump to a different garment at the first physical frame.
+  if (tailSource.some((byte, i) => byte !== assemblySource[i])) {
+    throw new Error("Mismatched FPZ1 recording sources");
+  }
   return packed;
 }
 
-/** Restore the initial sample and the contiguous tail of an FPZ1 window. */
+/** Restore an FPZ1 window and return its source digest. Fetch integrity covers the window bytes. */
 export async function restorePhysicalFrames(
   packed: Float32Array, response: Response, stride: number, first: number,
 ) {
@@ -57,6 +62,7 @@ export async function restorePhysicalFrames(
     bits[at] = prev + ((zig >>> 1) ^ -(zig & 1));
     if (!Number.isFinite(packed[at])) throw new Error("Invalid FPZ1 garment coordinate");
   }
+  return bytes.slice(16, 48);
 }
 
 /** Decompress RFC 1950 ZLIB bytes using native browser `DecompressionStream("deflate")`. */
