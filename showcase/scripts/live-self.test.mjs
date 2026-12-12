@@ -163,7 +163,10 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
       const sim = new ClothSim(device, model, { solver, nedo, gravity: [0,0,0], dt: 1/300, damping: 0,
         selfContact: { penaltyRadius: .003, penaltyStiffness: 20000 } });
       await sim.ready;
-      const speeds = [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7], [0,-2.7,2.7], [0,-2.7,4.5], [0,-2.7,-6.3]];
+      // At 9 m/s the upper triangle would pass entirely through the
+      // lower one. The two free endpoints alone each have zero hits.
+      const speeds = [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7],
+        [0,-2.7,2.7], [0,-2.7,4.5], [0,-2.7,-6.3], [0,-9], [4.5,-4.5]];
       for (const [a,b,slide = 0] of pinch ? speeds.slice(0, 1) : speeds) {
         sim.setPositions(start);
         device.queue.writeBuffer(sim.v, 0, Float32Array.from({ length: 4 * model.n }, (_, k) => {
@@ -181,7 +184,15 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
   }, solver);
   for (const { a, b, slide, tris, edges, x, overflow } of rows) {
     const freeMm = 6 + (b - a) * 1000 / 300;
-    const alpha = (6 + slide * 1000 / 300 * (2/3)) / 24;
+    const alpha = slide === 0 ? .25 : (6 + slide * 6 / (a-b)) / 24;
+    if (freeMm < -20) {
+      const free = t => [0,0,0, 24,0,0, 12,0,-10, 6,-6,6, 6,6,6, 6,0,16]
+        .map((v,k) => v / 1000 + (k%3 === 2 ? t * (k < 9 ? a : b) / 300 : 0));
+      const hits = t => crossings(free(t), tris, edges, true).count;
+      assert.equal(hits(0), 0);
+      assert.ok(hits(.3) > 0);
+      assert.equal(hits(1), 0);
+    }
     const middle = (1 - alpha)*x[2] + alpha*x[5];
     const gapMm = 1000 * ((x[11] + x[14]) / 2 - middle);
     assert.ok(x.every(Number.isFinite));
