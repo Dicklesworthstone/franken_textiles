@@ -108,7 +108,8 @@ def generals(m, f, size):
     s = 1.0 if size == "child-5y" else 0.8
     chest = f.neck_z - 0.11 * s
     it.aiguillette(m, f, colour=GOLD, side=-1)
-    it.shoulder_boards(m, f, colour=GOLD)
+    # photo: plaited gold and silver boards with silver stars over a red underlay
+    it.general_boards(m, f, gold=GOLD, silver=SILVER, underlay="#b3171d", scale=s)
     it.medal(m, f, "pour_le_merite", "cross", ["#3c6fc4"], z=f.neck_z - 0.045 * s, theta=0.0, size=0.022 * s)
     it.medal(m, f, "ribbon_bar", "ribbons", ["#1a1a1a", "#f2f2f2", "#3a62b8", "#c8323a", "#e3b23c", "#f2f2f2"], z=chest, theta=0.42, size=0.07 * s)
     it.medal(m, f, "cross", "cross", [GOLD], z=chest + 0.02 * s, theta=0.12, size=0.02 * s)
@@ -131,7 +132,7 @@ def dress_tunic(m, f, size):
 def landsknecht(m, f, size):
     top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#b3201c", "#e2b62c"],
                           puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
-                          plumes=["#e9c33a", "#d8301f"], radius=0.24)
+                          plumes=["#e9c33a", "#d8301f"], radius=0.24, depth=0.42)
     it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK)

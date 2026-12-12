@@ -370,52 +370,63 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0):
 
 
 def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.24, depth=0.3):
-    """A flat round bonnet of eight segments, each slashed over a contrasting puff, a black ring beneath and a black
-    velvet head band carrying a plume on each side; worn tilted."""
+    """A soft Landsknecht bonnet on the stage's plain head: a puffed crown of eight segments standing over the head,
+    a thick rolled rim and a dark underside turning in to a velvet head band; each segment slashed over a contrasting
+    puff, a plume on each side; worn tilted down to the wearer's right."""
+    centre, axes = stage_egg(fig)
     z0 = fig.band_z(depth)
-    base = fig.head_ring(z0, 0.004)
-    c = fig.head_centre
-    v, f = band(_scaled_ring(c, base, z0, 1.0, 0.001), _scaled_ring(c, base, z0 + 0.028, 1.0, 0.001), 0.004)
-    mesh.add("bonnet_band", "cloth", band_colour, v, f)
-    zc = z0 + 0.05
+    ring_scale = math.cos(math.asin(float(np.clip((z0 - centre[2]) / axes[2], -0.99, 0.99))))
+
+    def head_r(a):
+        return float(_egg_radius(axes, a)) * ring_scale + 0.005
+
+    def flat_ring(z, extra=0.0):
+        return np.array([[centre[0] + direction(a)[0] * (head_r(a) + extra), centre[1] + direction(a)[1] * (head_r(a) + extra), z]
+                         for a in angles(96)])
+    mesh.add("bonnet_band", "cloth", band_colour, *band(flat_ring(z0, 0.001), flat_ring(z0 + 0.028, 0.001), 0.004))
+    big = radius * 0.8  # the bonnet's outer radius
+    crown = centre[2] + axes[2] + 0.03 - z0  # the crown stands 30 mm over the head
+    rim_h, roll = 0.034, 0.017
     tilt = 0.16  # radians, down to the wearer's right
     up = np.array([0.0, 0.0, 1.0])
 
-    def at(a, r, h):
+    def at(a, rho, h):
         d = direction(a)
-        p = np.array([c[0] + d[0] * r, c[1] + d[1] * r, zc + h])
-        p[2] += -math.sin(tilt) * (p[0] - c[0])
+        p = np.array([centre[0] + d[0] * rho, centre[1] + d[1] * rho, z0 + h])
+        p[2] += -math.sin(tilt) * (p[0] - centre[0])
         return p
+
+    def top_h(u):
+        return crown * (1 - u ** 3) + rim_h * u ** 3
+
+    top = [(big * u, top_h(u)) for u in np.linspace(0.0, 1.0, 10)]
+    rim = [(big + roll * math.sin(t), rim_h - roll + roll * math.cos(t)) for t in np.linspace(0.0, math.pi, 8)]
+
+    def under(a):
+        hr = head_r(a) + 0.004
+        return [(big - (big - hr) * v, (rim_h - 2 * roll) * (1 - v) + 0.028 * v - 0.012 * math.sin(math.pi * v))
+                for v in np.linspace(0.0, 1.0, 7)]
 
     for k in range(8):
         a0, a1 = TAU * k / 8, TAU * (k + 1) / 8
-        rows = []
-        # a soft bonnet: domed over the head, its rim drooping
-        crown_h = lambda u: 0.045 * (1 - u ** 2) - 0.05 * u ** 3 + 0.004
-        for u in np.linspace(0, 1, 6):
-            rr = radius * u
-            rows.append([at(a, rr, crown_h(u)) for a in np.linspace(a0, a1, 6)])
-        under = [[at(a, radius * u, crown_h(u) - 0.008 - 0.012 * (1 - u)) for a in np.linspace(a0, a1, 6)] for u in np.linspace(0, 1, 6)]
-        for grid, pid in ((rows, f"bonnet_top_{k}"), (under, "bonnet_ring")):
-            g = np.array(grid).reshape(-1, 3)
-            ff = []
-            for i in range(5):
-                for j in range(5):
-                    a_, b_ = i * 6 + j, (i + 1) * 6 + j
-                    ff += [(a_, b_, b_ + 1), (a_, b_ + 1, a_ + 1)]
-            mesh.add(pid, "cloth", segments[k % len(segments)] if pid != "bonnet_ring" else ring_colour, g, ff)
-        mid = at((a0 + a1) / 2, radius * 0.62, 0.045 * (1 - 0.62 ** 2) - 0.05 * 0.62 ** 3 + 0.008)
-        v, f = sphere(0.013, 5, 10, squash=0.45)
-        d = direction((a0 + a1) / 2)
-        v[:, 0] *= 1.7
+        sweep = np.linspace(a0, a1, 7)
+        rows = [[at(a, rho, h) for a in sweep] for rho, h in top]
+        mesh.add(f"bonnet_top_{k}", "cloth", segments[k % len(segments)], *loft(rows, closed=False))
+        rows = [[at(a, *(rim + under(a))[i]) for a in sweep] for i in range(len(rim) + 7)]
+        mesh.add("bonnet_ring", "cloth", ring_colour, *loft(rows, closed=False))
+        mid_a = (a0 + a1) / 2
+        mid = at(mid_a, big * 0.62, top_h(0.62) + 0.004)
+        v, f = sphere(0.014, 5, 10, squash=0.45)
+        d = direction(mid_a)
+        v[:, 0] *= 1.8
         _place(mesh, f"bonnet_puffs_{k % len(puffs)}", "cloth", puffs[k % len(puffs)], (v, f), mid, d, np.cross(up, d), up)
-    for s, colour in zip((-1, 1), plumes):
-        a = s * math.pi / 2
-        root = at(a, radius * 0.55, 0.02)
+    for s_, colour in zip((-1, 1), plumes):
+        a = s_ * math.pi / 2
+        root = at(a, big * 0.82, rim_h + 0.012)
         d = direction(a)
-        _plume(mesh, f"bonnet_plume_{s}", [colour], root, up, np.cross(up, d), d, height=0.12, spread=0.09, strands=110,
+        _plume(mesh, f"bonnet_plume_{s_}", [colour], root, up, np.cross(up, d), d, height=0.12, spread=0.09, strands=110,
                lean=d * 0.7)
-    return zc + 0.17
+    return z0 + crown + 0.12
 
 
 def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.29):
@@ -1874,3 +1885,42 @@ def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope
         mesh.add("drum_sling", "leather", strap, *tube([knot, lug], 0.004, 8))
         v, f = sphere(0.007, 6, 10)
         mesh.add("drum_lugs", "brass", "#b99653", v + lug, f)
+
+
+def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
+    """A general's shoulder boards: plaited gold and silver cord over a red underlay, along the top of each shoulder from
+    its tip toward the collar, following the dressed surface; silver stars on the plait and a small button at the
+    collar end."""
+    length, width = 0.07 * scale, 0.026 * scale
+    up = np.array([0.0, 0.0, 1.0])
+    for side in (-1, 1):
+        sh = fig.shoulder(side)
+        path = []
+        for s in np.linspace(0.0, 1.0, 24):
+            q = np.array([sh[0] - side * length * s, sh[1], 0.0])
+            near = fig.dressed[(np.abs(fig.dressed[:, 0] - q[0]) < 0.008) & (np.abs(fig.dressed[:, 1] - q[1]) < 0.02)]
+            q[2] = (near[:, 2].max() if len(near) else sh[2]) + 0.003
+            path.append(q)
+        path = np.array(path)
+        for _ in range(3):
+            path[1:-1] = (path[2:] + 2 * path[1:-1] + path[:-2]) / 4
+        across = np.array([0.0, 1.0, 0.0])
+        lo = [p - across * width / 2 for p in path]
+        hi = [p + across * width / 2 for p in path]
+        rows = [np.array([a, b, b + up * 0.003, a + up * 0.003]) for a, b in zip(lo, hi)]
+        mesh.add("board_underlay", "cloth", underlay, *loft(rows, closed=True, cap_start=True, cap_end=True))
+        turns = 3.5
+        for i in range(4):
+            cord = [p + across * (width * 0.36) * math.sin(TAU * turns * s + i * math.pi / 2)
+                    + up * (0.0062 + 0.0022 * math.cos(TAU * turns * s + i * math.pi / 2))
+                    for p, s in zip(path, np.linspace(0.0, 1.0, len(path)))]
+            mesh.add("board_gold" if i % 2 == 0 else "board_silver", "bullion" if i % 2 == 0 else "silver",
+                     gold if i % 2 == 0 else silver, *tube(cord, 0.0031 * scale, 6))
+        along = (path[-1] - path[0]) / np.linalg.norm(path[-1] - path[0])
+        star = [(0.0, 0.0)] + [((0.0062 if k % 2 == 0 else 0.0026) * scale * math.cos(math.pi * k / 4),
+                                (0.0062 if k % 2 == 0 else 0.0026) * scale * math.sin(math.pi * k / 4)) for k in range(9)]
+        for t in np.linspace(0.25, 0.55, stars):
+            at = path[int(t * (len(path) - 1))] + up * 0.0105
+            mesh.add("board_stars", "silver", silver, *_slab(star, at, along, across, up, 0.0016))
+        v, f = sphere(0.0042 * scale, 5, 10, squash=0.6)
+        mesh.add("board_button", "brass", gold, v + path[-1] + up * 0.009, f)
