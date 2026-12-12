@@ -14,7 +14,8 @@
 //                    { type: "sewn", left, right, seconds, resumed, summary, cloth, triangles, flat, frames }
 //                       (resumed: from the state; `frames` is then empty and the summary the recorded sew's)
 //                    { type: "failed", left, right, message }
-//                    { type: "state", left, right, extra, cloth, wall, clothTime, speed, substeps, settling }   (one step)
+//                    { type: "state", left, right, extra, cloth, samples, selfContactMm, wall, clothTime, speed, substeps, settling }
+//                       samples holds [elapsed seconds, xyz...] per accepted substep. cloth views its last xyz.
 //                    { type: "rest", left, right, extra, quiet, speed }   (the cloth is quiet at the target, or settling hit its cap)
 //                    { type: "live-failed", left, right, extra, message }   (the step was refused; the session is unchanged)
 //
@@ -239,8 +240,14 @@ async function liveLoop() {
     const still = next[0] === at[0] && next[1] === at[1] && sameList(nextExtra, atExtra);
     settled = still ? settled + 1 : 0;
     const began = performance.now();
-    let samples;
+    let samples, selfContactMm = null;
     try {
+      // Admit the held cloth once, after the exact checkpoint was restored.
+      // A failed admission stops the move. Older staged engines report no protection.
+      if (typeof session.ensure_motion_self_contact === "function") {
+        selfContactMm = session.ensure_motion_self_contact(1);
+        if (!Number.isFinite(selfContactMm) || selfContactMm <= 0) throw Error("No cloth contact on this move.");
+      }
       samples = channels.length ? session.advance_pose(next[0], next[1], Float64Array.from(nextExtra), LIVE_STEP_S)
         : session.advance(next[0], next[1], LIVE_STEP_S);
     } catch (error) {
@@ -250,7 +257,7 @@ async function liveLoop() {
     }
     const wall = (performance.now() - began) / 1000;
     const n = lastCloth.length, stride = n + 1, substeps = samples.length / stride;
-    const cloth = samples.slice(samples.length - n);
+    const cloth = samples.subarray(samples.length - n);
     const speed = moveSpeed(samples, lastCloth, session);
     quietSteps = still && speed < QUIET_M_S ? quietSteps + 1 : 0;
     const quiet = quietSteps >= QUIET_STEPS;
@@ -258,7 +265,8 @@ async function liveLoop() {
     atExtra = nextExtra;
     lastCloth = cloth.slice();
     clothTime += LIVE_STEP_S;
-    postMessage({ type: "state", left: at[0], right: at[1], extra: atExtra, cloth, wall, clothTime, speed, substeps, settling: still }, [cloth.buffer]);
+    postMessage({ type: "state", left: at[0], right: at[1], extra: atExtra, cloth, samples, selfContactMm,
+      wall, clothTime, speed, substeps, settling: still }, [samples.buffer]);
     if (still && (quiet || settled >= SETTLE_CAP)) {
       live = null;
       postMessage({ type: "rest", left: at[0], right: at[1], extra: atExtra, quiet, speed, clothTime });

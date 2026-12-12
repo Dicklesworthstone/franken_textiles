@@ -94,6 +94,26 @@ const same = (a?: [number, number] | null, b?: [number, number] | null) => !!a &
 // Settings compared key by key, whatever order the JSON lists them in.
 const canonical = (o: Record<string, unknown>) => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
 
+// Solver samples are [elapsed seconds, xyz...] with unequal intervals after a
+// subdivision. The body uses the same fraction of the whole move. Keep the
+// endpoint-only path for an older cached worker.
+function sampleMove(from: Float32Array, to: Float32Array, samples: Float32Array | undefined, fraction: number, out: Float32Array) {
+  if (fraction <= 0) { out.set(from); return; }
+  if (fraction >= 1) { out.set(to); return; }
+  let a = from, b = to, weight = fraction;
+  const stride = from.length + 1;
+  if (samples && samples.length > stride) {
+    const time = fraction * samples[samples.length - stride];
+    let k = 0;
+    while (k + stride < samples.length && samples[k] < time) k += stride;
+    const start = k ? samples[k - stride] : 0;
+    if (k) a = samples.subarray(k - stride + 1, k);
+    b = samples.subarray(k + 1, k + stride);
+    weight = (time - start) / (samples[k] - start);
+  }
+  for (let j = 0; j < out.length; j++) out[j] = a[j] * (1 - weight) + b[j] * weight;
+}
+
 // The precomputed opening sew for both arms at `base`, or null when it is missing, made for another pose or other
 // settings, or malformed: the page then simply waits for this tab's sew, as it always did.
 async function readOpening(base: number): Promise<Sewn | null> {
@@ -218,6 +238,19 @@ export default function PoseScene({ onStatus, command }: {
     const disposables: { dispose(): void }[] = [];
     let form: Form | null = null;
     let bodyGeometry: THREE.BufferGeometry | null = null, bodyMesh: THREE.Mesh | null = null;
+    const formInset = 0.0025;
+    let insetPoints = new Float32Array(0), insetVersion = -1;
+    function displayedForm() {
+      if (!bodyGeometry?.index) return;
+      const p = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
+      if (insetVersion !== p.version) {
+        const normal = bodyGeometry.getAttribute("normal");
+        if (insetPoints.length !== p.array.length) insetPoints = new Float32Array(p.array.length);
+        for (let i = 0; i < insetPoints.length; i++) insetPoints[i] = p.array[i] - formInset * normal.array[i];
+        insetVersion = p.version;
+      }
+      return { points: insetPoints, triangles: bodyGeometry.index.array };
+    }
     let armOf = Uint8Array.from([]);
     let garment: ReturnType<typeof dressCloth> | null = null;
     let sewn: Sewn | null = null;
@@ -246,7 +279,7 @@ export default function PoseScene({ onStatus, command }: {
     let target: [number, number] | null = null;
     // The trunk channels' values on show and being walked to (empty where the form or engine has none).
     let shownExtra: number[] = [], targetExtra: number[] | null = null;
-    let tween: { from: Float32Array; to: Float32Array; fromPose: [number, number]; toPose: [number, number]; fromExtra: number[]; toExtra: number[]; began: number; span: number } | null = null;
+    let tween: { from: Float32Array; to: Float32Array; samples?: Float32Array; fromPose: [number, number]; toPose: [number, number]; fromExtra: number[]; toExtra: number[]; began: number; span: number } | null = null;
     let shownCloth: Float32Array | null = null;
     let lastTarget = 0;
     let ghost: { geometry: THREE.BufferGeometry; mesh: THREE.Mesh; arms: THREE.BufferAttribute; all: THREE.BufferAttribute } | null = null;
@@ -415,11 +448,13 @@ export default function PoseScene({ onStatus, command }: {
         publish();
       } else if (reply.type === "state") {
         if (!target || !clothNow) return;
-        // One live step: draw from the cloth on show to this one over about as long as the step took.
-        const from = shownCloth ?? clothNow;
+        // A fast reply can arrive before the last display tween finished.
+        // Every solver path begins at the last accepted cloth and body together.
         const toExtra: number[] = Array.isArray(reply.extra) ? reply.extra : shownExtra;
-        tween = { from: from.slice(), to: reply.cloth as Float32Array, fromPose: [...status.shown], toPose: [reply.left, reply.right],
-          fromExtra: [...shownExtra], toExtra, began: performance.now(), span: Math.max(120, Math.min(2500, reply.wall * 1000)) };
+        tween = { from: clothNow, to: reply.cloth, samples: reply.samples,
+          fromPose: tween?.toPose ?? [...status.shown], toPose: [reply.left, reply.right],
+          fromExtra: tween?.toExtra ?? shownExtra, toExtra, began: performance.now(), span: Math.max(120, Math.min(2500, reply.wall * 1000)) };
+        if (reply.selfContactMm == null) status.message = "This older solver cannot verify cloth self-contact during motion.";
         clothNow = reply.cloth as Float32Array;
         status.sewn = [reply.left, reply.right];
         const l = status.live!;
@@ -494,7 +529,9 @@ export default function PoseScene({ onStatus, command }: {
         vertices: n, triangles: next.triangles,
         seams: next.summary.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
         panels: Object.fromEntries(next.summary.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
-      }, Float32Array.from(next.flat, v => v / 1000), fabric.look, { sewn: toThree(next.cloth), edge: fabric.edge ?? "braid" });
+      }, Float32Array.from(next.flat, v => v / 1000), fabric.look, {
+        sewn: toThree(next.cloth), edge: fabric.edge ?? "braid", roundOutline: true, form: () => displayedForm(),
+      });
       garment.tintAmount.value = 0;
       scene.add(garment.mesh);
       return garment;
@@ -612,7 +649,7 @@ export default function PoseScene({ onStatus, command }: {
       bodyGeometry = new THREE.BufferGeometry();
       bodyGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(f.base.length), 3));
       bodyGeometry.setIndex(new THREE.BufferAttribute(f.triangles, 1));
-      const plaster = formMaterial(undefined, { inset: 0.0025 });
+      const plaster = formMaterial(undefined, { inset: formInset });
       bodyMesh = new THREE.Mesh(bodyGeometry, plaster);
       bodyMesh.castShadow = bodyMesh.receiveShadow = true;
       scene.add(bodyMesh);
@@ -829,10 +866,10 @@ export default function PoseScene({ onStatus, command }: {
         const f = Math.min(1, (now - tween.began) / tween.span);
         const n = tween.to.length;
         if (!shownCloth || shownCloth.length !== n) shownCloth = new Float32Array(n);
-        for (let j = 0; j < n; j++) shownCloth[j] = tween.from[j] * (1 - f) + tween.to[j] * f;
-        garment.update(toThree(shownCloth, new Float32Array(n)));
+        sampleMove(tween.from, tween.to, tween.samples, f, shownCloth);
         setBody(tween.fromPose[0] + (tween.toPose[0] - tween.fromPose[0]) * f, tween.fromPose[1] + (tween.toPose[1] - tween.fromPose[1]) * f,
           tween.toExtra.map((v, k) => (tween!.fromExtra[k] ?? v) + (v - (tween!.fromExtra[k] ?? v)) * f));
+        garment.update(toThree(shownCloth, new Float32Array(n)));
         if (f >= 1) { tween = null; if (target) showGhost(); else if (ghost) { ghost.mesh.visible = false; } }
         dirty = true;
       }

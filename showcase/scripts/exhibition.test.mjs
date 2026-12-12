@@ -1157,6 +1157,7 @@ async function posingWorker(options = {}) {
       moves.push(args);
       return options.advance?.(moves.length, args) ?? new Float32Array([args[2], ...points()]);
     } };
+  if (options.ensureContact) session.ensure_motion_self_contact = options.ensureContact;
   if (Object.hasOwn(options, "lastMove")) {
     session.last_move = () => typeof options.lastMove === "function" ? options.lastMove(moves.length) : options.lastMove;
   }
@@ -1188,6 +1189,41 @@ async function posingWorker(options = {}) {
       left: 135, right: 135, ...overrides }) };
 }
 
+test("posing contact admission precedes motion and a refusal never advances the held cloth", async () => {
+  const worker = await posingWorker({ failure: "", ensureContact: mm => {
+    assert.equal(mm, 1);
+    throw Error("cloth layers crossed");
+  } });
+  await worker.sew({ left: 35, right: 35 });
+  worker.live({ left: 40, right: 35 });
+  assert.equal(worker.moves.length, 0);
+  assert.equal(worker.messages.at(-1).type, "live-failed");
+  assert.match(worker.messages.at(-1).message, /cloth layers crossed/);
+});
+
+test("posing shows a reversal at the solver's time, keeping the source and final samples intact", async () => {
+  const worker = await posingWorker({ failure: "", ensureContact: () => 2,
+    advance: () => new Float32Array([.01, 1, 2.002, 3, .05, 1, 2, 3]) });
+  await worker.sew({ left: 35, right: 35 });
+  worker.live({ left: 40, right: 35 });
+  const { cloth, samples, selfContactMm } = worker.messages.at(-1);
+  assert.equal(selfContactMm, 2);
+  assert.equal(cloth.buffer, samples.buffer);
+  const message = structuredClone({ samples, cloth }, { transfer: [samples.buffer] });
+  const sandbox = {};
+  await posingRoomFunctions(["sampleMove"], sandbox);
+  const from = new Float32Array([1, 2, 3]), out = new Float32Array(3);
+  const saved = message.samples.slice();
+  for (const [f, y] of [[0, 2], [.1, 2.001], [.2, 2.002], [.6, 2.001], [1, 2]]) {
+    sandbox.sampleMove(from, message.cloth, message.samples, f, out);
+    assert.ok(Math.abs(out[1] - y) < 3e-7, `phase ${f} gave ${out[1]}`);
+  }
+  assert.deepEqual(out, from);
+  assert.deepEqual(message.samples, saved);
+  sandbox.sampleMove(from, new Float32Array([1, 3, 3]), undefined, .5, out);
+  assert.equal(out[1], 2.5);
+});
+
 test("posing quietness retains reversing substeps from older engines", async () => {
   // The middle point moves 2 mm in 10 ms, then returns. Its 50 ms endpoint displacement is zero.
   for (const report of [{}, { lastMove: JSON.stringify({ substeps: 2 }) }]) {
@@ -1198,6 +1234,7 @@ test("posing quietness retains reversing substeps from older engines", async () 
     worker.live({ left: 35, right: 35 });
     const first = worker.messages.find(message => message.type === "state");
     assert.equal(first.substeps, 2);
+    assert.equal(first.selfContactMm, null);
     assert.ok(Math.abs(first.speed - 0.2) < 0.0001, "use each actual substep duration and every coordinate");
     assert.ok(!worker.messages.some(message => message.type === "rest"), "a reversing swing cannot stop settling");
     await worker.next();

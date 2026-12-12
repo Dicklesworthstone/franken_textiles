@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ClothShell, type ClothTopology } from "./cloth";
+import { ClothShell, type ClothTopology, type FormSurface } from "./cloth";
 import { clothMaterial, type Fabric } from "./weave";
 
 export interface GarmentTopology extends ClothTopology {
@@ -16,6 +16,8 @@ export interface DressOptions {
   thickness?: number;
   /** Add display midpoints where the solver surface leaves room for a rounded outline. */
   roundOutline?: boolean;
+  /** The displayed form in the same pose as the cloth, including its visual inset. */
+  form?: () => FormSurface | undefined;
 }
 
 /** For every vertex, the flat-pattern distance in metres to the nearest of the given edges, capped at 8 cm. */
@@ -149,7 +151,7 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     /** Scales the fine wrinkles drawn where the cloth is compressed. */
     wrinkleGain: face.uniforms.wrinkleGain,
     /** Move the garment to the solver's vertex positions (y up). */
-    update: (points: ArrayLike<number>) => shell.update(points),
+    update: (points: ArrayLike<number>) => shell.update(points, options.form?.()),
     dispose() { shell.dispose(); face.dispose(); reverse.dispose(); rim.dispose(); },
   };
 }
