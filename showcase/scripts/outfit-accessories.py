@@ -1,0 +1,178 @@
+"""Build the modelled pieces an outfit is worn with: hats and helmets, belts, sashes and pouches, boots, gaiters and
+stockings, braid ornaments, medals, fur, a shirt or vest seen in an open jacket. They are solid shapes placed on the
+settled drape of the outfit (its body and its cloth), not cloth draped by the solver; the site says so.
+
+usage: python3 -I scripts/outfit-accessories.py OUTFIT SIZE PACKAGE_BASE OUT.json
+PACKAGE_BASE is a packed drape without its extension (public/exhibits/.../drape-<hash>). Prints a JSON summary
+({"parts", "crown", "head"}) for the staging script: `crown` is the top of the tallest piece above the floor as a
+fraction of the stature, `head` "smooth" when the figure wears a hat or helmet.
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "accessories"))
+
+import items as it  # noqa: E402
+from figure import Figure  # noqa: E402
+from geometry import Mesh  # noqa: E402
+from package import Drape  # noqa: E402
+
+STATURE = {"toddler-2y": 0.87, "child-5y": 1.10}
+GOLD, BRASS, SILVER = "#d4b25c", "#c9a24a", "#c9cbd0"
+BROWN, TAN, BLACK = "#4a2e1c", "#a8835a", "#141414"
+
+
+def zouave(m, f, size):
+    w = f.waist_z
+    if size == "child-5y":
+        top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
+        it.front_panel(m, f, "vest", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.55, lift=0.006)
+        it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=w + 0.08, z_hi=f.neck_z - 0.02, half_angle=0.22, lift=0.008)
+        it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
+        it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), lift=0.016)
+        it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), lift=0.02)
+        it.cross_strap(m, f, colour=BROWN, from_side=1, to_theta=-0.75, to_z=w, width=0.02)
+    else:
+        top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
+        it.front_panel(m, f, "vest", "cloth", "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.04, half_angle=0.5, lift=0.006)
+        it.sash(m, f, colour="#2e4fa6", centre=w - 0.005, width=0.06)
+        it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), lift=0.014)
+        it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), lift=0.018)
+        it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=1.4, to_z=w, width=0.018)
+    return top
+
+
+def zouave_turban(m, f, size):
+    w = f.waist_z
+    top = it.turban_fez(m, f, fez_colour="#8f3b22", turban="#3a5fae", spray="#e1bf3a")
+    it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=w - 0.01, z_hi=f.neck_z - 0.03, half_angle=0.3, lift=0.006)
+    it.sash(m, f, colour="#3a5fae", centre=w - 0.005, width=0.06)
+    it.belt(m, f, colour="#b48c5e", centre=w + 0.0, width=0.034, buckle="ring", lift=0.014)
+    it.gaiters(m, f, colour="#ece8df")
+    it.shoes(m, f, colour=BLACK)
+    return top
+
+
+def hussar_dolman(m, f, size):
+    w = f.waist_z
+    if size == "child-5y":
+        top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.16, flare=1.17, plume=["#e6c34a", "#1a1a1a", "#e6c34a"])
+        it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w)
+        fur = "#7a5a3c"
+    else:
+        top = it.shako(m, f, felt="#0f6e72", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
+        fur = "#1e1a18"
+    it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
+    # the pelisse worn slung over the left shoulder: its fur edge across the shoulder and down the left front
+    it.fur_mantle(m, f, "slung_pelisse_fur", fur, z_lo=w + 0.02, theta_lo=0.35, theta_hi=1.25, lift=0.008, collar=False)
+    return top
+
+
+def hussar_pelisse(m, f, size):
+    w = f.waist_z
+    if size == "child-5y":
+        it.waistband(m, f, "brocade_belt", "bullion", "#b8923e", centre=w + 0.01, width=0.05, lift=0.01, thickness=0.003)
+        it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
+    return None
+
+
+def prussian(m, f, size):
+    w = f.waist_z
+    if size == "child-5y":
+        top = it.jaeger_shako(m, f, felt="#20402a", band_colour=BLACK, piping="#b3171d", height=0.105)
+        it.belt(m, f, colour="#5a3a22", centre=w + 0.015, width=0.038, buckle="frame", lift=0.01)
+        it.pouch(m, f, colour="#5a3a22", centre=w + 0.015, theta=0.55, size=(0.09, 0.035, 0.07), lift=0.016)
+        it.boots(m, f, colour=BLACK, top_z=f.knee_z + 0.02)
+    else:
+        top = it.pickelhaube(m, f, leather="#141414", brass=BRASS)
+        it.belt(m, f, colour="#5a3a22", centre=w + 0.01, width=0.032, buckle="frame", lift=0.01)
+        it.shoes(m, f, colour=BLACK)
+    return top
+
+
+def generals(m, f, size):
+    s = 1.0 if size == "child-5y" else 0.8
+    chest = f.neck_z - 0.11 * s
+    it.aiguillette(m, f, colour=GOLD, side=-1)
+    it.shoulder_boards(m, f, colour=GOLD)
+    it.medal(m, f, "pour_le_merite", "cross", ["#3c6fc4"], z=f.neck_z - 0.045 * s, theta=0.0, size=0.022 * s)
+    it.medal(m, f, "ribbon_bar", "ribbons", ["#1a1a1a", "#f2f2f2", "#3a62b8", "#c8323a", "#e3b23c", "#f2f2f2"], z=chest, theta=0.42, size=0.07 * s)
+    it.medal(m, f, "cross", "cross", [GOLD], z=chest + 0.02 * s, theta=0.12, size=0.02 * s)
+    it.medal(m, f, "breast_star", "star", [SILVER, "#7a1f2b"], z=chest - 0.07 * s, theta=0.55, size=0.028 * s)
+    it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest - 0.12 * s, theta=0.5, size=0.02 * s)
+    it.shoes(m, f, colour=BLACK)
+    return None
+
+
+def dress_tunic(m, f, size):
+    s = 1.0 if size == "child-5y" else 0.8
+    it.epaulettes(m, f, field="#b3171d" if size == "child-5y" else "#2f5c35", metal=GOLD, fringe=GOLD)
+    it.aiguillette(m, f, colour=GOLD, side=-1)
+    it.medal(m, f, "medal", "medal", [GOLD, "#d6262b"], z=f.neck_z - 0.1 * s, theta=0.45, size=0.024 * s)
+    it.shoes(m, f, colour=BLACK)
+    return None
+
+
+def landsknecht(m, f, size):
+    top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#b3201c", "#e2b62c"],
+                          puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
+                          plumes=["#e9c33a", "#d8301f"], radius=0.15)
+    it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripe=0.018)
+    it.shoes(m, f, colour=BLACK)
+    it.front_panel(m, f, "shirt_collar", "cloth", "#f3f0e8", z_lo=f.neck_z - 0.03, z_hi=f.neck_z + 0.005, half_angle=0.9, lift=0.012, rows=3)
+    return top
+
+
+def renaissance(m, f, size):
+    top = it.beret(m, f, crown="#2f62c7", band_colour="#2e8a55", piping="#e98fb4", puffs="#e98fb4")
+    it.bow(m, f, colour="#ec8fb9", centre=f.waist_z + 0.03)
+    return top
+
+
+def viking(m, f, size):
+    w = f.waist_z
+    if size == "child-5y":
+        top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2")
+        it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=1.05, theta_hi=TAU_M(1.05), lift=0.01)
+        it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
+        it.bracer(m, f, colour="#3a3a3a", side=-1)
+    else:
+        top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2")
+        it.pelt(m, f, colour="#8d8579", head_colour="#9a8f80")
+    return top
+
+
+def TAU_M(a):
+    return 2 * math.pi - a
+
+
+OUTFITS = {"zouave": zouave, "zouave-turban": zouave_turban, "hussar-dolman": hussar_dolman,
+           "hussar-pelisse": hussar_pelisse, "prussian-tunic": prussian, "generals-tunic": generals,
+           "dress-tunic": dress_tunic, "landsknecht": landsknecht, "renaissance-dress": renaissance, "viking": viking}
+
+
+def main():
+    if len(sys.argv) != 5:
+        raise SystemExit(__doc__)
+    outfit, size, base, out = sys.argv[1:]
+    if outfit not in OUTFITS or size not in STATURE:
+        raise SystemExit(f"unknown outfit or size: {outfit} {size}")
+    drape = Drape(base)
+    fig = Figure(drape, STATURE[size])
+    mesh = Mesh()
+    top = OUTFITS[outfit](mesh, fig, size)
+    parts = mesh.document()
+    doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
+           "frame": "the packed drape's (z up, the wearer facing -y)",
+           "basis": "modelled solid shapes placed on the settled drape; not draped by the cloth solver",
+           "parts": parts}
+    Path(out).write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+    tall = fig.top - fig.floor
+    crown = None if top is None else round((top - fig.floor) / tall, 3)
+    print(json.dumps({"parts": len(parts), "crown": crown, "head": "smooth" if top is not None else None}))
+
+
+if __name__ == "__main__":
+    main()
