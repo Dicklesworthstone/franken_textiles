@@ -15,6 +15,53 @@ import { parseFtxnedo } from "./nedo-weights.mjs";
 import { parseRig, forwardKinematics, packTransforms } from "./rig.mjs";
 import { Poser } from "./ik.mjs";
 
+/**
+ * Extension relative to the cut pattern, on the actual welded solver mesh.
+ * The exported shape gradients are already in warp/weft coordinates. F is
+ * 3×2, so C = FᵀF measures stretch even on a sleeve rotated through 180°.
+ * Neither strain nor the sign of a projected face is a contact test.
+ */
+export function materialStrain(x, { tris, triG, triArea }) {
+  const samples = [];
+  let totalArea = 0, peak = null;
+  for (let t = 0; t < tris.length / 3; t++) {
+    const a = tris[3 * t], b = tris[3 * t + 1], c = tris[3 * t + 2];
+    const g = 6 * t;
+    let uu = 0, uv = 0, vv = 0;
+    for (let k = 0; k < 3; k++) {
+      const ab = x[3 * b + k] - x[3 * a + k], ac = x[3 * c + k] - x[3 * a + k];
+      const u = ab * triG[g + 2] + ac * triG[g + 4];
+      const v = ab * triG[g + 3] + ac * triG[g + 5];
+      uu += u * u;
+      uv += u * v;
+      vv += v * v;
+    }
+    const area = triArea[t], det = uu * vv - uv * uv;
+    if (!(area > 0 && det > 0 && Number.isFinite(area) && Number.isFinite(det))) {
+      throw Error(`Degenerate material triangle ${t}`);
+    }
+    const gap = Math.hypot(uu - vv, 2 * uv);
+    const major = Math.sqrt(0.5 * (uu + vv + gap));
+    samples.push({ value: major - 1, area });
+    totalArea += area;
+    if (!peak || major > peak.major) {
+      peak = { major, triangle: t, vertices: [a, b, c], warp: Math.sqrt(uu) - 1, weft: Math.sqrt(vv) - 1,
+        logPrincipal: [Math.log(major), 0.5 * Math.log(det) - Math.log(major)],
+        angleFromWarpDeg: gap === 0 ? null : Math.atan2(2 * uv, uu - vv) * 90 / Math.PI,
+        shearCos: uv / Math.sqrt(uu * vv) };
+    }
+  }
+  if (!peak) throw Error("No membrane triangles");
+  samples.sort((p, q) => p.value - q.value);
+  const pct = value => Number((100 * value).toFixed(2)) + 0; // normalize -0 at display precision
+  const at = q => pct(samples[Math.floor(q * samples.length)].value);
+  let area = 0;
+  const area95 = samples.find(el => (area += el.area) >= 0.95 * totalArea);
+  return { p50: at(0.5), p95: at(0.95), areaP95: pct(area95.value), max: pct(peak.major - 1),
+    peak: { triangle: peak.triangle, vertices: peak.vertices, warp: pct(peak.warp), weft: pct(peak.weft),
+      logPrincipal: peak.logPrincipal, angleFromWarpDeg: peak.angleFromWarpDeg, shearCos: +peak.shearCos.toFixed(5) } };
+}
+
 /** Measure bulk cloth properties (areal density kg/m², mean bending rigidity N·m, warp stiffness N/m) from a model. */
 export function fabricMetrics(model) {
   let area = 0, mass = 0;
@@ -295,6 +342,13 @@ export class LiveEngine {
   /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
   canStep() { return !this.destroyed && !this.lost && !this.failure && this.inFlight < 2; }
 
+  // The queue may be idle one task before the last mapAsync publishes its
+  // positions and contact flags. Don't certify the previous frame in that gap.
+  readbacksComplete() { return !this.inFlight && this.ring.every(r => !r.busy); }
+
+  /** Called on a checked pose, never on the per-frame path. */
+  strain(positions) { return materialStrain(positions, this.model); }
+
   // Both contact flags travel with the coordinates from the same submission.
   // They persist even if all staging buffers were busy when a drop occurred.
   stageFrame(enc, slot) {
@@ -344,7 +398,7 @@ export class LiveEngine {
    * and edge midpoints against the body) does not have, so it settles a few millimetres.
    * Resolves with the settled positions when the GPU is done; the figure's cloth time (`clothTime`) does not advance.
    */
-  async settle(frames = 20, freeFrames = 20) {
+  async settle(frames = 20, freeFrames = 20, checked = () => false) {
     if (this.failure) throw new Error(this.failure);
     const { device, sim } = this;
     const S = this.substeps;
@@ -362,6 +416,9 @@ export class LiveEngine {
       if (f % 5 === 4) {
         await device.queue.onSubmittedWorkDone();  // keep the queue short on a slow GPU
         if (this.destroyed || this.lost) return this.latest.positions;
+        // The caller has a confirmed IPC endpoint at this same pose. Still
+        // read the GPU contact flags before handing the buffers back.
+        if (checked()) break;
       }
     }
     await device.queue.onSubmittedWorkDone();

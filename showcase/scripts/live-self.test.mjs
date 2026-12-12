@@ -1,7 +1,7 @@
 // Cloth-cloth contact on the GPU (public/live/engine/self-gpu.mjs) in headless Chromium on SwiftShader: a vertical
 // sheet dropped on the floor buckles and piles onto itself. Without cloth-cloth contact its layers pass through each
 // other; with it (the live page's pair penalty, 3 mm and 20,000 N/m), solved by block descent and by guarded NeDO with
-// its block-descent polish, an exact audit of the final state (every cloth edge against every cloth triangle that
+// its block-descent polish, an exact audit of each frame (every cloth edge against every cloth triangle that
 // shares no vertex with it) finds no crossing, and the runs stay finite. Logs the counts and the wall times.
 //   node --test scripts/live-self.test.mjs        (LIVE_SELF_FRAMES=n frames of 5 substeps, default 45)
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ after(async () => {
 });
 
 /** Cloth edges through cloth triangles (no shared vertex): the count, by exact segment-triangle tests. */
-function crossings(x, tris, edges) {
+function crossings(x, tris, edges, exhaustive = false) {
   const T = tris.length / 3;
   const P = i => [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -33,13 +33,13 @@ function crossings(x, tris, edges) {
     const v = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map(P);
     boxes.push([0, 1, 2].map(a => Math.min(v[0][a], v[1][a], v[2][a])), [0, 1, 2].map(a => Math.max(v[0][a], v[1][a], v[2][a])));
   }
-  let count = 0;
+  let count = 0, first = null;
   for (let e = 0; e < edges.length; e += 2) {
     const a = edges[e], b = edges[e + 1], p = P(a), q = P(b);
     const lo = [0, 1, 2].map(k => Math.min(p[k], q[k])), hi = [0, 1, 2].map(k => Math.max(p[k], q[k]));
     for (let t = 0; t < T; t++) {
       const [tl, th] = [boxes[2 * t], boxes[2 * t + 1]];
-      if (hi[0] < tl[0] || lo[0] > th[0] || hi[1] < tl[1] || lo[1] > th[1] || hi[2] < tl[2] || lo[2] > th[2]) continue;
+      if (!exhaustive && (hi[0] < tl[0] || lo[0] > th[0] || hi[1] < tl[1] || lo[1] > th[1] || hi[2] < tl[2] || lo[2] > th[2])) continue;
       const tv = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
       if (tv.includes(a) || tv.includes(b)) continue;
       const [A, B, C] = tv.map(P);
@@ -51,15 +51,25 @@ function crossings(x, tris, edges) {
       const qv = cross(s, e1), v = dot(d, qv) / det;
       if (v < 0 || u + v > 1) continue;
       const r = dot(e2, qv) / det;
-      if (r > 0 && r < 1) count++;
+      if (r > 0 && r < 1) {
+        first ??= { edge: [a, b], triangle: t, fraction: r };
+        count++;
+      }
     }
   }
-  return count;
+  return { count, first };
 }
 
 test("a transient piercing between clean poses is counted and an incident edge is excluded", () => {
-  const through = x => crossings([0,0,0, 1,0,0, 0,1,0, x,.25,-1, x,.25,1], [0,1,2], [3,4, 0,4]);
-  assert.deepEqual([-.01, .25, .75001].map(through), [0, 1, 0]);
+  const through = (x, z = -1) => {
+    const args = [[0,0,0, 1,0,0, 0,1,0, x,.25,z, x,.25,1], [0,1,2], [3,4, 0,4]];
+    const hit = crossings(...args);
+    assert.deepEqual(hit, crossings(...args, true));
+    return hit;
+  };
+  assert.deepEqual([-.01, .25, .75001].map(x => through(x).count), [0, 1, 0]);
+  assert.deepEqual(through(.25).first, { edge: [3, 4], triangle: 0, fraction: .5 });
+  assert.equal(through(.25, 0).count, 0, "an endpoint touching the face did not pass through it");
 });
 
 test("skew cloth edges receive contact at the quarter point even when their midpoints miss", async () => {
@@ -148,19 +158,34 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
       await sim.ready;
       sim.setColliders({ floorZ: 0 });
       const t0 = performance.now();
-      for (let f = 0; f < frames; f++) { sim.step(5); if (f % 15 === 14) await device.queue.onSubmittedWorkDone(); }
-      await device.queue.onSubmittedWorkDone();
+      const samples = [];
+      for (let f = 0; f < frames; f++) {
+        sim.step(5);
+        samples.push(Array.from(await sim.readPositions()));
+      }
       const d = await sim.diagnostics();
-      const pos = await sim.readPositions();
       const overflow = sim.self ? await sim.self.overflowCount() : 0;
-      out.push({ solver, self: !!self, x: Array.from(pos), tris: Array.from(model.tris), edges: Array.from(sim.edges), nonFinite: d.nonFinite,
+      out.push({ solver, self: !!self, samples, tris: Array.from(model.tris), edges: Array.from(sim.edges), nonFinite: d.nonFinite,
+        dt: sim.dt, iterations: sim.iterations, polish: sim.polish,
         minFloorMm: 1000 * d.minDistance, wall: (performance.now() - t0) / 1000, overflow, params: sim.self?.params ?? null });
       sim.destroy();
     }
     device.destroy();
     return out;
   }, { frames: FRAMES });
-  const [plain, ...withSelf] = runs.map(r => ({ ...r, crossings: crossings(r.x, r.tris, r.edges) }));
+  const [plain, ...withSelf] = runs.map(r => {
+    assert.equal(r.samples.length, FRAMES);
+    let minZ = Infinity;
+    const hits = r.samples.map((x, frame) => {
+      assert.ok(x.length && x.every(Number.isFinite), `bad sample ${frame}`);
+      for (let k = 2; k < x.length; k += 3) minZ = Math.min(minZ, x[k]);
+      return { frame, ...crossings(x, r.tris, r.edges) };
+    });
+    const firstHit = hits.find(h => h.count);
+    console.log(JSON.stringify({ solver: r.solver, self: r.self, dt: r.dt, iterations: r.iterations, polish: r.polish,
+      samples: hits.length, minSignedFloorMm: minZ * 1000, firstHit: firstHit ?? null, peak: Math.max(...hits.map(h => h.count)) }));
+    return { ...r, crossings: hits.at(-1).count, firstHit };
+  });
   for (const r of [plain, ...withSelf]) {
     console.log(`${r.solver}, ${r.self ? "with" : "without"} cloth-cloth contact: ${r.crossings} edge-triangle crossings after ${FRAMES} frames ` +
       `(${(FRAMES * 5 / 300).toFixed(2)} s of cloth, ${r.wall.toFixed(1)} s wall on SwiftShader), non-finite ${r.nonFinite}, ` +
@@ -171,6 +196,7 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
   for (const r of withSelf) {
     assert.equal(r.nonFinite, 0, `${r.solver}: non-finite`);
     assert.equal(r.overflow, 0, `${r.solver}: grid entries dropped`);
+    assert.equal(r.firstHit, undefined, `${r.solver}: transient piercing ${JSON.stringify(r.firstHit)}`);
     assert.equal(r.crossings, 0, `${r.solver}: cloth-cloth crossings with contact`);
   }
   assert.deepEqual(errors, []);

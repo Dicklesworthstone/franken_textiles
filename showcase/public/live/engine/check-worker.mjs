@@ -73,8 +73,14 @@ function session(headerUrl, progress) {
         throw new Error("the recorded session state does not match its header");
       }
       const settings = upgradedSessionSettings(header, s.settings);
-      return w.WebDrapeSession.resume(formHeader, formBin, pattern, JSON.stringify(settings), s.left, s.right,
+      const solver = w.WebDrapeSession.resume(formHeader, formBin, pattern, JSON.stringify(settings), s.left, s.right,
         new Float64Array(state.buffer, state.byteOffset, s.state_count));
+      // Same vertex count doesn't imply the same welds or indexing. Compare
+      // the resumed solver's ordered faces to the ones actually on the GPU.
+      const { offset, count } = JSON.parse(solver.live_export_header()).arrays.tri_v;
+      const data = solver.live_export_data();
+      const tris = new Uint32Array(data.buffer, data.byteOffset + offset, count);
+      return { solver, tris, stateHash: s.state_sha256 };
     })().catch(error => { sessions.delete(headerUrl); throw error; }));
   }
   return sessions.get(headerUrl);
@@ -96,13 +102,20 @@ onmessage = async ({ data: message }) => {
   const isRefine = message.type === "refine";
   const progress = isRefine ? () => {} : line => postMessage({ type: "progress", id, line });
   try {
-    const s = await session(message.header, progress);
+    const { solver, tris, stateHash } = await session(message.header, progress);
+    if ((message.stateHash && stateHash !== message.stateHash) ||
+        (message.tris && (message.tris.length !== tris.length || tris.some((v, i) => v !== message.tris[i])))) {
+      throw new Error("The solver and preview have different garment data. Reload before checking this pose.");
+    }
     progress("the production solver is settling the pose");
     const t0 = performance.now();
     // Old bolero checkpoints had no self-contact. Resume them unchanged, then request
     // the live engine's 1 mm fallback on the posed copy. Thicker bakes retain their own gap.
-    const settings = { ...message.settings, fallback_self_contact_mm: 1 };
-    const report = JSON.parse(s.certify(message.collision, message.cloth, JSON.stringify(settings)));
+    // The lifted cotton sleeve still moved at 1.74 mm/s after 48 steps.
+    // Give an explicit check more time at the same 1 mm/s, three-step
+    // criterion. Ordinary poses still exit as soon as they are quiet.
+    const settings = { max_steps: isRefine ? 24 : 144, ...message.settings, fallback_self_contact_mm: 1 };
+    const report = JSON.parse(solver.certify(message.collision, message.cloth, JSON.stringify(settings)));
     if (!report.refusal && !(report.self_contact_mm > 0)) {
       throw new Error("The solver did not confirm cloth self-contact. Reload to update the pose checker.");
     }

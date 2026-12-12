@@ -7,6 +7,8 @@
 // with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
 //                                                    LIVE_AUDIT_EVERY_FRAME=1 checks every submitted pose on the CPU.
+//                                                    LIVE_IPC_FRAME=62 also settles this zero-based sample at fixed
+//                                                    pose in the production worker (requires the staged wasm).
 //                                                    This serializes readbacks and cannot measure real-time performance.
 //                                                    LIVE_SHORT_START=1 uses 3+3 settling frames for a cold-start check,
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
@@ -20,6 +22,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { launchWebGpu, startServer, webGpuPage } from "./live/webgpu-harness.mjs";
 import { STAGED } from "./stage-nedo-weights.mjs";
+import { materialStrain } from "../public/live/engine/live-engine.mjs";
 
 const GARMENT = process.env.LIVE_GARMENT ?? "bolero";
 const MANIFEST = new URL(`../public/live/${GARMENT}/manifest.json`, import.meta.url);
@@ -104,10 +107,32 @@ test("a failed contact search or invalid readback preserves the last usable clot
   await page.close();
 });
 
+test("material strain distinguishes tension, shear, rigid rotation and collapse", () => {
+  // Rotate a translated unit material triangle into the yz plane. With
+  // unit yarn lengths and a 60° angle, the principal stretch is √1.5.
+  const tri = { tris: [0,1,2], triArea: [0.5], triG: Float64Array.of(-1,-1, 1,0, 0,1) };
+  const measure = (u, v, w) => materialStrain([2,3,4, 2,3 + u,4, 2,3 + v,4 + w], tri);
+  const check = (u, v, w, warp, weft, shear, max) => {
+    const row = measure(u, v, w);
+    assert.deepEqual([row.max, row.areaP95, row.peak.warp, row.peak.weft, row.peak.shearCos], [max, max, warp, weft, shear]);
+    return row.peak;
+  };
+  assert.equal(check(1, 0, 1, 0, 0, 0, 0).angleFromWarpDeg, null);
+  assert.equal(check(1.1, 0, 1, 10, 0, 0, 10).angleFromWarpDeg, 0);
+  check(1.2, 0, 1.2, 20, 20, 0, 20);
+  const bias = check(1, 0.5, Math.sqrt(0.75), 0, 0, 0.5, 22.47);
+  assert.ok(Math.abs(bias.angleFromWarpDeg - 45) < 1e-12);
+  for (const [i, value] of [1.5, .5].entries()) assert.ok(Math.abs(bias.logPrincipal[i] - .5 * Math.log(value)) < 1e-12);
+  assert.throws(() => measure(1, 1, 0), /Degenerate material triangle 0/);
+  const split = materialStrain([0,0,0, 1,0,0, 0,1,0, .125,0,0, 0,.0625,0],
+    { tris: [0,1,2, 0,3,4], triArea: [.5, .5 / 256], triG: [...tri.triG, -16,-16, 16,0, 0,16] });
+  assert.deepEqual([split.areaP95, split.p95, split.max, split.peak.triangle], [0, 100, 100, 1]);
+});
+
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame }) => {
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame, ipcFrame }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
     const { skin, forwardKinematics, packTransforms } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -126,56 +151,14 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     if (!adapter) return { error: "no adapter" };
     const engine = await LiveEngine.create(adapter, { ...options, weights: weights ?? undefined, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
     const { model } = engine;
-    // Keep the historical element percentiles. Area weighting also makes the
-    // result interpretable when a seam has many more triangles per cm².
-    const stretch = (x, { tris, triG, triArea } = model) => {
-      const s = [];
-      let totalArea = 0, peak = null;
-      for (let t = 0; t < tris.length / 3; t++) {
-        const [a, b, c] = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
-        const g = triG.subarray(6 * t, 6 * t + 6);
-        const d1 = [0, 1, 2].map(k => x[3 * b + k] - x[3 * a + k]), d2 = [0, 1, 2].map(k => x[3 * c + k] - x[3 * a + k]);
-        const f1 = [0, 1, 2].map(k => d1[k] * g[2] + d2[k] * g[4]), f2 = [0, 1, 2].map(k => d1[k] * g[3] + d2[k] * g[5]);
-        const c11 = f1[0] ** 2 + f1[1] ** 2 + f1[2] ** 2, c22 = f2[0] ** 2 + f2[1] ** 2 + f2[2] ** 2, c12 = f1[0] * f2[0] + f1[1] * f2[1] + f1[2] * f2[2];
-        const area = triArea[t];
-        if (!(area > 0 && c11 * c22 > c12 ** 2)) throw Error(`Degenerate material triangle ${t}`);
-        const value = Math.sqrt(0.5 * (c11 + c22) + Math.hypot(0.5 * (c11 - c22), c12)) - 1;
-        s.push({ value, area });
-        totalArea += area;
-        if (!peak || value > peak.value) {
-          peak = { value, triangle: t, vertices: [a, b, c], warp: Math.sqrt(c11) - 1, weft: Math.sqrt(c22) - 1,
-            shearCos: c12 / Math.sqrt(c11 * c22) };
-        }
-      }
-      s.sort((p, q) => p.value - q.value);
-      const pct = value => +(100 * value).toFixed(2);
-      const at = q => pct(s[Math.floor(q * s.length)].value);
-      let area = 0;
-      const area95 = s.find(el => (area += el.area) >= 0.95 * totalArea);
-      return { p50: at(0.5), p95: at(0.95), areaP95: pct(area95.value), max: pct(peak.value),
-        peak: { triangle: peak.triangle, vertices: peak.vertices, warp: pct(peak.warp), weft: pct(peak.weft),
-          shearCos: +peak.shearCos.toFixed(5) } };
-    };
-    if (everyFrame) {
-      // Rotate a translated unit material triangle into the yz plane. With
-      // unit yarn lengths and a 60° angle, the principal stretch is √1.5.
-      const tri = { tris: [0,1,2], triArea: [0.5], triG: Float64Array.of(-1,-1, 1,0, 0,1) };
-      const check = (u, v, w, warp, weft, shear, max) => {
-        const row = stretch([2,3,4, 2,3 + u,4, 2,3 + v,4 + w], tri);
-        if (row.max !== max || row.areaP95 !== max || row.peak.warp !== warp ||
-            row.peak.weft !== weft || row.peak.shearCos !== shear) throw Error(`Wrong material strain: ${JSON.stringify(row)}`);
-      };
-      check(1, 0, 1, 0, 0, 0, 0);
-      check(1.1, 0, 1, 10, 0, 0, 10);
-      check(1.2, 0, 1.2, 20, 20, 0, 20);
-      check(1, 0.5, Math.sqrt(0.75), 0, 0, 0.5, 22.47);
-    }
+    const stretch = x => engine.strain(x);
     // as the page does: let the exported drape come to rest on the live contact model first
     if (shortStart) console.log("Cold-start check with 3 damped and 3 free frames");
     const settled = shortStart ? await engine.settle(3, 3) : await engine.settle();
     if (engine.collider.frames !== 1) throw Error("Repeated skinning or grid rebuild on a stationary form");
     const frames = Math.round(seconds / (engine.substeps * engine.dt));
     if (!Number.isSafeInteger(frames) || frames < 1) throw Error("No motion frames requested");
+    if (ipcFrame !== null && (!Number.isInteger(ipcFrame) || ipcFrame < 0 || ipcFrame >= frames)) throw Error("Invalid IPC frame");
     const poses = [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
     const holdFrames = Math.ceil(0.15 * frames);
     const log = [];
@@ -200,7 +183,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       lastPose = current;
       lastMoved = moved;
       const held = f === holdFrames - 1;
-      if (everyFrame || held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
+      if (everyFrame || f === ipcFrame || held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
         await engine.device.queue.onSubmittedWorkDone();
         const d = await engine.diagnostics();
         const x = await engine.sim.readPositions();
@@ -211,9 +194,10 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         }
         if (engine.failure || engine.lost) throw Error(engine.failure ?? engine.lost.message);
         if (d.nonFinite || !x.every(Number.isFinite)) throw Error(`Nonfinite cloth at frame ${f}`);
-        if (everyFrame || f === frames - 1) finalAudit = auditFrame(x);
+        const audit = everyFrame || f === frames - 1 || f === ipcFrame ? auditFrame(x) : undefined;
+        if (f === frames - 1) finalAudit = audit;
         const row = { frame: f, t: +d.time.toFixed(3), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
-          audit: finalAudit,
+          audit,
           stretchPct: stretch(x), nonFinite: d.nonFinite, ...(d.logScale ? { logScale: d.logScale.map(v => +v.toFixed(2)) } : {}),
           // NeDO's guard since the start: substeps, those where a proposal beat the start, its last proposal refused
           ...(d.guard ? { guard: { substeps: d.guard.substeps, improved: d.guard.improved, rolledBack: d.guard.rolledBack,
@@ -221,8 +205,32 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
           ...(held ? { holdDriftMm: +holdDriftMm.toFixed(2) } : {}), wall: +((performance.now() - t0) / 1000).toFixed(1) };
         log.push(row);
         console.log(JSON.stringify(row));
-        if (finalAudit && (finalAudit.inside || (engine.sim.self && finalAudit.selfCrossings))) {
+        if (audit && (audit.inside || (engine.sim.self && audit.selfCrossings))) {
           throw Error(`${garment}/${cloth.id}/${engine.sim.solver} first failed sampled pose: ${JSON.stringify(row)}`);
+        }
+        if (f === ipcFrame) {
+          // Hold this exact body sample and use the manual check's stricter quiet
+          // criterion. The returned state never feeds back into the trajectory.
+          const worker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
+          try {
+            const { report, seconds } = await new Promise((resolve, reject) => {
+              worker.onerror = e => reject(Error(e.message));
+              worker.onmessage = ({ data }) => {
+                if (data.type === "certified" && data.id === f) resolve(data);
+                if (data.type === "error") reject(Error(data.message));
+              };
+              worker.postMessage({ type: "certify", id: f, header: dir + cloth.header, cloth: x, tris: model.tris,
+                stateHash: garmentHeader.source.session.state_sha256, collision: skin(engine.rig.surfaces.collision, engine.transforms()),
+                settings: { repair: { max_displacement_m: 0.01 } } });
+            });
+            const { cloth: checked, ...summary } = report;
+            console.log(JSON.stringify({ fixedPose: f, seconds, ...summary }));
+            if (report.refusal || !report.admitted || !report.settled || !report.converged || report.flags.length ||
+                !(report.self_contact_mm > 0) || checked.length !== x.length) throw Error(`No confirmed IPC endpoint for frame ${f}`);
+            const ipc = auditFrame(checked);
+            console.log(JSON.stringify({ fixedPose: f, audit: ipc, stretchPct: stretch(checked) }));
+            if (ipc.selfCrossings || ipc.inside) throw Error(`IPC endpoint crossed at frame ${f}`);
+          } finally { worker.terminate(); }
         }
       }
     }
@@ -328,6 +336,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       return { inside, minSignedMm: minSigned * 1000, closestPair, selfCrossings, firstCrossing };
     }
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
+    ipcFrame: process.env.LIVE_IPC_FRAME === undefined ? null : Number(process.env.LIVE_IPC_FRAME),
     everyFrame: process.env.LIVE_AUDIT_EVERY_FRAME === "1",
     shortStart: process.env.LIVE_SHORT_START === "1" });
   assert.ok(!result.error, result.error);

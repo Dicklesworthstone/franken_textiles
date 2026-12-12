@@ -859,13 +859,16 @@ fn translate(li: u32) {
 // many sweeps and colours.
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32) {
+  let selfContact = (C.flags & 4u) != 0u;
   for (var k = 0u; k < V.iterations; k++) {
+    // Translation may move the whole garment between sweeps. Within a
+    // sweep only the vertices of the colour just solved can have moved.
+    if (selfContact) {
+      for (var j = li; j < C.n; j += 256u) { xSnap[j] = x[j]; }
+      storageBarrier();
+      workgroupBarrier();
+    }
     for (var c = 0u; c < V.colours; c++) {
-      if ((C.flags & 4u) != 0u) {
-        for (var j = li; j < C.n; j += 256u) { xSnap[j] = x[j]; }
-        storageBarrier();
-        workgroupBarrier();
-      }
       let r = V.ranges[c / 2u];
       let odd = (c & 1u) == 1u;
       let start = select(r.x, r.z, odd);
@@ -873,6 +876,16 @@ fn main(@builtin(local_invocation_index) li: u32) {
       for (var j = li; j < count; j += 256u) { relax(topo[V.colourBase + start + j]); }
       storageBarrier();
       workgroupBarrier();
+      // All same-colour contact reactions have finished reading the old
+      // snapshot. Publish exactly those changes for the next colour.
+      if (selfContact && c + 1u < V.colours) {
+        for (var j = li; j < count; j += 256u) {
+          let i = topo[V.colourBase + start + j];
+          xSnap[i] = x[i];
+        }
+        storageBarrier();
+        workgroupBarrier();
+      }
     }
     if ((C.flags & 16u) != 0u) { translate(li); }
   }

@@ -23,14 +23,180 @@ before(async () => {
 });
 after(async () => { await gpu?.close(); await plain?.close(); });
 
-async function open(browser, path, width = 1440) {
+async function open(browser, path, width = 1440, init) {
   const page = await browser.newPage({ viewport: { width, height: width < 600 ? 844 : 900 } });
+  if (init) await page.addInitScript(init);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e).slice(0, 300)));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text().slice(0, 300)); });
   await page.goto(SITE + path, { waitUntil: "load" });
   return { page, errors };
 }
+
+// Delay delivery, never execution. The replies, including the refusal, come
+// from the real worker. Release via the original handler even after terminate.
+function holdChecks() {
+  const sample = window.sample = () => {
+    const { frame, cloth, clothId, alive } = window.__ftxLive.display();
+    let hash = 0;
+    for (const bits of new Uint32Array(cloth?.buffer)) hash = Math.imul(hash ^ bits, 16777619);
+    return { frame, hash, clothId, alive, state: document.querySelector(".live-figure").dataset.refine };
+  };
+  window.requests = [];
+  window.Worker = class extends Worker {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener("message", e => {
+        const { type, report, id, message } = e.data;
+        if (!["refined", "certified", "error", "refine_error"].includes(type)) return;
+        if (this.opening) return;
+        e.stopImmediatePropagation();
+        const deliver = this.onmessage.bind(this, e);
+        window.held = { type, id, message, flags: report?.flags, residual: report?.residual_n,
+          refusal: report?.refusal, settled: report?.settled, sample: sample() };
+        window.release = damage => {
+          if (damage === "length") report.cloth.pop();
+          if (damage === "overflow") report.cloth[0] = Number.MAX_VALUE;
+          window.held = null;
+          deliver();
+        };
+      });
+    }
+    postMessage(job, ...args) {
+      if (job.type === "certify" || job.type === "refine") {
+        this.opening = !window.__ftxLive?.display().alive;
+        if (this.opening) return super.postMessage(job, ...args);
+        window.requests.push({ id: job.id, type: job.type, ...sample() });
+        // Leave a physically moving endpoint after one step. The solver
+        // requires quiet_steps <= max_steps even in this negative control.
+        if (window.oneStep) job = { ...job, settings: { ...job.settings, max_steps: 1, quiet_steps: 1, settle_speed_m_s: 1e-9 } };
+        if (window.badFace) job = { ...job, tris: job.tris.slice().reverse() };
+        if (window.collapse) job = { ...job, cloth: new Float32Array(job.cloth.length), settings: {} };
+      }
+      super.postMessage(job, ...args);
+    }
+  };
+}
+
+test("only the current settled pose can replace the live cloth", { skip, timeout: 1_800_000 }, async t => {
+  const { page, errors } = await open(gpu, "/live/?debug", 1440, holdChecks);
+  t.after(() => page.close());
+  const held = async type => {
+    await page.waitForFunction(() => window.held, null, { timeout: 600_000 });
+    const { request, reply } = await page.evaluate(() => ({ request: window.requests.at(-1), reply: window.held }));
+    log("pose", request, reply);
+    assert.equal(reply.type, type, reply.message);
+    assert.equal(reply.id, request.id);
+    return reply;
+  };
+  const discard = async why => {
+    const [before, after] = await page.evaluate(() => {
+      const previous = window.sample();
+      window.release();
+      return [previous, window.sample()];
+    });
+    log("discarded", why, before, after);
+    assert.deepEqual(after, before);
+    assert.notEqual(after.state, "done");
+  };
+  const button = name => page.getByRole("button", { name, exact: true }).click({ timeout: 300_000 });
+  const opening = async cloth => {
+    await page.waitForFunction(id => {
+      const pose = window.__ftxLive?.display();
+      return pose?.alive && pose.clothId === id && pose.cloth && window.sample().state === "done";
+    }, cloth, { timeout: 500_000 });
+    const result = await page.evaluate(() => window.sample());
+    log("opening", result, await page.textContent("details.live-note"));
+    return result;
+  };
+  await opening("default");
+  await button("GPU only");
+  await button("Refine (IPC)");
+  const first = await held("refined");
+  assert.ok(first.settled && !first.flags.length);
+  const hand = await page.evaluate(() => window.__ftxLive.screenOf("wrist.L"));
+  await page.mouse.move(hand.x, hand.y);
+  await page.mouse.down();
+  await page.mouse.move(hand.x + 15, hand.y - 35);
+  await page.waitForFunction(frame => window.sample().frame > frame, first.sample.frame, { timeout: 60_000 });
+  await discard("drag");
+  await page.mouse.up();
+  await button("Stand");
+  await held("refined");
+  await button("Stand");
+  await discard("reset");
+  const idle = await held("refined");
+  assert.ok(idle.settled && !idle.flags.length);
+  await page.evaluate(() => { const deliver = window.release; deliver(); deliver(); });
+  await page.waitForFunction(frame => window.sample().state === "done" && window.sample().frame > frame,
+    idle.sample.frame, { timeout: 15_000 });
+  const synced = await page.evaluate(() => window.sample());
+  assert.equal(synced.frame, idle.sample.frame + 1, "one GPU sync for a settled sample");
+  const draws = await page.evaluate(async () => {
+    const counts = [window.__ftxLive.display().draws];
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      counts.push(window.__ftxLive.display().draws);
+    }
+    return counts;
+  });
+  log("idle render counts", draws);
+  assert.equal(new Set(draws).size, 1);
+  await button("Check this pose");
+  const manual = await held("certified");
+  assert.ok(manual.settled && !manual.flags.length);
+  await page.evaluate(() => window.release());
+  await button("Live");
+  await button("Checked");
+  assert.equal(await page.getByRole("button", { name: "Checked", exact: true }).getAttribute("aria-pressed"), "true");
+  await button("Back to posing");
+  await button("GPU only");
+  await page.evaluate(() => { window.oneStep = true; });
+  await button("Check this pose");
+  assert.ok((await held("certified")).flags.includes("step_limit"));
+  await page.evaluate(() => window.release());
+  assert.match(await page.textContent(".live-verdict"), /Not yet settled/);
+  assert.equal(await page.locator('[aria-label="Cloth on show"]').count(), 0);
+  await button("Back to posing");
+  for (const damage of ["length", "overflow"]) {
+    await button("Check this pose");
+    await held("certified");
+    await page.evaluate(mode => window.release(mode), damage);
+    assert.match(await page.textContent(".live-verdict"), /invalid pose/);
+    await button("Back to posing");
+  }
+  await page.evaluate(() => { window.oneStep = false; });
+  await page.evaluate(() => { window.badFace = true; });
+  await button("Check this pose");
+  await held("error");
+  await page.evaluate(() => window.release());
+  assert.match(await page.textContent(".live-verdict"), /different garment data/);
+  await button("Back to posing");
+  await page.evaluate(() => { window.badFace = false; window.collapse = true; });
+  await button("Check this pose");
+  assert.ok((await held("certified")).refusal);
+  await page.evaluate(() => window.release());
+  assert.match(await page.textContent(".live-verdict"), /Not admitted/);
+  assert.equal(await page.locator('[aria-label="Cloth on show"]').count(), 0);
+  await page.evaluate(() => { window.collapse = false; });
+  await button("Refine (IPC)");
+  await button("Silk");
+  await opening("silk");
+  await button("GPU only");
+  await button("Refine (IPC)");
+  assert.equal((await held("refined")).sample.clothId, "silk");
+  await button("Linen");
+  const linen = await opening("linen");
+  await page.evaluate(() => window.release());
+  assert.deepEqual(await page.evaluate(() => window.sample()), linen, "old silk reply left linen unchanged");
+  await button("GPU only");
+  await button("Refine (IPC)");
+  await held("refined");
+  await button("Garden sundress");
+  await page.waitForFunction(() => !window.sample().alive);
+  await discard("unmount");
+  assert.deepEqual(errors, []);
+});
 
 test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, timeout: 1_800_000 }, async () => {
   const { page, errors } = await open(gpu, "/live/?debug");

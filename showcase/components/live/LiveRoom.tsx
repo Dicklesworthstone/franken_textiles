@@ -99,6 +99,7 @@ export default function LiveRoom() {
     return () => { alive = false; };
   }, [garment, ready]);
   const live = status.phase === "live";
+  const stretch = status.check?.stretch ?? status.refine?.stretch;
   const g = GARMENTS.find(x => x.id === garment)!;
   const garmentWord = g.name.split(",")[0].toLowerCase().replace("zouave ", "");
   const nedo = solver === "nedo";
@@ -138,7 +139,7 @@ export default function LiveRoom() {
               {GARMENTS.map(x => <button key={x.id} type="button" aria-pressed={garment === x.id}
                 onClick={() => { if (x.id !== garment) { setStatus({ phase: "checking" }); setGarment(x.id); setPose("rest"); setCloths([]); setCloth(x.defaultCloth); } }}>{x.name}</button>)}
             </div>
-            <p className="live-note">Each preview starts from a sewn garment on {g.form} and settles under GPU contact.</p>
+            <p className="live-note">Each preview starts from a sewn garment on {g.form}. With refinement on, the production solver checks that starting pose while the GPU warms up.</p>
 
             <h2 className="live-h2">Pose</h2>
             <div className="live-chips" role="group" aria-label="Poses">
@@ -183,11 +184,11 @@ export default function LiveRoom() {
                 {" "}The nominal cloth-to-cloth offset was {status.check.selfContactMm?.toFixed(2)} mm.
                 {status.check.unconverged ? ` The solver missed its tolerance on ${status.check.unconverged} of those steps.` : ""}
                 {status.check.repaired ? ` To admit the pose it first moved the cloth clear of the form by up to ${status.check.repaired.maxMm.toFixed(1)} mm.` : ""}
-                {status.check.settled ? "" : " Let the cloth come to rest before checking for a closer match."}</p>
-              <div className="live-chips" role="group" aria-label="Cloth on show">
+                {!status.check.settled && <> Keeping the live preview. {status.check.flags?.includes("step_limit") && "The solver ran out of steps. "}Let the cloth come to rest before checking again.</>}</p>
+              {status.check.settled && <div className="live-chips" role="group" aria-label="Cloth on show">
                 <button type="button" aria-pressed={status.showing !== "checked"} onClick={() => command.current?.({ kind: "show", which: "live" })}>Live</button>
                 <button type="button" aria-pressed={status.showing === "checked"} onClick={() => command.current?.({ kind: "show", which: "checked" })}>Checked</button>
-              </div>
+              </div>}
             </div>}
             {(status.check?.phase === "refused" || status.check?.phase === "error") && <div className="live-verdict">
               <p><b>{status.check.phase === "refused" ? "Not admitted." : "Could not check."}</b>{" "}
@@ -195,6 +196,17 @@ export default function LiveRoom() {
             </div>}
             {status.check && <button type="button" className="live-check live-check-back"
               onClick={() => command.current?.({ kind: "resume" })}>Back to posing</button>}
+            {stretch && <details className="live-note">
+              <summary>Stretch from the flat pattern</summary>
+              {(["live", "checked"] as const).map(which => {
+                const s = stretch[which];
+                const panel = s.piece?.replace(/_/g, " ").replace(/(.+)\.L$/, "left $1").replace(/(.+)\.R$/, "right $1");
+                return <p key={which}><b>{which === "checked" ? "Checked" : status.refine?.fromBake ? "Saved pose" : "Live"}</b> · 95% of the cloth area stretched
+                  by {s.areaP95.toFixed(2)}% or less. The peak was {s.max.toFixed(2)}% {panel ? `on the ${panel}` : `at triangle ${s.peak.triangle}`}.
+                  {" "}At that point the warp changed by {s.peak.warp.toFixed(2)}% and the weft by {s.peak.weft.toFixed(2)}%.</p>;
+              })}
+              <p>The peak can run diagonally across the yarns. These are simulated changes in length. Fabric limits and fit need separate measurements.</p>
+            </details>}
 
             <a className="live-check live-print" href={g.print.href} download={g.print.download || undefined}>{g.print.label}</a>
             <p className="live-note">{g.print.note}</p>
