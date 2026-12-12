@@ -2066,7 +2066,7 @@ pub(crate) fn build_scene_resolved_with_options(
                         // (the scene, the layer moves and largest move in mm, the leg moves and largest in mm)
                         type Layered = (Scene, usize, f64, usize, f64);
                         let mut layered =
-                            |base: &StartState, welded: Vec<_>, lift| -> Result<Layered, Refusal> {
+                            |base: &StartState, welded: Vec<Vec3>| -> Result<Layered, Refusal> {
                                 let mut bases = vec![(welded.clone(), 0usize, 0.0_f64)];
                                 if let Some(owners) = &legs {
                                     bases.extend(separate_leg_position_candidates(
@@ -2079,7 +2079,7 @@ pub(crate) fn build_scene_resolved_with_options(
                                     let (positions, moved, max_move) = match separated_positions(
                                         &scene,
                                         &passes,
-                                        lift,
+                                        clearance,
                                         spacing,
                                         &tree,
                                         positions.clone(),
@@ -2125,7 +2125,7 @@ pub(crate) fn build_scene_resolved_with_options(
                             candidate.start_leg_separation = (legs > 0).then_some((legs, legs_mm));
                             candidate
                         };
-                        match layered(&scene.start, scene.solver.x.clone(), clearance) {
+                        match layered(&scene.start, scene.solver.x.clone()) {
                             Ok(found) => {
                                 let mut candidate = repaired(found);
                                 candidate.start_backtracked_from = scene.start_backtracked_from;
@@ -2163,7 +2163,7 @@ pub(crate) fn build_scene_resolved_with_options(
                                     for (v, &w) in scene.weld.iter().enumerate() {
                                         welded[w] = checkpoint.relaxed[v];
                                     }
-                                    layered(checkpoint, welded, clearance)
+                                    layered(checkpoint, welded)
                                 },
                             )?;
                             if let Some((_, found)) = found {
@@ -2176,33 +2176,30 @@ pub(crate) fn build_scene_resolved_with_options(
                                 );
                             }
                         }
-                        // Radial clearance can leave a sloping shoulder or a fold less
-                        // than one cloth thickness apart in the surface normal. Only
-                        // after exhausting the original starts, try one mesh pitch
-                        // between panels. The contact law and admission stay fixed.
-                        if next_scene.is_none() && spacing > (2.0 * clearance).max(LAP_GAP_MM * MM)
+                        // Lifting a welded armhole can turn the first row of
+                        // sleeve triangles back through the bodice. Resolve only
+                        // local folds, measuring the displacement limit from the
+                        // ordered layers and recording the two moves separately.
+                        if next_scene.is_none()
+                            && let Some((start, moved, max_mm)) =
+                                separated_start(&scene, &passes, clearance, spacing, &tree, &plain)
                         {
-                            match layered(&scene.start, scene.solver.x.clone(), spacing * 0.5) {
-                                Ok(found) => {
-                                    let mut candidate = repaired(found);
-                                    candidate.start_backtracked_from = scene.start_backtracked_from;
-                                    next_scene = Some(candidate);
-                                }
-                                Err(e)
-                                    if matches!(
-                                        e.code,
-                                        RefusalCode::IntersectingStart
-                                            | RefusalCode::IntersectingTrajectory
-                                    ) =>
-                                {
-                                    if let Some(note) = layer_refusal.as_mut() {
-                                        note.push_str(&format!(
-                                            " One mesh pitch apart: {}",
-                                            e.message
-                                        ));
-                                    }
-                                }
-                                Err(e) => return Err(e),
+                            let layered = build(scene.mesh.clone(), Some(start), None)?;
+                            let mut budget =
+                                crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
+                            let work = relaxation.repulsion_work().unwrap_or(&mut budget);
+                            if let Some(mut candidate) = local_start_repair(
+                                &layered,
+                                &plain,
+                                &tree,
+                                layered.solver.x.clone(),
+                                spacing,
+                                work,
+                                &mut rebuild,
+                            )? {
+                                candidate.start_layer_separation = Some((moved, max_mm));
+                                candidate.start_backtracked_from = scene.start_backtracked_from;
+                                next_scene = Some(candidate);
                             }
                         }
                     }
