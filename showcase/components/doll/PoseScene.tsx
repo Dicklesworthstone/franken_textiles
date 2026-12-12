@@ -280,7 +280,6 @@ export default function PoseScene({ onStatus, command }: {
     // The trunk channels' values on show and being walked to (empty where the form or engine has none).
     let shownExtra: number[] = [], targetExtra: number[] | null = null;
     let tween: { from: Float32Array; to: Float32Array; samples?: Float32Array; fromPose: [number, number]; toPose: [number, number]; fromExtra: number[]; toExtra: number[]; began: number; span: number } | null = null;
-    let shownCloth: Float32Array | null = null;
     let lastTarget = 0;
     let ghost: { geometry: THREE.BufferGeometry; mesh: THREE.Mesh; arms: THREE.BufferAttribute; all: THREE.BufferAttribute } | null = null;
     // The neck cap and the neck-ring vertices it follows (see readForm's handler).
@@ -340,7 +339,7 @@ export default function PoseScene({ onStatus, command }: {
       const live = status.channels ?? [];
       const wantExtra = live.map((c, k) => THREE.MathUtils.clamp((extra ?? targetExtra ?? shownExtra)[k] ?? c.base, c.values[0], c.values[c.values.length - 1]));
       // A sew's fold-up still replaying ends on the sewn jacket the walk starts from.
-      if (replay && garment && clothNow) { replay = null; garment.update(toThree(clothNow)); shownCloth = clothNow.slice(); }
+      if (replay && garment && clothNow) { replay = null; garment.update(toThree(clothNow)); }
       const fresh = !target;
       target = want;
       targetExtra = wantExtra;
@@ -513,7 +512,6 @@ export default function PoseScene({ onStatus, command }: {
           ? form.channels.map(c => ({ name: c.name, values: c.values, base: c.base })) : undefined;
         shownExtra = form ? form.channels.map(c => c.base) : [];
         dress(reply as Sewn);
-        shownCloth = (reply as Sewn).cloth.slice();
       }
     }
 
@@ -856,20 +854,25 @@ export default function PoseScene({ onStatus, command }: {
 
     // The replay: the solver's own frames, the flat pieces' journey to the form quickly, the sewing and the
     // hang at a pace the eye can follow.
-    let blend = Float32Array.from([]);
+    let blend = new Float32Array(0), renderCloth = new Float32Array(0);
+    function prepareBlend(n: number) {
+      if (blend.length !== n) {
+        blend = new Float32Array(n);
+        renderCloth = new Float32Array(n);
+      }
+    }
     function frame(now: number) {
       raf = requestAnimationFrame(frame);
       if (orbit.update()) dirty = true;
-      // Live: the last landed step, drawn between the cloth that was on show and the new one, with the form
-      // between the two poses at the same moment.
+      // Draw the accepted trajectory and its form at the same instant.
       if (garment && tween) {
         const f = Math.min(1, (now - tween.began) / tween.span);
         const n = tween.to.length;
-        if (!shownCloth || shownCloth.length !== n) shownCloth = new Float32Array(n);
-        sampleMove(tween.from, tween.to, tween.samples, f, shownCloth);
+        prepareBlend(n);
+        sampleMove(tween.from, tween.to, tween.samples, f, blend);
         setBody(tween.fromPose[0] + (tween.toPose[0] - tween.fromPose[0]) * f, tween.fromPose[1] + (tween.toPose[1] - tween.fromPose[1]) * f,
           tween.toExtra.map((v, k) => (tween!.fromExtra[k] ?? v) + (v - (tween!.fromExtra[k] ?? v)) * f));
-        garment.update(toThree(shownCloth, new Float32Array(n)));
+        garment.update(toThree(blend, renderCloth));
         if (f >= 1) { tween = null; if (target) showGhost(); else if (ghost) { ghost.mesh.visible = false; } }
         dirty = true;
       }
@@ -884,9 +887,9 @@ export default function PoseScene({ onStatus, command }: {
         const [t0, f0] = keys[k - 1], [t1, f1] = keys[k];
         const at = Math.min(count - 1, f0 + (f1 - f0) * Math.min(1, Math.max(0, (seconds - t0) / (t1 - t0))));
         const i = Math.min(count - 2, Math.floor(at)), f = at - i;
-        if (blend.length !== n) blend = new Float32Array(n);
+        prepareBlend(n);
         for (let j = 0; j < n; j++) blend[j] = sewn.frames[i * n + j] * (1 - f) + sewn.frames[(i + 1) * n + j] * f;
-        garment.update(toThree(blend, new Float32Array(n)));
+        garment.update(toThree(blend, renderCloth));
         dirty = true;
         if (seconds >= keys[keys.length - 1][0]) {
           replay = null;

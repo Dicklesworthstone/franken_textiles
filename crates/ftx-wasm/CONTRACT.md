@@ -99,6 +99,15 @@ Reversing motion, malformed speed evidence and the 40-move stopping cap cannot
 establish quietness. This interactive stopping rule remains separate from the
 ordinary drape's 1 mm/s numerical gate and from physical fit.
 
+Before the first move the posing room calls `ensure_motion_self_contact(1)`.
+It preserves the solver's existing positive distance in mm or checks the held
+geometry before enabling a 1 mm barrier. Failure leaves the held solver intact.
+The original sew receipt stays unchanged. A session with added contact cannot
+export a checkpoint under the original settings. `last_move.self_contact_mm`
+records the active distance. The viewer interpolates between accepted cloth
+samples at their elapsed times. These display intervals have no collision
+guarantee. Older engines without this binding carry a visible warning.
+
 **Independent initial arm poses.** Optional `FoldSettings.arm_pose` contains finite
 `left_abduction_deg` and `right_abduction_deg` in 0..=180, overriding the common angle.
 It uses the existing body kinematics and actual per-side placement frames when unequal;
