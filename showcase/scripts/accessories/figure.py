@@ -1,0 +1,103 @@
+"""Where things go on a dressed figure: the head, the trunk's outer (dressed) surface, the shoulders and the legs, read
+off a packed drape (package.Drape) in the solver frame."""
+import numpy as np
+
+from geometry import TAU, direction, profile
+
+
+class Figure:
+    def __init__(self, drape, stature):
+        self.d = drape
+        self.stature = stature
+        body = drape.body
+        self.floor, self.top = drape.floor, drape.top
+        tall = self.top - self.floor
+        # the neck: the narrowest section within 80 mm of the axis, 10-21 % of the height below the top (as the stage)
+        cx = float(np.median(body[:, 0]))
+        best = None
+        for z in np.arange(self.top - 0.21 * tall, self.top - 0.10 * tall, 0.002):
+            s = body[(np.abs(body[:, 2] - z) < 0.002) & (np.abs(body[:, 0] - cx) < 0.08)]
+            if len(s):
+                half = float(np.abs(s[:, 0] - cx).max())
+                if best is None or half < best[0]:
+                    best = (half, float(z))
+        self.neck_z = best[1]
+        head = body[body[:, 2] > self.neck_z]
+        self.head = head
+        self.head_height = self.top - self.neck_z
+        self.head_centre = np.array([float(head[:, 0].mean()), float(np.median(head[:, 1]))])
+        # the trunk's axis at the waist: the body's own centre between the hips
+        hips = body[np.abs(body[:, 2] - (self.floor + 0.5 * tall)) < 0.01]
+        self.axis = np.array([float(np.median(hips[:, 0])), float(np.median(hips[:, 1]))])
+        sleeve = np.zeros(len(drape.cloth), dtype=bool)
+        for name, (lo, hi) in drape.panels.items():
+            low = name.lower()
+            if "sleeve" in low or "cuff" in low and "sleeve" in low:
+                sleeve[lo:hi] = True
+        self.dressed = drape.cloth[~sleeve]
+        lower = [i for n, (lo, hi) in drape.panels.items() for i in range(lo, hi)
+                 if any(k in n for k in ("tr_front", "tr_back", "hose", "leg"))]
+        self.waist_z = float(drape.cloth[lower, 2].max()) - 0.02 if lower else self.floor + 0.585 * tall
+        self.knee_z = self.floor + 0.28 * tall
+        self.ankle_z = self.floor + 0.055 * tall
+
+    # --- the trunk -----------------------------------------------------------------------------------------------
+    def trunk(self, z, band=0.012, reach=None):
+        """Body and dressed (sleeveless) cloth points at height z within the trunk: the central run of offsets from the
+        axis, up to the first gap over 30 mm (the arms hang beside it)."""
+        pts = np.concatenate([self.d.body, self.dressed])
+        sel = pts[np.abs(pts[:, 2] - z) <= band]
+        off = np.abs(sel[:, 0] - self.axis[0])
+        order = np.sort(off)
+        limit = order[-1] if len(order) else 0.0
+        for a, b in zip(order[:-1], order[1:]):
+            if b - a > 0.03:
+                limit = a
+                break
+        if reach is not None:
+            limit = min(limit, reach)
+        return sel[off <= limit + 1e-9]
+
+    def outer(self, z, n=96, band=0.012):
+        """The dressed trunk's outermost radius per angle round the axis at height z."""
+        return profile(self.trunk(z, band), self.axis, z, band, n=n)
+
+    def outer_point(self, z, theta, lift=0.0):
+        r = self.outer(z)
+        k = int(round(np.mod(theta, TAU) / TAU * len(r))) % len(r)
+        d = direction(theta)
+        return np.array([self.axis[0] + d[0] * (r[k] + lift), self.axis[1] + d[1] * (r[k] + lift), z]), d
+
+    # --- the head ------------------------------------------------------------------------------------------------
+    def head_ring(self, z, clearance=0.003, n=96):
+        r = profile(self.head, self.head_centre, z, 0.004, n=n) + clearance
+        return r
+
+    def band_z(self, depth=0.36):
+        """The hat band line: `depth` of the head's height below its top."""
+        return self.top - depth * self.head_height
+
+    # --- the legs ------------------------------------------------------------------------------------------------
+    def leg(self, side):
+        """Body points of one leg below the crotch (side +1 the wearer's left, -1 the right)."""
+        b = self.d.body
+        crotch = self.floor + 0.44 * (self.top - self.floor)
+        return b[(b[:, 2] < crotch) & (np.sign(b[:, 0] - self.axis[0]) == side)]
+
+    def leg_centre(self, side, z):
+        pts = self.leg(side)
+        s = pts[np.abs(pts[:, 2] - z) < 0.008]
+        if not len(s):
+            s = pts[np.argsort(np.abs(pts[:, 2] - z))[:40]]
+        return np.array([float((s[:, 0].min() + s[:, 0].max()) / 2), float((s[:, 1].min() + s[:, 1].max()) / 2)])
+
+    def shoulder(self, side):
+        """The top of the shoulder over the dressed surface (side +1 the wearer's left)."""
+        c = self.dressed
+        z0 = self.neck_z - 0.02
+        sel = c[(np.sign(c[:, 0] - self.axis[0]) == side) & (c[:, 2] > z0 - 0.08) & (c[:, 2] < z0 + 0.02)]
+        w = np.abs(sel[:, 0] - self.axis[0])
+        target = np.percentile(w, 80)
+        near = sel[np.abs(w - target) < 0.01]
+        p = near[np.argmax(near[:, 2])]
+        return p
