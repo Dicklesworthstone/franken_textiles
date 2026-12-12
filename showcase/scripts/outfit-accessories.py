@@ -38,7 +38,7 @@ def zouave(m, f, size):
         it.shoes(m, f, colour=BLACK)
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
-        it.front_panel(m, f, "vest", "cloth", "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.04, half_angle=0.5, lift=0.006)
+        it.front_panel(m, f, "vest", "cloth", "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.01, half_angle=0.5, lift=0.006)
         it.sash(m, f, colour="#2e4fa6", centre=w - 0.005, width=0.06)
         it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), lift=0.014)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), lift=0.018)
