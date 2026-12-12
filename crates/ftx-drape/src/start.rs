@@ -197,6 +197,10 @@ pub struct WrapPlacement {
     pub own_side: bool,
     /// When `own_side`, clamp x to ≥ +1 mm for an explicit physical left leg; otherwise ≤ −1 mm.
     pub own_side_left: bool,
+    /// A level start (placement `plane`, spec 04 §3.7): the piece lies flat at height `h0`, public side up, its
+    /// point (`x0`, this y) on the part's axis, +x toward the wearer's right and +y to the front turned
+    /// `theta_deg` about the axis; `radius` is unused. `None`: the cylinder wrap.
+    pub plane_y0: Option<f64>,
 }
 
 /// The isometric wrap of one instance's 2D points (mm) into metres (spec 04 §3.3–3.4).
@@ -232,6 +236,18 @@ pub(crate) fn drafted(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec2> {
 pub(crate) fn wrap_drafted(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec3> {
     let f = &p.frame;
     let theta0 = p.theta_deg.to_radians();
+    if let Some(y0) = p.plane_y0 {
+        // −lat is the wearer's right and (−lat) × front = up, so a counter-clockwise piece faces up.
+        let (s, c) = ftx_core::det::sin_cos(theta0);
+        return points
+            .iter()
+            .map(|q| {
+                let (u, v) = (q.x - p.x0, q.y - y0);
+                let (u, v) = (c * u - s * v, s * u + c * v);
+                f.origin + f.up * p.h0 - f.lat * u + f.front * v
+            })
+            .collect();
+    }
     points
         .iter()
         .map(|q| {
@@ -249,7 +265,8 @@ pub(crate) fn wrap_drafted(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec3> {
 /// §3.6; the animation's roll-up).
 #[must_use]
 pub fn roll_points(points: &[Vec2], p: &WrapPlacement, k: f64) -> Vec<Vec3> {
-    if k >= 1.0 {
+    // A level piece starts flat: there is nothing to roll.
+    if k >= 1.0 || p.plane_y0.is_some() {
         return wrap_points(points, p);
     }
     let pts = drafted(points, p);

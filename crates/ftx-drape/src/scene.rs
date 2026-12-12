@@ -326,7 +326,34 @@ pub fn placements(
         let landmark_h = frames
             .landmark_h(&key, landmark)
             .ok_or_else(|| bad(format!("{id}: no landmark {landmark} on {key}")))?;
-        let h0 = landmark_h - y0;
+        // A level start (spec 04 §3.7): a hat's crown or a bonnet's disc, which no cylinder wrap can place.
+        let plane = match pl.get("plane") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return Err(bad(format!("{id}: placement plane must be true or false"))),
+        };
+        let rise = num("rise_mm")?;
+        if plane && part != "torso" {
+            return Err(bad(format!(
+                "{id}: a level (plane) placement is on the torso's axis only"
+            ))
+            .repair("Place the piece on part torso with a head or neck landmark."));
+        }
+        if rise.is_some() && !plane {
+            return Err(bad(format!("{id}: placement rise_mm needs plane: true"))
+                .repair("Remove rise_mm, or set plane: true for a level start."));
+        }
+        let h0 = if plane {
+            landmark_h + rise.unwrap_or(0.0)
+        } else {
+            landmark_h - y0
+        };
+        if !h0.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("{id}: placement height must be finite"),
+            ));
+        }
         let radius = if let Some(r) = num("radius_mm")? {
             r
         } else {
@@ -353,7 +380,8 @@ pub fn placements(
                 "Supply a positive radius_mm or choose clearance_mm that gives a positive radius.",
             ));
         }
-        torso_piece.push((part == "torso").then_some(inst.piece_index));
+        // A level piece is no wrapped torso panel: it never laps a mirror.
+        torso_piece.push((part == "torso" && !plane).then_some(inst.piece_index));
         part_names.push(part);
         part_keys.push(key);
         out.push(WrapPlacement {
@@ -366,6 +394,7 @@ pub fn placements(
             own_side: (physical.is_some() || matches!(inst.side, Side::R | Side::L))
                 && part == "leg",
             own_side_left: physical == Some(Side::L) && part == "leg",
+            plane_y0: plane.then_some(y0),
         });
     }
     layer_lapped_pairs(mesh, &torso_piece, &mut out);
@@ -1574,7 +1603,10 @@ fn lapped_torso_pairs(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize)> {
             continue;
         };
         let piece = &pattern.raw()["pieces"][inst.piece_index];
-        if piece["placement"]["part"].as_str() != Some("torso") || scene.placements[k].mirrored {
+        if piece["placement"]["part"].as_str() != Some("torso")
+            || scene.placements[k].mirrored
+            || scene.placements[k].plane_y0.is_some()
+        {
             continue;
         }
         let Some(j) = (0..scene.mesh.instances.len()).find(|&j| {
@@ -4857,6 +4889,68 @@ mod grain_tests {
         fn section_radius(&self, _: &str, _: f64) -> f64 {
             80.0
         }
+    }
+
+    #[test]
+    fn a_level_placement_lays_a_crown_flat_face_up_on_the_axis() {
+        // A hat's crown: a square standing in for the disc, its centre (40, 30) on the axis 12 mm over the landmark.
+        let crown = |placement: Value| {
+            Pattern::new(
+                json!({"schema":"fabric-pattern/1","units":"mm","seams":[],"pieces":[{
+                "id":"crown","cut":{"qty":1},"grain":[[40,0],[40,60]],
+                "vertices":{"a":[10,0],"b":[70,0],"c":[70,60],"d":[10,60]},
+                "edges":[{"id":"e0","from":"a","to":"b"},{"id":"e1","from":"b","to":"c"},
+                    {"id":"e2","from":"c","to":"d"},{"id":"e3","from":"d","to":"a"}],
+                "placement":placement}]}),
+            )
+        };
+        let pattern = crown(
+            json!({"part":"torso","plane":true,"y0_landmark":"head_top","x0":40,"y0":30,"rise_mm":12}),
+        );
+        let mesh = build_garment(&pattern, 10.).unwrap();
+        let places = placements(&pattern, &mesh, &DummyFrames).unwrap();
+        assert_eq!((places[0].plane_y0, places[0].h0), (Some(30.0), 512.0));
+        let x = wrapped_positions(&mesh, &places);
+        for (q, p) in mesh.verts2d.iter().zip(&x) {
+            // level at the landmark + rise; piece +x to the wearer's right (−lat), +y to the front (−y here)
+            let expected = Vec3::new(-(q.x - 40.0), -(q.y - 30.0), 512.0) * MM;
+            assert!((*p - expected).norm() < 1e-12, "{p:?} vs {expected:?}");
+        }
+        for f in &mesh.faces {
+            let n = (x[f[1]] - x[f[0]]).cross(x[f[2]] - x[f[0]]);
+            assert!(n.z > 0.0, "the public side faces up");
+        }
+        // turned a quarter about the axis, +x points to the front
+        let turned = crown(json!({"part":"torso","plane":true,"x0":40,"y0":30,"theta_deg":90}));
+        let x = wrapped_positions(&mesh, &placements(&turned, &mesh, &DummyFrames).unwrap());
+        let b = mesh
+            .verts2d
+            .iter()
+            .position(|q| (q.x - 70.0).abs() < 1e-9 && (q.y - 30.0).abs() < 1e-9)
+            .expect("the right edge is sampled at its middle");
+        assert!((x[b] - Vec3::new(0.0, -30.0, 500.0) * MM).norm() < 1e-12);
+        let refuse =
+            |placement: Value| placements(&crown(placement), &mesh, &DummyFrames).unwrap_err();
+        assert!(
+            refuse(json!({"part":"arm","plane":true}))
+                .message
+                .contains("torso")
+        );
+        assert!(
+            refuse(json!({"part":"torso","rise_mm":5}))
+                .message
+                .contains("plane: true")
+        );
+        assert!(
+            refuse(json!({"part":"torso","plane":"yes"}))
+                .message
+                .contains("true or false")
+        );
+        assert!(
+            refuse(json!({"part":"torso","plane":true,"rise_mm":"high"}))
+                .message
+                .contains("number")
+        );
     }
 
     #[test]
