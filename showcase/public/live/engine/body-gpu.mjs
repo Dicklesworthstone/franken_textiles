@@ -13,7 +13,7 @@
 //
 // The grid is rebuilt every frame from the union of each triangle's start and end boxes, grown by the query
 // radius: count (u32 atomics), exclusive scan (one workgroup), fill. A cloth vertex looks only in its own cell.
-// Order inside a cell is not fixed (atomics), which can only change ties between equally close triangles.
+// Atomic writes may permute a cell. Break equal-distance ties by triangle index.
 
 const SKIN = /* wgsl */ `
 struct BodyCounts { nv: u32, nt: u32, nb: u32, k: u32 };
@@ -211,7 +211,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let w = closestBary(p, a, b, c);
       let q = w.x * a + w.y * b + w.z * c;
       let d = length(p - q);
-      if (d < best) { best = d; bestBary = w; bestTri = t; }
+      if (d < best || (d == best && t < bestTri)) { best = d; bestBary = w; bestTri = t; }
     }
   }
   let old0 = contact[3u * i];

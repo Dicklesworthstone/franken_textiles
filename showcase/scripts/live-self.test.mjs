@@ -72,6 +72,64 @@ test("a transient piercing between clean poses is counted and an incident edge i
   assert.equal(through(.25, 0).count, 0, "an endpoint touching the face did not pass through it");
 });
 
+test("contact buckets and fold reactions recover mesh order after reversed atomic arrivals", async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const sizes = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { SELF_LIST_CAP } = await import("/live/engine/self-gpu.mjs");
+    const { buildModel, orthotropic, sheet } = await import("/live/engine/cloth-mesh.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const panel = sheet(5, 5, .008);
+    const uv = [...panel.uv, ...panel.uv], x = [...panel.x, ...panel.x.map((v, i) => i % 3 === 2 ? .002 : v + .001)];
+    const model = buildModel(uv, x, [...panel.tris, ...panel.tris.map(i => i + 25)],
+      { density: .2, material: orthotropic(300, 300, .3, 40), bending: 2e-5 });
+    const sim = new ClothSim(device, model, { selfContact: { penaltyRadius: .003 } });
+    await sim.ready;
+    const { H, grid, gridPasses } = sim.self;
+    const submit = passes => {
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+      sim.encodePasses(pass, passes);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+    };
+    submit([...sim.passes.begin, ...gridPasses]);
+    // Preserve every real candidate, including any repeated hash entries.
+    // A naturally ordered CPU adapter would otherwise never exercise the sort.
+    const check = async (buf, offset, size, ranges, label) => {
+      const read = async () => new Uint32Array(await readBuffer(device, buf, offset + size), offset);
+      const reversed = await read();
+      const active = ranges(reversed).filter(([a, b]) => b - a > 1);
+      for (const [a, b] of active) reversed.subarray(a, b).sort().reverse();
+      device.queue.writeBuffer(buf, offset, reversed);
+      submit(gridPasses.filter(p => p.p.label === label));
+      const ordered = await read();
+      for (const [a, b] of active) {
+        for (let i = a; i < b; i++) if (ordered[i] !== reversed[b - 1 - i + a]) {
+          throw Error(`${label} [${a},${b}) received ${reversed.slice(a, b)}, returned ${ordered.slice(a, b)}`);
+        }
+      }
+      return Math.max(0, ...active.map(([a, b]) => b - a));
+    };
+    // Grid ordering also clears the reaction counts for the next search.
+    const { offset, size } = sim.selfLists;
+    const reactions = await check(sim.contactBuf, offset, size, ids => Array.from({ length: sim.n }, (_, i) => {
+      const at = i * (SELF_LIST_CAP + 1);
+      return [at + 1, at + 1 + ids[at]];
+    }), "self-order-reactions");
+    const cells = await check(grid, 0, grid.size, ids => Array.from({ length: H }, (_, i) =>
+      [H + 1 + ids[i], H + 1 + ids[i + 1]]), "self-order-grid");
+    const overflow = await sim.self.overflowCount();
+    sim.destroy();
+    device.destroy();
+    return { cells, reactions, overflow };
+  });
+  assert.ok(sizes.cells > 4 && sizes.reactions > 1, JSON.stringify(sizes));
+  assert.equal(sizes.overflow, 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("skew cloth edges receive contact at the quarter point even when their midpoints miss", async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const results = await page.evaluate(async () => {

@@ -74,6 +74,44 @@ test("lagged friction uses the starting gap while the normal plane follows the m
   await page.close();
 });
 
+test("Rayleigh references follow the starting stretch and signed fold, including after a pose reset", async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const samples = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const l = 0.02;
+    // Stretch the shared x edge. Fold the lower triangle about it, preserving both y lengths.
+    const pose = (a, t) => [0, 0, 0, a * l, 0, 0, 0, l, 0, 0, -l * Math.cos(t), l * Math.sin(t)];
+    const model = buildModel([0, 0, l, 0, 0, l, 0, -l], pose(1, 0), [0, 1, 2, 1, 0, 3],
+      { density: 0.2, material: orthotropic(300, 300, 0.3, 40), bending: 1e-5 });
+    const result = [];
+    for (const shells of [false, true]) {
+      if (shells) Object.assign(model, { bendingModel: "discrete_shells", compressionModel: "principal",
+        hingeDihedralWeight: [1], hingeOrient: [-1], hingeRest: [0] });
+      const sim = new ClothSim(device, model, { iterations: 3, rayleighMem: 0.0018, rayleighBend: 0.002 });
+      await sim.ready;
+      for (const [a, t] of [[1.08, 0.65], [1.02, -0.3], [1, 0]]) {
+        sim.setPositions(pose(a, t));
+        sim.step();
+        const rows = new Float32Array(await readBuffer(device, sim.xSnap, sim.xSnap.size));
+        const strain = (a * a - 1) / 2;
+        const bend = shells ? [-t, 1, 0] : [0, l * (Math.cos(t) - 1), -l * Math.sin(t)];
+        const expected = [strain, 0, 0, 0, strain, 0, 0, 0, ...bend];
+        result.push({ shells, a, t, error: Math.max(...expected.map((v, i) => Math.abs(v - rows[4 * sim.n + i]))) });
+      }
+      sim.destroy();
+    }
+    device.destroy();
+    return result;
+  });
+  assert.equal(samples.length, 6);
+  for (const s of samples) assert.ok(s.error < 2e-5, JSON.stringify(s));
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("GPU membrane + hinge gradient equals the f64 reference of the production element formulas", { skip: !existsSync(STAGED) && "weights not staged" }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const result = await page.evaluate(async () => {

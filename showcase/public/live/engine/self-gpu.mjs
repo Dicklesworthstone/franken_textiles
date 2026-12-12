@@ -645,13 +645,49 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 }`;
 
-// Each substep's lists start empty.
-const CLEAR_LISTS = /* wgsl */ `
-@group(0) @binding(0) var<uniform> n: vec4u;
-@group(0) @binding(1) var<storage, read_write> lists: array<u32>;
+// One invocation owns each disjoint range. Most have only a few entries.
+// Use gapped insertion for crowded cells, finishing with a unit stride.
+const ORDER = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read_write> ids: array<u32>;
+fn order(start: u32, count: u32) {
+  if (count < 2u) { return; }
+  var gap = 1u;
+  while (gap < count / 3u) { gap = 3u * gap + 1u; }
+  while (gap > 0u) {
+    for (var i = start + gap; i < start + count; i++) {
+      let v = ids[i];
+      var j = i;
+      while (j >= start + gap && ids[j - gap] > v) {
+        ids[j] = ids[j - gap];
+        j -= gap;
+      }
+      if (j != i) { ids[j] = v; }
+    }
+    gap /= 3u;
+  }
+}
+`;
+// The two-plane fold search depends on visitation order. Visit triangles
+// in mesh order within each cell regardless of the order of atomic fills.
+const ORDER_GRID = ORDER + /* wgsl */ `
+@group(0) @binding(2) var<storage, read_write> lists: array<u32>;
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x < n.x) { lists[gid.x * (${SELF_LIST_CAP}u + 1u)] = 0u; }
+  let i = gid.x;
+  if (i < S.n) { lists[i * (${SELF_LIST_CAP}u + 1u)] = 0u; }
+  if (i <= S.mask) {
+    let start = min(ids[i], S.capacity);
+    order(S.mask + 2u + start, min(ids[i + 1u], S.capacity) - start);
+  }
+}`;
+// Sum the reaction forces on a vertex in point/slot order in both solvers.
+const ORDER_REACTIONS = ORDER + /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= S.n) { return; }
+  let at = gid.x * (${SELF_LIST_CAP}u + 1u);
+  order(at + 1u, min(ids[at], ${SELF_LIST_CAP}u));
 }`;
 
 const nextPow2 = v => 2 ** Math.ceil(Math.log2(Math.max(2, v)));
@@ -733,7 +769,8 @@ export class SelfContact {
       clear: pipe(CLEAR, "self-clear"), count: pipe(COUNT, "self-count"), scan: pipe(SCAN, "self-scan"), fill: pipe(FILL, "self-fill"),
       reset: pipe(RESET, "self-reset"), vt: pipe(VT, "self-vt"), ee: pipe(EE, "self-ee"), finalize: pipe(FINALIZE, "self-finalize"),
       predict: pipe(PREDICT, "self-predict"), applyPredict: pipe(APPLY_PREDICT, "self-apply-predict"), penalty: pipe(PENALTY, "self-penalty"),
-      solved: pipe(SOLVED, "self-solved"), clearLists: pipe(CLEAR_LISTS, "self-clear-lists"),
+      solved: pipe(SOLVED, "self-solved"), orderGrid: pipe(ORDER_GRID, "self-order-grid"),
+      orderReactions: pipe(ORDER_REACTIONS, "self-order-reactions"),
     };
     // the contact buffer: body planes, these planes, then the pair lists (cloth-gpu.mjs sizes it; separate ranges)
     const L = sim.selfLists;
@@ -744,9 +781,10 @@ export class SelfContact {
       { p: p.count, g: group(p.count, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.counts]]), n: nt },
       { p: p.scan, g: group(p.scan, [[0, U], [1, this.counts], [2, this.grid]]), n: 1 },
       { p: p.fill, g: group(p.fill, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.cursor], [5, this.grid], [6, this.overflow]]), n: nt },
-      { p: p.clearLists, g: group(p.clearLists, [[0, this.nU], [1, sim.contactBuf, L.offset, L.size]]), n: nv },
+      { p: p.orderGrid, g: group(p.orderGrid, [[0, U], [1, this.grid], [2, sim.contactBuf, L.offset, L.size]]), n: Math.ceil(Math.max(n, H) / 256) },
       { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf, 0, L.offset],
         [6, this.xRest], [7, sim.xt], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
+      { p: p.orderReactions, g: group(p.orderReactions, [[0, U], [1, sim.contactBuf, L.offset, L.size]]), n: nv },
     ];
     // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
     const truncation = dx => [

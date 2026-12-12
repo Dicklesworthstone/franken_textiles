@@ -411,7 +411,8 @@ struct Sweeps { iterations: u32, colours: u32, colourBase: u32, hingeBase: u32, 
 @group(0) @binding(7) var<storage, read> topo: array<u32>;       // tri (v0, v1, v2, material) | hinge (4) | elastic (2) | colour lists
 @group(0) @binding(8) var<storage, read> coef: array<vec4f>;     // tri g (2 per tri, area in [1].z) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA)
 @group(0) @binding(9) var<storage, read> contact: array<vec4f>;
-@group(0) @binding(10) var<storage, read_write> xSnap: array<vec4f>; // colour-start snapshot so same-colour cloth-cloth pairs never data-race
+// Colour-start positions [n] followed by the substep's Rayleigh references [T, H].
+@group(0) @binding(10) var<storage, read_write> xSnap: array<vec4f>;
 fn selfTriPointSnap(k: u32) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
   return b.x * xSnap[u32(t.x)].xyz + b.y * xSnap[u32(t.y)].xyz + b.z * xSnap[u32(t.z)].xyz;
@@ -492,9 +493,38 @@ fn vbdDihedralPrev(v: vec4u, orient: f32) -> vec2f {
   let sc = max(abs(c0), abs(y));
   return vec2f(orient * atan2(y / sc, c0 / sc), 1.0);
 }
+fn indices(base: u32) -> vec4u {
+  return vec4u(topo[base], topo[base + 1u], topo[base + 2u], topo[base + 3u]);
+}
+// xPrev is immutable through all colours and sweeps, including a NeDO polish.
+// Only the reference is shared. The current strain and angle change at every corner.
+fn dampingReference(li: u32) {
+  if (P.d.y > 0.0) {
+    for (var t = li; t < C.T; t += 256u) {
+      let v = indices(4u * t);
+      let mb = V.matBase + 3u * v.w;
+      let eff = vbdTriStrainPrev(v.xyz, coef[2u * t].zw, coef[2u * t + 1u].xy,
+                                 coef[mb].w, coef[mb + 1u].w, coef[mb + 2u].w);
+      xSnap[C.n + t] = vec4f(eff, 0.0);
+    }
+  }
+  if (P.d.z > 0.0) {
+    for (var h = li; h < C.H; h += 256u) {
+      let v = indices(V.hingeBase + 4u * h);
+      let k = coef[V.hkBase + h];
+      if ((C.flags & 2u) != 0u) {
+        xSnap[C.n + C.T + h] = vec4f(vbdDihedralPrev(v, k.y), 0.0, 0.0);
+      } else {
+        let x0 = xPrev[v.x].xyz;
+        let s = k.y * (xPrev[v.y].xyz - x0) + k.z * (xPrev[v.z].xyz - x0) + k.w * (xPrev[v.w].xyz - x0);
+        xSnap[C.n + C.T + h] = vec4f(s, 0.0);
+      }
+    }
+  }
+}
 // membrane triangle t seen from its corner c: gradient and Gauss–Newton block (TRI's strain, softening, Rayleigh damping)
 fn membrane(t: u32, c: u32) -> Blk {
-  let v = vec4u(topo[4u * t], topo[4u * t + 1u], topo[4u * t + 2u], topo[4u * t + 3u]);
+  let v = indices(4u * t);
   let ga = coef[2u * t]; let gb = coef[2u * t + 1u];
   let g0 = ga.xy; let g1 = ga.zw; let g2 = gb.xy; let area = gb.z;
   let x0 = x[v.x].xyz;
@@ -525,7 +555,7 @@ fn membrane(t: u32, c: u32) -> Blk {
   let rMem = P.d.y;
   var sig = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
   if (rMem > 0.0) {
-    let deff = eff - vbdTriStrainPrev(v.xyz, g1, g2, m0.w, m1.w, delta);
+    let deff = eff - xSnap[C.n + t].xyz;
     sig += rMem * vec3f(dot(m0.xyz, deff), dot(m1.xyz, deff), dot(m2.xyz, deff));
   }
   let s = area * vec3f(dot(sig, jac[0]), dot(sig, jac[1]), dot(sig, jac[2]));
@@ -545,8 +575,7 @@ fn membrane(t: u32, c: u32) -> Blk {
 }
 // hinge h seen from its slot j (HINGE's two models + Rayleigh bending damping)
 fn hinge(h: u32, j: u32) -> Blk {
-  let hb = V.hingeBase + 4u * h;
-  let v = vec4u(topo[hb], topo[hb + 1u], topo[hb + 2u], topo[hb + 3u]);
+  let v = indices(V.hingeBase + 4u * h);
   let k = coef[V.hkBase + h];
   let rBend = P.d.z;
   if ((C.flags & 2u) != 0u) {
@@ -563,7 +592,7 @@ fn hinge(h: u32, j: u32) -> Blk {
     var dStep = 0.0;
     var rEff = 0.0;
     if (rBend > 0.0) {
-      let prev = vbdDihedralPrev(v, k.y);
+      let prev = xSnap[C.n + C.T + h].xy;
       if (prev.y != 0.0) { dStep = vbdWrapPi(theta - prev.x); rEff = rBend; }
     }
     let gt2 = n0 * (l / a0); let gt3 = n1 * (l / a1);
@@ -579,9 +608,7 @@ fn hinge(h: u32, j: u32) -> Blk {
   let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
   var sTot = s;
   if (rBend > 0.0) {
-    let xp0 = xPrev[v.x].xyz;
-    let sPrev = k.y * (xPrev[v.y].xyz - xp0) + k.z * (xPrev[v.z].xyz - xp0) + k.w * (xPrev[v.w].xyz - xp0);
-    sTot += rBend * (s - sPrev);
+    sTot += rBend * (s - xSnap[C.n + C.T + h].xyz);
   }
   let w = coef[V.hwBase + h / 4u][h % 4u];
   let kj = k[j];
@@ -860,6 +887,10 @@ fn translate(li: u32) {
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32) {
   let selfContact = (C.flags & 4u) != 0u;
+  if (P.d.y > 0.0 || P.d.z > 0.0) {
+    dampingReference(li);
+    storageBarrier();
+  }
   for (var k = 0u; k < V.iterations; k++) {
     // Translation may move the whole garment between sweeps. Within a
     // sweep only the vertices of the colour just solved can have moved.
@@ -1456,7 +1487,7 @@ export class ClothSim {
       // every sweep of a substep in one single-workgroup dispatch; the uniform holds the sweep count, the layout offsets
       // and the colour ranges
       this.sweeps = buf(48 + 16 * 16, U);
-      this.xSnap = buf(n * 16);
+      this.xSnap = buf((n + T + H) * 16);
       this.writeSweeps();
       this.passes.vbd = [{ p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, this.sweeps], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf], [10, this.xSnap]]), n: 1 }];
     }
