@@ -1161,7 +1161,24 @@
      "fit": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/preview.svg"
     },
-    "drape": null
+    "drape": {
+     "closed": false,
+     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-0393df2a47a7",
+     "recording": {
+      "sourcePc2Sha256": "5150471bbd7e2ca88e7b99b6c886f6b896bdfa6af003f9809a09b7dcf8092717",
+      "layoutIntegrity": "sha256-0KY95zfBnfxMRdAI5+xDECUUOrS1GIodSqBvUnb2epc=",
+      "geometryIntegrity": "sha256-I/wZU/5p/jcRyZYnyqk1Wnbv04hKLdXH/c4ddEo7ct8="
+     },
+     "cloths": {
+      "colours": {
+       "dark green wool": "#2f4636"
+      },
+      "trims": {
+       "soutache": "#c8322e",
+       "embroidery": "#d9b45a"
+      }
+     }
+    }
    },
    "trousers": {
     "program": "zouave_trousers",
