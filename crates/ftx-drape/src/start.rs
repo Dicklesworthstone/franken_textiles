@@ -502,7 +502,8 @@ fn degrees(n: usize, edges: &[(usize, usize)]) -> Vec<f64> {
 
 /// Pre-sew (spec 04 §4.2): every sewing group moves to its mean (pushed to `clearance` outside the body
 /// when closer), the rest of each piece follows by harmonic spreading, then everything is pushed out to
-/// `0.6·clearance`. Returns the pre-sewn positions and the groups.
+/// `0.6·clearance`. A closure's group moves to its mean too but does not drive the spreading (§2.8). Returns the
+/// pre-sewn positions and the groups.
 #[must_use]
 pub fn presew(
     mesh: &GarmentMesh,
@@ -515,11 +516,23 @@ pub fn presew(
     let mut disp = vec![Vec3::ZERO; n];
     let mut fixed = vec![false; n];
     let groups = sewing_groups(n, &mesh.pairs);
+    // A closure (spec 04 §2.8) pinches the cloth at its button: its group moves to its mean after the seams' moves
+    // are spread, and drives no spreading itself, or a row of buttons would draw a lap's two layers into one.
+    let closures: std::collections::BTreeSet<usize> = mesh.pairs
+        [mesh.pairs.len().saturating_sub(mesh.closure_pairs)..]
+        .iter()
+        .flat_map(|&(a, b)| [a, b])
+        .collect();
+    let mut pinches = Vec::new();
     for g in &groups {
         let mut m = mean(wrapped, g);
         let near = body.nearest(m);
         if (m - near.point).dot(near.normal) < clearance {
             m = near.point + near.normal * clearance;
+        }
+        if g.iter().all(|v| closures.contains(v)) {
+            pinches.push((g, m));
+            continue;
         }
         for &v in g {
             disp[v] = m - wrapped[v];
@@ -541,6 +554,11 @@ pub fn presew(
             if free[i] {
                 disp[i] = acc[i] / deg[i];
             }
+        }
+    }
+    for (g, m) in pinches {
+        for &v in g {
+            disp[v] = m - wrapped[v];
         }
     }
     let mut q: Vec<Vec3> = wrapped.iter().zip(&disp).map(|(p, d)| *p + *d).collect();
@@ -1931,6 +1949,47 @@ mod tests {
         assert!(st.relaxed.iter().all(|p| p.is_finite()));
     }
 
+    #[test]
+    fn presew_pinches_two_layers_at_a_closure_without_drawing_them_together() {
+        // Two unsewn panels lying 6 mm apart, one button between them: only the button's two vertices meet.
+        let panel = |id: &str| {
+            serde_json::json!({"id": id, "cut": {"qty": 1}, "grain": [[10, 10], [10, 40]],
+                "vertices": {"a": [0, 0], "b": [80, 0], "c": [80, 60], "d": [0, 60]},
+                "edges": [{"id": "e0", "from": "a", "to": "b"}, {"id": "e1", "from": "b", "to": "c"},
+                    {"id": "e2", "from": "c", "to": "d"}, {"id": "e3", "from": "d", "to": "a"}],
+                "placement": {"part": "torso"}})
+        };
+        let doc = serde_json::json!({"schema": "fabric-pattern/1", "units": "mm", "seams": [],
+            "pieces": [panel("under"), panel("over")],
+            "closures": [{"id": "button", "a": "under", "b": "over", "points": [[[40, 30], [40, 30]]]}]});
+        let mesh = crate::garment::build_garment(&ftx_pattern::Pattern::new(doc), 10.0).unwrap();
+        assert_eq!((mesh.closure_pairs, mesh.pairs.len()), (1, 1));
+        let wrapped: Vec<Vec3> = mesh
+            .verts2d
+            .iter()
+            .zip(&mesh.owner)
+            .map(|(p, &o)| Vec3::new(p.x * MM, p.y * MM, 0.2 + 0.006 * o as f64))
+            .collect();
+        let (q, groups) = presew(
+            &mesh,
+            &wrapped,
+            &flat_body(),
+            PRESEW_CLEARANCE,
+            PRESEW_ITERS,
+        );
+        assert_eq!(groups.len(), 1);
+        let (a, b) = mesh.pairs[0];
+        assert!(
+            (q[a] - q[b]).norm() < 1e-12 && (q[a].z - 0.203).abs() < 1e-12,
+            "the button meets midway"
+        );
+        for (i, p) in q.iter().enumerate() {
+            if i != a && i != b {
+                assert_eq!(*p, wrapped[i], "vertex {i}: a closure moves no other cloth");
+            }
+        }
+    }
+
     fn flat_body() -> NearestTree {
         NearestTree::new(
             vec![
@@ -1988,6 +2047,7 @@ mod tests {
                     corner: Default::default(),
                     index: Default::default(),
                     creases: vec![],
+                    closure_pairs: 0,
                 };
                 let z = 0.100;
                 let tip = Vec3::new(0.0, 0.0, z - mirror * 0.010);
@@ -2091,6 +2151,7 @@ mod tests {
             corner: Default::default(),
             index: Default::default(),
             creases: vec![],
+            closure_pairs: 0,
         };
         let topology = RepulsionTopology::build(&mesh, &[]);
         let opts = SelfRepulsionOptions::default();

@@ -2202,13 +2202,8 @@ fn add_run_fields(
     o.insert("vertices".into(), json!(mesh.verts2d.len()));
     o.insert("faces".into(), json!(mesh.faces.len()));
     o.insert("sewing_pairs".into(), json!(mesh.pairs.len()));
-    // `pairs` lists the seam pairs and then the closure pairs (spec 04 §2.8).
-    let closure_pairs = mesh
-        .pairs
-        .len()
-        .saturating_sub(mesh.seams.iter().map(|s| s.pairs.len()).sum::<usize>());
-    if closure_pairs > 0 {
-        o.insert("closure_pairs".into(), json!(closure_pairs));
+    if mesh.closure_pairs > 0 {
+        o.insert("closure_pairs".into(), json!(mesh.closure_pairs));
     }
     o.insert("area_m2".into(), json!(round(area, 4)));
     o.insert(

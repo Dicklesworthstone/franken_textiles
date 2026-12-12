@@ -1020,6 +1020,7 @@ mod girth_coverage_tests {
             corner: std::collections::BTreeMap::new(),
             index: std::collections::BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         let body = NearestTree::new(
             vec![

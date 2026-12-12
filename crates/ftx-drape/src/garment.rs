@@ -314,6 +314,8 @@ pub struct GarmentMesh {
     pub index: BTreeMap<(String, String), Vec<usize>>,
     /// Authored interior crease/pleat constrained edges (empty unless pieces declare `crease_angle_deg`).
     pub creases: Vec<CreaseEdge>,
+    /// How many of `pairs` (the last ones) are closure pairs (spec 04 §2.8).
+    pub closure_pairs: usize,
 }
 
 fn doc_error(e: &PyError) -> Refusal {
@@ -1820,6 +1822,7 @@ const MAX_CLOSURE_PAIRS: usize = 4096;
 /// One end of an authored closure pair (spec 04 §2.8, native extension): a point of a simulated instance, in
 /// that instance's frame (a `.L` instance's piece x mirrored, as for internal marks).
 struct ClosureEnd {
+    closure: String,
     instance: String,
     at: Vec2,
     vertex: Option<usize>,
@@ -1905,6 +1908,7 @@ fn authored_closures(pattern: &Pattern, simulated: &[&str]) -> Result<Vec<Closur
             if active {
                 for (inst, at) in [(a, pa), (b, pb)] {
                     ends.push(ClosureEnd {
+                        closure: id.to_string(),
                         instance: inst.id.clone(),
                         at,
                         vertex: None,
@@ -1998,6 +2002,51 @@ fn anchor_boundary_closure_points(
         changed = true;
     }
     Ok(changed)
+}
+
+/// Two closure pairs whose points are mesh neighbours would weld into one edge carrying every triangle on those
+/// neighbour edges: more than two is no surface (welded points 1 mm in from both edges, a hook every 10 mm). Points
+/// on both unsewn edges weld like a seam (one triangle each side) and pass.
+fn refuse_closures_welding_shared_edges(
+    mesh: &GarmentMesh,
+    ends: &[ClosureEnd],
+) -> Result<(), Refusal> {
+    let mut pair_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (k, end) in ends.iter().enumerate() {
+        if let Some(v) = end.vertex {
+            pair_of.entry(v).or_insert(k / 2);
+        }
+    }
+    let mut triangles: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for f in &mesh.faces {
+        for (u, v) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+            if let (Some(&pu), Some(&pv)) = (pair_of.get(&u), pair_of.get(&v))
+                && pu != pv
+            {
+                *triangles.entry((pu.min(pv), pu.max(pv))).or_insert(0) += 1;
+            }
+        }
+    }
+    if let Some((&(p, q), &n)) = triangles.iter().find(|&(_, &n)| n > 2) {
+        let at = |k: usize| ends[2 * k].at;
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            format!(
+                "closure {}: points ({:.1}, {:.1}) and ({:.1}, {:.1}) are mesh neighbours on both pieces, so their \
+                 welds would share one edge among {n} triangles",
+                ends[2 * p].closure,
+                at(p).x,
+                at(p).y,
+                at(q).x,
+                at(q).y
+            ),
+        )
+        .repair(
+            "Put hooks that meet edge to edge exactly on both unsewn edges (they then join like a seam), or space \
+             the closure points at least two mesh spacings apart.",
+        ));
+    }
+    Ok(())
 }
 
 /// Constrained Delaunay of `points` with the first `nb` as the closed boundary loop and optional
@@ -2390,6 +2439,7 @@ pub fn build_garment_with_options(
         corner: BTreeMap::new(),
         index: BTreeMap::new(),
         creases: Vec::new(),
+        closure_pairs: 0,
     };
     for (k, inst) in insts.iter().enumerate() {
         let base = mesh.verts2d.len();
@@ -2626,7 +2676,9 @@ pub fn build_garment_with_options(
             ));
         }
         mesh.pairs.push((a, b));
+        mesh.closure_pairs += 1;
     }
+    refuse_closures_welding_shared_edges(&mesh, &closure_ends)?;
     for inst in &insts {
         if let Some(sc) = piece_def(inst).get("sim_scale").filter(|v| truthy(v)) {
             let pair = sc.as_array().filter(|a| a.len() == 2).ok_or_else(|| {
@@ -3023,6 +3075,27 @@ mod tests {
         // Without closures the mesh is the one the pattern always made.
         let plain = build_garment(&Pattern::new(closed_fronts(json!([]))), 12.0).unwrap();
         assert_eq!(plain.pairs.len(), seam_pairs);
+    }
+
+    #[test]
+    fn closure_points_that_are_neighbours_inside_both_pieces_refuse_but_edge_hooks_weld_like_a_seam()
+     {
+        let hooks = |x: f64| {
+            closed_fronts(json!([{"id": "hooks", "a": "F.R", "b": "F.L",
+                "points": [[[x, 20], [x, 20]], [[x, 30], [x, 30]]]}]))
+        };
+        // 10 mm apart just inside the front edges: their welds would make one edge of four triangles
+        let refusal = build_garment(&Pattern::new(hooks(97.5)), 12.0).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::DegenerateGeometry);
+        assert!(
+            refusal.message.contains("closure hooks"),
+            "{}",
+            refusal.message
+        );
+        // the same hooks on the free front edges join the fronts there as a seam would
+        let g = build_garment(&Pattern::new(hooks(100.0)), 12.0).unwrap();
+        let seam_pairs: usize = g.seams.iter().map(|s| s.pairs.len()).sum();
+        assert_eq!(g.pairs.len(), seam_pairs + 2);
     }
 
     #[test]

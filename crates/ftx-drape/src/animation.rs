@@ -1259,6 +1259,7 @@ mod tests {
             corner: std::collections::BTreeMap::new(),
             index: std::collections::BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         assert!(board_layout(&mesh).is_empty());
 

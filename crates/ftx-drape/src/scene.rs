@@ -3372,6 +3372,7 @@ mod grain_tests {
                 corner: BTreeMap::new(),
                 index: BTreeMap::new(),
                 creases: Vec::new(),
+                closure_pairs: 0,
             },
             placements: vec![],
             start: StartState {
@@ -5074,6 +5075,7 @@ mod grain_tests {
             corner: BTreeMap::new(),
             index: BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         let weld = vec![0, 1, 2];
         let casing = ElasticCasing {
@@ -5122,6 +5124,7 @@ mod grain_tests {
             corner: BTreeMap::new(),
             index: BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         let outside: Vec<_> = mesh
             .verts2d
@@ -5296,6 +5299,7 @@ mod grain_tests {
             corner: BTreeMap::new(),
             index: BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         // An outward +x body plane. Rest-length relaxation moves the panel's left edge toward it:
         // direct x-coordinate gaps at 25 and 200 steps straddle the declared 9.675 mm half-thickness.
@@ -5767,6 +5771,7 @@ mod grain_tests {
             corner: BTreeMap::new(),
             index: BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         source.presewn = mesh
             .verts2d
@@ -6540,6 +6545,7 @@ mod grain_tests {
             pairs: vec![],
             seams: vec![],
             creases: vec![],
+            closure_pairs: 0,
         };
         let weld: Vec<usize> = (0..11).collect();
         let (out, moved, _) = separate_lapped_torso_positions(

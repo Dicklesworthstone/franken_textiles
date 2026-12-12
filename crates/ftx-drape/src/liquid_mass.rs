@@ -3220,6 +3220,7 @@ pub(crate) mod tests {
             corner: BTreeMap::new(),
             index: BTreeMap::new(),
             creases: Vec::new(),
+            closure_pairs: 0,
         };
         let run = DrapeRun {
             scene: crate::scene::Scene {
