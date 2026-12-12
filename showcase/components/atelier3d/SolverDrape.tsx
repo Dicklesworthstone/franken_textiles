@@ -38,6 +38,13 @@ export interface SolverDrapeProps {
   /** End the form at the narrowest section of its neck under a turned cap, as a tailor's form (the drape room's
    *  rule, with its search window scaled to the form's height): for the child forms, whose own face reads badly. */
   headless?: boolean;
+  /** With `headless`: keep the head but smooth it into a plain mannequin head with no face (for a figure that
+   *  wears a hat or helmet), instead of ending the form at the neck. */
+  head?: "smooth";
+  /** Modelled, not draped, pieces worn with the outfit (hats, helmets, belts, boots, braid ornaments, fur): a
+   *  `ftx-outfit-accessories/1` file built from the settled drape (scripts/outfit-accessories.py), shown on the
+   *  settled garment only. */
+  accessories?: string;
   /** What the canvas is, for a screen reader. */
   label: string;
   /** A readable name for a packaged panel, such as "Front, right" for `dolman_front.R`. */
@@ -120,8 +127,91 @@ function patternSheet(pack: Package, flat: Float32Array, colours: Map<string, st
   return { box, pieces };
 }
 
+/** A `ftx-outfit-accessories/1` file: modelled parts in the solver's frame (metres, z up, the wearer facing -y). */
+interface Accessories { schema: string; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[] }[] }
+
+/** Surface finish by material kind: a look, as the cloth colours are. */
+function accessoryMaterial(kind: string, colour: string) {
+  const c = new T.Color(colour), side = T.DoubleSide;
+  switch (kind) {
+    case "brass": case "gold": return new T.MeshStandardMaterial({ color: c, metalness: 1, roughness: 0.3, side });
+    case "silver": case "iron": return new T.MeshStandardMaterial({ color: c, metalness: 1, roughness: 0.34, side });
+    case "bullion": return new T.MeshStandardMaterial({ color: c, metalness: 0.85, roughness: 0.42, side });
+    case "leather": return new T.MeshPhysicalMaterial({ color: c, roughness: 0.48, clearcoat: 0.25, clearcoatRoughness: 0.5, side });
+    case "horn": case "enamel": return new T.MeshPhysicalMaterial({ color: c, roughness: 0.3, clearcoat: 0.6, side });
+    case "fur": return new T.MeshStandardMaterial({ color: c, roughness: 1, side });
+    default: return new T.MeshStandardMaterial({ color: c, roughness: 0.9, side });
+  }
+}
+
+/** The modelled pieces as meshes, turned upright as the body is; fur also gets its hair (fur shells). */
+function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
+  const group = new T.Group();
+  for (const part of worn.parts) {
+    if (!part.indices.length) continue;
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(part.positions, 3)); g.setIndex(part.indices);
+    g.rotateX(-Math.PI / 2); g.computeVertexNormals();
+    const m = accessoryMaterial(part.material, part.colour), mesh = new T.Mesh(g, m);
+    mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
+    disposables.push(g, m);
+    if (part.material === "fur") group.add(furShells(g, part.colour, disposables));
+  }
+  return group;
+}
+
+/** Hair over a fur part: shells pushed out along the normals, each keeping fewer strands than the one below, so the
+ *  surface reads as a pile and not as a painted sheet. */
+function furShells(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[]) {
+  const shells = new T.Group(), layers = 9, length = 0.012;
+  const size = 64, pixels = new Uint8Array(size * size * 4);
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < size * size; i++) { const v = random(); pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255; pixels[i * 4 + 3] = Math.floor(v * 255); }
+  const strands = new T.DataTexture(pixels, size, size); strands.wrapS = strands.wrapT = T.RepeatWrapping; strands.needsUpdate = true;
+  const position = base.getAttribute("position"), normal = base.getAttribute("normal"), uv = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) { uv[i * 2] = (position.getX(i) + position.getZ(i)) * 90; uv[i * 2 + 1] = position.getY(i) * 90; }
+  for (let k = 1; k <= layers; k++) {
+    const g = base.clone(), p = g.getAttribute("position"), h = (k / layers) * length;
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + normal.getX(i) * h, p.getY(i) + normal.getY(i) * h, p.getZ(i) + normal.getZ(i) * h);
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    const shade = new T.Color(colour).multiplyScalar(0.7 + 0.45 * k / layers);
+    const m = new T.MeshStandardMaterial({ color: shade, roughness: 1, alphaMap: strands, alphaTest: k / (layers + 1), transparent: false, side: T.DoubleSide });
+    shells.add(new T.Mesh(g, m)); disposables.push(g, m);
+  }
+  disposables.push(strands);
+  return shells;
+}
+
+/** Taubin smoothing of the head and neck above the narrowest neck section: hollows (eyes, mouth) and ears go while the
+ *  head keeps its size. The rows round the cut stay fixed so the form below is unchanged. */
+function smoothHead(body: T.BufferGeometry) {
+  const p = body.getAttribute("position"), index = body.getIndex()!, box = body.boundingBox!;
+  const top = box.max.y, tall = top - box.min.y, from = top - 0.2 * tall;
+  const n = p.count, near: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
+  for (let t = 0; t < index.count; t += 3) {
+    const a = index.getX(t), b = index.getX(t + 1), c = index.getX(t + 2);
+    near[a].add(b).add(c); near[b].add(a).add(c); near[c].add(a).add(b);
+  }
+  const moving = [] as number[];
+  for (let i = 0; i < n; i++) if (p.getY(i) > from) moving.push(i);
+  const next = new Float32Array(n * 3);
+  const pass = (factor: number) => {
+    for (const i of moving) {
+      let x = 0, y = 0, z = 0; const k = near[i].size || 1;
+      for (const j of near[i]) { x += p.getX(j); y += p.getY(j); z += p.getZ(j); }
+      next[i * 3] = p.getX(i) + factor * (x / k - p.getX(i));
+      next[i * 3 + 1] = p.getY(i) + factor * (y / k - p.getY(i));
+      next[i * 3 + 2] = p.getZ(i) + factor * (z / k - p.getZ(i));
+    }
+    for (const i of moving) if (p.getY(i) > from + 0.01) p.setXYZ(i, next[i * 3], next[i * 3 + 1], next[i * 3 + 2]);
+  };
+  for (let k = 0; k < 60; k++) { pass(0.6); pass(-0.63); }
+  p.needsUpdate = true; body.computeVertexNormals();
+}
+
 export default function SolverDrape(props: SolverDrapeProps) {
-  const { source, recording, mountAt, headless, label, captureHook, className, children, pieceName } = props;
+  const { source, recording, mountAt, headless, head: headMode, accessories, label, captureHook, className, children, pieceName } = props;
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
@@ -226,7 +316,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
     Promise.all([
       replayAsset(source + ".json", recording.layoutIntegrity, signal).then(r => r.json() as Promise<Package>),
       replayAsset(source + ".gz", recording.geometryIntegrity, signal).then(r => new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()),
-    ]).then(([pack, data]) => {
+      accessories ? fetch(accessories, { signal }).then(r => { if (!r.ok) throw Error("accessories " + r.status); return r.json() as Promise<Accessories>; }) : Promise.resolve(null),
+    ]).then(([pack, data, worn]) => {
       if (pack.sourcePc2Sha256 !== recording.sourcePc2Sha256) throw Error("The garment recording differs from its displayed report");
       if (signal.aborted) return;
       const head = new DataView(data), bodyCount = head.getUint32(0, true), indexCount = head.getUint32(4, true);
@@ -247,7 +338,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const floor = shadowFloor(box.min.y - 0.0005, 0.26); floor.mesh.position.x = stand.x; floor.mesh.position.z = stand.z;
       const mount = new T.Group(); scene.add(mount); mount.add(floor.mesh); disposables.push(floor);
       let faces: ArrayLike<number> = bodyIndex;
-      if (headless) {
+      if (headless && headMode === "smooth") {
+        // A plain mannequin head under a hat: the head and neck above the shoulders smoothed (Taubin, so it keeps its
+        // size) until the face's hollows and the ears are gone. The hat was solved round the body's own head.
+        smoothHead(body);
+      } else if (headless) {
         // DrapeRoomScene's tailor's form: the narrowest section within 80 mm of the axis, searched 10-21 % of the
         // form's height below its top (the drape room's 110-200 mm on its own form), ends the form under a cap.
         const at3 = body.getAttribute("position"), top = box.max.y, tall = top - stand.y;
@@ -298,6 +393,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
         disposables.push(wood, iron);
       }
       const figure = new T.Mesh(body, form); figure.castShadow = figure.receiveShadow = true; mount.add(figure);
+      const extras = worn ? wornPieces(worn, disposables) : null;
+      if (extras) { extras.visible = false; mount.add(extras); }
 
       const points = new Float32Array(n * 3);
       const upright = (index: number) => {
@@ -479,6 +576,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           upright(sourceIndex);
           if(onBoard)arrange(points);
           mount.visible=!onBoard;
+          if (extras) extras.visible = index === frameCount - 1;
           garment!.update(points); carryTrim(look.fabric.thickness);
           threads.visible = stage === 1; if (threads.visible) carryThreads();
           studio.key.shadow.needsUpdate = true; shownFrame = index; el.dataset.frame = String(pack.frames[sourceIndex]);
@@ -513,7 +611,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();
     };
-  }, [source, recording, mountAt, headless, label, captureHook]);
+  }, [source, recording, mountAt, headless, headMode, accessories, label, captureHook]);
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));

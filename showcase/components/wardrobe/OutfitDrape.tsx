@@ -18,10 +18,15 @@ export type OutfitDrapeEntry = { garment: string; name: string; wearer: Wearer; 
   stature: number; jacket: boolean; closed: boolean;
   /** For the whole outfit: each piece's cloth, and the garment whose look (weave, sheen, buttons) the cloth takes: the
    *  outermost (the request lists them from the innermost out), the one most of the figure shows. */
-  cloths?: SolverDrapeProps["cloths"]; look?: string };
+  cloths?: SolverDrapeProps["cloths"]; look?: string;
+  /** For the whole outfit: its modelled pieces (hats, belts, boots, ornaments, fur) and, under a hat, a plain head. */
+  accessories?: string; head?: "smooth"; crown?: number };
 /** The garments of an outfit draped together, per size (outfit-ensembles.json). */
 /** `closed`: a garment of the run is fastened shut by its own closures (buttons or hooks welded in the drape). */
+/** `accessories`: the modelled pieces worn with it (scripts/outfit-accessories.py); `head` "smooth" when one is a hat;
+ *  `crown`: the top of the tallest of them above the floor, as a fraction of the stature. */
 export type OutfitEnsemble = { source: string; recording: DrapeRecording; garments: string[]; closed?: boolean;
+  accessories?: string; head?: "smooth"; crown?: number;
   cloths: NonNullable<SolverDrapeProps["cloths"]> };
 const WHOLE = "outfit";
 
@@ -56,9 +61,11 @@ const lookOf = (outfit: string, garment: string, wearer: Wearer): DrapeLook =>
   LOOKS[outfit]?.[`${garment}@${wearer}`] ?? LOOKS[outfit]?.[garment] ?? { fabric: wool("#3d4a52", "#6f7f88") };
 
 /** `jacket`: framed on a jacket mount at the chest; otherwise the whole form (trousers, a long tunic). */
-function views(stature: number, jacket: boolean): Record<string, DrapeView> {
-  // Heights above the floor in metres, as fractions of the chart stature: the jacket's chest, the whole figure.
-  const target = jacket ? 0.68 * stature : 0.5 * stature, span = jacket ? 0.27 * stature : 0.54 * stature;
+function views(stature: number, jacket: boolean, crown = 1): Record<string, DrapeView> {
+  // Heights above the floor in metres, as fractions of the chart stature: the jacket's chest, the whole figure (up to
+  // the top of a hat when one is worn).
+  const top = Math.max(1, crown);
+  const target = jacket ? 0.68 * stature : 0.5 * top * stature, span = jacket ? 0.27 * stature : 0.54 * top * stature;
   return { Front: { target, span, yaw: -0.35, fitWidth: true }, Back: { target, span, yaw: Math.PI - 0.35, fitWidth: true } };
 }
 const PIECES: Record<string, string> = { back: "Back", front: "Front", sleeve: "Sleeve", tr_front: "Front leg", tr_back: "Back leg",
@@ -80,7 +87,8 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const drapes: OutfitDrapeEntry[] = WEARERS.flatMap(w => {
     const e = ensembles[w.id];
     const whole = e ? [{ garment: WHOLE, name: "Whole outfit", wearer: w.id, source: e.source, recording: e.recording,
-      stature: w.statureM, jacket: false, closed: e.closed === true, cloths: e.cloths, look: e.garments.at(-1) }] : [];
+      stature: w.statureM, jacket: false, closed: e.closed === true, cloths: e.cloths, look: e.garments.at(-1),
+      accessories: e.accessories, head: e.head, crown: e.crown }] : [];
     return [...whole, ...single.filter(d => d.wearer === w.id)];
   });
   const sizes = WEARERS.filter(w => drapes.some(d => d.wearer === w.id));
@@ -96,7 +104,8 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   return <div className="ow-drape">
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
       looks={{ [shown.garment]: lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer) }} look={shown.garment} cloths={shown.cloths}
-      views={views(shown.stature, mount !== undefined)} view={framing} mountAt={mount} headless pieceName={pieceName}
+      views={views(shown.stature, mount !== undefined, shown.crown)} view={framing} mountAt={mount} headless
+      head={shown.head} accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}</p>
     </SolverDrape>
