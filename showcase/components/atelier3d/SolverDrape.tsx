@@ -163,7 +163,7 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
 /** Hair over a fur part: shells pushed out along the normals, each keeping fewer strands than the one below, so the
  *  surface reads as a pile and not as a painted sheet. */
 function furShells(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[]) {
-  const shells = new T.Group(), layers = 12, length = 0.014;
+  const shells = new T.Group(), layers = 14, length = 0.02;
   // one strand per texel, its height a random fraction: an alpha map is read from the green channel
   const size = 128, pixels = new Uint8Array(size * size * 4);
   let seed = 7;
@@ -171,18 +171,21 @@ function furShells(base: T.BufferGeometry, colour: string, disposables: { dispos
   for (let i = 0; i < size * size; i++) { const v = Math.floor(random() * 255); pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = v; pixels[i * 4 + 3] = 255; }
   const strands = new T.DataTexture(pixels, size, size); strands.wrapS = strands.wrapT = T.RepeatWrapping;
   strands.magFilter = strands.minFilter = T.NearestFilter; strands.needsUpdate = true;
-  // texels about 0.6 mm across: planar coordinates from the side and the front, whichever faces the surface more
+  // tufts about 2.5 mm across (finer averages out to a smooth sheet at the stage's scale): planar coordinates from the
+  // side and the front, whichever faces the surface more
   const position = base.getAttribute("position"), normal = base.getAttribute("normal"), uv = new Float32Array(position.count * 2);
   for (let i = 0; i < position.count; i++) {
     const side = Math.abs(normal.getX(i)) > Math.abs(normal.getZ(i));
-    uv[i * 2] = (side ? position.getZ(i) : position.getX(i)) * 13; uv[i * 2 + 1] = position.getY(i) * 13;
+    uv[i * 2] = (side ? position.getZ(i) : position.getX(i)) * 3.2; uv[i * 2 + 1] = position.getY(i) * 3.2;
   }
   for (let k = 1; k <= layers; k++) {
     const g = base.clone(), p = g.getAttribute("position"), h = (k / layers) * length;
     for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + normal.getX(i) * h, p.getY(i) + normal.getY(i) * h, p.getZ(i) + normal.getZ(i) * h);
     g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-    const shade = new T.Color(colour).multiplyScalar(0.55 + 0.6 * k / layers);
-    const m = new T.MeshStandardMaterial({ color: shade, roughness: 1, alphaMap: strands, alphaTest: 0.08 + 0.9 * k / (layers + 1), side: T.DoubleSide });
+    const shade = new T.Color(colour).multiplyScalar(0.5 + 0.75 * k / layers);
+    // the strands droop: each shell slides down a little more than the one below
+    g.translate(0, -0.25 * h, 0);
+    const m = new T.MeshStandardMaterial({ color: shade, roughness: 1, alphaMap: strands, alphaTest: 0.1 + 0.85 * k / (layers + 1), side: T.DoubleSide });
     shells.add(new T.Mesh(g, m)); disposables.push(g, m);
   }
   disposables.push(strands);
@@ -206,6 +209,21 @@ function smoothHead(body: T.BufferGeometry) {
   const c = head.getCenter(new T.Vector3()), half = head.getSize(new T.Vector3()).multiplyScalar(0.5);
   half.x *= 0.92; // without the ears
   c.y = (head.max.y + neckY) / 2; half.y = (head.max.y - neckY) / 2;
+  // Surfaces inside the head (the eyes, the mouth) would land on the same ellipsoid and show through it: their
+  // triangles go. A vertex well inside the ellipsoid along its own direction is such a surface.
+  const inside = new Uint8Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y <= neckY + 0.01 || Math.abs(pos.getX(i) - cx) > 0.12) continue;
+    v.fromBufferAttribute(pos, i).sub(c);
+    if (Math.hypot(v.x / half.x, v.y / half.y, v.z / half.z) < 0.86) inside[i] = 1;
+  }
+  const index = body.getIndex()!, kept: number[] = [];
+  for (let t = 0; t < index.count; t += 3) {
+    const a = index.getX(t), b = index.getX(t + 1), d = index.getX(t + 2);
+    if (!(inside[a] || inside[b] || inside[d])) kept.push(a, b, d);
+  }
+  body.setIndex(kept);
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
     if (y <= neckY || Math.abs(pos.getX(i) - cx) > 0.12) continue;
