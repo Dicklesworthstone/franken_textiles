@@ -17,7 +17,8 @@ type Entry = {
   flat: { round: string; status: string; basis: Record<string, string>; seams: number; points: number };
   /** fit.json: the fit targets the round was judged by */
   files: { a4: string; letter: string; svg: string; preview: string; fit: string };
-  drape: null | { closed: boolean; source: string; recording: DrapeRecording; cloths?: OutfitEnsemble["cloths"] };
+  drape: null | { closed: boolean; source: string; recording: DrapeRecording; cloths?: OutfitEnsemble["cloths"];
+    accessories?: string; head?: "smooth"; crown?: number };
 };
 export const OUTFIT_DATA = outfitData as unknown as Record<string, Partial<Record<Wearer, Record<string, Entry>>>>;
 /** Each outfit's garments draped together in one contact system, per size (scripts/stage-outfit-patterns.mjs). */
@@ -50,7 +51,8 @@ export function outfitDrapes(outfit: Outfit): OutfitDrapeEntry[] {
   return WEARERS.flatMap(w => outfit.garments.flatMap(g => {
     const drape = entryOf(outfit, g, w.id)?.drape;
     return drape ? [{ garment: g.id, name: g.name, wearer: w.id, source: drape.source, recording: drape.recording,
-      stature: w.statureM, jacket: !g.lower && !g.long, closed: drape.closed, cloths: drape.cloths }] : [];
+      stature: w.statureM, jacket: !g.lower && !g.long && !drape.accessories, closed: drape.closed, cloths: drape.cloths,
+      accessories: drape.accessories, head: drape.head, crown: drape.crown }] : [];
   }));
 }
 

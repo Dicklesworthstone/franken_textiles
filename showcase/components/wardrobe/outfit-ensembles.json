@@ -11,9 +11,9 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-d162997d33f5.json",
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-4df32172c249.json",
    "head": "smooth",
-   "crown": 1.072,
+   "crown": 1.079,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -37,9 +37,9 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-d4e2cfd4a839.json",
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-f0a8dac32ed4.json",
    "head": "smooth",
-   "crown": 1.075,
+   "crown": 1.081,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -66,9 +66,9 @@
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-f0022fd45072.json",
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-2436a8307737.json",
    "head": "smooth",
-   "crown": 1.02,
+   "crown": 1.029,
    "cloths": {
     "colours": {
      "dark blue wool": "#1d2747",
@@ -96,9 +96,9 @@
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-62dfafa7a24f.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-9808330dce16.json",
    "head": "smooth",
-   "crown": 1.097,
+   "crown": 1.113,
    "cloths": {
     "colours": {
      "black velvet": "#141214",
@@ -123,9 +123,9 @@
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-2b814082756d.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-82c5312872e3.json",
    "head": "smooth",
-   "crown": 1.203,
+   "crown": 1.218,
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -201,7 +201,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-777d892c64f0.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-7fc4ce0f111e.json",
    "head": "smooth",
    "crown": 1.098,
    "cloths": {
@@ -227,9 +227,9 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-66f4db58f296.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-be1f7b563fa6.json",
    "head": "smooth",
-   "crown": 1.05,
+   "crown": 1.065,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -256,7 +256,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-026c4b463390.json",
+   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-969126644c89.json",
    "cloths": {
     "colours": {
      "dark blue wool": "#1d2747",
@@ -283,7 +283,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-1176ca2a8006.json",
+   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-0719b68d1185.json",
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -309,7 +309,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-11fa7810e210.json",
+   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-0710c7dc6bde.json",
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -337,9 +337,9 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-630dcde835c0.json",
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-f9e1a35e3914.json",
    "head": "smooth",
-   "crown": 1.119,
+   "crown": 1.14,
    "cloths": {
     "colours": {
      "blue wool": "#2a4aa0",
@@ -367,7 +367,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-0a9d3306f64a.json",
+   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-a6d1019cc70c.json",
    "head": "smooth",
    "crown": 1.096,
    "cloths": {

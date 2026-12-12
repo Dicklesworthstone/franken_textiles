@@ -1507,7 +1507,8 @@
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-a7ea06e1352a.json"
     }
    },
    "trousers": {
@@ -1924,7 +1925,10 @@
        "soutache": "#e58fb0",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-c6c3791ab7e8.json",
+     "head": "smooth",
+     "crown": 1.075
     }
    },
    "beret": {
@@ -1991,7 +1995,10 @@
        "soutache": "#3a2a1e",
        "embroidery": "#3a2a1e"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-d036df9e6e4d.json",
+     "head": "smooth",
+     "crown": 1.122
     }
    },
    "undertunic": {

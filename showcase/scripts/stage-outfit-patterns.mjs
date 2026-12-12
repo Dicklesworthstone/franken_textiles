@@ -302,6 +302,15 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}), ...(worn ?? {}),
         cloths: clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer) };
       console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})${closed ? ", front closed" : ""}`);
+    } else {
+      // No whole outfit in this size: its modelled pieces (a beret, a pelt, a bow) go on the first garment draped.
+      const first = Object.entries(data[outfit][wearer]).find(([, e]) => e.drape);
+      if (first) {
+        const [garment, e] = first;
+        const worn = accessoriesOf(outfit, wearer, path.join(SITE, "public", e.drape.source), path.join(PUBLIC, outfit, wearer, garment),
+          `/exhibits/outfits/${outfit}/${wearer}/${garment}`);
+        if (worn) Object.assign(e.drape, worn);
+      }
     }
   }
 }
