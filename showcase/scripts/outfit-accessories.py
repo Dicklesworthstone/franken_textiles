@@ -65,8 +65,8 @@ def hussar_dolman(m, f, size):
         top = it.shako(m, f, felt="#0f6e72", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
         fur = "#1e1a18"
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
-    # the pelisse worn slung over the left shoulder: its fur edge across the shoulder and down the left front
-    it.fur_mantle(m, f, "slung_pelisse_fur", fur, z_lo=w + 0.02, theta_lo=0.35, theta_hi=1.25, lift=0.008, collar=False)
+    # the pelisse worn slung over the left shoulder: its fur edge from the shoulder down across the left front
+    it.fur_strip(m, f, "slung_pelisse_fur", fur, from_side=1, to_theta=0.45, to_z=w - 0.03, width=0.05, thickness=0.014)
     return top
 
 
@@ -119,7 +119,7 @@ def landsknecht(m, f, size):
     top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#b3201c", "#e2b62c"],
                           puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
                           plumes=["#e9c33a", "#d8301f"], radius=0.15)
-    it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripe=0.018)
+    it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.shoes(m, f, colour=BLACK)
     it.front_panel(m, f, "shirt_collar", "cloth", "#f3f0e8", z_lo=f.neck_z - 0.03, z_hi=f.neck_z + 0.005, half_angle=0.9, lift=0.012, rows=3)
     return top
@@ -135,9 +135,9 @@ def viking(m, f, size):
     w = f.waist_z
     if size == "child-5y":
         top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2")
-        it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=1.05, theta_hi=TAU_M(1.05), lift=0.01)
+        it.fur_mantle(m, f, "cloak", "#5b4330", z_lo=f.knee_z - 0.04, theta_lo=1.05, theta_hi=TAU_M(1.05), lift=0.01,
+                      collar=False)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
-        it.bracer(m, f, colour="#3a3a3a", side=-1)
     else:
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2")
         it.pelt(m, f, colour="#8d8579", head_colour="#9a8f80")

@@ -51,7 +51,7 @@ def _tassel(mesh, pid, material, colour, top, length, radius):
 
 # --- head ----------------------------------------------------------------------------------------------------------
 def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#111111", plume=None, emblem="ring",
-          depth=0.36):
+          depth=0.27):
     """A hussar shako: a felt body widening to the top, laced round its top edge, an oval cockade on the front, a
     loop of three cords down to an emblem, a plaited cord swagged across the front to tassels at the sides, a plume
     and a crescent peak."""
@@ -121,19 +121,29 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
     f = [(i, i + 1, n + i + 1) for i in range(n - 1)] + [(i, n + i + 1, n + i) for i in range(n - 1)]
     mesh.add("shako_peak", "leather", peak, v, f)
     if plume:
-        base_p = cock + up * 0.02
-        for k in range(26):
-            a = TAU * k / 26
-            spread = 0.018 + 0.012 * ((k * 7) % 5) / 5
-            tip = base_p + up * (0.09 + 0.03 * ((k * 3) % 4) / 4) + spread * (math.cos(a) * side + math.sin(a) * front * 0.6)
-            ctrl = base_p + up * 0.04 + 0.5 * spread * (math.cos(a) * side + math.sin(a) * front * 0.6)
-            path = [(1 - s) ** 2 * base_p + 2 * (1 - s) * s * ctrl + s ** 2 * tip for s in np.linspace(0, 1, 8)]
-            v, f = tube(path, np.linspace(0.004, 0.001, 8), 5)
-            mesh.add(f"shako_plume_{k % len(plume)}", "plume", plume[k % len(plume)], v, f)
+        _plume(mesh, "shako_plume", plume, cock + up * 0.015, up, side, front, height=0.11, spread=0.05, strands=90)
     return z0 + height + (0.13 if plume else 0.02)
 
 
-def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.38):
+def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, strands, lean=None):
+    """A full feather plume: many fine curling strands from one root, fanning out and drooping at their tips."""
+    rng = np.random.default_rng(11)
+    lean = np.zeros(3) if lean is None else np.asarray(lean)
+    for k in range(strands):
+        a = rng.uniform(0, TAU)
+        r = spread * math.sqrt(rng.uniform(0.05, 1.0))
+        out = math.cos(a) * side + math.sin(a) * front
+        h = height * rng.uniform(0.65, 1.0)
+        tip = root + up * h + out * r + lean * h
+        ctrl = root + up * h * 0.75 + out * r * 0.35 + lean * h * 0.5
+        droop = root + up * (h - 0.25 * r) + out * r * 1.25 + lean * h
+        path = [(1 - t) ** 3 * root + 3 * (1 - t) ** 2 * t * ctrl + 3 * (1 - t) * t ** 2 * tip + t ** 3 * droop
+                for t in np.linspace(0, 1, 9)]
+        v, f = tube(path, np.linspace(0.0035, 0.0009, 9), 4)
+        mesh.add(f"{pid}_{k % len(colours)}", "plume", colours[k % len(colours)], v, f)
+
+
+def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.29):
     """A straight Jäger shako: a dark green body on a black band, the crown piped red, a black leather peak bound in
     brass, the eagle plate and a cockade at the front."""
     z0 = fig.band_z(depth)
@@ -182,7 +192,7 @@ def _peak(mesh, c, base, z0, reach, colour, binding=None, span=1.1, droop=0.5):
         mesh.add("peak_binding", "brass", binding, tv, tf)
 
 
-def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.34):
+def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.3):
     """A tall tapered felt fez with a round tip and, at age 5, a tassel falling over the right side."""
     z0 = fig.band_z(depth)
     base = fig.head_ring(z0, 0.004)
@@ -195,13 +205,13 @@ def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.34):
         right = direction(-math.pi / 2)
         edge = np.array([c[0], c[1], z0 + height]) + right * (base[72] * taper + 0.006)
         path = _arc_path(top, edge + np.array([0, 0, -0.005]), -0.006, 10)
-        v, f = tube(path, 0.002, 6)
+        v, f = tube(path, 0.0035, 6)
         mesh.add("fez_cord", "felt", tassel, v, f)
-        _tassel(mesh, "fez_tassel", "felt", tassel, edge - np.array([0, 0, 0.006]), 0.06, 0.008)
+        _tassel(mesh, "fez_tassel", "felt", tassel, edge - np.array([0, 0, 0.006]), 0.085, 0.013)
     return z0 + height + 0.01
 
 
-def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.06, depth=0.34):
+def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.06, depth=0.29):
     """A low rust-red fez with a yellow cord spray embroidered on the front and a mid-blue turban band wound round its
     base."""
     z0 = fig.band_z(depth)
@@ -231,7 +241,7 @@ def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.06, depth=0.34)
     return z0 + height + 0.01
 
 
-def pickelhaube(mesh, fig, *, leather, brass, depth=0.40):
+def pickelhaube(mesh, fig, *, leather, brass, depth=0.34):
     """A costume Pickelhaube: a black leather skull over the head, front and rear peaks, a head band, a spike on a
     cruciform base, the eagle plate, side rosettes and a chin strap with square brass slides."""
     z0 = fig.band_z(depth)
@@ -289,7 +299,7 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.40):
     return crown + 0.065
 
 
-def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.42):
+def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36):
     """A costume helmet: a dome of four gores under a riveted brow band and a riveted crest band from front to back,
     with two horns curving up from the sides."""
     z0 = fig.band_z(depth)
@@ -332,7 +342,7 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.42):
     return crown + 0.09
 
 
-def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.15, depth=0.34):
+def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.2, depth=0.27):
     """A flat round bonnet of eight segments, each slashed over a contrasting puff, a black ring beneath and a black
     velvet head band carrying a plume on each side; worn tilted."""
     z0 = fig.band_z(depth)
@@ -372,19 +382,14 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
         _place(mesh, f"bonnet_puffs_{k % len(puffs)}", "cloth", puffs[k % len(puffs)], (v, f), mid, d, np.cross(up, d), up)
     for s, colour in zip((-1, 1), plumes):
         a = s * math.pi / 2
-        root = at(a, base[int(round(np.mod(a, TAU) / TAU * 96)) % 96] + 0.01, 0.006)
+        root = at(a, radius * 0.55, 0.02)
         d = direction(a)
-        for k in range(30):
-            spread = (k % 6 - 2.5) * 0.012
-            tip = root + d * (0.09 + 0.02 * (k % 3)) + up * (0.07 + 0.01 * (k % 4)) + np.cross(up, d) * spread * 4
-            ctrl = root + up * 0.07 + d * 0.02
-            path = [(1 - t) ** 2 * root + 2 * (1 - t) * t * ctrl + t ** 2 * tip for t in np.linspace(0, 1, 8)]
-            v, f = tube(path, np.linspace(0.006, 0.002, 8), 5)
-            mesh.add(f"bonnet_plume_{s}", "plume", colour, v, f)
-    return zc + 0.16
+        _plume(mesh, f"bonnet_plume_{s}", [colour], root, up, np.cross(up, d), d, height=0.12, spread=0.09, strands=110,
+               lean=d * 0.7)
+    return zc + 0.17
 
 
-def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.34):
+def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.29):
     """A blue crown gathered into a green band piped in pink, slashed all round with pink puffs."""
     z0 = fig.band_z(depth)
     base = fig.head_ring(z0, 0.004)
@@ -489,17 +494,13 @@ def pouch(mesh, fig, *, colour, centre, theta, size, lift=0.012, flap=True):
 def cross_strap(mesh, fig, *, colour, from_side, to_theta, to_z, width=0.022, lift=0.006):
     """A leather strap from over one shoulder (side +1 the wearer's left) across the chest to a point on the waist."""
     sh = fig.shoulder(from_side)
-    end, _ = fig.outer_point(to_z, to_theta, lift)
+    th0 = math.atan2(sh[0] - fig.axis[0], -(sh[1] - fig.axis[1]))
+    z0 = sh[2] - 0.03
     pts = []
-    for s in np.linspace(0.0, 1.0, 22):
-        z = sh[2] + (end[2] - sh[2]) * s
-        p0 = sh + (end - sh) * s
-        dx, dy = p0[0] - fig.axis[0], p0[1] - fig.axis[1]
-        th = math.atan2(dx, -dy)
-        if s > 0.05:
-            q, _ = fig.outer_point(z, th, lift)
-        else:
-            q = sh + np.array([0, 0, 0.006])
+    for s in np.linspace(0.0, 1.0, 26):
+        z = z0 + (to_z - z0) * s
+        th = th0 + (to_theta - th0) * s
+        q, _ = fig.outer_point(z, th, lift)
         pts.append(q)
     pts = np.array(pts)
     up = np.array([0.0, 0.0, 1.0])
@@ -568,16 +569,47 @@ def leg_shells(mesh, fig, pid, material, colour, *, z_lo, z_hi, lift, rings=10, 
             _ = c
 
 
+def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0):
+    """Shells round both feet and legs from the floor to z_hi, following the body's own foot (a shoe, a boot)."""
+    from geometry import profile
+    for side in (-1, 1):
+        pts = fig.leg(side)
+        zs = np.concatenate([np.linspace(fig.floor + 0.0015, fig.ankle_z + 0.01, 8),
+                             np.linspace(fig.ankle_z + 0.02, z_hi, max(2, int((z_hi - fig.ankle_z) / 0.02)))])
+        sec = []
+        for z in zs:
+            near = pts[np.abs(pts[:, 2] - z) < 0.006]
+            if len(near) < 6:
+                continue
+            c = np.array([(near[:, 0].min() + near[:, 0].max()) / 2, (near[:, 1].min() + near[:, 1].max()) / 2])
+            r = profile(near, c, z, 0.006, n=48, smooth=3) + lift + (extra if z < fig.ankle_z else 0.0)
+            sec.append(ring(c, r, z))
+        if len(sec) >= 2:
+            v, f = loft(sec, closed=True, cap_start=True)
+            mesh.add(pid, material, colour, v, f)
+
+
 def boots(mesh, fig, *, colour, top_z):
-    leg_shells(mesh, fig, "boots", "leather", colour, z_lo=fig.floor + 0.035, z_hi=top_z, lift=0.006, foot=True)
+    foot_shells(mesh, fig, "boots", "leather", colour, z_hi=top_z, lift=0.006, extra=0.004)
 
 
-def stockings(mesh, fig, *, colours, z_hi, stripe=0.02):
-    """Close knit stockings striped round the leg, from above the knee to the foot."""
-    zs = np.arange(fig.floor + 0.03, z_hi, stripe)
-    for k, (a, b) in enumerate(zip(zs[:-1], zs[1:])):
-        leg_shells(mesh, fig, f"stockings_{k % len(colours)}", "cloth", colours[k % len(colours)], z_lo=a, z_hi=b + 0.001,
-                   lift=0.002, rings=2)
+def stockings(mesh, fig, *, colours, z_hi, stripes=12):
+    """Close knit stockings striped down the leg, from above the knee to the foot."""
+    from geometry import profile
+    for side in (-1, 1):
+        pts = fig.leg(side)
+        zs = np.linspace(fig.ankle_z - 0.01, z_hi, 14)
+        secs = []
+        for z in zs:
+            c = fig.leg_centre(side, z)
+            r = profile(pts, c, z, 0.008, n=96) + 0.0025
+            secs.append(ring(c, r, z))
+        per = 96 // stripes
+        for k in range(stripes):
+            cols = list(range(k * per, (k + 1) * per + 1))
+            rows = [sec[[i % 96 for i in cols]] for sec in secs]
+            v, f = loft(rows, closed=False)
+            mesh.add(f"stockings_{k % len(colours)}", "cloth", colours[k % len(colours)], v, f)
 
 
 def gaiters(mesh, fig, *, colour, buttons="#e8e4da"):
@@ -585,17 +617,7 @@ def gaiters(mesh, fig, *, colour, buttons="#e8e4da"):
 
 
 def shoes(mesh, fig, *, colour):
-    for side in (-1, 1):
-        pts = fig.leg(side)
-        fp = pts[pts[:, 2] < fig.ankle_z + 0.01]
-        if not len(fp):
-            continue
-        lo, hi = fp.min(0), fp.max(0)
-        centre = (lo + hi) / 2
-        size = (hi - lo) + np.array([0.012, 0.016, 0.0])
-        v, f = sphere(0.5, 8, 16)
-        v = v * np.array([size[0], size[1], 0.05])
-        mesh.add("shoes", "leather", colour, v + np.array([centre[0], centre[1], fig.floor + 0.02]), f)
+    foot_shells(mesh, fig, "shoes", "leather", colour, z_hi=fig.ankle_z + 0.012, lift=0.004, extra=0.002)
 
 
 # --- chest and shoulders -------------------------------------------------------------------------------------------
@@ -831,3 +853,35 @@ def bracer(mesh, fig, *, colour, side=1):
         v, f = loft(rings_, closed=True)
         mesh.add("bracer", "iron", colour, v, f)
     _ = axis0
+
+
+def fur_strip(mesh, fig, pid, colour, *, from_side, to_theta, to_z, width=0.045, thickness=0.012, lift=0.008):
+    """A thick band of fur from over one shoulder down across the front (the fur edge of a pelisse worn slung over
+    that shoulder): a flat solid along the dressed surface; the stage gives it its hair."""
+    sh = fig.shoulder(from_side)
+    th0 = math.atan2(sh[0] - fig.axis[0], -(sh[1] - fig.axis[1])) - from_side * 0.25
+    z0 = sh[2] - 0.01
+    rows = []
+    for s in np.linspace(0.0, 1.0, 24):
+        z = z0 + (to_z - z0) * s
+        th = th0 + (to_theta - th0) * s
+        inner, d = fig.outer_point(z, th, lift)
+        outer = inner + d * thickness
+        rows.append((inner, outer))
+    verts, faces = [], []
+    for k, (inner, outer) in enumerate(rows):
+        nxt = rows[min(k + 1, len(rows) - 1)][0] - rows[max(k - 1, 0)][0]
+        nxt = nxt / max(np.linalg.norm(nxt), 1e-9)
+        out = outer - inner
+        out = out / max(np.linalg.norm(out), 1e-9)
+        w = np.cross(out, nxt)
+        w = w / max(np.linalg.norm(w), 1e-9) * width / 2
+        verts += [inner - w, inner + w, outer + w, outer - w]
+    n = len(rows)
+    for k in range(n - 1):
+        a, b = 4 * k, 4 * (k + 1)
+        for i in range(4):
+            j = (i + 1) % 4
+            faces += [(a + i, b + i, b + j), (a + i, b + j, a + j)]
+    faces += [(0, 1, 2), (0, 2, 3), (4 * (n - 1), 4 * (n - 1) + 2, 4 * (n - 1) + 1), (4 * (n - 1), 4 * (n - 1) + 3, 4 * (n - 1) + 2)]
+    mesh.add(pid, "fur", colour, verts, faces)
