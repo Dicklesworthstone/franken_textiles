@@ -120,7 +120,8 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
   }
   // The garment itself: a shell with thickness, woven on the grain, seams and edges finished.
   const dressed = dressCloth({ vertices: data.vertices, triangles: data.triangles, seams: Object.values(data.seams), panels: data.panels },
-    flat, onBody ? fabrics.greenWool : fabrics.madderWool, { sewn: endpoint, edge: onBody ? "braid" : "hem" });
+    flat, onBody ? fabrics.greenWool : fabrics.madderWool,
+    { sewn: endpoint, edge: onBody ? "braid" : "hem", roundOutline: !onBody });
   const shell = dressed.shell;
   const displayThickness = shell.thickness;
   shell.attribute("color", panelColors, 3, true);

@@ -393,6 +393,61 @@ test("close layers leave room for both skins and the open rim without moving the
   }
 });
 
+test("rounded sleeve follows a cylinder, keeps its weld and yields to a nearby form", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  // Three panels on a 40 mm cylinder. Each has its own cut vertices.
+  const radius = .04, chord = radius * Math.cos(.2);
+  const x = [], triangles = [], weld = [];
+  for (let j = 0; j < 3; j++) {
+    const a = 4 * j;
+    for (const i of [j, j + 1]) for (const y of [-.01, .01]) {
+      const angle = .4 * (i - 1.5);
+      x.push(radius * Math.sin(angle), y, radius * Math.cos(angle));
+      weld.push(2 * i + Number(y > 0));
+    }
+    triangles.push(a, a+2, a+3, a, a+3, a+1);
+  }
+  const topology = { vertices: weld.length, triangles, weld, seams: [] };
+  const shell = new ClothShell(topology, .001, x, 1);
+  const geo = shell.geometry, pos = geo.attributes.position.array;
+  const reverse = geo.index.array[geo.groups[1].start] - geo.index.array[0];
+  const mid = geo.index.array[24 + 2]; // centre panel's diagonal
+  const z = () => .5 * (pos[3*mid+2] + pos[3*(mid+reverse)+2]);
+  shell.update(x);
+  assert.ok(Math.abs(z() - radius) < .0001, `rounded radius ${z()}`);
+  for (const side of [0, reverse]) {
+    const at = k => 3 * (geo.index.array[k] + side);
+    // Matching cut copies of the first and second panels' common edge.
+    assert.deepEqual(pos.slice(at(5), at(5)+3), pos.slice(at(38), at(38)+3));
+  }
+  const plane = chord + .0008;
+  shell.update(x, { points: Float32Array.of(-.06,-.04,plane, .06,-.04,plane, 0,.05,plane), triangles: [0,1,2] });
+  assert.ok(shell.clearance.formChecked && pos[3*mid+2] < plane);
+  assert.ok(z() >= chord - 1e-8 && z() < chord + .0004);
+  for (let i = 0; i < x.length; i++) assert.ok(Math.abs(.5 * (pos[i] + pos[3*reverse+i]) - x[i]) < 1e-8);
+  shell.thickness = 0;
+  shell.update(x);
+  assert.ok(Math.abs(z() - chord) < 1e-8);
+  shell.dispose();
+
+  // Two facing sleeves have 0.2 mm left after adding 1 mm of fabric.
+  // Either unconstrained arc alone would use more than the entire gap.
+  const split = chord + .0006;
+  const mirror = x.map((v, i) => i % 3 === 2 ? 2 * split - v : v);
+  const pair = new ClothShell({
+    vertices: weld.length * 2, triangles: [...triangles, ...triangles.map(v => v + weld.length)],
+    weld: [...weld, ...weld.map(v => v + 8)], seams: [],
+  }, .001, undefined, 1);
+  pair.update([...x, ...mirror]);
+  const p = pair.geometry.attributes.position.array;
+  const index = pair.geometry.index.array;
+  const left = index[26], right = index[4 * triangles.length + 26];
+  const back = index[pair.geometry.groups[1].start] - index[0];
+  assert.equal(pair.clearance.unresolvedPairs, 0);
+  for (const side of [0, back]) assert.ok(p[3*(left+side)+2] < split && p[3*(right+side)+2] > split);
+  pair.dispose();
+});
+
 test("the open cuff stays apart when its incident faces wrap around the offset direction", async () => {
   const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   // Cotton arm lift, frame 64. The four faces at display vertex 952

@@ -26,8 +26,16 @@ export interface FormSurface {
   triangles: ArrayLike<number>;
 }
 
-/** How far a refined midpoint moves from the flat chord toward the curved surface (0 flat, 1 full). */
-const CURVE = 0.75;
+// On a shallow circular arc the mean tangent-plane correction is twice
+// the sagitta. Limit the display correction to 1.2 mm even in free space.
+const CURVE = 0.5;
+const MAX_SAG = 0.0012;
+
+// Float32 positions, their differences and cross products fit comfortably
+// when squared in double precision. These lengths run per corner per frame.
+function length3(x: number, y: number, z: number) {
+  return Math.sqrt(x*x + y*y + z*z);
+}
 
 // Two per-vertex readings of the solver's surface are passed to the material, which uses them for shading
 // detail the solver's mesh is too coarse to carry as geometry:
@@ -44,6 +52,7 @@ export class ClothShell {
   private readonly coarse: Uint32Array;      // the solver's triangles, for normals
   private readonly rimVertex: Uint32Array;   // outline slot -> refined vertex
   private readonly rimEdges: Uint32Array;    // directed outline edges, as pairs of slots
+  private readonly coarseRim: Uint32Array;   // original open edges, before display subdivision
   private readonly rimEnds: Int32Array;      // incoming and outgoing neighbour at a welded cut
   private readonly pairs: Uint32Array;       // sewn solver-vertex pairs
   private readonly points: Float32Array;     // refined mid-surface
@@ -68,6 +77,7 @@ export class ClothShell {
   private readonly seen: Int32Array;
   private readonly boxes: Float32Array;
   private readonly room: Float32Array;
+  private readonly freeArc: Float32Array;    // remaining displacement inside separating planes (m)
   /** Additional taper for nearby layers, separate from the crease taper and solver contact. */
   readonly clearance = {
     reducedVertices: 0, collapsedVertices: 0, unresolvedPairs: 0, formChecked: false, unresolvedFormPairs: 0,
@@ -122,6 +132,20 @@ export class ClothShell {
         if ((weldUse.get(wk) ?? 0) >= 2) sewnEdges.add(edgeKey(a, b, n));
       }
     }
+    // The fold guard needs the original cut neighbours even when the
+    // visible rim has extra vertices between them.
+    const outline = (faces: Uint32Array, stride: number) => {
+      const directed = new Set<number>(), edges: number[] = [];
+      for (let t = 0; t < faces.length; t += 3) for (let k = 0; k < 3; k++) {
+        directed.add(faces[t + k] * stride + faces[t + (k + 1) % 3]);
+      }
+      for (const key of directed) {
+        const a = Math.floor(key / stride), b = key % stride;
+        if (!directed.has(b * stride + a) && !sewnEdges.has(edgeKey(a, b, stride))) edges.push(a, b);
+      }
+      return Uint32Array.from(edges);
+    };
+    this.coarseRim = outline(this.coarse, n);
     let tris = this.coarse, count = n;
     const parents: number[] = [];
     for (let level = 0; level < levels; level++) {
@@ -150,17 +174,12 @@ export class ClothShell {
     const m = this.m = count;
     this.parents = Uint32Array.from(parents);
     // An unsewn edge used by one triangle lies on the true cut/hem outline of the garment.
-    const directed = new Set<number>();
-    for (let t = 0; t < tris.length; t += 3) for (let k = 0; k < 3; k++) directed.add(tris[t + k] * m + tris[t + (k + 1) % 3]);
-    const slot = new Map<number, number>(), rimVertex: number[] = [], rimEdges: number[] = [];
+    const slot = new Map<number, number>(), rimVertex: number[] = [];
     const slotOf = (v: number) => { let s = slot.get(v); if (s === undefined) { s = rimVertex.length; slot.set(v, s); rimVertex.push(v); } return s; };
-    for (const key of directed) {
-      const a = Math.floor(key / m), b = key % m;
-      if (!directed.has(b * m + a) && !sewnEdges.has(edgeKey(a, b, m))) rimEdges.push(slotOf(a), slotOf(b));
-    }
+    const rimEdges = (m === n ? this.coarseRim : outline(tris, m)).map(slotOf);
     this.rimVertex = Uint32Array.from(rimVertex);
-    this.rimEdges = Uint32Array.from(rimEdges);
-    this.rimEnds = new Int32Array(m === n ? 2 * n : 0);
+    this.rimEdges = rimEdges;
+    this.rimEnds = new Int32Array(2 * n);
     const pairs: number[] = [];
     const seenPair = new Set<number>();
     const addPair = (a: number, b: number) => {
@@ -206,6 +225,7 @@ export class ClothShell {
     this.seen = new Int32Array(this.coarse.length / 3);
     this.boxes = new Float32Array(2 * this.coarse.length);
     this.room = new Float32Array(n);
+    this.freeArc = new Float32Array(m === n ? 0 : m);
     this.position = new THREE.BufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.normal = new THREE.BufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.geometry.setAttribute("position", this.position);
@@ -276,7 +296,7 @@ export class ClothShell {
       const ia = coarse[t], ib = coarse[t + 1], ic = coarse[t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
       const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
       const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
-      const ab = Math.hypot(ux, uy, uz), bc = Math.hypot(vx - ux, vy - uy, vz - uz), ca = Math.hypot(vx, vy, vz);
+      const ab = length3(ux, uy, uz), bc = length3(vx - ux, vy - uy, vz - uz), ca = length3(vx, vy, vz);
       hear(ia, ib, ic, ab + ca); hear(ib, ic, ia, bc + ab); hear(ic, ia, ib, ca + bc);
       if (!restInverse) continue;
       // The pattern-to-surface stretch: columns F1, F2 are where the pattern's x and y directions go.
@@ -288,7 +308,7 @@ export class ClothShell {
       const half = (c11 - c22) / 2, root = Math.hypot(half, c12), least = Math.max(0, (c11 + c22) / 2 - root);
       const amount = Math.max(0, 1 - Math.sqrt(least));     // 0.2 means a fifth shorter than the pattern
       // The shortest direction is at right angles to the longest, so its doubled angle is opposite.
-      const turn = root > 1e-12 ? 1 / root : 0, area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      const turn = root > 1e-12 ? 1 / root : 0, area = length3(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
       const x = -half * turn * amount * area, y = -c12 * turn * amount * area;
       press[ia * 2] += x; press[ia * 2 + 1] += y; weight[ia] += area;
       press[ib * 2] += x; press[ib * 2 + 1] += y; weight[ib] += area;
@@ -326,10 +346,23 @@ export class ClothShell {
       const a = coarse[t] * 3, c = coarse[t + 1] * 3, d = coarse[t + 2] * 3;
       const ux = points[c] - points[a], uy = points[c + 1] - points[a + 1], uz = points[c + 2] - points[a + 2];
       const vx = points[d] - points[a], vy = points[d + 1] - points[a + 1], vz = points[d + 2] - points[a + 2];
-      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;   // area-weighted
-      normals[a] += x; normals[a + 1] += y; normals[a + 2] += z;
-      normals[c] += x; normals[c + 1] += y; normals[c + 2] += z;
-      normals[d] += x; normals[d + 1] += y; normals[d + 2] += z;
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+      let wa = 1, wc = 1, wd = 1;
+      if (m > n) {
+        // A diagonal splits one panel corner in two. Sum the corner
+        // angles so it has the same influence on curvature either way.
+        const area2 = length3(x, y, z);
+        if (area2 <= 1e-12) continue;
+        const dot = ux*vx + uy*vy + uz*vz;
+        const angleA = Math.atan2(area2, dot);
+        const angleC = Math.atan2(area2, ux*ux + uy*uy + uz*uz - dot);
+        wa = angleA / area2;
+        wc = angleC / area2;
+        wd = (Math.PI - angleA - angleC) / area2;
+      }
+      normals[a] += wa*x; normals[a + 1] += wa*y; normals[a + 2] += wa*z;
+      normals[c] += wc*x; normals[c + 1] += wc*y; normals[c + 2] += wc*z;
+      normals[d] += wd*x; normals[d + 1] += wd*y; normals[d + 2] += wd*z;
     }
     // Where pieces are sewn (their vertices coincide within 1 mm), group every welded 2/3/4-way corner into
     // one connected component so each incident face is summed once and every corner vertex gets the exact same
@@ -376,34 +409,12 @@ export class ClothShell {
       }
     }
     for (let i = 0; i < n * 3; i += 3) {
-      const length = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+      const length = length3(normals[i], normals[i + 1], normals[i + 2]) || 1;
       normals[i] /= length; normals[i + 1] /= length; normals[i + 2] /= length;
     }
     this.measure(hasSeam);
-    // Refine. A midpoint starts on the chord and moves toward the tangent planes at its two ends.
-    // Both pieces at a sewn seam see the same end points and normals, so they refine identically.
-    for (let v = n, p = 0; v < m; v++, p += 2) {
-      const a = parents[p] * 3, c = parents[p + 1] * 3, o = v * 3;
-      const mx = (points[a] + points[c]) / 2, my = (points[a + 1] + points[c + 1]) / 2, mz = (points[a + 2] + points[c + 2]) / 2;
-      const da = (mx - points[a]) * normals[a] + (my - points[a + 1]) * normals[a + 1] + (mz - points[a + 2]) * normals[a + 2];
-      const dc = (mx - points[c]) * normals[c] + (my - points[c + 1]) * normals[c + 1] + (mz - points[c + 2]) * normals[c + 2];
-      points[o] = mx - CURVE * 0.5 * (da * normals[a] + dc * normals[c]);
-      points[o + 1] = my - CURVE * 0.5 * (da * normals[a + 1] + dc * normals[c + 1]);
-      points[o + 2] = mz - CURVE * 0.5 * (da * normals[a + 2] + dc * normals[c + 2]);
-      const nx = normals[a] + normals[c], ny = normals[a + 1] + normals[c + 1], nz = normals[a + 2] + normals[c + 2];
-      const length = Math.hypot(nx, ny, nz) || 1;
-      normals[o] = nx / length; normals[o + 1] = ny / length; normals[o + 2] = nz / length;
-    }
-    // The edge faces away from the piece: along the outline's tangent crossed with the surface normal.
-    out.fill(0);
-    for (let e = 0; e < this.rimEdges.length; e += 2) {
-      const s = this.rimEdges[e], t = this.rimEdges[e + 1], a = this.rimVertex[s] * 3, c = this.rimVertex[t] * 3;
-      const dx = points[c] - points[a], dy = points[c + 1] - points[a + 1], dz = points[c + 2] - points[a + 2];
-      const nx = normals[a] + normals[c], ny = normals[a + 1] + normals[c + 1], nz = normals[a + 2] + normals[c + 2];
-      const x = dy * nz - dz * ny, y = dz * nx - dx * nz, z = dx * ny - dy * nx;
-      out[s * 3] += x; out[s * 3 + 1] += y; out[s * 3 + 2] += z;
-      out[t * 3] += x; out[t * 3 + 1] += y; out[t * 3 + 2] += z;
-    }
+    const { freeArc } = this;
+    freeArc.fill(half > 0 ? MAX_SAG : 0);
     const position = this.position.array as Float32Array, normal = this.normal.array as Float32Array;
     const { minDot, localHalf, fold, edgeReach, firstCorner, nextCorner, faceNormals, offsetDir } = this;
     this.clearance.reducedVertices = this.clearance.unresolvedPairs = this.clearance.unresolvedFormPairs = 0;
@@ -419,7 +430,17 @@ export class ClothShell {
         const ux = points[c] - points[a], uy = points[c + 1] - points[a + 1], uz = points[c + 2] - points[a + 2];
         const vx = points[d] - points[a], vy = points[d + 1] - points[a + 1], vz = points[d + 2] - points[a + 2];
         const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
-        const fl = Math.hypot(fx, fy, fz);
+        const fl = length3(fx, fy, fz);
+        if (m > n) {
+          // Keep narrow triangles close to their chord, even at a free edge.
+          const longest = Math.sqrt(Math.max(ux*ux + uy*uy + uz*uz, vx*vx + vy*vy + vz*vz,
+            (ux-vx)**2 + (uy-vy)**2 + (uz-vz)**2));
+          const limit = longest > 0 ? 0.1 * fl / longest : 0;
+          for (let k = t; k < t + 3; k++) {
+            const r = seamParent[coarse[k]];
+            freeArc[r] = Math.min(freeArc[r], limit);
+          }
+        }
         if (fl <= 1e-12) {
           faceNormals.fill(0, t, t + 3);
           continue;
@@ -448,39 +469,35 @@ export class ClothShell {
           if (r !== i) minDot[i] = minDot[r];
         }
       }
-      const { rimEnds, rimVertex, rimEdges } = this;
-      if (m === n) {
-        rimEnds.fill(-1);
-        for (let k = 0; k < rimEdges.length; k += 2) {
-          const a = seamParent[rimVertex[rimEdges[k]]], b = seamParent[rimVertex[rimEdges[k+1]]];
-          rimEnds[2*a+1] = rimEnds[2*a+1] === -1 ? b : -2;
-          rimEnds[2*b] = rimEnds[2*b] === -1 ? a : -2;
-        }
+      const { rimEnds, coarseRim } = this;
+      rimEnds.fill(-1);
+      for (let k = 0; k < coarseRim.length; k += 2) {
+        const a = seamParent[coarseRim[k]], b = seamParent[coarseRim[k+1]];
+        rimEnds[2*a+1] = rimEnds[2*a+1] === -1 ? b : -2;
+        rimEnds[2*b] = rimEnds[2*b] === -1 ? a : -2;
       }
       for (let i = 0; i < n; i++) {
         const r = hasSeam ? seamParent[i] : i;
         if (r !== i) { localHalf[i] = localHalf[r]; minDot[i] = minDot[r]; continue; }
-        let alignment = minDot[i] < 0.6 && m === n ? this.foldDirection(i) : minDot[i];
-        if (m === n && alignment > 0 && rimEnds[2*i] >= 0 && rimEnds[2*i+1] >= 0) {
+        let alignment = minDot[i] < 0.6 ? this.foldDirection(i) : minDot[i];
+        if (alignment > 0 && rimEnds[2*i] >= 0 && rimEnds[2*i+1] >= 0) {
           alignment = this.openFold(i, rimEnds[2*i], rimEnds[2*i+1], alignment);
         }
-        // On the unrefined shell keep a positive, tapered offset as long
-        // as it points out of every incident face. Opposed faces get zero.
-        const foldAtten = Math.max(0, Math.min(1, m === n ? alignment / 0.6 : (alignment - 0.15) / 0.45));
+        // Opposed faces get zero offset. Preserve sharp creases when subdividing.
+        const foldAtten = Math.max(0, Math.min(1, alignment / 0.6));
+        if (m > n) freeArc[i] *= Math.max(0, Math.min(1, (minDot[i] - 0.7) / 0.2));
         const curvAtten = 1 / (1 + Math.abs(fold[i]) * half * 3.5);
         localHalf[i] = Math.min(half * foldAtten * curvAtten, 0.12 * (edgeReach[i] || 0.01));
       }
-      for (let v = n, p = 0; v < m; v++, p += 2) {
-        localHalf[v] = 0.5 * (localHalf[parents[p]] + localHalf[parents[p + 1]]);
-      }
-      if (m === n) this.limitLayers(half, form);
+      this.limitLayers(half, form);
     } else {
       localHalf.fill(0);
     }
-    for (let v = 0; v < m; v++) {
+    for (let v = 0; v < n; v++) {
       const h = localHalf[v], o = v * 3;
       if (half > 0 && h === 0) this.clearance.collapsedVertices++;
-      const adjusted = h > 0 && m === n && minDot[v] < 0.6;
+      const adjusted = h > 0 && minDot[v] < 0.6;
+      if (m > n) freeArc[v] = freeArc[seamParent[v]];
       const root = adjusted && hasSeam ? seamParent[v] : v;
       for (let j = 0; j < 3; j++) {
         const nv = normals[o + j];
@@ -489,9 +506,40 @@ export class ClothShell {
         position[m * 3 + o + j] = points[o + j] - offset; normal[m * 3 + o + j] = -nv;
       }
     }
+    // Start from the two *guarded* skin chords. Move them together,
+    // spending only the space left by every incident separating plane.
+    for (let v = n, p = 0; v < m; v++, p += 2) {
+      const i = parents[p], j = parents[p + 1], a = 3*i, c = 3*j, o = 3*v;
+      const dx = points[c] - points[a], dy = points[c + 1] - points[a + 1], dz = points[c + 2] - points[a + 2];
+      const da = dx*normals[a] + dy*normals[a+1] + dz*normals[a+2];
+      const dc = dx*normals[c] + dy*normals[c+1] + dz*normals[c+2];
+      const room = Math.min(freeArc[i], freeArc[j]);
+      const nx = normals[a] + normals[c], ny = normals[a+1] + normals[c+1], nz = normals[a+2] + normals[c+2];
+      const length = length3(nx, ny, nz) || 1;
+      const sag = Math.max(-room, Math.min(room, CURVE * (dc - da) * length / 8));
+      freeArc[v] = room - Math.abs(sag);
+      for (let k = 0; k < 3; k++) {
+        const nv = (normals[a+k] + normals[c+k]) / length, shift = nv * sag;
+        points[o+k] = (points[a+k] + points[c+k]) / 2 + shift;
+        normals[o+k] = normal[o+k] = nv;
+        normal[3*m+o+k] = -nv;
+        position[o+k] = (position[a+k] + position[c+k]) / 2 + shift;
+        position[3*m+o+k] = (position[3*m+a+k] + position[3*m+c+k]) / 2 + shift;
+      }
+    }
+    // The edge faces away from the piece: along the outline's tangent crossed with the surface normal.
+    out.fill(0);
+    for (let e = 0; e < this.rimEdges.length; e += 2) {
+      const s = this.rimEdges[e], t = this.rimEdges[e + 1], a = this.rimVertex[s] * 3, c = this.rimVertex[t] * 3;
+      const dx = points[c] - points[a], dy = points[c + 1] - points[a + 1], dz = points[c + 2] - points[a + 2];
+      const nx = normals[a] + normals[c], ny = normals[a + 1] + normals[c + 1], nz = normals[a + 2] + normals[c + 2];
+      const x = dy * nz - dz * ny, y = dz * nx - dx * nz, z = dx * ny - dy * nx;
+      out[s * 3] += x; out[s * 3 + 1] += y; out[s * 3 + 2] += z;
+      out[t * 3] += x; out[t * 3 + 1] += y; out[t * 3 + 2] += z;
+    }
     for (let s = 0; s < b; s++) {
       const v = this.rimVertex[s] * 3, r = s * 3, f = (2 * m + s) * 3, k = (2 * m + b + s) * 3;
-      const length = Math.hypot(out[r], out[r + 1], out[r + 2]) || 1;
+      const length = length3(out[r], out[r + 1], out[r + 2]) || 1;
       for (let j = 0; j < 3; j++) {
         // Blend a little of the surface normal in, which rounds the edge the way a turned hem is round.
         const o = out[r + j] / length;
@@ -539,9 +587,9 @@ export class ClothShell {
     }
   }
 
-  private limitPair(a: number, b: number) {
+  private limitPair(a: number, b: number, band: number) {
     const { coarse: tri, room, seamParent: root, clearance } = this;
-    const scale = this.separation(a, b, this.thickness);
+    const scale = this.separation(a, b, band);
     if (scale >= 1) return;
     if (scale === 0) {
       clearance.firstUnresolved ??= [b / 3, a / 3];
@@ -556,6 +604,7 @@ export class ClothShell {
 
   private searchLayers(half: number, form?: FormSurface) {
     const { points: p, coarse: tri, buckets, nextFace, boxes, room, seamParent: root, clearance, seen } = this;
+    if (this.freeArc.length) half += MAX_SAG;
     const band = 2 * half;
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, span = 0;
     for (let t = 0; t < tri.length; t += 3) {
@@ -599,7 +648,7 @@ export class ClothShell {
             const v = root[tri[c]];
             if (v === a0 || v === a1 || v === a2) continue pairs;
           }
-          this.limitPair(a, b);
+          this.limitPair(a, b, band);
         }
       }
     }
@@ -651,7 +700,7 @@ export class ClothShell {
     };
     const ax = 3*tri[a], ay = 3*tri[a+1], az = 3*tri[a+2];
     const bx = 3*faces[b], by = 3*faces[b+1], bz = 3*faces[b+2];
-    let best = 0;
+    let best = 0, spare = 0;
     const axis = (x: number, y: number, z: number) => {
       const u = x*p[ax] + y*p[ax+1] + z*p[ax+2], v = x*p[ay] + y*p[ay+1] + z*p[ay+2], w = x*p[az] + y*p[az+1] + z*p[az+2];
       const q = x*other[bx] + y*other[bx+1] + z*other[bx+2];
@@ -662,7 +711,14 @@ export class ClothShell {
       if (gap*gap > band*band*(x*x+y*y+z*z)) return true;
       const width = (t: number) => Math.max(radius(t,x,y,z), radius(t+1,x,y,z), radius(t+2,x,y,z));
       const reach = width(a) + (form ? 0 : width(b));
-      if (gap > reach) return true;
+      if (gap > reach) {
+        if (!this.freeArc.length) return true;
+        // The straight, offset triangles already clear. Split the remaining
+        // projected gap between movable surfaces with a rounding margin.
+        best = 1;
+        spare = Math.max(spare, (form ? 0.98 : 0.49) * (gap - reach) / length3(x, y, z));
+        return spare >= MAX_SAG;
+      }
       best = Math.max(best, 0.98 * gap / reach);
       return false;
     };
@@ -688,6 +744,12 @@ export class ClothShell {
         const c = 3*faces[b+j], d = 3*faces[b+(j+1)%3];
         const l = other[d]-other[c], m = other[d+1]-other[c+1], n = other[d+2]-other[c+2];
         if (axis(y*n-z*m, z*l-x*n, x*m-y*l)) return 1;
+      }
+    }
+    if (this.freeArc.length) {
+      for (let j = 0; j < (form ? 3 : 6); j++) {
+        const r = seamParent[tri[j < 3 ? a+j : b+j-3]];
+        this.freeArc[r] = Math.min(this.freeArc[r], spare);
       }
     }
     return best;

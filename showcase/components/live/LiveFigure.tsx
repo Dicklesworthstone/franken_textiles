@@ -591,6 +591,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }, Float32Array.from(flat, v => v / 1000), material.look, {
         sewn: toThree(meshXyz),
         edge: material.edge ?? "braid",
+        roundOutline: true,
       });
       garment.tintAmount.value = 0;
       writeClothPoints(settled);
