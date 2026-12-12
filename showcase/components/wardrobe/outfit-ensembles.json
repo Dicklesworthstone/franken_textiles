@@ -11,7 +11,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-4df32172c249.json",
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-69cc9fda07cb.json",
    "head": "smooth",
    "crown": 1.079,
    "cloths": {
@@ -37,7 +37,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-f0a8dac32ed4.json",
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-3bebf87df2fb.json",
    "head": "smooth",
    "crown": 1.081,
    "cloths": {
@@ -66,7 +66,7 @@
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-2436a8307737.json",
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-f7d69c6fa599.json",
    "head": "smooth",
    "crown": 1.029,
    "cloths": {
@@ -96,7 +96,7 @@
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-1bf1ff496298.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-f7333647f907.json",
    "head": "smooth",
    "crown": 1.113,
    "cloths": {
@@ -151,7 +151,7 @@
     "pelisse"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-4428b5393b28.json",
+   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-7be727567c0f.json",
    "cloths": {
     "colours": {
      "dark blue wool": "#1d2747",
@@ -176,7 +176,7 @@
     "pelisse"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/accessories-6cd517b04e30.json",
+   "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/accessories-232708fb41be.json",
    "cloths": {
     "colours": {
      "brown fur": "#7a5a3c",
@@ -202,7 +202,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-7fc4ce0f111e.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-eb1046f081d5.json",
    "head": "smooth",
    "crown": 1.098,
    "cloths": {
@@ -228,7 +228,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-be1f7b563fa6.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-19fcc1c85cd5.json",
    "head": "smooth",
    "crown": 1.065,
    "cloths": {
@@ -257,7 +257,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-969126644c89.json",
+   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-56fcf0a1564d.json",
    "cloths": {
     "colours": {
      "dark blue wool": "#1d2747",
@@ -284,7 +284,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-6b6302301563.json",
+   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-4cd7f8128e3f.json",
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -310,7 +310,7 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-b66fcda7b615.json",
+   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-fa23e563c3ba.json",
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -338,7 +338,7 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-966832bcbd6b.json",
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-927dd676071c.json",
    "head": "smooth",
    "crown": 1.15,
    "cloths": {
@@ -368,7 +368,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-c586e7c8717f.json",
+   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-afc23685f6ad.json",
    "head": "smooth",
    "crown": 1.096,
    "cloths": {
