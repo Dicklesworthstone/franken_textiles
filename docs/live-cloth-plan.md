@@ -90,6 +90,16 @@ rest-area-weighted p95 across poses. The peak is a separate single-element maxim
 | Solver | Poses checked | Held RMS (mm) | Minimum signed body gap (mm) | Self piercings | Peak p95 | Peak principal extension |
 |---|---:|---:|---:|---:|---:|---:|
 | VBD, 14 sweeps | 120 | 0.88 | 1.747 | 0 | 6.67% | 20.38%, frame 62, triangle 1600 |
+| Guarded NeDO, 5 iterations + 14 VBD sweeps | 120 | 0.52 | 1.948 | 0 | 6.61% | 20.77%, frame 61, triangle 1600 |
+
+Both passed the hold and contact criteria. Neither dropped a candidate or produced a
+nonfinite vertex. The shared maximum occurs at the left underarm. At that instant the
+element-count median over the whole garment was 0.35% for VBD and 0.22% for NeDO.
+The NeDO guard recorded improvement over the start on 596 of 600 motion substeps
+and rolled back the final proposal 54 times. A substep can count in both totals.
+The serialized checks took 615.5 and 1,143.5 seconds of wall time respectively,
+excluding initial settling, on Chromium 159 SwiftShader in concurrent runs. These
+are functional test durations, with no hardware or interactive speed claim.
 
 At frame 60, both solvers put the highest principal extension on **the same triangle**,
 1136, on the right sleeve at the underarm junction. VBD gave 20.13% principal, 18.56%

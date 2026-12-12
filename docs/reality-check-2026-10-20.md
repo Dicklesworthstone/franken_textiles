@@ -4818,3 +4818,22 @@ Locate the earliest failing stage. A source crossing needs a solver or initial-s
 | Same command with `LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=vbd` | **Failed.** Old contact search stopped on three piercings at pose 81. The revised search cleared all 120 sampled poses but missed the 3 mm drift limit by 0.10 mm. The first attempt stopped after pose 41 with SIGTERM. |
 | Direct `ClothShell` and segment–triangle checks on baked inputs and the two solo recordings | Three initial poses, 39 sewn bolero and 19 sewn trouser states. No detected piercing. At four display vertices on 18 trouser states the visible surfaces still touch. See the [geometry and sampling limits](live-cloth-plan.md#moving-contact-and-displayed-thickness). |
 | In `showcase`, `LIVE_AUDIT_EVERY_FRAME=1 LIVE_SECONDS=2 LIVE_CLOTH=shirting LIVE_SOLVER=vbd node --test --test-name-pattern='follows a scripted pose' scripts/live-engine.test.mjs` | Passed with normal startup, all 120 poses, zero detected piercings or overflow, 0.88 mm held drift, +1.747 mm minimum signed gap. Area p95 reached 6.67% and the largest extension was 20.38%. Two attempts were interrupted before the complete run. |
+| Same normal-start command with `LIVE_SOLVER=nedo` | Passed. All 120 poses, zero detected piercings or overflow, 0.52 mm held drift, +1.948 mm minimum signed gap. Area p95 reached 6.61%, peak 20.77%. A previous run stopped at frame 32 with SIGTERM. |
+
+### What to do with this result
+
+**Use the exact recordings for visual review. Keep live poses provisional.** The production
+worker, motion optimizer and displayed shell answer different questions. Both ordinary-start
+runs passed the discrete motion criteria. Their shared maximum at the left underarm suggests
+a focused test of that seam, arm range, body deformation and material response. It does
+not identify a cause. Check the pose against native IPC at the same timestep and mesh, then
+change resolution, contact and the load curve separately. The normal-start comparison,
+including a matched right-sleeve sample at frame 60, is in the [live cloth results](live-cloth-plan.md#moving-contact-and-displayed-thickness).
+
+The audit, failure controls and replay fixes close nine of the 21 new issues. Keep the other
+12 open for independent verification, continuous contact, display clearance, worker timing,
+measured construction data, matched histories and hardware trials. Recheck all 18 deployed
+assets after publication. The public probe still failed on six module hashes and six missing
+FPZ1 windows after the remote reached `529e246b`. Native changes to closures and placement
+landed concurrently. The earlier workspace results do not qualify those changes or certify
+a single G5 revision. No measured fabric match, physical fit or hardware frame rate is established.
