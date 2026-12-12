@@ -80,8 +80,8 @@ export default function OutfitPiece({ id }: { id: string }) {
 
       <section className="ow-chapter" aria-labelledby="ow-patterns">
         <div className="ow-chapter-head"><span>{num()}</span><h2 id="ow-patterns">The patterns</h2>
-          <p>Every seam matched, every ease checked, ready to print. Print at 100 % and check the test square before
-            cutting.</p></div>
+          <p>Check the seam and ease results for your size below. Print at 100 % and measure the test square
+            before cutting.</p></div>
         {outfit.garments.map(g => <article key={g.id} className="ow-garment">
           <header><h3>{g.name}</h3><p>{g.how}</p></header>
           <div className="ow-garment-sizes">
