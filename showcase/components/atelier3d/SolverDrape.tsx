@@ -163,29 +163,64 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
 /** Hair over a fur part: shells pushed out along the normals, each keeping fewer strands than the one below, so the
  *  surface reads as a pile and not as a painted sheet. */
 function furShells(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[]) {
-  const shells = new T.Group(), layers = 9, length = 0.012;
-  const size = 64, pixels = new Uint8Array(size * size * 4);
+  const shells = new T.Group(), layers = 12, length = 0.014;
+  // one strand per texel, its height a random fraction: an alpha map is read from the green channel
+  const size = 128, pixels = new Uint8Array(size * size * 4);
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < size * size; i++) { const v = random(); pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255; pixels[i * 4 + 3] = Math.floor(v * 255); }
-  const strands = new T.DataTexture(pixels, size, size); strands.wrapS = strands.wrapT = T.RepeatWrapping; strands.needsUpdate = true;
+  for (let i = 0; i < size * size; i++) { const v = Math.floor(random() * 255); pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = v; pixels[i * 4 + 3] = 255; }
+  const strands = new T.DataTexture(pixels, size, size); strands.wrapS = strands.wrapT = T.RepeatWrapping;
+  strands.magFilter = strands.minFilter = T.NearestFilter; strands.needsUpdate = true;
+  // texels about 0.6 mm across: planar coordinates from the side and the front, whichever faces the surface more
   const position = base.getAttribute("position"), normal = base.getAttribute("normal"), uv = new Float32Array(position.count * 2);
-  for (let i = 0; i < position.count; i++) { uv[i * 2] = (position.getX(i) + position.getZ(i)) * 90; uv[i * 2 + 1] = position.getY(i) * 90; }
+  for (let i = 0; i < position.count; i++) {
+    const side = Math.abs(normal.getX(i)) > Math.abs(normal.getZ(i));
+    uv[i * 2] = (side ? position.getZ(i) : position.getX(i)) * 13; uv[i * 2 + 1] = position.getY(i) * 13;
+  }
   for (let k = 1; k <= layers; k++) {
     const g = base.clone(), p = g.getAttribute("position"), h = (k / layers) * length;
     for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + normal.getX(i) * h, p.getY(i) + normal.getY(i) * h, p.getZ(i) + normal.getZ(i) * h);
     g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-    const shade = new T.Color(colour).multiplyScalar(0.7 + 0.45 * k / layers);
-    const m = new T.MeshStandardMaterial({ color: shade, roughness: 1, alphaMap: strands, alphaTest: k / (layers + 1), transparent: false, side: T.DoubleSide });
+    const shade = new T.Color(colour).multiplyScalar(0.55 + 0.6 * k / layers);
+    const m = new T.MeshStandardMaterial({ color: shade, roughness: 1, alphaMap: strands, alphaTest: 0.08 + 0.9 * k / (layers + 1), side: T.DoubleSide });
     shells.add(new T.Mesh(g, m)); disposables.push(g, m);
   }
   disposables.push(strands);
   return shells;
 }
 
-/** Taubin smoothing of the head and neck above the narrowest neck section: hollows (eyes, mouth) and ears go while the
- *  head keeps its size. The rows round the cut stay fixed so the form below is unchanged. */
+/** A plain mannequin head: the head above the narrowest neck section laid on an ellipsoid of its own width, depth and
+ *  height (no face, no ears), blending into the neck over 30 mm, then Taubin-smoothed with the neck so the join is
+ *  even. The hat was solved round the body's own head, so the ellipsoid stays within it at the hat band. */
 function smoothHead(body: T.BufferGeometry) {
+  const pos = body.getAttribute("position"), bb = body.boundingBox!, height = bb.max.y - bb.min.y;
+  let neckY = bb.max.y - 0.15 * height, narrowest = Infinity;
+  const cx = (bb.min.x + bb.max.x) / 2;
+  for (let y = bb.max.y - 0.21 * height; y < bb.max.y - 0.10 * height; y += 0.002) {
+    let half = 0;
+    for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getY(i) - y) < 0.002 && Math.abs(pos.getX(i) - cx) < 0.08) half = Math.max(half, Math.abs(pos.getX(i) - cx));
+    if (half > 0 && half < narrowest) { narrowest = half; neckY = y; }
+  }
+  const head = new T.Box3(), v = new T.Vector3();
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) > neckY + 0.025 && Math.abs(pos.getX(i) - cx) < 0.12) head.expandByPoint(v.fromBufferAttribute(pos, i));
+  const c = head.getCenter(new T.Vector3()), half = head.getSize(new T.Vector3()).multiplyScalar(0.5);
+  half.x *= 0.92; // without the ears
+  c.y = (head.max.y + neckY) / 2; half.y = (head.max.y - neckY) / 2;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y <= neckY || Math.abs(pos.getX(i) - cx) > 0.12) continue;
+    v.fromBufferAttribute(pos, i).sub(c);
+    const t = 1 / Math.hypot(v.x / half.x, v.y / half.y, v.z / half.z);
+    const w = Math.min(1, (y - neckY) / 0.03), blend = w * w * (3 - 2 * w);
+    pos.setXYZ(i, c.x + v.x * (1 + (t - 1) * blend), c.y + v.y * (1 + (t - 1) * blend), c.z + v.z * (1 + (t - 1) * blend));
+  }
+  pos.needsUpdate = true;
+  tidyHead(body);
+}
+
+/** Taubin smoothing of the head and neck above the shoulders: the join between the laid head and the neck evens out
+ *  while the head keeps its size. The rows round the lower edge stay fixed so the form below is unchanged. */
+function tidyHead(body: T.BufferGeometry) {
   const p = body.getAttribute("position"), index = body.getIndex()!, box = body.boundingBox!;
   const top = box.max.y, tall = top - box.min.y, from = top - 0.2 * tall;
   const n = p.count, near: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
@@ -206,7 +241,7 @@ function smoothHead(body: T.BufferGeometry) {
     }
     for (const i of moving) if (p.getY(i) > from + 0.01) p.setXYZ(i, next[i * 3], next[i * 3 + 1], next[i * 3 + 2]);
   };
-  for (let k = 0; k < 60; k++) { pass(0.6); pass(-0.63); }
+  for (let k = 0; k < 20; k++) { pass(0.6); pass(-0.63); }
   p.needsUpdate = true; body.computeVertexNormals();
 }
 
