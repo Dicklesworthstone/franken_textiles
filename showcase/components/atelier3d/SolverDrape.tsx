@@ -192,9 +192,9 @@ function furShells(base: T.BufferGeometry, colour: string, disposables: { dispos
   return shells;
 }
 
-/** A plain mannequin head: the head above the narrowest neck section laid on an ellipsoid of its own width, depth and
- *  height (no face, no ears), blending into the neck over 30 mm, then Taubin-smoothed with the neck so the join is
- *  even. The hat was solved round the body's own head, so the ellipsoid stays within it at the hat band. */
+/** A plain mannequin head for a figure that wears a hat: the body's own head (with its face) is left out above the
+ *  neck, and an egg of the head's own height, width and depth sits on the neck in its place, as on a milliner's
+ *  form. The hat was solved round the body's head, so the egg stays inside it at the hat band. Returns the egg. */
 function smoothHead(body: T.BufferGeometry) {
   const pos = body.getAttribute("position"), bb = body.boundingBox!, height = bb.max.y - bb.min.y;
   let neckY = bb.max.y - 0.15 * height, narrowest = Infinity;
@@ -206,61 +206,20 @@ function smoothHead(body: T.BufferGeometry) {
   }
   const head = new T.Box3(), v = new T.Vector3();
   for (let i = 0; i < pos.count; i++) if (pos.getY(i) > neckY + 0.025 && Math.abs(pos.getX(i) - cx) < 0.12) head.expandByPoint(v.fromBufferAttribute(pos, i));
-  const c = head.getCenter(new T.Vector3()), half = head.getSize(new T.Vector3()).multiplyScalar(0.5);
-  half.x *= 0.92; // without the ears
-  c.y = (head.max.y + neckY) / 2; half.y = (head.max.y - neckY) / 2;
-  // Surfaces inside the head (the eyes, the mouth) would land on the same ellipsoid and show through it: their
-  // triangles go. A vertex well inside the ellipsoid along its own direction is such a surface.
-  const inside = new Uint8Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    if (y <= neckY + 0.01 || Math.abs(pos.getX(i) - cx) > 0.12) continue;
-    v.fromBufferAttribute(pos, i).sub(c);
-    if (Math.hypot(v.x / half.x, v.y / half.y, v.z / half.z) < 0.86) inside[i] = 1;
-  }
-  const index = body.getIndex()!, kept: number[] = [];
+  const c = head.getCenter(new T.Vector3()), size = head.getSize(new T.Vector3());
+  // the head between the neck section and the crown, without the ears and the tip of the nose
+  // the egg starts just below the neck section, so a small child's chin and mouth (close above it) are inside it
+  const bottom = neckY - 0.01, halfY = (head.max.y + 0.004 - bottom) / 2, egg = new T.SphereGeometry(1, 48, 32);
+  egg.scale(size.x * 0.46, halfY, size.z * 0.45);
+  egg.translate(c.x, bottom + halfY, c.z - size.z * 0.02);
+  // leave out the body's triangles above the neck section: the neck below it stays as solved
+  const cut = neckY + 0.004, index = body.getIndex()!, kept: number[] = [];
   for (let t = 0; t < index.count; t += 3) {
     const a = index.getX(t), b = index.getX(t + 1), d = index.getX(t + 2);
-    if (!(inside[a] || inside[b] || inside[d])) kept.push(a, b, d);
+    if (!((pos.getY(a) > cut || pos.getY(b) > cut || pos.getY(d) > cut) && Math.abs(pos.getX(a) - cx) < 0.12)) kept.push(a, b, d);
   }
   body.setIndex(kept);
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    if (y <= neckY || Math.abs(pos.getX(i) - cx) > 0.12) continue;
-    v.fromBufferAttribute(pos, i).sub(c);
-    const t = 1 / Math.hypot(v.x / half.x, v.y / half.y, v.z / half.z);
-    const w = Math.min(1, (y - neckY) / 0.03), blend = w * w * (3 - 2 * w);
-    pos.setXYZ(i, c.x + v.x * (1 + (t - 1) * blend), c.y + v.y * (1 + (t - 1) * blend), c.z + v.z * (1 + (t - 1) * blend));
-  }
-  pos.needsUpdate = true;
-  tidyHead(body);
-}
-
-/** Taubin smoothing of the head and neck above the shoulders: the join between the laid head and the neck evens out
- *  while the head keeps its size. The rows round the lower edge stay fixed so the form below is unchanged. */
-function tidyHead(body: T.BufferGeometry) {
-  const p = body.getAttribute("position"), index = body.getIndex()!, box = body.boundingBox!;
-  const top = box.max.y, tall = top - box.min.y, from = top - 0.2 * tall;
-  const n = p.count, near: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
-  for (let t = 0; t < index.count; t += 3) {
-    const a = index.getX(t), b = index.getX(t + 1), c = index.getX(t + 2);
-    near[a].add(b).add(c); near[b].add(a).add(c); near[c].add(a).add(b);
-  }
-  const moving = [] as number[];
-  for (let i = 0; i < n; i++) if (p.getY(i) > from) moving.push(i);
-  const next = new Float32Array(n * 3);
-  const pass = (factor: number) => {
-    for (const i of moving) {
-      let x = 0, y = 0, z = 0; const k = near[i].size || 1;
-      for (const j of near[i]) { x += p.getX(j); y += p.getY(j); z += p.getZ(j); }
-      next[i * 3] = p.getX(i) + factor * (x / k - p.getX(i));
-      next[i * 3 + 1] = p.getY(i) + factor * (y / k - p.getY(i));
-      next[i * 3 + 2] = p.getZ(i) + factor * (z / k - p.getZ(i));
-    }
-    for (const i of moving) if (p.getY(i) > from + 0.01) p.setXYZ(i, next[i * 3], next[i * 3 + 1], next[i * 3 + 2]);
-  };
-  for (let k = 0; k < 20; k++) { pass(0.6); pass(-0.63); }
-  p.needsUpdate = true; body.computeVertexNormals();
+  return egg;
 }
 
 export default function SolverDrape(props: SolverDrapeProps) {
@@ -391,10 +350,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const floor = shadowFloor(box.min.y - 0.0005, 0.26); floor.mesh.position.x = stand.x; floor.mesh.position.z = stand.z;
       const mount = new T.Group(); scene.add(mount); mount.add(floor.mesh); disposables.push(floor);
       let faces: ArrayLike<number> = bodyIndex;
+      let headEgg: T.BufferGeometry | null = null;
       if (headless && headMode === "smooth") {
         // A plain mannequin head under a hat: the head and neck above the shoulders smoothed (Taubin, so it keeps its
         // size) until the face's hollows and the ears are gone. The hat was solved round the body's own head.
-        smoothHead(body);
+        headEgg = smoothHead(body);
       } else if (headless) {
         // DrapeRoomScene's tailor's form: the narrowest section within 80 mm of the axis, searched 10-21 % of the
         // form's height below its top (the drape room's 110-200 mm on its own form), ends the form under a cap.
@@ -446,6 +406,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
         disposables.push(wood, iron);
       }
       const figure = new T.Mesh(body, form); figure.castShadow = figure.receiveShadow = true; mount.add(figure);
+      if (headEgg) {
+        const egg = new T.Mesh(headEgg, form); egg.castShadow = egg.receiveShadow = true; mount.add(egg);
+        disposables.push(headEgg);
+      }
       const extras = worn ? wornPieces(worn, disposables) : null;
       if (extras) { extras.visible = false; mount.add(extras); }
 
