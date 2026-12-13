@@ -267,6 +267,14 @@ impl QualificationStatus {
             why: why.into(),
         }
     }
+
+    fn collider_only(reason: &str) -> Self {
+        Self {
+            pass: false,
+            collider_pass: true,
+            why: format!("collider bands passed, but {reason}; wearer tightness stays advisory"),
+        }
+    }
 }
 
 fn digest(value: &impl Serialize) -> Result<String, Refusal> {
@@ -520,7 +528,9 @@ pub fn check_qualification(
             "{qualify_path_display} is unreadable (an interrupted run?): rerun `ftx qualify --ws {ws_display}`"
         ));
     }
-    if rec.get("pass").and_then(Value::as_bool) != Some(true) {
+    if rec.get("pass").and_then(Value::as_bool) != Some(true)
+        || rec.get("collider_pass").is_some_and(|v| v != true)
+    {
         return QualificationStatus::unqualified(
             "the qualification run did not pass: the sim cannot tell tight from easy here",
         );
@@ -625,38 +635,22 @@ pub fn check_qualification(
         );
     }
 
-    if rec.get("posed_chest_girth_mm").is_some() {
-        let Some(posed) = rec["posed_chest_girth_mm"]
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-        else {
-            return QualificationStatus {
-                pass: false,
-                collider_pass: true,
-                why: "collider bands passed, but posed_chest_girth_mm is invalid; wearer tightness stays advisory".into(),
-            };
-        };
-        let Some(target) = rec
-            .get("input_chest_mm")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-        else {
-            return QualificationStatus {
-                pass: false,
-                collider_pass: true,
-                why: "collider bands passed, but chest target is absent from measurements so wearer tightness stays advisory".into(),
-            };
-        };
-        let residual = posed - target;
-        if residual.abs() > MAX_QUALIFIED_GIRTH_RESIDUAL_MM {
-            return QualificationStatus {
-                pass: false,
-                collider_pass: true,
-                why: format!(
-                    "collider bands passed, but posed chest girth ({posed:.1} mm) differs from input chest ({target:.1} mm) by {residual:+.1} mm (max ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm); wearer tightness stays advisory"
-                ),
-            };
-        }
+    // A passing collider receipt alone cannot establish alignment with the wearer.
+    let girth = |key: &str| rec[key].as_f64().filter(|v| v.is_finite() && *v > 0.0);
+    let Some(posed) = girth("posed_chest_girth_mm") else {
+        return QualificationStatus::collider_only("posed_chest_girth_mm is missing or invalid");
+    };
+    let Some(target) = girth("input_chest_mm") else {
+        return QualificationStatus::collider_only("the chest target is absent or invalid");
+    };
+    let residual = posed - target;
+    if residual.abs() > MAX_QUALIFIED_GIRTH_RESIDUAL_MM {
+        return QualificationStatus::collider_only(&format!(
+            "posed chest girth ({posed:.1} mm) differs from input chest ({target:.1} mm) by {residual:+.1} mm (max ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm)"
+        ));
+    }
+    if rec.get("wearer_target_aligned").is_some_and(|v| v != true) {
+        return QualificationStatus::collider_only("the report does not confirm wearer alignment");
     }
 
     QualificationStatus {
@@ -680,9 +674,8 @@ fn landmark_body_residual_issue(
                 .and_then(|p| p["body"].as_str())
         })
         .unwrap_or(point_id);
-    if !ftx_body::is_girth(body_key) {
-        return None;
-    }
+    // Metrics already selected a girth *pattern* check. Its tape target can
+    // be a width (e.g. the bolero's across_back) and still needs evidence.
     let body = sim_report.get("body")?;
     if let Some(tape) = body["fit"]["tape"].as_object() {
         let Some(entry) = tape.get(body_key) else {
@@ -716,8 +709,11 @@ fn landmark_body_residual_issue(
                 "{body_key} accepted-shape residual ({res:+.1} mm) exceeds ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm"
             ));
         }
+        return None;
     }
-    None
+    Some(format!(
+        "{body_key} has no body-fit or measurement comparison residual"
+    ))
 }
 
 fn rewrite_gating_and_advisory(sim_report: &mut Value, demote: &[String]) {
@@ -1000,7 +996,11 @@ mod tests {
         assert!(!q.pass);
         assert!(q.why.contains("did not pass"));
 
-        let passed_doc = json!({"pass": true, "measurements_sha256": "abc", "fabric_key": [260, 8000, 3e-5], "engine": "ftx", "qualification_basis":basis});
+        let passed_doc = json!({
+            "pass": true, "measurements_sha256": "abc", "fabric_key": [260, 8000, 3e-5],
+            "engine": "ftx", "qualification_basis": basis,
+            "posed_chest_girth_mm": 540.0, "input_chest_mm": 540.0
+        });
         let q = check_qualification(
             Some(Ok(&passed_doc)),
             "ws/qualification/qualify.json",
@@ -1116,6 +1116,35 @@ mod tests {
         let ok = check_qualification(Some(Ok(&aligned)), "q", "ws", "abc", Some(&fab), &basis);
         assert!(ok.pass && ok.collider_pass, "{ok:?}");
 
+        for (posed, qualifies) in [
+            (535.0, true),
+            (545.0, true),
+            (534.999, false),
+            (545.001, false),
+        ] {
+            let mut doc = aligned.clone();
+            doc["posed_chest_girth_mm"] = json!(posed);
+            let q = check_qualification(Some(Ok(&doc)), "q", "ws", "abc", Some(&fab), &basis);
+            assert!(q.collider_pass);
+            assert_eq!(q.pass, qualifies, "{q:?}");
+        }
+        let mut incomplete = aligned.clone();
+        incomplete
+            .as_object_mut()
+            .unwrap()
+            .remove("posed_chest_girth_mm");
+        incomplete["wearer_target_aligned"] = json!(true);
+        let q = check_qualification(Some(Ok(&incomplete)), "q", "ws", "abc", Some(&fab), &basis);
+        assert!(q.collider_pass && !q.pass, "{q:?}");
+        assert!(q.why.contains("posed_chest_girth_mm"));
+        for key in ["collider_pass", "wearer_target_aligned"] {
+            let mut doc = aligned.clone();
+            doc[key] = json!(false);
+            let q = check_qualification(Some(Ok(&doc)), "q", "ws", "abc", Some(&fab), &basis);
+            assert!(!q.pass, "{q:?}");
+            assert_eq!(q.collider_pass, key == "wearer_target_aligned");
+        }
+
         let unaligned = json!({
             "pass": true,
             "measurements_sha256": "abc",
@@ -1179,6 +1208,14 @@ mod tests {
         let ok = check_qualification(Some(Ok(&doc)), "q", "ws", "abc", None, &basis);
         assert!(ok.pass && ok.collider_pass, "{ok:?}");
 
+        let mut incomplete = doc.clone();
+        incomplete
+            .as_object_mut()
+            .unwrap()
+            .remove("posed_chest_girth_mm");
+        let q = check_qualification(Some(Ok(&incomplete)), "q", "ws", "abc", None, &basis);
+        assert!(q.collider_pass && !q.pass, "{q:?}");
+
         let missing_second = json!({
             "body_sha256": body_sha,
             "material_sha256": null,
@@ -1230,10 +1267,12 @@ mod tests {
     fn gate_tightness_with_spec_demotes_unaligned_landmark_body_residuals() {
         let chest_flag = "chest: fabric stretched around the body (mean 2.3 %, p90 3.1 %)";
         let hip_flag = "hip_line: fabric stretched around the body (mean 2.6 %, p90 3.5 %)";
+        let back_flag = "across_back: fabric stretched around the body (mean 2.4 %, p90 3.0 %)";
         let fit_spec = json!({
             "points": [
                 {"id": "chest", "body": "chest"},
-                {"id": "hip_line", "body": "hip"}
+                {"id": "hip_line", "body": "hip"},
+                {"id": "across_back", "kind": "girth", "body": "across_back"}
             ]
         });
         let qual = QualificationStatus {
@@ -1242,9 +1281,9 @@ mod tests {
             why: "qualified for this body and fabric (ftx engine)".into(),
         };
         let mut sim = json!({
-            "flags": [chest_flag, hip_flag],
-            "gating": [chest_flag, hip_flag],
-            "tightness_gating": [chest_flag, hip_flag],
+            "flags": [chest_flag, hip_flag, back_flag],
+            "gating": [chest_flag, hip_flag, back_flag],
+            "tightness_gating": [chest_flag, hip_flag, back_flag],
             "advisory": [],
             "body": {
                 "fit": {
@@ -1259,8 +1298,20 @@ mod tests {
         assert_eq!(sim["tightness_qualified"], true);
         assert_eq!(sim["collider_tightness_qualified"], true);
         assert_eq!(sim["gating"], json!([chest_flag]));
-        assert_eq!(sim["advisory"], json!([hip_flag]));
+        assert_eq!(sim["advisory"], json!([hip_flag, back_flag]));
         assert!(note.contains("hip body-fit residual (-9.4 mm) exceeds ±5.0 mm"));
+        assert!(note.contains("across_back was not fitted to a measured target"));
+
+        sim["body"] = json!({"measurement_comparison":[{"name":"chest","residual_mm":5.0}]});
+        assert_eq!(
+            gate_tightness_with_spec(&mut sim, &qual, Some(&fit_spec)),
+            None
+        );
+        sim["body"] = json!({"fit":{"tape":null}});
+        let note = gate_tightness_with_spec(&mut sim, &qual, Some(&fit_spec)).unwrap();
+        assert!(note.contains("chest"));
+        assert_eq!(sim["gating"], json!([]));
+        assert_eq!(sim["advisory"], json!([chest_flag, hip_flag, back_flag]));
     }
 
     #[test]
@@ -1287,7 +1338,8 @@ mod tests {
             "measurements_sha256": "abc",
             "fabric_key": [260, 8000, 3e-5],
             "engine": "ftx",
-            "qualification_basis": legacy_basis
+            "qualification_basis": legacy_basis,
+            "posed_chest_girth_mm": 540.0, "input_chest_mm": 540.0
         });
         let mut ds_basis = legacy_basis.clone();
         ds_basis["physics_sha256"] = json!(ds_sha);
