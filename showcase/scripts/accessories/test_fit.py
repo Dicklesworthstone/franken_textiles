@@ -10,7 +10,8 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (beret, boots, bow, bullion_epaulettes, frills, gaiters, lacing, medal, pelt,
+from items import (beret, boots, bow, bullion_epaulettes, dress_fastening, dress_waist, drum,
+                   frills, gaiters, lacing, medal, pelt,
                    prussian_facings, sash, shirt_front, slung_pelisse, waistband, zouave_buttonholes,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
                    _clip_strip, _egg_band, _map_flat, _piece_to_board)
@@ -180,6 +181,30 @@ class CostumeFit(unittest.TestCase):
             self.assertAlmostEqual(np.linalg.norm(flat[1]-flat[0]), .014)
             placed, normals = _map_flat(drape, host, flat)
             np.testing.assert_allclose(slit[-2:], placed+.0015*normals, atol=1e-9)
+
+    def test_dress_fastens_once_at_each_mark_and_keeps_both_sling_ends(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        dress = data["renaissance-dress"]["toddler-2y"]["dress"]["drape"]
+        path = str(SITE / "public") + dress["source"]
+        fig, m = Figure(Drape(path), .87), Mesh()
+        pattern = json.loads(Path(path+"-pattern.json").read_text())
+        dress_fastening(m, fig.d, pattern)
+        buttons = m.parts["back_buttons"]["v"]
+        self.assertEqual(len(buttons), 5)
+        self.assertEqual(len(m.parts["back_loops"]["v"]), 5)
+        for button in buttons:
+            self.assertAlmostEqual(np.linalg.norm(button-button.mean(0), axis=1).max(), .0055)
+        self.assertTrue(np.all(np.diff(np.mean(buttons, axis=1)[:, 2]) < -.025))
+        dress_waist(m, fig, colour="#ec8fb9")
+        self.assertAlmostEqual(np.ptp(m.parts["dress_sash"]["v"][0][:, 2]), .03)
+        drum(m, fig, side=1, z=fig.waist_z-.099, radius=.083, depth=.107,
+             shell=["#68311c"], hoop="#2a1d14")
+        strap = m.parts["drum_webbing"]["v"][0][:-2].reshape(-1, 4, 3)
+        np.testing.assert_allclose(np.linalg.norm(strap[:, 0]-strap[:, 3], axis=1), .014)
+        path = strap.mean(1)
+        np.testing.assert_allclose(path[[-1, 0]], np.mean(m.parts["drum_lugs"]["v"], axis=1), atol=1e-8)
+        self.assertLess(abs(path[:, 2].max()-fig.shoulder(-1)[2]), .024)
+        self.assertGreater(path[:, 1].max(), fig.axis[1]+.05)
 
     def test_renaissance_tails_bridge_the_gathered_skirt(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
