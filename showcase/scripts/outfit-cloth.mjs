@@ -9,19 +9,19 @@ import { fileURLToPath } from "node:url";
 // Every cloth named on a costume sheet. A sheet naming any other refuses to draw: add it here.
 export const CLOTH_COLOURS = {
   // blues
-  "dark blue wool": "#1d2747", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#2346a0", "blue wool": "#2a4aa0",
+  "dark blue wool": "#1d2747", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#2f5592", "blue wool": "#22408f",
   "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78", "black velvet": "#141214",
   // reds
-  "madder red wool": "#8c1f1c", "red wool": "#b0262a", "scarlet wool": "#c02a2a", "crimson wool": "#7a1f2b",
+  "madder red wool": "#761618", "red wool": "#b0262a", "scarlet wool": "#c02a2a", "crimson wool": "#5e1420",
   "red felt": "#9c1f1c", "rust felt": "#8a3b22",
   // greens
-  "dark green wool": "#2f4636", "green wool": "#2f7a4f", "bottle green wool": "#24503a",
+  "dark green wool": "#2b4134", "green wool": "#2f7a4f", "bottle green wool": "#24503a",
   // others
   "black wool": "#1b1b1f", "black felt": "#1b1b1f", "teal wool": "#1d5c63", "teal felt": "#1d5c63",
   "yellow wool": "#d9a62a", "pink wool": "#e07fa6", "white wool": "#ece6d6", "white linen": "#ece6d6",
   "white cotton": "#f3efe6", "natural linen": "#d9ceb4", "buckram": "#e6dcc4",
   // leather, fur, metal-look
-  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "black leather": "#232121", "suede": "#7a6550",
+  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "rust-brown leather": "#6e4428", "black leather": "#232121", "suede": "#4f3a28",
   "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#3b2a20", "black fur": "#1d1a18",
   "grey wolf fur": "#9a8f80", "pewter vinyl": "#6e6c68", "bronze vinyl": "#8a6a3c", "horn-coloured felt": "#d8ccb0",
   // lace and braid as cloth (a lace belt, a lace-covered collar, a sabretache face)
