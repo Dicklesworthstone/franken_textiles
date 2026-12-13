@@ -192,6 +192,53 @@ function dressSurface(m: T.MeshStandardMaterial, kind: string, grain: T.Texture)
   };
 }
 
+/** Cut the form at an actual horizontal section. A bounding ellipse around
+ * the hips or neck can project right through a close-fitting shirt. */
+function endPlate(body: T.BufferGeometry, y: number, depth: number, axis: number, reach = Infinity) {
+  const pos = body.getAttribute("position"), normal = body.getAttribute("normal"), faces = body.getIndex()!;
+  const xyz = Array.from(pos.array), ns = Array.from(normal.array), keep: number[] = [];
+  const inside = (i: number) => (pos.getY(i)-y)*depth <= 0;
+  const rim: T.Vector3[] = [];
+  for (let t = 0; t < faces.count; t += 3) {
+    const a = faces.getX(t), b = faces.getX(t+1), c = faces.getX(t+2);
+    // The gap between the arms and the trunk separates whole triangles.
+    const arm = Math.abs((pos.getX(a)+pos.getX(b)+pos.getX(c))/3-axis) >= reach;
+    if (arm || (inside(a) && inside(b) && inside(c))) { keep.push(a,b,c); continue; }
+    if (!inside(a) && !inside(b) && !inside(c)) continue;
+    const polygon: number[] = [];
+    const cut: T.Vector3[] = [];
+    for (const [i,j] of [[a,b],[b,c],[c,a]]) {
+      if (inside(i)) polygon.push(i);
+      if (inside(i) === inside(j)) continue;
+      const u = (y-pos.getY(i))/(pos.getY(j)-pos.getY(i));
+      const p = new T.Vector3().fromBufferAttribute(pos, i).lerp(new T.Vector3().fromBufferAttribute(pos, j), u);
+      const n = new T.Vector3().fromBufferAttribute(normal, i).lerp(new T.Vector3().fromBufferAttribute(normal, j), u);
+      if (u > 0 && u < 1) {
+        polygon.push(xyz.length/3);
+        xyz.push(p.x,p.y,p.z); ns.push(n.x,n.y,n.z);
+      }
+      // Match the linen form's vertex shader, including its inward offset.
+      cut[inside(i) ? 1 : 0] = p.addScaledVector(n, -FORM_INSET);
+    }
+    if (!cut[0].equals(cut[1])) rim.push(cut[0], cut[1]);
+    for (let i=2; i<polygon.length; i++) keep.push(polygon[0], polygon[i-1], polygon[i]);
+  }
+  body.setAttribute("position", new T.Float32BufferAttribute(xyz, 3));
+  body.setAttribute("normal", new T.Float32BufferAttribute(ns, 3));
+  body.setIndex(keep);
+  const centre = new T.Box3().setFromPoints(rim).getCenter(new T.Vector3());
+  centre.y = y + depth;
+  const end = (v: T.Vector3) => v.clone().lerp(centre, .08).setY(centre.y);
+  const points: T.Vector3[] = [];
+  for (let i=0; i+1<rim.length; i+=2) {
+    const a = rim[i], b = rim[i+1], l = end(a), r = end(b);
+    points.push(a, b, l, l, b, r, l, r, centre);
+  }
+  const geometry = new T.BufferGeometry().setFromPoints(points);
+  geometry.computeVertexNormals();
+  return { geometry, centre };
+}
+
 /** Soft contact below the two soles supplements the long directional shadow.
  * Coordinates here are already rotated into the studio's y-up frame. */
 function shoeShadows(group: T.Group, soles: T.BufferGeometry, disposables: { dispose(): void }[]) {
@@ -426,7 +473,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
     // The camera shows `span` either side of its target vertically and at least `reach` either side horizontally.
     let span = 0.5, reach = 0.34, aspect = 1, steered = false;
     // Where the form stands in the solver's frame: its floor height and the middle of its footprint.
-    const stand = new T.Vector3(), place2 = new T.Vector2();
+    const stand = new T.Vector3();
     const draw = () => renderer.render(scene, camera);
     const project = () => {
       const half = Math.max(span, reach / aspect);
@@ -489,7 +536,6 @@ export default function SolverDrape(props: SolverDrapeProps) {
       stand.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
       const floor = shadowFloor(box.min.y - 0.0005, 0.26); floor.mesh.position.x = stand.x; floor.mesh.position.z = stand.z;
       const mount = new T.Group(); scene.add(mount); mount.add(floor.mesh); disposables.push(floor);
-      let faces: ArrayLike<number> = bodyIndex;
       let headEgg: T.BufferGeometry | null = null;
       if (headless && headMode === "smooth") {
         // Keep a continuous milliner's form whether or not the costume includes a hat.
@@ -504,20 +550,14 @@ export default function SolverDrape(props: SolverDrapeProps) {
           for (let i = 0; i < at3.count; i++) if (Math.abs(at3.getY(i) - y) < 0.002 && Math.abs(at3.getX(i) - stand.x) < 0.08) half = Math.max(half, Math.abs(at3.getX(i) - stand.x));
           if (half > 0 && half < narrowest) { narrowest = half; neckY = y; }
         }
-        const ring = new T.Box3(), point = new T.Vector3(), kept: number[] = [];
-        for (let i = 0; i < at3.count; i++) if (Math.abs(at3.getY(i) - neckY) < 0.006) ring.expandByPoint(point.set(at3.getX(i), at3.getY(i), at3.getZ(i)));
-        const above = (i: number) => at3.getY(i) > neckY + 0.006;
-        for (let t = 0; t < faces.length; t += 3) if (!(above(faces[t]) || above(faces[t + 1]) || above(faces[t + 2]))) kept.push(faces[t], faces[t + 1], faces[t + 2]);
-        body.setIndex(kept); faces = kept;
-        const walnut = new T.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.5 });
-        const cap = new T.Mesh(new T.CylinderGeometry(1, 1.04, 0.017, 64), walnut), centre = ring.getCenter(new T.Vector3()), size = ring.getSize(new T.Vector3());
-        cap.scale.set(size.x / 2 * 1.05, 1, size.z / 2 * 1.05); cap.position.set(centre.x, neckY + 0.0045, centre.z);
+        const walnut = new T.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.5, side: T.DoubleSide });
+        const cap = new T.Mesh(endPlate(body, neckY, .013, stand.x).geometry, walnut);
         cap.castShadow = cap.receiveShadow = true; mount.add(cap); disposables.push(cap.geometry, walnut);
       }
       if (mountAt !== undefined) {
         // The solver draped the garment on the whole body. Below the line the pelvis and legs are left out
         // and a plate, a pole and a base are drawn, as on a museum jacket form.
-        const hip = stand.y + mountAt, at3 = body.getAttribute("position"), kept: number[] = [];
+        const hip = stand.y + mountAt, at3 = body.getAttribute("position");
         const inBand = (i: number) => at3.getY(i) > hip - 0.02 && at3.getY(i) < hip + 0.06;
         // The trunk's half-width at the line: the central run of offsets from the axis up to the first gap over 40 mm.
         // On a child's form the hanging arms cross the line beside the hip (the 870 mm form's trunk ends at 0.10 m and
@@ -528,19 +568,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
         offsets.sort((a, b) => a - b);
         let trunk = TRUNK_HALF_WIDTH;
         for (let k = 1; k < offsets.length; k++) if (offsets[k] - offsets[k - 1] > 0.04) { trunk = offsets[k - 1] + 0.01; break; }
-        const below = (i: number) => at3.getY(i) < hip && Math.abs(at3.getX(i) - stand.x) < trunk;
-        const section = new T.Box2();
-        // The plate is as wide as the trunk anywhere it overlaps it.
-        for (let i = 0; i < at3.count; i++) if (inBand(i) && Math.abs(at3.getX(i) - stand.x) < trunk) section.expandByPoint(place2.set(at3.getX(i), at3.getZ(i)));
-        // A triangle that reaches below the line goes entirely, so the ragged edge is above it and inside the plate.
-        for (let t = 0; t < faces.length; t += 3) if (!(below(faces[t]) || below(faces[t + 1]) || below(faces[t + 2]))) kept.push(faces[t], faces[t + 1], faces[t + 2]);
-        body.setIndex(kept);
-        const wood = new T.MeshStandardMaterial({ color: "#4f4133", roughness: 0.58 }), iron = new T.MeshStandardMaterial({ color: "#2a2d2b", roughness: 0.46, metalness: 0.62 });
-        const centre = section.getCenter(new T.Vector2()), size = section.getSize(new T.Vector2()).multiplyScalar(0.5);
-        const plate = new T.Mesh(new T.CylinderGeometry(1, 0.97, 0.06, 56), wood);
-        plate.scale.set(size.x + 0.009, 1, size.y + 0.009); plate.position.set(centre.x, hip + 0.012, centre.y);
-        const pole = new T.Mesh(new T.CylinderGeometry(0.014, 0.014, hip - stand.y - 0.018, 24), iron); pole.position.set(centre.x, (hip + stand.y) / 2 - 0.009, centre.y);
-        const foot = new T.Mesh(new T.CylinderGeometry(0.17, 0.19, 0.02, 56), iron); foot.position.set(centre.x, stand.y + 0.01, centre.y);
+        const wood = new T.MeshStandardMaterial({ color: "#4f4133", roughness: 0.58, side: T.DoubleSide }), iron = new T.MeshStandardMaterial({ color: "#2a2d2b", roughness: 0.46, metalness: 0.62 });
+        const { geometry, centre } = endPlate(body, hip, -.018, stand.x, trunk);
+        const plate = new T.Mesh(geometry, wood);
+        const pole = new T.Mesh(new T.CylinderGeometry(0.014, 0.014, centre.y - stand.y, 24), iron); pole.position.set(centre.x, (centre.y + stand.y) / 2, centre.z);
+        const foot = new T.Mesh(new T.CylinderGeometry(0.17, 0.19, 0.02, 56), iron); foot.position.set(centre.x, stand.y + 0.01, centre.z);
         for (const part of [plate, pole, foot]) { part.castShadow = part.receiveShadow = true; mount.add(part); disposables.push(part.geometry); }
         disposables.push(wood, iron);
       }
