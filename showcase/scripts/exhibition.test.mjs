@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { createHash, webcrypto } from "node:crypto";
 import ts from "typescript";
 import { chromium } from "playwright-core";
+import sharp from "sharp";
 
 const site = process.env.FTX_STUDIO_URL || "http://127.0.0.1:3000";
 let browser;
@@ -19,6 +20,11 @@ const opts = { userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0", viewpo
 
 test("the costume viewer opens dressed at either size and can replay the cut", async () => {
   const page = await browser.newPage({ ...opts, reducedMotion: "no-preference" });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", m => {
+    if (m.type() === "error" && /webgl|shader|framebuffer/i.test(m.text())) errors.push(m.text());
+  });
   page.setDefaultTimeout(90000);
   try {
     await page.goto(site + "/wardrobe/outfits/dress-tunic/");
@@ -36,11 +42,32 @@ test("the costume viewer opens dressed at either size and can replay the cut", a
       }
       await stage.locator(".mk-steps button").first().click();
       assert.equal(await bar.inputValue(), "0");
+      const feet = stage.getByRole("button", { name: "Footwear", exact: true });
+      await feet.click();
+      await page.waitForFunction(() => {
+        const slider = document.querySelector(".ow-drape input[type=range]");
+        return slider.value === slider.max;
+      });
+      assert.equal(await feet.getAttribute("aria-pressed"), "true");
+      // A compiled stage with an empty postprocessing pass can still report
+      // a frame number. Check both dark leather uppers against the lit floor.
+      const { data, info } = await sharp(await stage.locator(".mk-canvas canvas").screenshot())
+        .greyscale().raw().toBuffer({ resolveWithObject: true });
+      for (const half of [0, 1]) {
+        let dark = 0;
+        for (let y = Math.floor(info.height / 2); y < info.height; ++y)
+          for (let x = Math.floor(info.width * half / 2); x < info.width * (half + 1) / 2; ++x)
+            if (data[y * info.width + x] < 40) ++dark;
+        assert.ok(dark > info.width * info.height * .01, "no dark shoe on side " + half);
+      }
+      assert.deepEqual(errors, []);
+      await stage.locator(".mk-steps button").first().click();
       await stage.locator(".mk-steps button").last().click();
       assert.equal(await bar.inputValue(), await bar.getAttribute("max"));
       if (age === "Age 5") {
         // Looking at one garment must not hide the next size's complete look.
         await stage.getByRole("button", { name: "Parade tunic", exact: true }).click();
+        assert.equal(await feet.count(), 0);
         assert.ok((await stage.locator(".ow-drape-tag").innerText()).includes("Parade tunic · Age 5"));
       }
     }

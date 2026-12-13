@@ -15,6 +15,89 @@ export function prepareRenderer(renderer: THREE.WebGLRenderer) {
   renderer.shadowMap.type = THREE.PCFShadowMap;   // hardware-filtered; softness comes from shadow.radius
 }
 
+/** Short-range ambient occlusion for the dressed orthographic view. The shadow
+ * map only sees the key light. A cuff or cord also screens some of the room.
+ * Use the resolved depth from the same draw, including the actual trim. */
+export function costumeShadows(renderer: THREE.WebGLRenderer) {
+  const gl = renderer.getContext();
+  if (!(gl instanceof WebGL2RenderingContext) || !gl.getExtension("EXT_color_buffer_float")) return;
+  // Keep the canvas's antialiasing at the silhouette and around fine threads.
+  const samples = (gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) as Int32Array)
+    .find(n => n === 4 || n === 2);
+  if (!samples) return;
+  const depth = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  const target = new THREE.WebGLRenderTarget(1, 1, { depthTexture: depth, samples, type: THREE.HalfFloatType,
+    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const size = new THREE.Vector2(), scale = new THREE.Vector2();
+  const material = new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false,
+    uniforms: { image: { value: target.texture }, depths: { value: depth }, scale: { value: scale } },
+    vertexShader: "void main() { gl_Position = vec4(position.xy, 0., 1.); }",
+    fragmentShader: `
+      uniform sampler2D image, depths;
+      uniform vec2 scale; // metres per pixel and metres per unit depth
+      float rise(vec2 uv, vec2 stepUV, float base) {
+        return (base - texture2D(depths, uv + stepUV).r) * scale.y;
+      }
+      float slope(vec2 uv, vec2 stepUV, float base) {
+        float a = rise(uv, stepUV, base), b = -rise(uv, -stepUV, base);
+        return abs(a - b) < scale.x ? .5 * (a + b) : abs(a) < abs(b) ? a : b;
+      }
+      void main() {
+        vec2 pixel = 1. / vec2(textureSize(depths, 0));
+        vec2 uv = gl_FragCoord.xy * pixel;
+        vec4 colour = texture2D(image, uv);
+        if (colour.a == 0.) { gl_FragColor = colour; return; }
+        // Resolve linear MSAA coverage before tone mapping. The transparent
+        // canvas expects premultiplied sRGB after the output transfer.
+        colour.rgb /= colour.a;
+        float d = texture2D(depths, uv).r;
+        if (d < 1.) {
+          // Prefer the continuous side at an edge. On a plane, tilted or flat,
+          // every neighbour lies in the tangent plane and contributes zero.
+          vec3 n = normalize(vec3(-slope(uv, vec2(pixel.x, 0.), d),
+                                  -slope(uv, vec2(0., pixel.y), d), scale.x));
+          float sum = 0.;
+          vec2 axis = vec2(1., 0.);
+          for (int i = 0; i < 8; ++i) {
+            float horizon = 0.;
+            for (int j = 0; j < 3; ++j) {
+              float radius = j == 0 ? .0025 : j == 1 ? .007 : .017;
+              vec2 offset = round(axis * max(1., radius / scale.x));
+              vec3 delta = vec3(offset * scale.x, rise(uv, offset * pixel, d));
+              float distanceM = length(delta);
+              float facing = (dot(n, delta) - .00016) / distanceM;
+              horizon = max(horizon, facing * (1. - smoothstep(.005, .035, distanceM)));
+            }
+            sum += horizon;
+            axis = mat2(.707107, .707107, -.707107, .707107) * axis;
+          }
+          colour.rgb *= exp(-1.65 * sum / 8.);
+        }
+        gl_FragColor = colour;
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        gl_FragColor.rgb *= colour.a;
+      }`,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  return {
+    draw(scene: THREE.Scene, camera: THREE.OrthographicCamera) {
+      renderer.getDrawingBufferSize(size);
+      // Avoid allocating a large floating-point multisample target for a print capture.
+      if (!size.x || !size.y || size.x * size.y > 2_500_000) return renderer.render(scene, camera);
+      target.setSize(size.x, size.y);
+      scale.set((camera.top - camera.bottom) / (camera.zoom * size.y), camera.far - camera.near);
+      renderer.setRenderTarget(target);
+      try { renderer.render(scene, camera); }
+      finally { renderer.setRenderTarget(null); }
+      renderer.render(quad, camera);
+    },
+    dispose() { target.dispose(); quad.geometry.dispose(); material.dispose(); },
+  };
+}
+
 export interface StudioLight {
   key: THREE.DirectionalLight;
   /** Aim the key light's shadow at a subject of this centre and radius (metres). */

@@ -9,7 +9,7 @@ import { replayAsset } from "../replayAsset";
 import {cuttingTable,sampleIndex} from "../construction/replay";
 import { dressCloth, unfoldCords } from "./garment";
 import type { Fabric } from "./weave";
-import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
+import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
 import "./solver-drape.css";
 
 // From flat pattern to sewn article: a replay of one packaged `ftx drape` run (scripts/prepare-hussar-drape.py).
@@ -22,7 +22,7 @@ import "./solver-drape.css";
 
 export interface DrapeInfo { frames: number; phases: { fold: number; zip: number; sew: number; drape: number }; sourceFrames: number[] }
 /** Where the camera looks (metres above the floor), half the height it shows, and its angle round the form. */
-export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; elevation?: number }
+export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; footwear?: boolean; elevation?: number }
 export interface DrapeLook { fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string }
 type Pose = (yaw: number, targetCm: number, spanCm: number) => void;
 declare global { interface Window { ftxHussarFrame?: Pose; ftxDressFrameDrape?: Pose; ftxMakingFrame?: Pose } }
@@ -407,10 +407,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
   useEffect(() => { latest.current = { ...props, frame, tinted }; apply.current?.(); });
   const fail = useRef(() => { setFailed(true); play(false); latest.current.onFailure?.(); });
 
-  // A hat exists only on the dressed frame. Selecting it during a
+  // Hats and footwear exist only on the dressed frame. Selecting either during a
   // replay should take the visitor there, even on a second click.
   useEffect(() => {
-    if (!info || !latest.current.views[props.view.preset]?.headwear) return;
+    const view = latest.current.views[props.view.preset];
+    if (!info || !(view?.headwear || view?.footwear)) return;
     play(false);
     setFrame(info.frames - 1);
   }, [props.view, info]);
@@ -482,7 +483,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
     let span = 0.5, reach = 0.34, aspect = 1, steered = false;
     // Where the form stands in the solver's frame: its floor height and the middle of its footprint.
     const stand = new T.Vector3();
-    const draw = () => renderer.render(scene, camera);
+    const shadows = accessories && costumeShadows(renderer);
+    if (shadows) disposables.push(shadows);
+    let dressed = false, orienting = false;
+    const draw = () => dressed && shadows ? shadows.draw(scene, camera) : renderer.render(scene, camera);
+    const orbitChanged = () => { if (!orienting) draw(); };
     const project = () => {
       const half = Math.max(span, reach / aspect);
       Object.assign(camera, { left: -half * aspect, right: half * aspect, top: half, bottom: -half });
@@ -491,7 +496,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
     function orient(yaw: number, target: number, half: number, wide = 0.34, elevation = 0.07, x=stand.x, z=stand.z) {
       span = half; reach = wide; camera.zoom = 1; project(); orbit.target.set(x, stand.y + target, z); view3d.retarget(orbit.target);
       camera.position.set(4 * Math.sin(yaw) * Math.cos(elevation), 4 * Math.sin(elevation), 4 * Math.cos(yaw) * Math.cos(elevation)).add(orbit.target);
-      orbit.update(); draw();
+      // A preset also changes garment tint and trim visibility. Let the
+      // caller draw once after those changes, including on the opening frame.
+      orienting = true;
+      try { orbit.update(); } finally { orienting = false; }
     }
     const resize = () => {
       const w = surface.clientWidth, h = surface.clientHeight; if (!w || !h) return;
@@ -514,10 +522,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
     const lost = (e: Event) => { e.preventDefault(); fail.current(); };
     const took = () => { steered = true; };
     const observer = new ResizeObserver(resize); observer.observe(surface); resize();
-    orbit.addEventListener("change", draw); orbit.addEventListener("start", took);
+    orbit.addEventListener("change", orbitChanged); orbit.addEventListener("start", took);
     el.addEventListener("keydown", keydown); el.addEventListener("webglcontextlost", lost);
     const view3d = fullControls(orbit, el, { paint: draw, home: () => followAgain() });
-    const pose: Pose = (yaw, targetCm, spanCm) => { steered = true; orient(yaw, targetCm / 100, spanCm / 100); };
+    const pose: Pose = (yaw, targetCm, spanCm) => { steered = true; orient(yaw, targetCm / 100, spanCm / 100); draw(); };
     if (captureHook && new URLSearchParams(location.search).has("capture")) window[captureHook] = pose;
 
     Promise.all([
@@ -614,7 +622,16 @@ export default function SolverDrape(props: SolverDrapeProps) {
           if (bounds.min.y > neck-.035 && bounds.max.y > temple) headBounds.union(bounds);
         }
       }
+      const feet = extras?.children.filter(p => ["sole", "boots", "shoes", "gaiters"].includes(p.name));
+      const footBounds = feet?.length ? feet.reduce((bounds, p) => bounds.expandByObject(p), new T.Box3()) : null;
       const frameForm = (view:DrapeView) => {
+        if (view.footwear && footBounds && extras?.visible) {
+          const centre = footBounds.getCenter(new T.Vector3()), size = footBounds.getSize(new T.Vector3());
+          const tilt = view.elevation ?? .32, c = Math.abs(Math.cos(view.yaw)), s = Math.abs(Math.sin(view.yaw));
+          const half = .56 * (size.y * Math.cos(tilt) + (size.x*s + size.z*c)*Math.sin(tilt));
+          orient(view.yaw, centre.y-stand.y+.01, half+.015, .55*(size.x*c+size.z*s), tilt, centre.x, centre.z);
+          return;
+        }
         if (view.headwear && headBounds && extras?.visible) {
           const centre = headBounds.getCenter(new T.Vector3()), size = headBounds.getSize(new T.Vector3());
           const s = Math.abs(Math.sin(view.yaw)), c = Math.abs(Math.cos(view.yaw)), tilt = view.elevation ?? .12;
@@ -757,7 +774,23 @@ export default function SolverDrape(props: SolverDrapeProps) {
       // One cord material per kind of braid (all the look's cord colour unless the cloths give a colour per kind).
       const cordMaterials = new Map<string, T.MeshStandardMaterial>();
       const cordMaterial = (kind: string) => {
-        if (!cordMaterials.has(kind)) cordMaterials.set(kind, new T.MeshStandardMaterial({ roughness: .72, metalness: .12, vertexColors: true }));
+        if (!cordMaterials.has(kind)) {
+          const m = new T.MeshStandardMaterial({ roughness: .72, metalness: .12, vertexColors: true });
+          if (worn) {
+            // Lay opposed yarns along the two lobes of the soutache. The fine
+            // diagonal ribs disappear at a distance before they can shimmer.
+            m.onBeforeCompile = shader => {
+              shader.vertexShader = "varying vec2 braidAt;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+                "#include <begin_vertex>\nbraidAt = uv;");
+              shader.fragmentShader = "varying vec2 braidAt;\n" + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+                float turns = (braidAt.y + .68*abs(braidAt.x)) / .00145;
+                float ribs = cos(6.283185 * turns) * (1. - smoothstep(.24, .68, fwidth(turns)));
+                diffuseColor.rgb *= 1. + .29 * ribs;`).replace("#include <roughnessmap_fragment>",
+                "#include <roughnessmap_fragment>\nroughnessFactor -= .14 * ribs;");
+            };
+          }
+          cordMaterials.set(kind, m);
+        }
         return cordMaterials.get(kind)!;
       };
       const buttonMaterial = new T.MeshStandardMaterial({ roughness: 0.32, metalness: 0.83 });
@@ -800,14 +833,24 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const sides = profile.length, geometry = new T.BufferGeometry();
         const vertices = new T.BufferAttribute(new Float32Array(count*sides*3), 3).setUsage(T.DynamicDrawUsage);
         const shades = new T.BufferAttribute(new Float32Array(count*sides*3), 3);
+        const yarn = worn ? new T.BufferAttribute(new Float32Array(count*sides*2), 2) : null;
+        const prior = new T.Vector3(), sample = new T.Vector3();
+        let length = 0;
         const indices: number[] = [];
         for (let i = 0; i < count; i++) for (let j = 0; j < sides; j++) {
           const at = i*sides+j, next = i*sides+(j+1)%sides;
+          if (yarn && j === 0) {
+            carried(cord.anchors[3*i], cord.anchors[3*i+1], cord.anchors[3*i+2], 0, sample, sewn);
+            if (i) length += sample.distanceTo(prior);
+            prior.copy(sample);
+          }
+          yarn?.setXY(at, profile[j][0]*width*.5, length);
           if (i) indices.push(at-sides, next-sides, at, at, next-sides, next);
           const shade = braid ? .48 + .6*Math.max(0, profile[j][1]) : 1;
           shades.setXYZ(at, shade, shade, shade);
         }
         geometry.setIndex(indices).setAttribute("position", vertices).setAttribute("color", shades);
+        if (yarn) geometry.setAttribute("uv", yarn);
         const mesh = new T.Mesh(geometry, cordMaterial(cord.kind ?? "soutache"));
         mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; trim.add(mesh);
         const path = Array.from({ length: count }, () => new T.Vector3());
@@ -892,7 +935,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
           upright(sourceIndex);
           if(onBoard)arrange(points);
           mount.visible=!onBoard;
-          if (extras) extras.visible = index === frameCount - 1;
+          dressed = !!extras && index === frameCount - 1;
+          if (extras) extras.visible = dressed;
           garment!.update(points); carryTrim(look.fabric.thickness);
           threads.visible = stage === 1; if (threads.visible) carryThreads();
           studio.key.shadow.needsUpdate = true; shownFrame = index; el.dataset.frame = String(pack.frames[sourceIndex]);
@@ -922,7 +966,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
     }).catch(() => { if (!signal.aborted) fail.current(); });
     return () => {
       abort.abort(); apply.current = null; if (captureHook && window[captureHook] === pose) delete window[captureHook];
-      observer.disconnect(); view3d.dispose(); orbit.removeEventListener("change", draw); orbit.removeEventListener("start", took); orbit.dispose();
+      observer.disconnect(); view3d.dispose(); orbit.removeEventListener("change", orbitChanged); orbit.removeEventListener("start", took); orbit.dispose();
       el.removeEventListener("keydown", keydown); el.removeEventListener("webglcontextlost", lost);
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();

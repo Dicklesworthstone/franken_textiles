@@ -43,7 +43,7 @@ def zouave(m, f, size):
         it.scabbard(m, f, theta=1.05, waist=w, length=0.34, leather=BROWN, metal=BRASS)
         # photo: the rifle-musket with its bayonet fixed, stood at the order in the right hand
         it.musket(m, f, side=-1, kind="musket", bayonet=0.13)
-        it.shoes(m, f, colour=BLACK)
+        it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
         it.front_panel(m, f, "vest", "cloth", "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.01, half_angle=0.5, lift=0.006)
@@ -52,7 +52,7 @@ def zouave(m, f, size):
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)
         it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=1.4, to_z=w, width=0.018)
         it.musket(m, f, side=-1, kind="musket", sling=TAN)  # photo: a rifle-musket in both hands
-        it.shoes(m, f, colour=BLACK)
+        it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     return top
 
 
@@ -64,7 +64,7 @@ def zouave_turban(m, f, size):
     sash = it.sash(m, f, colour="#3a5fae", centre=w - 0.005, width=0.06)
     it.belt(m, f, colour="#b48c5e", centre=w, width=0.034, buckle="ring", under=sash)
     it.gaiters(m, f, colour="#ece8df")
-    it.shoes(m, f, colour=BLACK)
+    it.shoes(m, f, colour=BLACK, style="gaiter")
     return top
 
 
@@ -103,7 +103,7 @@ def hussar_pelisse(m, f, size):
     else:
         # photo: a dark fur collar; the fronts are edged in dark fur (the pattern's applied fur carries the edges)
         it.fur_collar(m, f, "#3f2b1f", height=0.045, opening=0.4)
-    it.shoes(m, f, colour=BLACK)
+    it.shoes(m, f, colour=BLACK, hose="#212022")
     return None
 
 
@@ -117,7 +117,7 @@ def prussian(m, f, size):
     else:
         top = it.pickelhaube(m, f, leather="#141414", brass=BRASS)
         it.belt(m, f, colour="#5a3a22", centre=w + 0.01, width=0.032, buckle="frame", lift=0.003)
-        it.shoes(m, f, colour=BLACK)
+        it.shoes(m, f, colour=BLACK, hose="#212022")
     # photo: each holds a bolt carbine at the order in the right hand, its muzzle just above the hand
     it.musket(m, f, side=-1, kind="carbine", wood="#7a4526", reach=0.05)
     return top
@@ -135,7 +135,7 @@ def generals(m, f, size):
     it.medal(m, f, "ribbon_bar", "ribbons", ["#1a1a1a", "#f2f2f2", "#3a62b8", "#c8323a", "#e3b23c", "#f2f2f2"], z=chest, theta=.87, size=.067*s)
     it.medal(m, f, "breast_star", "star", [SILVER, "#7a1f2b"], z=chest-.064*s, theta=.95, size=.029*s)
     it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest-.119*s, theta=.87, size=.020*s)
-    it.shoes(m, f, colour=BLACK)
+    it.shoes(m, f, colour=BLACK, hose="#212022")
     return None
 
 
@@ -146,7 +146,7 @@ def dress_tunic(m, f, size):
     it.bullion_epaulettes(m, f, field="#b3171d" if size == "child-5y" else "#2f5c35", metal=GOLD, fringe=GOLD, scale=s)
     it.aiguillette(m, f, colour=GOLD, side=-1)
     it.medal(m, f, "medal", "medal", [GOLD, "#d6262b"], z=f.neck_z - 0.1 * s, theta=.77, size=0.024 * s)
-    it.shoes(m, f, colour=BLACK)
+    it.shoes(m, f, colour=BLACK, hose="#212022")
     return None
 
 
@@ -157,7 +157,7 @@ def landsknecht(m, f, size):
                           plumes=["#e9c33a", "#d8301f"], radius=.15, depth=.42)
     it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
-    it.shoes(m, f, colour=BLACK)
+    it.shoes(m, f, colour=BLACK, style="strap")
     # The shirt shows as a narrow standing edge inside the doublet.
     it.frills(m, f, "#f3f0e8", shirt=True, depth=.016, wrist_frill=.022, plain_collar=True)  # photo: a plain standing collar
     it.halberd(m, f, side=-1)  # photo: held upright in the right hand
@@ -173,7 +173,7 @@ def renaissance(m, f, size):
     # photo: a side drum on a black strap from the right shoulder, at the left hip
     it.drum(m, f, side=1, z=f.waist_z - .099, radius=.083, depth=.107,
             shell=["#68311c", "#935533", "#582a1b", "#713c26"], hoop="#2a1d14")
-    it.shoes(m, f, colour="#3b2a20")
+    it.shoes(m, f, colour="#3b2a20", style="strap", hose="#f2e8d7")
     return top
 
 
@@ -196,7 +196,7 @@ def viking(m, f, size):
         it.pelt(m, f, colour="#918164", head_colour="#75654e")
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
         it.hand_tool(m, f, side=-1, kind="hammer", haft=0.17, wood="#8a5a33", iron="#5b5752")  # photo: in the right hand
-    it.shoes(m, f, colour="#3a2617")
+    it.shoes(m, f, colour="#3a2617", style="hide")
     return top
 
 

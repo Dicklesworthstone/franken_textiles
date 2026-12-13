@@ -78,9 +78,18 @@ class Mesh:
         for pid, p in self.parts.items():
             v = np.concatenate(p["v"]) if p["v"] else np.zeros((0, 3))
             f = np.concatenate(p["f"]) if p["f"] else np.zeros((0, 3), dtype=np.int64)
+            positions = [round(float(x), 4) for x in v.ravel()]
+            # At a dart tip or a strip clipped against a seam, rounding can
+            # merge corners. Test exact area on the stored 0.1 mm grid, so
+            # even the smallest representable nonzero face keeps its winding.
+            grid = np.rint(np.asarray(positions)*10000).astype(np.int64).reshape(-1, 3)
+            a, b, c = grid[f].transpose(1, 0, 2)
+            f = f[np.cross(b-a, c-a).any(axis=1)]
+            if p["n"] and not len(f):
+                raise ValueError(f"{pid}: no surface remains after rounding")
             extra = {k: val for k, val in p.items() if k not in ("material", "colour", "v", "f", "n")}
             parts.append({"id": pid, "material": p["material"], "colour": p["colour"], **extra,
-                          "positions": [round(float(x), 4) for x in v.ravel()],
+                          "positions": positions,
                           "indices": [int(i) for i in f.ravel()]})
         return parts
 

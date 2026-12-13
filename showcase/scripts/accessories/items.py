@@ -3,10 +3,11 @@
 Sizes are metres. Colours are a look (as the cloth colours are), not measured.
 """
 import math
+from itertools import pairwise
 
 import numpy as np
 
-from geometry import (TAU, angles, band, box, cylinder, direction, loft, profile, ring, sphere, transform, tube)
+from geometry import (TAU, angles, band, box, cylinder, direction, frame_along, loft, profile, ring, sphere, transform, tube)
 
 
 # --- helpers -------------------------------------------------------------------------------------------------------
@@ -777,22 +778,36 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         mesh.add("belt_plate_relief", "brass", metal, *tube(body, 0.0019, 6))
         mesh.add("belt_plate_relief", "brass", metal, *_placed_sphere(face + up * b * 0.5, 0.0026))
     elif buckle == "ring":
-        t = angles(28)
-        pts = [p + 0.022 * (math.cos(a) * side + math.sin(a) * up) for a in t] + [p + 0.022 * side]
-        v, f = tube(pts, 0.005, 8, cap=False)
-        mesh.add("belt_ring", "leather", "#c9a879", v, f)
-        tail = [p + side * 0.01 + up * (-0.005 - 0.11 * s) + front * 0.004 for s in np.linspace(0, 1, 8)]
-        v, f = tube(tail, 0.004, 4)
-        v2 = tail
-        tv = []
-        for q in v2:
-            tv += [q - side * width * 0.45, q + side * width * 0.45]
-        tv = np.array(tv)
-        tf = []
-        for k in range(len(v2) - 1):
-            a, b = 2 * k, 2 * k + 2
-            tf += [(a, b, b + 1), (a, b + 1, a + 1)]
-        mesh.add("belt_tail", "leather", colour, tv, tf)
+        # Bring the centre of the strap through the opening before it
+        # broadens again and hangs in front of the lower half of the ring.
+        pivot = p + .009*front
+        a = np.linspace(0., TAU, 49)
+        circle = np.cos(a)[:, None]*side + np.sin(a)[:, None]*up
+        mesh.add("belt_ring", "leather", "#bd925c", *tube(pivot+.022*circle, .004, 10, cap=False))
+        mesh.add("ring_binding", "leather", "#e1b676", *tube(pivot+.022*circle+.0039*front, .00065, 5, cap=False))
+        # Keepers on the two sides wrap the ring and turn back into the belt.
+        for sign in (-1, 1):
+            arc = np.linspace(-math.pi/2, math.pi/2, 11)
+            loop = pivot + (.022-.006*np.cos(arc))[:, None]*sign*side + .006*np.sin(arc)[:, None]*front
+            loop = np.vstack((loop, p+.042*sign*side+.005*front, p+.044*sign*side-.002*front))
+            mesh.add("ring_keeper", "leather", colour, *loft([q+np.array([-.007, .007])[:, None]*up for q in loop], closed=False))
+        bend = np.linspace(0., math.pi/2, 9)
+        line = pivot + .002*up + .009*(np.sin(bend)[:, None]*front + np.cos(bend)[:, None]*up)
+        line = np.vstack((line[0]-.009*front, line))
+        u = np.linspace(0., 1., 28)[1:, None]
+        hanging = line[-1] - .113*u*up + .014*u*u*side + (.005*np.sin(1.6*math.pi*u)-.008*u)*front
+        path = np.vstack((line, hanging))
+        half = np.r_[np.full(len(line), width*.35),
+                     width*(.35+.105*np.minimum(1., u[:, 0]*4))*(1.-.87*u[:, 0]**18)]
+        normal = np.cross(np.gradient(path, axis=0), side)
+        normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+        # A rounded edge shows the leather thickness even at a grazing angle.
+        strip = [path+sign*side*(half-.001)[:, None]+h*.0013*normal
+                 for sign, h in ((-1, 1), (1, 1), (1.07, 0), (1, -1), (-1, -1), (-1.07, 0))]
+        mesh.add("belt_tail", "leather", colour, *loft(np.stack(strip, axis=1), cap_start=True, cap_end=True))
+        for sign in (-1, 1):
+            line = path + sign*side*(half-.0024)[:, None] + .00135*normal
+            mesh.add("tail_crease", "leather", "#775035", *tube(line[:-1], .00044, 5))
     else:
         w, h = width * 1.6, width * 1.25
         frame = [p + side * x + up * y for x, y in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2), (-w / 2, -h / 2))]
@@ -978,11 +993,106 @@ def sabretache(mesh, fig, *, colour, lace, slings, centre, straps=3):
 
 
 # --- legs and feet -------------------------------------------------------------------------------------------------
-def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0):
+def _vamp(mesh, sections, colour, style):
+    """Display details on the actual upper. Sample the same triangle diagonal
+    as loft so a lace stays on the steep part of the instep on either foot."""
+    rings = np.asarray(sections)
+
+    def point(s, t):
+        i, j = math.floor(s), math.floor(t)
+        x, y = s-i, t-j
+        a, b = rings[j, i], rings[j, i+1]
+        c, d = rings[j+1, i], rings[j+1, i+1]
+        if x >= y:
+            return a+x*(b-a)+y*(d-b)
+        return a+x*(d-c)+y*(c-a)
+
+    def upper(s, t, lift=.001):
+        across = point(s+.35, t)-point(s-.35, t)
+        along = point(s, t+.35)-point(s, t-.35)
+        normal = np.cross(across, along)
+        return point(s, t) + lift*normal/np.linalg.norm(normal)
+
+    # A straight transverse cut through the upper continues right down to
+    # the welt. Equal steps in ring index would bunch the stitches at the toe.
+    v, f = loft(rings[1:12])
+    y = v[:, 1].min()+.22*np.ptp(v[:, 1])
+    a, b = v[f].reshape(-1, 3), v[np.roll(f, 1, axis=1)].reshape(-1, 3)
+    crosses = (a[:, 1] <= y) & (b[:, 1] > y)
+    a, b = a[crosses], b[crosses]
+    cut = a + (b-a)*(y-a[:, 1:2])/(b[:, 1:2]-a[:, 1:2])
+    centre = .5*(cut[:, 0].min()+cut[:, 0].max())
+    cut = cut[np.argsort(np.arctan2(cut[:, 0]-centre, cut[:, 2]-rings[0, 0, 2]))]
+    run = np.r_[0., np.cumsum(np.linalg.norm(np.diff(cut, axis=0), axis=1))]
+    steps = np.linspace(0., run[-1], 1+round(run[-1]/.0029))
+    line = np.stack([np.interp(steps, run, axis) for axis in cut.T], axis=1)
+    out = np.cross(np.gradient(line, axis=0), [0., 1., 0.])
+    out /= np.linalg.norm(out, axis=1, keepdims=True)
+    cap = line + .0004*out
+    mesh.add("vamp_seam", "leather", "#392d26", *tube(cap, .0008, 6))
+    stitches = line + .0012*out
+    for a, b in pairwise(stitches):
+        mesh.add("vamp_stitches", "cloth", "#9b805b", *tube([.85*a+.15*b, .15*a+.85*b], .00039, 4))
+    if style == "gaiter":
+        return
+    if style == "boot":
+        # The shaft joins the vamp just above the bend of the ankle.
+        arc = np.linspace(-10, 10, 41)
+        seam = np.array([upper(s, 14.2-2.1*(s/10)**2, .0008) for s in arc])
+        mesh.add("boot_vamp", "leather", "#352b27", *tube(seam, .0012, 6))
+        return
+    if style == "strap":
+        # A wide latchet held by a small rectangular frame.
+        band = [[upper(s, t, .0019) for s in np.linspace(-12, 12, 49)] for t in (8., 8.5, 9., 9.5, 10., 10.5, 11.)]
+        mesh.add("instep_strap", "leather", colour, *loft(band, closed=False))
+        for row in (band[0], band[-1]):
+            mesh.add("latchet_edge", "leather", "#775238", *tube(row, .0008, 5))
+        frame = [(-1.45, 7.75), (1.45, 7.75), (1.45, 11.25), (-1.45, 11.25), (-1.45, 7.75)]
+        path = [upper(s, t, .0035) for a, b in pairwise(frame) for s, t in np.linspace(a, b, 7, endpoint=False)]
+        mesh.add("shoe_buckle", "brass", "#bc914b", *tube([*path, path[0]], .00145, 8, cap=False))
+        mesh.add("shoe_buckle", "brass", "#bc914b", *tube([upper(s, 9.5, .0037) for s in np.linspace(-1.45, .54, 8)], .001, 6))
+        return
+    # Two quarters over a tongue, with paired eyelets and crossed waxed cord.
+    levels = (8., 9.9, 11.8, 13.7)
+    lace = "#553420" if style == "hide" else "#292425"
+    for hand in (-1, 1):
+        panel = [[upper(hand*s, t, .0013) for s in (.6, 1., 1.5, 2., 2.5, 3., 3.5)]
+                 for t in np.linspace(7.4, 14.4, 15)]
+        mesh.add("shoe_quarters", "leather", colour, *loft([row[::hand] for row in panel], closed=False))
+        edge = [row[0] for row in panel] + panel[-1][1:]
+        mesh.add("quarter_binding", "leather", "#49372c", *tube(edge, .00085, 5))
+        for k, t in enumerate(levels):
+            s = hand*1.26
+            centre = upper(s, t, .002)
+            n = centre-upper(s, t, .001)
+            x = upper(s+.05, t)-upper(s-.05, t)
+            x /= np.linalg.norm(x)
+            y = np.cross(n, x)
+            y /= np.linalg.norm(y)
+            hole = [centre+.0022*(x*math.cos(a)+y*math.sin(a)) for a in np.linspace(0., TAU, 13)]
+            mesh.add("shoe_eyelets", "leather" if style == "hide" else "brass",
+                     "#7e5935", *tube(hole, .00062, 5, cap=False))
+            if k:
+                line = [upper(s*(1-2*u), t-(t-levels[k-1])*u,
+                              .0022+(.0039 if hand == 1 else .0013)*math.sin(math.pi*u))
+                        for u in np.linspace(0., 1., 13)]
+                mesh.add("shoe_lacing", "cloth", lace, *tube(line, .00105, 6))
+    mesh.add("shoe_lacing", "cloth", lace, *tube([upper(s, levels[0], .0026) for s in np.linspace(-1.26, 1.26, 9)], .00105, 6))
+    for hand in (-1, 1):
+        knot = [upper(hand*1.26*(1-u), 13.7-.35*u, .0023+.004*u) for u in np.linspace(0., 1., 7)]
+        loop = [upper(hand*2.3*math.sin(t), 13.35+.85*math.sin(2*t), .0063+.002*math.sin(t))
+                for t in np.linspace(0., math.pi, 19)]
+        end = [upper(hand*2.8*u, 13.35-3.6*u*u, .0063-.003*u) for u in np.linspace(0., 1., 10)]
+        mesh.add("shoe_ties", "cloth", lace, *tube(knot+loop[1:]+end[1:], .0011, 6))
+    mesh.add("shoe_ties", "cloth", lace, *_placed_sphere(upper(0., 13.35, .0063), .0026))
+
+
+def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0, style="boot"):
     """Shells round both feet and legs from the floor to z_hi, following the body's own foot (a shoe, a boot)."""
     for side in (-1, 1):
+        above = 3 if pid == "shoes" else math.ceil((z_hi - fig.ankle_z) / .012)
         zs = np.r_[np.linspace(fig.floor, fig.ankle_z, 14, endpoint=False),
-                   np.linspace(fig.ankle_z, z_hi, 1 + math.ceil((z_hi - fig.ankle_z) / 0.012))]
+                   np.linspace(fig.ankle_z, z_hi, 1 + above)]
         sec = [ring(c, r + extra * max(0, min(1, (fig.ankle_z - z) / 0.025)), z)
                for c, r, z in fig.leg_sections(side, zs, lift, tuck=pid == "boots")]
         # A level welt and sole give the toe a footprint even where only a heel touches the floor.
@@ -991,6 +1101,7 @@ def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0):
         sole[:, :2] += direction(angles(len(sole)))[:, :2] * 0.002
         mesh.add("sole", "leather", "#211913", *loft([sole, sole + [0, 0, 0.008]], cap_start=True, cap_end=True))
         mesh.add(pid, material, colour, *loft(sec[1:]))
+        _vamp(mesh, sec, colour, style)
         # Raised welt over the sole and a stitched heel counter following the
         # back of the actual last. The front of each section is at index zero.
         outward = direction(angles(len(sole)))
@@ -1017,15 +1128,23 @@ def boots(mesh, fig, *, colour, top_z):
     foot_shells(mesh, fig, "boots", "leather", colour, z_hi=top_z, lift=0.006, extra=0.004)
 
 
+def _hose(fig, side, top, lift):
+    # Match the shoe's last two slabs exactly. A coarse slab containing
+    # part of the instep otherwise pushes the knitting through the leather.
+    a = fig.ankle_z
+    zs = np.r_[a+.004, a+.008, a+.012, np.linspace(a+.016, top, 24)]
+    return [ring(c, r, z) for c, r, z in fig.leg_sections(side, zs, lift)]
+
+
 def stockings(mesh, fig, *, colours, z_hi, stripes=12):
     """Close knit stockings striped down the leg, from above the knee to the foot."""
     for side in (-1, 1):
-        zs = np.linspace(fig.ankle_z - 0.01, z_hi, 26)
-        secs = [ring(c, r, z) for c, r, z in fig.leg_sections(side, zs, 0.0025, n=96)]
-        per = 96 // stripes
+        secs = _hose(fig, side, z_hi, .002)
+        n = len(secs[0])
+        per = n // stripes
         for k in range(stripes):
             cols = list(range(k * per, (k + 1) * per + 1))
-            rows = [sec[[i % 96 for i in cols]] for sec in secs]
+            rows = [sec[[i % n for i in cols]] for sec in secs]
             v, f = loft(rows, closed=False)
             mesh.add(f"stockings_{k % len(colours)}", "cloth", colours[k % len(colours)], v, f)
 
@@ -1055,6 +1174,14 @@ def gaiters(mesh, fig, *, colour, buttons="#947e61"):
         zs = np.linspace(fig.ankle_z - 0.012, top, 13)
         rows = [ring(c, r, z) for c, r, z in fig.leg_sections(side, zs, 0.009, tuck=True)]
         mesh.add("gaiters", "cloth", colour, *loft(rows))
+        # A turned top and a reinforced placket carry the five buttons.
+        rim = np.array(rows[-1])
+        inset = rim - .003*direction(angles(len(rim)))
+        mesh.add("gaiter_turn", "cloth", colour, *loft([rim, inset, inset-[0., 0., .005]]))
+        for row in (rows[0], rim):
+            mesh.add("gaiter_binding", "cloth", "#e1d6c4", *tube([*row, row[0]], .0018, 7, cap=False))
+        panel = [[r[side*k]+.001*direction(side*k*TAU/len(r)) for k in range(7, 12)] for r in rows]
+        mesh.add("gaiter_placket", "cloth", "#e4ddcd", *loft(panel, closed=False))
         seam = np.array([row[side * 9] for row in rows])
         mesh.add("gaiter_piping", "cloth", "#c9bea7", *tube(seam, 0.0016))
         for p in seam[1:11:2]:
@@ -1065,8 +1192,14 @@ def gaiters(mesh, fig, *, colour, buttons="#947e61"):
         mesh.add("instep", "leather", "#4f3928", *loft([[p - [0, .005, 0], p + [0, .005, 0]] for p in strap], closed=False))
 
 
-def shoes(mesh, fig, *, colour):
-    foot_shells(mesh, fig, "shoes", "leather", colour, z_hi=fig.ankle_z + 0.012, lift=0.004, extra=0.002)
+def shoes(mesh, fig, *, colour, style="lace", hose=None):
+    foot_shells(mesh, fig, "shoes", "leather", colour, z_hi=fig.ankle_z + 0.012, lift=0.004, extra=0.002, style=style)
+    if hose:
+        # Close the exposed ankle between the opening and a raised hem.
+        # Stop a little way inside the clothing, below the calf.
+        top = min(fig.knee_z-.025, fig.d.cloth[:, 2].min()+.042)
+        for side in (-1, 1):
+            mesh.add("hose", "cloth", hose, *loft(_hose(fig, side, top, .0015)))
 
 
 # --- chest and shoulders -------------------------------------------------------------------------------------------
@@ -1074,34 +1207,61 @@ def aiguillette(mesh, fig, *, colour, side=-1):
     """Gold aiguillette cords from under the right shoulder strap, looping across the chest to the front, ending in
     metal tips."""
     sh = fig.shoulder(side)
-    scale = fig.stature / 1.1
-    z_chest = sh[2] - .11*scale
-    th_front = side * 0.35
-    end, _ = fig.outer_point(z_chest + .04*scale, side * .32, .008)
-    loops = []
-    for k, sag in enumerate((0.06, 0.1, 0.14)):
+    scale = 1. if fig.stature > 1. else .8
+    # The layout has two 4 mm loops on the second and fourth buttons
+    # and two separate 6 mm plaits. Use the same exposed front and
+    # barycentric marks as SolverDrape, even on a nearly centred row.
+    buttons = []
+    for button in fig.d.buttons:
+        if button["instance"] == "tunic::front.L":
+            t, u, v = button["anchor"]
+            buttons.append([u, v, 1-u-v] @ fig.d.cloth[fig.d.faces[t]])
+    if len(buttons) != 12:
+        raise ValueError("expected two six-button rows on the outer tunic front")
+    row = sorted(sorted(buttons, key=lambda p: side*p[0], reverse=True)[:6], key=lambda p: -p[2])
+
+    def drape_to(end, sag, offset):
+        start = sh + np.array([-side*offset, 0., .004])
+        th = math.atan2(end[0]-fig.axis[0], fig.axis[1]-end[1])
         pts = []
-        for s in np.linspace(0, 1, 41):
-            z = sh[2] - .01*(1-s) + (end[2] - sh[2])*s - scale*sag*math.sin(math.pi*s)
-            th = side * (1.2 - .88*s)
-            q, _ = fig.outer_point(z, th, 0.008 + 0.002 * k)
-            pts.append(q)
-        # Fair the interior of each loop across quantised trunk sections.
-        pts = np.array(pts)
-        for _ in range(5):
-            pts[1:-1] = (pts[:-2] + 2*pts[1:-1] + pts[2:]) * .25
-        loops.append(pts)
-    for pts in loops:
-        for dx in (-0.003, 0.003):
-            v, f = tube(np.array(pts) + np.array([dx, 0, 0]), 0.0024, 6)
-            mesh.add("aiguillette", "bullion", colour, v, f)
-    tip_base, d = fig.outer_point(z_chest - .03*scale, th_front, .01)
-    for dx in (-0.006, 0.006):
-        p = tip_base + np.array([dx, 0, 0])
-        v, f = tube(np.linspace(end, p, 6), 0.0022, 6)
-        mesh.add("aiguillette", "bullion", colour, v, f)
+        for s in np.linspace(0., 1., 41):
+            z = (sh[2]-.012)*(1-s) + end[2]*s - scale*sag*math.sin(math.pi*s)
+            q, _ = fig.outer_point(z, (1-s)*side*(1.18-offset*6)+th*s, .009)
+            pts.append(q+(end-q)*s**10)
+        shoulder = np.linspace(start, pts[0], 10, endpoint=False)
+        shoulder[:, 2] += .008*np.sin(np.linspace(0., math.pi, 10, endpoint=False))
+        pts = np.vstack([shoulder, pts])
+        for _ in range(4):
+            pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])*.25
+        return pts
+
+    for i, sag, offset in ((1, .066, .018), (3, .09, .012)):
+        end = row[i]+[side*.006*scale, -.0035, 0.]
+        mesh.add("aiguillette_loops", "bullion", colour, *tube(drape_to(end, sag, offset), .002*scale, 7))
+    end, _ = fig.outer_point(sh[2]-.20*scale, side*.79, .015)
+    pair = drape_to(end, .008, .003)
+    # A common fall keeps the two tips apart as the chest turns.
+    transverse = np.stack([fig.axis[1]-pair[:, 1], pair[:, 0]-fig.axis[0], np.zeros(len(pair))], axis=1)
+    transverse[:10] = np.linspace([1., 0., 0.], transverse[10], 10)
+    transverse /= np.linalg.norm(transverse, axis=1, keepdims=True)
+    for offset in (-.006, .006):
+        pts = pair + offset*scale*transverse
+        end = pts[-1]
+        # Wind in the local normal plane. Offsetting in x puts the two
+        # strands on top of one another where the loop turns horizontal.
+        run = np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+        along = np.linspace(0., run[-1], 1+math.ceil(run[-1]/(.0016*scale)))
+        axis = np.stack([np.interp(along, run, x) for x in pts.T], axis=1)
+        _, u, v = frame_along(axis)
+        phase = along[:, None]*TAU/(.018*scale)
+        turn = .00155*scale*(np.cos(phase)*u+np.sin(phase)*v)
+        for sign in (-1, 1):
+            mesh.add("aiguillette", "bullion", colour, *tube(axis+sign*turn, .0015*scale, 6))
         v, f = cylinder(0.003, 0.03, 10, radius_top=0.0012)
-        mesh.add("aiguillette_tips", "brass", "#d6b45a", v * np.array([1, 1, -1]) + p, f)
+        mesh.add("aiguillette_tips", "brass", "#d6b45a", v * np.array([1, 1, -1])*scale + end, f)
+        for z in (.001, .004, .023):
+            rim = end+scale*((.003-.06*z)*direction(np.linspace(0., TAU, 13))-[0., 0., z])
+            mesh.add("tip_rings", "bullion", colour, *tube(rim, .0007*scale, 5, cap=False))
 
 
 def epaulettes(mesh, fig, *, field, metal, fringe, crescent=True):
@@ -1198,7 +1358,10 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
             at = p + side * (k - (len(colours) - 1) / 2) * w
             bv, bf = box((w * 0.9, 0.003, drop))
             _place(mesh, f"{pid}_{k}", "cloth", col, (bv, bf), at - up * drop / 2, side, d, up)
-            hang = at - up * (drop + w * 0.42) + d * 0.001
+            hang = at - up * (drop + w * 0.63) + d * 0.001
+            a = np.linspace(0., TAU, 17)[:, None]
+            link = at-up*(drop+w*.09)+d*.0016 + w*.16*(np.cos(a)*side+np.sin(a)*up)
+            mesh.add(pid+"_links", "brass", "#cfaa59", *tube(link, .00055, 5, cap=False))
             if k % 3 == 2:  # every third a small cross
                 medal(mesh, fig, f"{pid}_mini_cross", "cross", [minis[k % len(minis)]], z=hang[2],
                       theta=theta, size=w*.5, mount=(hang, d))
@@ -1206,11 +1369,21 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
                 cv, cf = _disc(w * 0.44, 0.003, 18)
                 _place(mesh, f"{pid}_mini_{minis[k % len(minis)].lstrip('#')}", "brass", minis[k % len(minis)], (cv, cf),
                        hang, side, up, d)
+                rim = hang+.003*d+w*.36*(np.cos(a)*side+np.sin(a)*up)
+                mesh.add(pid+"_beading", "brass", "#cfaa59", *tube(rim, .0005, 5, cap=False))
     else:  # a round medal on a short ribbon
-        bv, bf = box((size * 0.6, 0.003, size * 0.7))
-        _place(mesh, pid + "_ribbon", "cloth", colours[1], (bv, bf), p + up * size * 0.6, side, d, up)
+        bv, bf = box((size * 0.65, 0.003, size * 0.58))
+        _place(mesh, pid + "_ribbon", "cloth", colours[1], (bv, bf), p + up * size * 0.66, side, d, up)
+        a = np.linspace(0., TAU, 25)[:, None]
+        ring = np.cos(a)*side+np.sin(a)*up
+        link = p + d*.0017 + size*(.32*up + .105*ring)
+        mesh.add(pid+"_link", "brass", colours[0], *tube(link, .0008, 6, cap=False))
         cv, cf = _disc(size * 0.5, 0.003, 20)
-        _place(mesh, pid, "brass", colours[0], (cv, cf), p - up * size * 0.2, side, up, d)
+        at = p - up * size * .26
+        _place(mesh, pid, "brass", colours[0], (cv, cf), at, side, up, d)
+        mesh.add(pid+"_rim", "brass", "#f3d88f", *tube(at+.003*d+size*.43*ring, .00075, 6, cap=False))
+        rays = (.24+.055*np.cos(8*a))*size
+        mesh.add(pid+"_relief", "bullion", "#eac774", *tube(at+.003*d+rays*ring, .0005, 6, cap=False))
 
 
 # --- inner layers and fur ------------------------------------------------------------------------------------------
@@ -2113,6 +2286,9 @@ def applied_overlays(mesh, drape, colours, lift=0.0026, step=0.003, grid=0.004):
         if patch.get("piece") == "sash" and "dress_sash" in mesh.parts:
             covered.append(n_patch)
             continue
+        if patch.get("piece", "").startswith("tunic::epaulette_") and "epaulette_field" in mesh.parts:
+            covered.append(n_patch)
+            continue
         if "fur" in cloth or patch["instance"] not in drape.panels:
             continue
         label = cloth
@@ -2820,10 +2996,6 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
     solid = np.concatenate([fig.d.body, cloth])
     up = np.array([0.0, 0.0, 1.0])
 
-    def on_top(x, y, lift):
-        near = cloth[np.hypot(cloth[:, 0] - x, cloth[:, 1] - y) < 0.009]
-        return (near[:, 2].max() if len(near) else None), lift
-
     normals = fig.d.vertex_normals()
 
     def clear(q, gap):
@@ -2839,35 +3011,54 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
 
     for side in (-1, 1):
         tip = fig.shoulder(side)
-        inner = np.array([fig.axis[0] + side * 0.045 * scale, tip[1], tip[2]])
         out = np.array([float(side), 0.0, 0.0])
-        rad = 0.042 * scale
-        # the field: a grid over the shoulder top from near the collar to the shoulder point
-        rows = []
-        for u in np.linspace(0.0, 1.0, 9):
-            row = []
-            for v in np.linspace(-1.0, 1.0, 9):
-                half = rad * math.sqrt(max(0.0, 1.0 - max(0.0, (u - 0.75) / 0.25) ** 2)) if u > 0.75 else rad * (0.6 + 0.4 * u / 0.75)
-                x, y = inner[0] + (tip[0] + side * rad * 0.35 - inner[0]) * u, tip[1] + v * half
-                z, _ = on_top(x, y, 0.0)
-                row.append(np.array([x, y, (z if z is not None else tip[2]) + 0.006 * scale]))
-            rows.append(row)
-        mesh.add("epaulette_field", "cloth", field, *loft([np.array(r) for r in rows], closed=False))
+        # The two chart cuts provide a rectangular strap, a round padded
+        # field and a crescent between radii 1 and 1.4 times the field.
+        length, width, rad = (.0668, .020, .0315) if scale == 1. else (.0551, .017, .027)
+        across = np.array([0., 1., 0.])
+        centre = tip + out*.42*rad
+        heights = []
+        xs = np.linspace(centre[0]-side*length, centre[0], 21)
+        for x in xs:
+            near = cloth[np.hypot(cloth[:, 0]-x, cloth[:, 1]-tip[1]) < .009]
+            heights.append(near[:, 2].max() if len(near) else tip[2])
+        heights = np.array(heights)
+        for _ in range(4):
+            heights[1:-1] = (heights[:-2]+2*heights[1:-1]+heights[2:])*.25
+        # Walk from the field towards the collar along the dressed shoulder.
+        run = np.r_[0., np.cumsum(np.hypot(np.diff(xs), np.diff(heights)))]
+        stations = np.linspace(run[-1]-length, run[-1], len(xs))
+        strap = np.column_stack([np.interp(stations, run, xs), np.full_like(xs, tip[1]),
+                                 np.interp(stations, run, heights)+.005])
+        edges = [strap+sign*width*.5*across for sign in (-1, 1)]
+        mesh.add("epaulette_strap", "bullion", metal, *loft(np.stack([edges[0], edges[1],
+                 edges[1]-.003*up, edges[0]-.003*up], axis=1), cap_start=True, cap_end=True))
+        for edge in edges:
+            mesh.add("epaulette_binding", "bullion", metal, *tube(edge, .0014*scale, 6))
+        mesh.add("epaulette_stripe", "cloth", "#b3171d", *tube(strap+.0004*up, .00135*scale, 6))
+        mesh.add("epaulette_button", "brass", metal, *_placed_sphere(strap[2]+.002*up, .005*scale))
+        centre[2] = tip[2]+.007*scale
+        pad, faces = sphere(rad, 10, 36, squash=.27)
+        pad[:, 2] -= (pad@out)*.25
+        mesh.add("epaulette_field", "cloth", field, pad+centre, faces)
+        # A looped thread rosette interprets the unspecified embroidered emblem.
+        a = np.linspace(0., TAU, 81)[:, None]
+        r = .38+.16*np.cos(8*a)
+        rosette = centre+rad*(r*(np.cos(a)*(out-.25*up)+np.sin(a)*across)
+                              +.27*np.sqrt(1-r*r)*up)
+        mesh.add("epaulette_emblem", "bullion", metal, *tube(rosette, .001*scale, 6, cap=False))
         # the crescent: a thick roll round the outer half of the field, curling down over the shoulder point
-        centre = np.array([tip[0] + side * rad * 0.1, tip[1], 0.0])
         cres = []
         for a in np.linspace(-math.pi * 0.62, math.pi * 0.62, 25):
-            x, y = centre[0] + side * rad * 1.05 * math.cos(a), centre[1] + rad * 1.05 * math.sin(a)
-            z, _ = on_top(x, y, 0.0)
-            cres.append(clear(np.array([x, y, (z if z is not None else tip[2] - 0.01) + 0.006 * scale]), 0.006 * scale))
+            q = centre + 1.2*rad*(math.cos(a)*(out-.25*up)+math.sin(a)*across)
+            cres.append(clear(q, .2*rad))
         cres = np.array(cres)
         for _ in range(4):
             cres[1:-1] = (cres[:-2] + 2*cres[1:-1] + cres[2:])*.25
-        cres[:, 2] += .003*scale
-        mesh.add("epaulette_crescent", "bullion", metal, *tube(cres, 0.011 * scale, 10))
+        mesh.add("epaulette_crescent", "bullion", metal, *tube(cres, .2*rad, 10))
         # the fringe: twisted bullion cords hanging from under the crescent, falling over the arm
         for k, base_pt in enumerate(cres[1:-1:]):
-            length = 0.095 * scale * (0.8 + 0.2 * math.cos(math.pi * (k / (len(cres) - 3) - 0.5)))
+            length = 1.6*rad
             # A strand can ride outward over the raised arm, never turn
             # back up it. Project horizontally at its own height: nearest
             # vertex normals on the underside used to hook the tips back.

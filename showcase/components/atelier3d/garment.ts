@@ -250,8 +250,12 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     }
     for (const g of [back, edge]) shell.geometry.addGroup(g.start, g.count, g.materialIndex);
   }
-  // Lines drawn on the cloth must not fight with it for depth.
-  for (const { material } of surfaces) { material.polygonOffset = true; material.polygonOffsetFactor = 1; material.polygonOffsetUnits = 1; }
+  // The diagrams need room for lines on the cloth. Dressed outfits carry
+  // raised trim already. A slope-dependent depth offset there can push a
+  // steep facet behind the lining and leave a false crease in the depth map.
+  if (!options.roundOutline) {
+    for (const { material } of surfaces) { material.polygonOffset = true; material.polygonOffsetFactor = 1; material.polygonOffsetUnits = 1; }
+  }
   const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>(shell.geometry, materials);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;   // the cloth moves every frame; the camera always frames the whole exhibit

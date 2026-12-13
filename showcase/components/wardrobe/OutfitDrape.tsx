@@ -146,6 +146,9 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     const elevation = outfit.id === "landsknecht" ? .50 : outfit.id === "renaissance-dress" ? .24 : .12;
     presets.Headwear = { ...presets.Front, yaw: -.27, headwear: true, elevation };
   }
+  if (shown.accessories && (shown.garment === WHOLE || shown.garment === "dress")) {
+    presets.Footwear = { ...presets.Front, yaw: -.43, footwear: true, elevation: .34 };
+  }
   const view = presets[framing.preset] ? framing : { preset: "Front" };
   if (outfit.id === "viking" && shown.garment === WHOLE) {
     // Keep the pelt and its downward-facing muzzle in the portrait aperture.

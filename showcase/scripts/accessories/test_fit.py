@@ -10,9 +10,9 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (beret, boots, bow, bullion_epaulettes, cotton_shirt, dress_fastening, dress_waist, drum,
+from items import (aiguillette, belt, beret, boots, bow, bullion_epaulettes, cotton_shirt, dress_fastening, dress_waist, drum,
                    frills, gaiters, lacing, medal, pelt,
-                   prussian_facings, sash, shirt_front, slung_pelisse, waistband, zouave_buttonholes,
+                   prussian_facings, sash, shirt_front, shoes, slung_pelisse, waistband, zouave_buttonholes,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
                    _clip_strip, _egg_band, _map_flat, _piece_to_board)
 from package import Drape
@@ -23,6 +23,15 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_packed_trim_keeps_the_smallest_triangle_but_rejects_a_lost_part(self):
+        mesh = Mesh()
+        mesh.add("fold", "cloth", "#fff", [[0, 0, 0], [.0001, 0, 0], [0, .0001, 0], [0, .00004, 0]],
+                 [[0, 2, 1], [0, 1, 3]])
+        self.assertEqual(mesh.document()[0]["indices"], [0, 2, 1])
+        mesh.add("lost", "cloth", "#fff", [[0, 0, 0], [.0001, 0, 0], [.0002, .00004, 0]], [[0, 1, 2]])
+        with self.assertRaisesRegex(ValueError, "lost"):
+            mesh.document()
+
     def test_packed_hat_details_survive_rounding(self):
         for outfit in ("hussar-dolman", "prussian-tunic"):
             for entry in ENSEMBLES[outfit].values():
@@ -290,6 +299,35 @@ class CostumeFit(unittest.TestCase):
                         gap = np.interp(at, levels, r) - np.interp(at, h, layers)
                         self.assertGreaterEqual(gap.min(), .0008-1e-10)
 
+    def test_parade_straps_match_the_cut_and_loops_reach_buttons_two_and_four(self):
+        for name in ("generals-tunic", "dress-tunic"):
+            for size, entry in ENSEMBLES[name].items():
+                base = str(SITE / "public")+entry["source"]
+                d, m = Drape(base), Mesh()
+                older = size == "child-5y"
+                fig = Figure(d, 1.1 if older else .87)
+                aiguillette(m, fig, colour="#fc0")
+                self.assertEqual(len(m.parts["aiguillette_tips"]["v"]), 2)
+                self.assertEqual(len(m.parts["aiguillette"]["v"]), 4)
+                # Find the nearest drawn button on the visible front, independent
+                # of the order of its two marks per level in the packed file.
+                marks = [b["anchor"] for b in d.buttons if b["instance"] == "tunic::front.L"]
+                points = np.array([[u, v, 1-u-v] @ d.cloth[d.faces[t]] for t, u, v in marks])
+                for loop, level in zip(m.parts["aiguillette_loops"]["v"], (2, 4), strict=True):
+                    gaps = np.linalg.norm(points-loop[-1], axis=1)
+                    self.assertLess(gaps.min(), .008 if older else .0065)
+                    self.assertEqual(np.argsort(-points[:, 2]).tolist().index(gaps.argmin())//2+1, level)
+                if name == "dress-tunic":
+                    bullion_epaulettes(m, fig, field="#b00", metal="#dc8", fringe="#dc8", scale=1 if older else .8)
+                    cut = json.loads(Path(base+"-pattern.json").read_text())
+                    piece = next(p for p in cut["pieces"] if p["id"] == "tunic::epaulette_strap")
+                    self.assertEqual(len(m.parts["epaulette_strap"]["v"]), piece["cut"]["qty"])
+                    for v in m.parts["epaulette_strap"]["v"]:
+                        strap = v[:-2].reshape(-1, 4, 3)
+                        length = np.linalg.norm(np.diff(strap.mean(1), axis=0), axis=1).sum()
+                        width = np.linalg.norm(strap[0, 0]-strap[0, 1])
+                        np.testing.assert_allclose(np.array([length, width])*1000, piece["vertices"]["tr"], atol=.2)
+
     def test_bullion_hangs_down_and_the_medals_stay_on_the_bar(self):
         d = Drape(str(SITE / "public") + ENSEMBLES["generals-tunic"]["child-5y"]["source"])
         fig, mesh = Figure(d, 1.1), Mesh()
@@ -410,6 +448,58 @@ class CostumeFit(unittest.TestCase):
                     self.assertGreater(len(gaps), 80)
                     self.assertGreater(min(gaps), .001)
 
+    def test_zouave_ring_clears_the_folded_strap(self):
+        entry = ENSEMBLES["zouave-turban"]["toddler-2y"]
+        fig, m = Figure(Drape(str(SITE / "public")+entry["source"]), .87), Mesh()
+        under = sash(m, fig, colour="#34e", centre=fig.waist_z-.005, width=.06)
+        belt(m, fig, colour="#ba8", centre=fig.waist_z, width=.034, buckle="ring", under=under)
+        self.assertEqual(len(m.parts["ring_keeper"]["v"]), 2)
+        parts = {p["id"]: p for p in m.document()}
+        centre = np.array(parts["belt_ring"]["positions"]).reshape(49, 10, 3)[:-1].mean((0, 1))
+        tail = parts["belt_tail"]
+        v = np.array(tail["positions"]).reshape(-1, 3) - centre
+        tri = v[np.array(tail["indices"]).reshape(-1, 3)]
+        probes = np.concatenate([tri, (tri+np.roll(tri, 1, axis=1))/2, tri.mean(1, keepdims=True)], axis=1)
+        x, y, z = probes.reshape(-1, 3).T
+        self.assertGreater(np.hypot(np.hypot(x, z)-.022, y).min(), .0047)
+        self.assertGreater(v[-2, 1], .007)
+        self.assertLess(v[-1, 2], -.10)
+        self.assertLess(y[np.abs(z+.022)<.003].max(), -.005)
+
+    def test_stockings_stay_inside_both_shoe_openings(self):
+        entry = ENSEMBLES["landsknecht"]["child-5y"]
+        parts = {p["id"]: p for p in json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]}
+        upper = np.array(parts["shoes"]["positions"]).reshape(2, -1, 48, 3)
+        self.assertIn("shoe_buckle", parts)
+        for colour in (0, 1):
+            stripes = np.array(parts[f"stockings_{colour}"]["positions"]).reshape(2, 6, -1, 5, 3)
+            # Check both endpoints and the midpoint of each vertical strip edge.
+            for shoe, sock in zip(upper, stripes, strict=True):
+                heights = shoe[:, 0, 2]
+                probes = np.concatenate([sock, (sock[:, 1:]+sock[:, :-1])/2], axis=1).reshape(-1, 3)
+                probes = probes[probes[:, 2] <= heights[-1]]
+                self.assertGreaterEqual(len(probes), 90)
+                for z in np.unique(probes[:, 2]):
+                    j = heights.searchsorted(z)
+                    ring = shoe[j-1]+(shoe[j]-shoe[j-1])*((z-heights[j-1])/(heights[j]-heights[j-1]))
+                    delta = np.roll(ring, -1, axis=0)-ring
+                    inward = np.stack([-delta[:, 1], delta[:, 0]], axis=1)
+                    inward /= np.linalg.norm(inward, axis=1, keepdims=True)
+                    gap = probes[probes[:, 2]==z, None, :2]-ring[None, :, :2]
+                    self.assertGreater(np.einsum("ijk,jk->ij", gap, inward).min(), .0005)
+
+    def test_fastened_shoes_at_both_scales(self):
+        for size, entry in ENSEMBLES["generals-tunic"].items():
+            fig = Figure(Drape(str(SITE/"public")+entry["source"]), 1.1 if size=="child-5y" else .87)
+            m = Mesh()
+            shoes(m, fig, colour="#111", hose="#222")
+            for part, count in (("vamp_seam", 2), ("shoe_eyelets", 16), ("shoe_lacing", 14), ("hose", 2)):
+                self.assertEqual(len(m.parts[part]["v"]), count)
+            for part in m.document():
+                points = np.array(part["positions"]).reshape(-1, 3)
+                a, b, c = points[np.array(part["indices"]).reshape(-1, 3)].transpose(1, 0, 2)
+                self.assertGreater(np.linalg.norm(np.cross(b-a, c-a), axis=1).min(), 1e-13, part["id"])
+
     def test_lower_leg_and_tucked_cuff_stay_inside_footwear(self):
         for costume in ("hussar-dolman", "zouave-turban", "prussian-tunic"):
             for size, entry in ENSEMBLES[costume].items():
@@ -422,10 +512,12 @@ class CostumeFit(unittest.TestCase):
                     if costume == "zouave-turban":
                         gaiters(mesh, fig, colour="#fff")
                         self.assertEqual(len(mesh.parts["gaiter_buttons"]["v"]), 10)
+                        for trim in ("gaiter_turn", "gaiter_placket"):
+                            self.assertEqual(len(mesh.parts[trim]["v"]), 2)
                         shafts = mesh.parts["gaiters"]
                     else:
                         boots(mesh, fig, colour="#111", top_z=fig.knee_z + (.02 if costume == "prussian-tunic" else -.01))
-                        for trim in ("boot_top", "boot_seam", "heel_counter", "welt"):
+                        for trim in ("boot_top", "boot_seam", "boot_vamp", "vamp_seam", "heel_counter", "welt"):
                             self.assertEqual(len(mesh.parts[trim]["v"]), 2)
                         shafts = mesh.parts["boots"]
                     for side, vertices in zip((-1, 1), shafts["v"], strict=True):

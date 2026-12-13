@@ -34,6 +34,7 @@ class Drape:
         self.faces = np.asarray(meta["triangles"], dtype=np.int64).reshape(-1, 3)
         self.panels = {k: tuple(v) for k, v in meta["panels"].items()}
         self.patches = meta.get("patches", [])
+        self.buttons = meta.get("buttons", [])
         self.floor = float(self.body[:, 2].min())
         self.top = float(self.body[:, 2].max())
 
