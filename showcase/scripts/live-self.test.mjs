@@ -314,7 +314,14 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
       // A 3 mm gap alone can hide strain or a large unbalanced impulse.
       assert.ok(Math.abs(gapMm - 3) < .05, JSON.stringify({ a, b, slide, gapMm, freeMm }));
       if (solver === "nedo") assert.ok(residual < .0005, JSON.stringify({ a, b, slide, residual }));
-    } else assert.ok(gapMm > Math.max(1, freeMm + .1), JSON.stringify({ a, b, slide, gapMm, freeMm }));
+    } else {
+      assert.ok(gapMm > Math.max(1, freeMm + .1), JSON.stringify({ a, b, slide, gapMm, freeMm }));
+      // At 9 m/s a nearly correct separation previously hid a 0.21 N
+      // residual on the stationary lower sheet and its moving neighbour.
+      if (solver === "nedo" && a === 0 && b === -9) {
+        assert.ok(Math.abs(gapMm - 3) < .05 && residual < .05, JSON.stringify({ gapMm, residual }));
+      }
+    }
     if (tris.length === 9) assert.ok(1000 * (middle - (x[20] + x[23]) / 2) > 1, "lower wall passed through");
     assert.equal(crossings(x, tris, edges, true).count, 0);
   }

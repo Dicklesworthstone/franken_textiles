@@ -55,12 +55,9 @@ def zouave(m, f, size):
 
 
 def zouave_turban(m, f, size):
-    w = f.waist_z
     it.frills(m, f, "#f3f0e8", shirt=True, collar=False)
     top = it.turban_fez(m, f, fez_colour="#7a4234", turban="#1f2a52", spray="#e1bf3a")  # photo: brown cap, navy wrap
-    it.shirt_front(m, f, z_lo=w-.01, half_width=.034)
-    sash = it.sash(m, f, colour="#3a5fae", centre=w - 0.005, width=0.06)
-    it.belt(m, f, colour="#b48c5e", centre=w, width=0.034, buckle="ring", under=sash)
+    it.zouave_waist(m, f)
     it.gaiters(m, f, colour="#ece8df")
     it.shoes(m, f, colour=BLACK, style="gaiter")
     return top

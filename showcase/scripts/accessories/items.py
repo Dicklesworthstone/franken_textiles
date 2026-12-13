@@ -3,6 +3,7 @@
 Sizes are metres. Colours are a look (as the cloth colours are), not measured.
 """
 import math
+from copy import copy
 from itertools import pairwise
 
 import numpy as np
@@ -709,7 +710,7 @@ def _waist(fig, centre, width, n=96, *, cloth_only=False):
 
 
 def waistband(mesh, fig, pid, material, colour, *, centre, width, lift, thickness=0.003, n=96, under=None,
-              cloth_only=False):
+              cloth_only=False, opening=None):
     """A band round the dressed trunk between centre - width/2 and centre + width/2 (above the floor in the solver
     frame), `lift` outside the outermost cloth."""
     # A broad band is a shallow cone, particularly over bloused trousers.
@@ -740,11 +741,14 @@ def waistband(mesh, fig, pid, material, colour, *, centre, width, lift, thicknes
     radii += (radii.max(0) - radii)*seat
     outside = [ring(fig.axis, r+thickness, z) for r, z in zip(radii, zs)]
     inside = [ring(fig.axis, r, z) for r, z in zip(radii, zs)]
-    mesh.add(pid, material, colour, *loft([*outside, *reversed(inside), outside[0]]))
+    rows = [*outside, *reversed(inside), outside[0]]
+    if opening:
+        rows = [opening(row, .0025) for row in rows]
+    mesh.add(pid, material, colour, *loft(rows, closed=opening is None))
     return radii
 
 
-def sash(mesh, fig, *, colour, centre, width):
+def sash(mesh, fig, *, colour, centre, width, opening=None):
     """A long sash wound round the waist: three soft turns, a little proud of the cloth under it."""
     # The lower turn rides on bloused trousers, the top on a much narrower waist.
     # Turn both edges under, keeping the return inside the sash's own relief.
@@ -757,19 +761,24 @@ def sash(mesh, fig, *, colour, centre, width):
         rings.append(ring(fig.axis, turns[-1], z))
     rings.insert(0, ring(fig.axis, turns[0]-.0015, centre - width*.45))
     rings.append(ring(fig.axis, turns[-1]-.0015, centre + width*.43))
-    v, f = loft(rings, closed=True)
+    if opening:
+        rings = [opening(row, .0016) for row in rings]
+    v, f = loft(rings, closed=opening is None)
     mesh.add("sash", "cloth", colour, v, f)
     return zs, turns
 
 
-def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", plate=None, lift=0.008, under=None):
+def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", plate=None, lift=0.008, under=None,
+         opening=None):
     """A leather waist belt with a brass frame buckle (or an oval plate) at the front."""
-    belt = waistband(mesh, fig, "belt", "leather", colour, centre=centre, width=width, lift=lift if under is None else .003, thickness=0.003, under=under)
+    belt = waistband(mesh, fig, "belt", "leather", colour, centre=centre, width=width, lift=lift if under is None else .003,
+                     thickness=0.003, under=under, opening=opening)
     r = belt[3]
     for sign in (-1, 1):
         edge = (belt[3+3*sign] + belt[3+2*sign]) / 2
         line = ring(fig.axis, edge + .0031, centre + sign * (width / 2 - width/12))
-        mesh.add("belt_welting", "leather", "#875937", *tube(np.vstack([line, line[0]]), .00085, 5, cap=False))
+        path = opening(line, .003) if opening else np.vstack([line, line[0]])
+        mesh.add("belt_welting", "leather", "#875937", *tube(path, .00085, 5, cap=opening is not None))
     front, up = direction(0.0), np.array([0.0, 0.0, 1.0])
     side = np.cross(up, front)
     p = np.array([fig.axis[0], fig.axis[1], centre]) + front * (r[0] + 0.004)
@@ -799,12 +808,20 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         circle = np.cos(a)[:, None]*side + np.sin(a)[:, None]*up
         mesh.add("belt_ring", "leather", "#bd925c", *tube(pivot+.022*circle, .004, 10, cap=False))
         mesh.add("ring_binding", "leather", "#e1b676", *tube(pivot+.022*circle+.0039*front, .00065, 5, cap=False))
-        # Keepers on the two sides wrap the ring and turn back into the belt.
+        # Sew the keeper ends to three actual vertices of the outer strap.
+        # Its curved face can sit several millimetres behind the ring seat.
+        # The loft starts with the outside rows, then returns along the inside.
+        strap = mesh.parts["belt"]["v"][-1].reshape(2*len(belt)+1, -1, 3)
         for sign in (-1, 1):
             arc = np.linspace(-math.pi/2, math.pi/2, 11)
             loop = pivot + (.022-.006*np.cos(arc))[:, None]*sign*side + .006*np.sin(arc)[:, None]*front
-            loop = np.vstack((loop, p+.042*sign*side+.005*front, p+.044*sign*side-.002*front))
-            mesh.add("ring_keeper", "leather", colour, *loft([q+np.array([-.007, .007])[:, None]*up for q in loop], closed=False))
+            # Leave two columns inside each cut end, or follow the complete
+            # belt five angular samples round from centre front.
+            column = (2 if sign < 0 else -3) if opening else 5*sign
+            seat = strap[2:5, column]
+            rows = [q+np.array([-.007, 0., .007])[:, None]*up for q in loop]
+            rows.extend([seat+.003*front-.0015*sign*side, seat])
+            mesh.add("ring_keeper", "leather", colour, *loft(rows, closed=False))
         bend = np.linspace(0., math.pi/2, 9)
         line = pivot + .002*up + .009*(np.sin(bend)[:, None]*front + np.cos(bend)[:, None]*up)
         line = np.vstack((line[0]-.009*front, line))
@@ -1502,7 +1519,7 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
 
 
 # --- inner layers and fur ------------------------------------------------------------------------------------------
-def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False):
+def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False, yoke_half_width=None):
     """A bound crew neck under the open jacket. Fit its yoke to the chart
     form in x,z so the neckline follows the hollows beside the neck."""
     u = np.linspace(-1., 1., 33 if stand is None else len(stand))
@@ -1522,6 +1539,9 @@ def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False):
         width = half_width
         if vest:
             width -= .025*np.clip((z - (fig.neck_z - .120))/.075, 0, 1)
+        if yoke_half_width is not None:
+            t = np.clip((fig.neck_z - .050 - z)/.094, 0, 1)
+            width = yoke_half_width + (half_width-yoke_half_width)*t*t*(3-2*t)
         x = fig.axis[0] + width*u
         dx, dz = x[:, None]-a[:, 0], z[:, None]-a[:, 2]
         v = (dx*ac[:, 2] - dz*ac[:, 0]) / det
@@ -1561,6 +1581,54 @@ def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False):
         rows.append(stand)
         mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(stand, .001, 6))
     mesh.add("shirt", "cloth", "#eeeade", *loft(rows, closed=False))
+
+
+def zouave_waist(mesh, fig):
+    """Show the exposed sash and belt between the age-two jacket fronts.
+    The return behind the jacket is not modelled. The full waist sections
+    still determine the strap profile over the shirt and gathered trousers."""
+    waist = fig.waist_z
+    shirt_front(mesh, fig, z_lo=waist-.010, half_width=.069, yoke_half_width=.034)
+    # _waist samples both the dressed vertices and the edges of each panel.
+    # Leave the original figure intact for the sleeve, shoe and trim builders.
+    inner = copy(fig)
+    inner.d = copy(fig.d)
+    inner.d.panels = {k: v for k, v in fig.d.panels.items() if k.startswith("trousers::")}
+    if not inner.d.panels:
+        raise ValueError("Zouave belt needs the draped trousers")
+    inner.dressed = np.vstack([mesh.parts["shirt"]["v"][0],
+                               *(fig.d.cloth[a:b] for a, b in inner.d.panels.values())])
+
+    sides = []
+    for suffix in ("R", "L"):
+        lo, hi = fig.d.panels["jacket::front."+suffix]
+        faces = fig.d.faces
+        tris = fig.d.cloth[faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]]
+        sides.append((tris.reshape(-1, 3), np.roll(tris, -1, axis=1).reshape(-1, 3)))
+
+    def opening(row, inset):
+        # Intersect at each turn's own height. The opening narrows upwards.
+        z = row[0, 2]
+        ends = []
+        for (a, b), sign in zip(sides, (-1, 1)):
+            cut = (a[:, 2] > z) != (b[:, 2] > z)
+            p, delta = a[cut], b[cut]-a[cut]
+            hit = p + delta*((z-p[:, 2])/delta[:, 2])[:, None]
+            front = hit[hit[:, 1] < fig.axis[1]]
+            if not len(front):
+                raise ValueError("belt extends beyond the jacket front")
+            ends.append(sign*((sign*front[:, 0]).min()-inset))
+        # Keep the centre-facing arc and inset both ends towards the opening.
+        arc = row[row[:, 1] < fig.axis[1]]
+        lo, hi = ends
+        if not lo < fig.axis[0] < hi or lo < arc[:, 0].min() or hi > arc[:, 0].max():
+            raise ValueError("belt needs an open jacket across the sash")
+        arc = arc[np.argsort(arc[:, 0])]
+        x = np.linspace(lo, hi, 33)
+        return np.column_stack([x, np.interp(x, arc[:, 0], arc[:, 1]), np.full_like(x, z)])
+
+    under = sash(mesh, inner, colour="#3a5fae", centre=waist, width=.060, opening=opening)
+    belt(mesh, inner, colour="#b48c5e", centre=waist, width=.034, buckle="ring", under=under, opening=opening)
 
 
 def _open_zouave_vest(mesh, shirt, back, waist):

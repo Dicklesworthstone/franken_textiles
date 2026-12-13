@@ -751,12 +751,14 @@ fn relax(i: u32) {
   }
   // cloth-cloth penalty + lagged Coulomb friction (self-gpu.mjs PENALTY, SELF_SLOTS planes/point): opposing layer read
   // from colour-start xSnap with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent
-  // updates across same-colour colliding layers are race-free and energy-monotone.
+  // updates across same-colour colliding layers are race-free.
   let ks = P.c.z; let muS = P.b.w;
   if ((C.flags & 4u) != 0u) {
+    // The grid fills a point's tightest plane first. A second normal
+    // cannot be present after an empty slot, even on a pinched edge.
     for (var sl = 0u; sl < SELF_SLOTS; sl++) {
       let q = selfPlane(SELF_SLOTS * i + sl);
-      if (contact[q].w == 0.0) { continue; }
+      if (contact[q].w == 0.0) { break; }
       let sn = contact[q + 1u].xyz;
       let sr = contact[q + 1u].w;  // per-pair rest-excluded radius
       let sd = dot(sn, xi - selfTriPointSnap(q));
@@ -778,7 +780,7 @@ fn relax(i: u32) {
       let edgePt = C.n + inc[slot];
       for (var sl = 0u; sl < SELF_SLOTS; sl++) {
         let qe = selfPlane(SELF_SLOTS * edgePt + sl);
-        if (contact[qe].w == 0.0) { continue; }
+        if (contact[qe].w == 0.0) { break; }
         let pe = contact[qe + 1u];
         let w = selfWeight(qe, inc[slot], i);
         let d = dot(pe.xyz, mix(xSnap[o].xyz, xi, w) - selfTriPointSnap(qe));
@@ -832,7 +834,7 @@ fn relax(i: u32) {
   if ((C.flags & 4u) != 0u) {
     for (var sl = 0u; sl < SELF_SLOTS; sl++) {
       let q = selfPlane(SELF_SLOTS * i + sl);
-      if (contact[q].w == 0.0) { continue; }
+      if (contact[q].w == 0.0) { break; }
       let sn = contact[q + 1u].xyz;
       let sr = contact[q + 1u].w;
       let sd = dot(sn, xi - selfTriPointSnap(q));
@@ -843,7 +845,7 @@ fn relax(i: u32) {
       let edgePt = C.n + inc[slot];
       for (var sl = 0u; sl < SELF_SLOTS; sl++) {
         let qe = selfPlane(SELF_SLOTS * edgePt + sl);
-        if (contact[qe].w == 0.0) { continue; }
+        if (contact[qe].w == 0.0) { break; }
         let pe = contact[qe + 1u];
         let w = selfWeight(qe, inc[slot], i);
         let d = dot(pe.xyz, mix(xSnap[inc[slot + 1u]].xyz, xi, w) - selfTriPointSnap(qe));
@@ -918,7 +920,7 @@ var<workgroup> wO: array<vec3f, 256>;
 // Coarse correction: the Newton step of G restricted to a rigid translation of the whole cloth (Σ of the external
 // blocks), at most a tenth of the vertex step cap. Gauss–Seidel carries a garment's support from its contacts to the
 // far cloth slowly; without this a garment hung from an elastic waistband slid down as a whole between sweeps.
-fn translate(li: u32) {
+fn translate(li: u32, snapshot: bool) {
   var f = vec3f(0.0); var d = vec3f(0.0); var o = vec3f(0.0);
   for (var j = li; j < C.n; j += 256u) {
     let b = exterior(j);
@@ -937,7 +939,14 @@ fn translate(li: u32) {
   let len = length(dx);
   let cap = 0.1 * P.c.w;
   if (len > cap) { dx *= cap / len; }
-  if (finite3(dx)) { for (var j = li; j < C.n; j += 256u) { x[j] = vec4f(x[j].xyz + dx, x[j].w); } }
+  // Finish the neighbours' midpoint reads before replacing any positions.
+  storageBarrier();
+  let valid = finite3(dx);
+  for (var j = li; j < C.n; j += 256u) {
+    var p = x[j];
+    if (valid) { p = vec4f(p.xyz + dx, p.w); x[j] = p; }
+    if (snapshot) { xSnap[j] = p; }
+  }
   storageBarrier();
   workgroupBarrier();
 }
@@ -947,19 +956,27 @@ fn translate(li: u32) {
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32) {
   let selfContact = (C.flags & 4u) != 0u;
+  let coarse = (C.flags & 16u) != 0u;
   if (P.d.y > 0.0 || P.d.z > 0.0) {
     dampingReference(li);
     storageBarrier();
   }
+  // Initialise once. Translation already visits every vertex, so it can
+  // publish the next sweep's snapshot without another full mesh read.
+  if (selfContact) {
+    for (var j = li; j < C.n; j += 256u) { xSnap[j] = x[j]; }
+    storageBarrier();
+    workgroupBarrier();
+  }
   for (var k = 0u; k < V.iterations; k++) {
-    // Translation may move the whole garment between sweeps. Within a
-    // sweep only the vertices of the colour just solved can have moved.
-    if (selfContact) {
-      for (var j = li; j < C.n; j += 256u) { xSnap[j] = x[j]; }
-      storageBarrier();
-      workgroupBarrier();
-    }
-    for (var c = 0u; c < V.colours; c++) {
+    let nextSweep = k + 1u < V.iterations;
+    // For NeDO's polish, alternate around colour zero. This propagates
+    // reactions across folds both ways without repeating the last group
+    // at a sweep boundary. Standalone VBD (bit 8) starts from a different
+    // predictor and has lower peak forces with the original order.
+    let reverse = selfContact && (C.flags & 8u) == 0u && (k & 1u) != 0u;
+    for (var visit = 0u; visit < V.colours; visit++) {
+      let c = select(visit, V.colours - visit, reverse && visit != 0u);
       let r = V.ranges[c / 2u];
       let odd = (c & 1u) == 1u;
       let start = select(r.x, r.z, odd);
@@ -969,7 +986,7 @@ fn main(@builtin(local_invocation_index) li: u32) {
       workgroupBarrier();
       // All same-colour contact reactions have finished reading the old
       // snapshot. Publish exactly those changes for the next colour.
-      if (selfContact && c + 1u < V.colours) {
+      if (selfContact && (visit + 1u < V.colours || (!coarse && nextSweep))) {
         for (var j = li; j < count; j += 256u) {
           let i = topo[V.colourBase + start + j];
           xSnap[i] = x[i];
@@ -978,7 +995,7 @@ fn main(@builtin(local_invocation_index) li: u32) {
         workgroupBarrier();
       }
     }
-    if ((C.flags & 16u) != 0u) { translate(li); }
+    if (coarse) { translate(li, selfContact && nextSweep); }
   }
 }`;
 

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { dressCloth } from "./atelier3d/garment";
+import { fabrics } from "./atelier3d/weave";
 import SiteHeader from "./site/SiteHeader";
 import SiteFooter from "./site/SiteFooter";
 import Crumbs from "./site/Crumbs";
@@ -14,6 +16,7 @@ import {
   decodeStandaloneStream,
   createPreviewDecoder,
   encodeSequenceStream,
+  extractFlatUvFromFrame0,
   type BBox3,
   type DecodedFrameResult,
   type GarmentMeshDescriptor,
@@ -273,12 +276,14 @@ function GarmentViewport({
   exhibit,
   decoded,
   frameIdx,
+  fabric,
   showHeatmap,
   showGhost,
 }: {
   exhibit: LoadedExhibit | null;
   decoded: PreviewFrame | null;
   frameIdx: number;
+  fabric: boolean;
   showHeatmap: boolean;
   showGhost: boolean;
 }) {
@@ -286,20 +291,21 @@ function GarmentViewport({
   const sceneRef = useRef<{
     invalidate: () => void;
     reframe: (bounds: BBox3) => void;
-    decGeo: THREE.BufferGeometry;
+    show: (positions: Float32Array, finish: boolean) => void;
     refGeo: THREE.BufferGeometry;
     refMesh: THREE.Mesh;
-    posAttr: THREE.BufferAttribute;
     colAttr: THREE.BufferAttribute;
     refPosAttr: THREE.BufferAttribute;
   } | null>(null);
   const [webglError, setWebglError] = useState(false);
   const meta = exhibit?.meta;
   const initialBounds = exhibit?.bbox;
+  const frames = exhibit?.frames;
+  const id = exhibit?.id;
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !meta || !initialBounds) return;
+    if (!host || !meta || !initialBounds || !frames || !id) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -342,7 +348,8 @@ function GarmentViewport({
       controls.update();
     };
 
-    scene.add(new THREE.HemisphereLight(0xfaf6ec, 0x263842, 0.95));
+    const sky = new THREE.HemisphereLight(0xfaf6ec, 0x263842, 0.95);
+    scene.add(sky);
     const key = new THREE.DirectionalLight(0xfff6e5, 1.45);
     key.position.set(1.4, 2.2, 1.8);
     scene.add(key);
@@ -369,6 +376,36 @@ function GarmentViewport({
     const decMesh = new THREE.Mesh(decGeo, decMat);
     decMesh.rotation.x = -Math.PI / 2;
     scene.add(decMesh);
+
+    // One shell per recording, even when changing atlas size. Map the
+    // weave on the flat pattern so it cannot swim with the decoded image.
+    // No synthetic wrinkles or outline smoothing in a compression study.
+    let cloth: ReturnType<typeof dressCloth> | undefined;
+    const show = (positions: Float32Array, finish: boolean) => {
+      // The dark twills need more fill. Preserve the diagnostic colour scale.
+      sky.intensity = finish ? 1.75 : 0.95;
+      key.intensity = finish ? 2.6 : 1.45;
+      rim.intensity = finish ? 1.55 : 0.55;
+      decMesh.visible = !finish;
+      if (finish) {
+        if (!cloth) {
+          const swatch = id === "bolero" ? fabrics.greenWool : fabrics.rustTwill;
+          cloth = dressCloth({ ...meta, seams: Object.values(meta.seams) },
+            extractFlatUvFromFrame0(frames[0], n), { ...swatch, wrinkleScale: 0 },
+            { sewn: frames[frames.length - 1], edge: id === "bolero" ? "braid" : "hem" });
+          cloth.mesh.rotation.x = decMesh.rotation.x;
+          scene.add(cloth.mesh);
+        }
+        cloth.mesh.visible = true;
+        cloth.update(positions);
+      } else {
+        if (cloth) cloth.mesh.visible = false;
+        (posAttr.array as Float32Array).set(positions);
+        posAttr.needsUpdate = true;
+        decGeo.computeVertexNormals();
+        decGeo.computeBoundingSphere();
+      }
+    };
 
     const refGeo = new THREE.BufferGeometry();
     const refPosAttr = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
@@ -397,7 +434,7 @@ function GarmentViewport({
     };
     controls.addEventListener("change", invalidate);
     renderer.domElement.addEventListener("webglcontextrestored", invalidate);
-    sceneRef.current = { invalidate, reframe, decGeo, refGeo, refMesh, posAttr, colAttr, refPosAttr };
+    sceneRef.current = { invalidate, reframe, show, refGeo, refMesh, colAttr, refPosAttr };
 
     const ro = new ResizeObserver(() => {
       if (!host) return;
@@ -416,6 +453,7 @@ function GarmentViewport({
       if (raf !== null) cancelAnimationFrame(raf);
       ro.disconnect();
       controls.dispose();
+      cloth?.dispose();
       decGeo.dispose();
       decMat.dispose();
       refGeo.dispose();
@@ -424,18 +462,15 @@ function GarmentViewport({
       renderer.domElement.remove();
       sceneRef.current = null;
     };
-  }, [meta, initialBounds]);
+  }, [meta, initialBounds, frames, id]);
 
   useEffect(() => {
     const s = sceneRef.current;
     if (!s || !exhibit || !decoded) return;
-    (s.posAttr.array as Float32Array).set(decoded.positions);
-    s.posAttr.needsUpdate = true;
-    s.decGeo.computeVertexNormals();
-    s.decGeo.computeBoundingSphere();
+    s.show(decoded.positions, fabric);
     s.reframe(decoded.viewBounds);
     s.invalidate();
-  }, [exhibit, decoded]);
+  }, [exhibit, decoded, fabric]);
 
   const heat = showHeatmap ? decoded?.vertexErrorMm : null;
   useEffect(() => {
@@ -489,7 +524,8 @@ function GarmentViewport({
     <div className="gv-viewport-3d">
       <div ref={hostRef} style={{ width: "100%", height: "100%" }} />
       <div className="gv-viewport-note">
-        {showHeatmap ? "Heatmap: 0 mm slate → 3 mm amber → 8+ mm red" : "Live normals computed from decoded mesh (0 B normal stream) · drag to orbit"}
+        {fabric ? "Display weave and edge thickness · measurements use the decoded mesh"
+          : showHeatmap ? "Error from 0 mm in slate to 8+ mm in red" : "Decoded panels · drag to orbit"}
       </div>
     </div>
   );
@@ -527,6 +563,8 @@ export default function GeometryVideoLab() {
   const [webGpuUnsupported, setWebGpuUnsupported] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showGhost, setShowGhost] = useState(false);
+  const [showFabric, setShowFabric] = useState(true);
+  const fabric = showFabric && !useWebGpu && !showHeatmap && !showGhost;
 
   const [benchRunning, setBenchRunning] = useState(false);
   const [benchResult, setBenchResult] = useState<LiveBenchResult | null>(null);
@@ -903,7 +941,7 @@ export default function GeometryVideoLab() {
           <article className="gv-card">
             <div className="gv-card-head">
               <strong>{useWebGpu ? "WebGPU 3W×H Shader Cloth" : "3D Decoded Cloth"}</strong>
-              <span>{useWebGpu ? "WGSL textureLoad · 4-Nbr Normals" : showHeatmap ? "mm Error Heatmap" : "Live Normals · 0 B Stream"}</span>
+              <span>{useWebGpu ? "WGSL textureLoad · 4-Nbr Normals" : fabric ? "Woven finish" : showHeatmap ? "mm Error Heatmap" : "Decoded mesh"}</span>
             </div>
             {!exhibit ? <div className="gv-viewport-3d" /> : useWebGpu ? (
               <WebGpuLumaViewport
@@ -913,6 +951,7 @@ export default function GeometryVideoLab() {
               />
             ) : (
               <GarmentViewport
+                fabric={fabric}
                 exhibit={exhibit}
                 decoded={decoded}
                 frameIdx={frameIdx}
@@ -1034,6 +1073,14 @@ export default function GeometryVideoLab() {
                 }}
               >
                 {webGpuUnsupported ? "WebGPU unavailable" : "WebGPU 3W×H shader"}
+              </button>
+              <button type="button" className="gv-btn" aria-pressed={fabric} onClick={() => {
+                setUseWebGpu(false);
+                setShowHeatmap(false);
+                setShowGhost(false);
+                setShowFabric(!fabric);
+              }}>
+                Fabric finish
               </button>
               <button type="button" className="gv-btn" aria-pressed={showHeatmap} onClick={() => { setUseWebGpu(false); setShowHeatmap(v => !v); }}>
                 3D error heatmap

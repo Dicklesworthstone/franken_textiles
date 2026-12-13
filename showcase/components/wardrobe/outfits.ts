@@ -15,7 +15,7 @@ export const WEARERS: { id: Wearer; label: string; basis: string; statureM: numb
  *  3D stage; a short jacket on a jacket mount. `ages`: the sizes it is made in (default: the
  *  outfit's). */
 export type Garment = { id: string; name: string; how: string; lower?: true; long?: true; ages?: Wearer[] };
-export type Outfit = { id: string; title: string; detail: string; lead: string; ages: Wearer[]; garments: Garment[] };
+export type Outfit = { id: string; card?: string; title: string; detail: string; lead: string; ages: Wearer[]; garments: Garment[] };
 
 const BOTH: Wearer[] = ["toddler-2y", "child-5y"];
 
@@ -38,17 +38,18 @@ export const OUTFITS: Outfit[] = [
   },
   {
     id: "zouave-turban",
+    card: "costume-zouave-turban-open",
     title: "The Zouave in a turban",
     detail: "Braided jacket · undershirt · gathered trousers · turban fez · sash · belt · gaiters",
-    lead: "A navy Zouave jacket with a braided stand collar, buttoned over its own braid and dipping to a point, over a white undershirt; full red trousers, a fez wound in a blue turban, a blue sash under a tan belt, and white gaiters.",
+    lead: "The navy jacket falls open over a white undershirt. Red braid follows the curve of the fronts down to the blue sash and tan ring belt. Full red trousers gather above white gaiters, and a blue turban wraps the fez.",
     ages: ["toddler-2y"],
     garments: [
-      { id: "jacket", name: "Jacket", how: "A 25 mm stand collar braided on its top and front edges, the fronts lapped 16 mm and closed with six buttons, the front dipping to a point; red braid along every edge, an inner line turning to the side seam, and a braided cuff band with a line down the back of the cuff.", long: true },
+      { id: "jacket", name: "Jacket", how: "A 25 mm stand collar with red braid along the top and front edges. The open fronts carry six buttons on the right and six buttonholes on the left. A second line of braid turns towards the side seam. Each cuff has a braided band and a line down the back.", long: true },
       { id: "shirt", name: "Undershirt", how: "White cotton, pulled on over the head: a bound round neck with a buttoned slit at the back, full sleeves gathered into wrist bands." },
       { id: "trousers", name: "Trousers", how: "Very full red legs gathered into calf cuffs and bloused deep over them, with an elastic waist casing.", lower: true },
       { id: "cap", name: "Turban fez", how: "A low rust-red felt fez with a yellow cord spray and scrolls embroidered on the front, and a mid-blue turban band wound round its base." },
       { id: "sash", name: "Sash", how: "A long mid-blue sash wound round the waist over the trousers." },
-      { id: "gear", name: "Belt", how: "A broad tan leather belt worn over the sash, its tail drawn through a ring at the front and left hanging." },
+      { id: "gear", name: "Belt", how: "A broad tan leather belt over the sash, with its tail drawn through a ring. The model shows only the section of the belt and sash visible between the jacket fronts." },
       { id: "gaiters", name: "Gaiters", how: "White linen gaiters from mid-calf over the shoe, five buttons at the outside and a strap under the instep." },
     ],
   },

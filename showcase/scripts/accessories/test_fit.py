@@ -10,9 +10,9 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (aiguillette, applied_fur, belt, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum,
+from items import (aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum,
                    frills, gaiters, lacing, medal, pelt,
-                   prussian_facings, sash, shirt_front, shoes, slung_pelisse, waistband, zouave_buttonholes,
+                   prussian_facings, sash, shoes, slung_pelisse, waistband, zouave_buttonholes, zouave_waist,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
                    _clip_strip, _egg_band, _map_flat, _piece_to_board)
 from package import Drape
@@ -395,7 +395,7 @@ class CostumeFit(unittest.TestCase):
         base = str(SITE / "public") + ENSEMBLES["zouave-turban"]["toddler-2y"]["source"]
         drape = Drape(base)
         fig, mesh = Figure(drape, .87), Mesh()
-        shirt_front(mesh, fig, z_lo=fig.waist_z-.01, half_width=.034)
+        zouave_waist(mesh, fig)
         top = mesh.parts["shirt"]["v"][0][-33:]
         self.assertLess(top[16, 2], min(top[0, 2], top[-1, 2])-.015)
         neck = mesh.parts["neck_binding"]["v"][0][:-2].reshape(-1, 7, 3)
@@ -648,11 +648,40 @@ class CostumeFit(unittest.TestCase):
                     self.assertGreater(len(gaps), 80)
                     self.assertGreater(min(gaps), .001)
 
+    def test_zouave_waist_stays_between_the_draped_fronts(self):
+        entry = ENSEMBLES["zouave-turban"]["toddler-2y"]
+        drape = Drape(str(SITE / "public")+entry["source"])
+        fig, mesh = Figure(drape, .87), Mesh()
+        zouave_waist(mesh, fig)
+        packed = json.loads((SITE / "public" / entry["accessories"].lstrip("/")).read_text())
+        parts = {p["id"]: p for p in packed["parts"]}
+        cloth = drape.cloth[drape.faces]
+        triangles = {}
+        for piece in mesh.document():
+            name = piece["id"]
+            self.assertEqual(parts[name], piece, name)
+            xyz = np.array(piece["positions"]).reshape(-1, 3)
+            triangles[name] = xyz[np.array(piece["indices"]).reshape(-1, 3)]
+            self.assertFalse(crosses(triangles[name], cloth), name)
+        for name in ("sash", "belt", "belt_welting"):
+            band = triangles[name].reshape(-1, 3)
+            self.assertLess(band[:, 1].max(), fig.axis[1])
+            self.assertFalse(crosses(triangles[name], triangles["shirt"]), name)
+        self.assertFalse(crosses(triangles["belt"], triangles["sash"]))
+        # Each keeper ends on the curved front, including after packing.
+        belt_xyz = triangles["belt"].reshape(-1, 3)
+        keepers = np.array(parts["ring_keeper"]["positions"]).reshape(2, -1, 3)
+        for end in keepers[:, -3:]:
+            gap = np.linalg.norm(end[:, None] - belt_xyz, axis=2)
+            self.assertEqual(gap.min(axis=1).max(), 0)
+        middle = belt_xyz[np.abs(belt_xyz[:, 2]-fig.waist_z) < .0001, 0]
+        self.assertLess(middle.min(), fig.axis[0]-.040)
+        self.assertGreater(middle.max(), fig.axis[0]+.040)
+
     def test_zouave_ring_clears_the_folded_strap(self):
         entry = ENSEMBLES["zouave-turban"]["toddler-2y"]
         fig, m = Figure(Drape(str(SITE / "public")+entry["source"]), .87), Mesh()
-        under = sash(m, fig, colour="#34e", centre=fig.waist_z-.005, width=.06)
-        belt(m, fig, colour="#ba8", centre=fig.waist_z, width=.034, buckle="ring", under=under)
+        zouave_waist(m, fig)
         self.assertEqual(len(m.parts["ring_keeper"]["v"]), 2)
         parts = {p["id"]: p for p in m.document()}
         centre = np.array(parts["belt_ring"]["positions"]).reshape(49, 10, 3)[:-1].mean((0, 1))

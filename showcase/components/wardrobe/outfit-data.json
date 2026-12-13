@@ -473,31 +473,31 @@
    "jacket": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "009",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/pattern.svg",
+     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/pattern.svg",
      "fit": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/fit.json",
-     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/preview.svg"
+     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/preview.svg"
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-5f7c2dd85681",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-976432a9de11",
      "recording": {
-      "sourcePc2Sha256": "3b90ceb149dd784fb58fb57c9817f55880c1436ca90bd01228641dc0b37a17ba",
-      "layoutIntegrity": "sha256-lRkAe8PmDUvXUGD86Tz9/P5mU7m/TNN7jxbH3ol5bS4=",
-      "geometryIntegrity": "sha256-YLm/qf+ook6QLDj82oorqOQtSTtb2U9+uTVQ8hAFkP8="
+      "sourcePc2Sha256": "1ae0a979aa15a405ebe80b8c607af7e1abff2e2eea7ee2b5727bf42e2059290b",
+      "layoutIntegrity": "sha256-alJtzPbf5snwy1pfP/aRBo9nZBAKshewsnYrjKlg0i8=",
+      "geometryIntegrity": "sha256-WCrStDpcK+lMiPo8f89crLpacvjDyV6vodipT4pMoy8="
      },
      "cloths": {
       "colours": {
@@ -518,7 +518,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/accessories-a72d72a83f71.json"
+     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/accessories-2a8a0e685b1a.json"
     }
    },
    "shirt": {

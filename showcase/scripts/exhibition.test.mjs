@@ -42,9 +42,13 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
   try {
     await page.addInitScript(() => {
       window.clothDraws = 0;
+      window.clothCounts = [];
       const draw = WebGL2RenderingContext.prototype.drawElements;
       WebGL2RenderingContext.prototype.drawElements = function (...args) {
-        if (this.canvas.closest?.(".gv-viewport-3d")) window.clothDraws++;
+        if (this.canvas.closest?.(".gv-viewport-3d")) {
+          window.clothDraws++;
+          window.clothCounts.push(args[1]);
+        }
         return draw.apply(this, args);
       };
     });
@@ -60,6 +64,22 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
     const atlas = page.locator('canvas[aria-label="Normalized Geometry Video position atlas"]');
     const frame = await page.locator("#gv-frame").inputValue();
     const originalCanvas = await page.locator(".gv-viewport-3d canvas").elementHandle();
+    // The face, lining and cut-edge strip should be real draws on the
+    // existing canvas. Returning to the received triangles keeps the data.
+    const finish = page.getByRole("button", { name: "Fabric finish", exact: true });
+    const metrics = page.locator(".gv-metrics");
+    const expected = await metrics.innerText();
+    const face = await page.evaluate(() => window.clothCounts.slice(-3));
+    assert.equal(face.length, 3);
+    assert.equal(face[0], face[1]);
+    assert.ok(face[2] > 0 && face[2] < face[0]);
+    await nextDraw(() => finish.click());
+    assert.equal(await finish.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.evaluate(() => window.clothCounts.at(-1)), face[0]);
+    await nextDraw(() => finish.click());
+    assert.deepEqual(await page.evaluate(() => window.clothCounts.slice(-3)), face);
+    assert.equal(await metrics.innerText(), expected);
+    assert.equal(await page.locator("#gv-frame").inputValue(), frame);
     assert.equal(await atlas.getAttribute("width"), "384");
     await button("Run full-sequence round-trip");
     const measured = page.locator(".gv-bench-box").getByText(/zeroed temporal/);
@@ -72,6 +92,7 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
       assert.ok(await originalCanvas.evaluate(c => c.isConnected));
     }
     await nextDraw(() => button("3D error heatmap"));
+    assert.equal(await finish.getAttribute("aria-pressed"), "false");
     await nextDraw(() => button("Reference wireframe"));
     await nextDraw(() => page.setViewportSize({ width: 800, height: 740 }));
     const canvas = page.locator(".gv-viewport-3d canvas");
