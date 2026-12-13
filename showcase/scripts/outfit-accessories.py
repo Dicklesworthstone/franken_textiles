@@ -71,12 +71,12 @@ def hussar_dolman(m, f, size):
         it.waistband(m, f, "dolman_belt", "leather", "#a6161b", centre=w + .017, width=.04, lift=.005)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5)
         # photo: a brass-hilted sabre in a black scabbard, slung forward from the left hip across to the left knee
-        it.sabre(m, f, waist=w, theta_hilt=-0.2, theta_tip=0.8, z_tip=f.knee_z - 0.03, length=0.6)
+        it.sabre(m, f, waist=w, theta_hilt=-0.25, theta_tip=0.8, z_tip=f.knee_z - 0.03, length=0.6, drop=0.12)
         fur = "#7a5a3c"
     else:
         top = it.shako(m, f, felt="#0f6e72", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
         # photo: a steel-hilted sabre on the left hip, its scabbard angled out and back
-        it.sabre(m, f, waist=w, theta_hilt=0.35, theta_tip=1.25, z_tip=f.knee_z + 0.03, length=0.45,
+        it.sabre(m, f, waist=w, theta_hilt=0.35, theta_tip=1.25, z_tip=f.knee_z + 0.01, length=0.45, drop=0.09,
                  mounts=SILVER, mount_kind="silver", hilt=SILVER, slings="#141414")
         fur = "#1e1a18"
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
@@ -182,13 +182,14 @@ def viking(m, f, size):
                     front_drop=(-1, w - 0.04))  # photo: the pelt hangs down the right front to the hip
         it.belt_tool(m, f, theta=-0.75, waist=w, kind="axe", haft=0.3)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
-        it.bracer(m, f, colour="#928d81")
+        it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
         it.animal_head(m, f, f.neck_z - .135, -.62, "#58432d")
     else:
         # The younger tunic has no belt to carry suspended accessories.
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
         it.pelt(m, f, colour="#918164", head_colour="#75654e")
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
+        it.hand_tool(m, f, side=-1, kind="hammer", haft=0.17, wood="#8a5a33", iron="#5b5752")  # photo: in the right hand
     it.shoes(m, f, colour="#3a2617")
     return top
 
@@ -240,6 +241,9 @@ def main():
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
     if outfit == "viking":
         it.lacing(mesh, drape, pattern)
+        # photo: the leather tunic's hem cut ragged into irregular points over the long undertunic
+        it.dagged_hem(mesh, drape, ["tunic::front", "tunic::back"], colours.get("suede", "#4f3a28"),
+                      depth=(0.03, 0.075) if size == "child-5y" else (0.022, 0.05))
     if outfit == "zouave-turban":
         it.zouave_buttonholes(mesh, drape, pattern)
     if outfit == "prussian-tunic":

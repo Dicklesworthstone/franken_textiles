@@ -158,6 +158,48 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
     return z0 + height + (0.15 if plume else 0.06)
 
 
+def _ostrich(mesh, pid, colour, root, reach, *, length, rise=0.35, droop=0.45, seed=3, stations=34, barbs=4):
+    """One ostrich plume: a shaft arching from `root` along `reach` (a unit vector), rising `rise` then drooping
+    `droop` (fractions of `length`) under its own weight, clothed in long soft barbs that fan out to both sides,
+    sweep toward the tip and curl down at their ends, fullest at mid-length."""
+    rng = np.random.default_rng(seed)
+    up = np.array([0.0, 0.0, 1.0])
+    reach = np.asarray(reach, dtype=np.float64) / np.linalg.norm(reach)
+    c1 = root + reach * length * 0.35 + up * length * rise
+    c2 = root + reach * length * 0.8 + up * length * rise * 0.6
+    tip = root + reach * length - up * length * droop
+    t = np.linspace(0.0, 1.0, 60)[:, None]
+    shaft = (1 - t) ** 3 * root + 3 * (1 - t) ** 2 * t * c1 + 3 * (1 - t) * t * t * c2 + t ** 3 * tip
+    mesh.add(f"{pid}_shaft", "plume", colour, *tube(shaft, np.linspace(0.0022, 0.0007, len(shaft)), 5))
+    tangent = np.gradient(shaft, axis=0)
+    tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+    side = np.cross(tangent, up)
+    side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
+    verts, faces = [], []
+    for s in np.linspace(0.04, 0.99, stations):
+        k = int(round(s * (len(shaft) - 1)))
+        base, tg, sd = shaft[k], tangent[k], side[k]
+        nrm = np.cross(sd, tg)
+        full = math.sin(math.pi * min(1.0, s * 1.15)) ** 0.55 * (1.0 - 0.35 * s)
+        for sign in (-1, 1):
+            for j in range(barbs):
+                fan = rng.uniform(-0.55, 0.75)
+                d = sign * sd * math.cos(fan) + nrm * math.sin(fan) * 0.8 + tg * rng.uniform(0.35, 0.75)
+                d /= np.linalg.norm(d)
+                ln = length * 0.24 * full * rng.uniform(0.75, 1.15)
+                curl = ln * rng.uniform(0.25, 0.5)
+                pts = [base + d * ln * u - up * curl * u * u + tg * ln * 0.25 * u * u for u in np.linspace(0, 1, 6)]
+                w = 0.0026 * (0.6 + full)
+                start = len(verts)
+                for u, p in zip(np.linspace(0, 1, 6), pts):
+                    half = w * (1.0 - 0.8 * u) / 2
+                    verts += [p - tg * half, p + tg * half]
+                for i in range(5):
+                    a = start + 2 * i
+                    faces += [(a, a + 2, a + 3), (a, a + 3, a + 1)]
+    mesh.add(f"{pid}_barbs", "plume", colour, np.asarray(verts), np.asarray(faces))
+
+
 def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, feathers, lean=None, soft=False):
     """Fold each vane around a curved shaft. Split the trailing edges into barbs."""
     rng = np.random.default_rng(11)
@@ -548,12 +590,20 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
                         [(.33-.015/big, .33+.015/big, .006), (.62-.026/big, .62+.026/big, .009)])
         rows = [[at(a, *(rim + under(a)[1:])[i]) for a in sweep] for i in range(len(rim) + 6)]
         mesh.add("bonnet_ring", "cloth", ring_colour, *loft(rows, closed=False))
+    # photo: big ostrich plumes tucked under the brim, the yellow drooping past the right ear to the shoulder, the
+    # red sweeping out and up on the left
+    back = np.array([0.0, 1.0, 0.0])
     for s_, colour in zip((-1, 1), plumes):
-        a = s_ * math.pi / 2
-        root = surface(.92, a)
-        d = direction(a)
-        _plume(mesh, f"bonnet_plume_{s_}", [colour], root, up, np.cross(up, d), d, height=0.12, spread=0.09, feathers=22,
-               lean=d * 0.7)
+        for j, da in enumerate((-0.28, 0.0, 0.3)):
+            a = s_ * math.pi / 2 + da
+            d = direction(a)
+            root = surface(.88, a) + up * 0.004
+            if s_ < 0:
+                reach, rise, droop = d * 0.9 + back * 0.25 - up * 0.1, 0.22, 0.62 + 0.08 * j
+            else:
+                reach, rise, droop = d * 0.85 + back * 0.3 + up * 0.25, 0.42, 0.3 + 0.07 * j
+            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, root, reach, length=(0.2 - 0.025 * abs(j - 1)) * big / .15,
+                     rise=rise, droop=droop, seed=5 + 3 * j + (s_ > 0))
     return z0 + crown + 0.12
 
 
@@ -2918,14 +2968,88 @@ def musket(mesh, fig, *, side, kind="musket", wood="#5a3520", iron="#3b3b3d", fi
     return float(top[2] + bayonet)
 
 
+def _hem_path(drape, instance):
+    """The settled hem of a panel: its boundary edges that run across the bottom of the cut (flat x-wise, in the
+    lowest third), chained and ordered by flat x; returns the vertex indices."""
+    lo, hi = drape.panels[instance]
+    tris = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
+    edges = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
+    uniq, count = np.unique(edges, axis=0, return_counts=True)
+    rim = uniq[count == 1]
+    flat = drape.flat
+    y0, y1 = flat[lo:hi, 1].min(), flat[lo:hi, 1].max()
+    d = flat[rim[:, 1]] - flat[rim[:, 0]]
+    low = np.maximum(flat[rim[:, 0], 1], flat[rim[:, 1], 1]) < y0 + 0.33 * (y1 - y0)
+    hem = rim[low & (np.abs(d[:, 0]) > 1.5 * np.abs(d[:, 1]))]
+    verts = np.unique(hem)
+    return verts[np.argsort(flat[verts, 0])]
+
+
+def dagged_hem(mesh, drape, instances, colour, *, depth=(0.025, 0.065), width=(0.022, 0.04), seed=7, part="dags"):
+    """A ragged leather hem: irregular tongues hanging from the settled hem of each panel in `instances`, each cut to
+    a point, `depth` (m) long and `width` (m) wide (ranges, drawn from a fixed seed), turned with the cloth at the
+    hem and lifted off whatever hangs beneath."""
+    rng = np.random.default_rng(seed)
+    normals = drape.vertex_normals()
+    for inst in instances:
+        idx = _hem_path(drape, inst)
+        if len(idx) < 4:
+            continue
+        p = drape.cloth[idx]
+        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        n = normals[idx]
+        n = n * np.sign((n * (p - p.mean(0)) * [1, 1, 0]).sum(1))[:, None]  # outward
+        at = lambda q, v: np.array([np.interp(q, s, v[:, j]) for j in range(3)])
+        a = 0.0
+        while a < s[-1] - 0.01:
+            w = min(rng.uniform(*width), s[-1] - a)
+            dep = rng.uniform(*depth) * (0.7 + 0.6 * rng.random() ** 2)
+            lean = rng.uniform(-0.25, 0.25)
+            rows = []
+            for v in np.linspace(0.0, 1.0, 6):
+                row = []
+                for t in np.linspace(0.0, 1.0, 9):
+                    q = a + w * t
+                    top, out = at(q, p), at(q, n)
+                    out /= max(np.linalg.norm(out), 1e-9)
+                    reach = dep * v * max(0.0, 1.0 - abs(2 * t - 1 - lean * v)) ** 0.9
+                    # hang straight down from the hem, flaring out a little as a stiff leather point does
+                    row.append(top + np.array([0.0, 0.0, -1.0]) * reach + out * (0.0025 + 0.12 * reach))
+                rows.append(row)
+            # a single sheet: the stage draws accessory materials two-sided
+            mesh.add(part, "leather", colour, *loft(np.asarray(rows), closed=False))
+            a += w
+
+
+def hand_tool(mesh, fig, *, side, kind, haft=0.24, wood="#8a5a33", iron="#55524e", tilt=0.35):
+    """An axe or a hammer held in the hand on `side` (+1 the wearer's left) by the end of its haft, the head hanging
+    down and a little forward, `tilt` (radians) off the vertical."""
+    hand = _hand(fig, side)
+    down = np.array([0.0, -math.sin(tilt), -math.cos(tilt)])
+    grip = hand + np.array([0.0, 0.0, 0.025])
+    end = grip + down * haft
+    mesh.add("tool_haft", "leather", wood, *tube([grip, end], 0.0085 * haft / 0.24, 8))
+    mesh.add("tool_haft", "leather", wood, *_placed_sphere(grip, 0.0105 * haft / 0.24))  # the knob at the end
+    out = np.array([float(side), 0.0, 0.0])
+    fwd = np.cross(down, out)
+    s = haft / 0.24
+    if kind == "hammer":
+        v, f = box((0.034 * s, 0.075 * s, 0.034 * s))
+        mesh.add("tool_head", "iron", iron, transform(v, end + down * 0.014 * s, out, fwd, -down), f)
+    else:
+        blade = [(0.0, 0.0), (0.0, 0.022), (0.03, 0.02), (0.06, 0.05), (0.072, 0.03), (0.078, -0.005), (0.068, -0.045),
+                 (0.05, -0.06), (0.035, -0.03), (0.0, -0.022)]
+        mesh.add("tool_head", "iron", iron, *_slab([(x * s, y * s) for x, y in blade], end, fwd, -down, out, 0.007 * s))
+
+
 def sabre(mesh, fig, *, waist, theta_hilt, theta_tip, z_tip, length, scabbard="#141414", mounts="#c9a24a",
-          mount_kind="brass", hilt="#c9a24a", grip="#1a1a1a", slings="#a6161b", curve=0.045):
+          mount_kind="brass", hilt="#c9a24a", grip="#1a1a1a", slings="#a6161b", curve=0.045, drop=0.045):
     """A light cavalry sabre in its scabbard, hung on two slings from the waist: the scabbard's throat in front of the
     hip at `theta_hilt` just under the waist, curving down to its tip at `theta_tip`, height `z_tip`, held clear of
     whatever is worn below it. The hilt rises from the throat: a wire-bound black grip, a backstrap and pommel, a
     stirrup guard (the knuckle bow bowed forward) and a short quillon. Two bands carry rings for the slings; a long
-    shoe at the tip. `length` is the scabbard's (m)."""
-    z0 = waist - 0.045
+    shoe at the tip. `length` is the scabbard's (m); the throat hangs `drop` below the waist on the slings."""
+    z0 = waist - drop
     a, _ = fig.outer_point(z0, theta_hilt, 0.03)
     b, _ = fig.outer_point(z_tip, theta_tip, 0.03)
     chord = b - a
