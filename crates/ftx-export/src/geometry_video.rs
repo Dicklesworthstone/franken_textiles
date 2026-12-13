@@ -25,7 +25,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use ftx_core::det;
+use ftx_core::{Vec3, det};
 use serde::{Deserialize, Serialize};
 
 /// Magic bytes for the `.ftxgv` v2 container header.
@@ -878,16 +878,21 @@ fn rasterize_frame(
     atlas: &PatternAtlas,
     mesh: &GarmentMeshInput,
     frame: &[[f64; 3]],
-    bbox: BBox3,
+    bbox: Option<BBox3>,
     harmonic_gutter: bool,
 ) -> [Vec<f64>; 3] {
     let total = atlas.width * atlas.height;
     let mut ch = [vec![0.0; total], vec![0.0; total], vec![0.0; total]];
-    let inv = [
-        1.0 / (bbox.max[0] - bbox.min[0]),
-        1.0 / (bbox.max[1] - bbox.min[1]),
-        1.0 / (bbox.max[2] - bbox.min[2]),
-    ];
+    // Transport normalizes each channel. Diagnostics must keep the signed
+    // displacements in metres, including the extrapolated one-ring skirt.
+    let scale = bbox.map(|b| {
+        let inv: [f64; 3] = std::array::from_fn(|i| 1.0 / (b.max[i] - b.min[i]));
+        (b.min, inv)
+    });
+    let normalize = |axis: usize, val: f64| match scale {
+        Some((min, inv)) => ((val - min[axis]) * inv[axis]).clamp(0.0, 1.0),
+        None => val,
+    };
 
     for i in 0..total {
         if !atlas.texel_mask[i] {
@@ -897,7 +902,7 @@ fn rasterize_frame(
         let [w0, w1, w2] = atlas.texel_bary[i];
         for axis in 0..3 {
             let val = w0 * frame[a][axis] + w1 * frame[b][axis] + w2 * frame[c][axis];
-            ch[axis][i] = ((val - bbox.min[axis]) * inv[axis]).clamp(0.0, 1.0);
+            ch[axis][i] = normalize(axis, val);
         }
     }
 
@@ -916,7 +921,7 @@ fn rasterize_frame(
                         for axis in 0..3 {
                             let val =
                                 w0 * frame[a][axis] + w1 * frame[b][axis] + w2 * frame[c][axis];
-                            ch[axis][idx] = ((val - bbox.min[axis]) * inv[axis]).clamp(0.0, 1.0);
+                            ch[axis][idx] = normalize(axis, val);
                         }
                     } else if atlas.gutter_seed[idx] >= 0 {
                         let s = atlas.gutter_seed[idx] as usize;
@@ -1540,7 +1545,7 @@ pub fn encode_sequence(
             }
         }
 
-        let ch = rasterize_frame(atlas, mesh, frame, bbox, options.harmonic_gutter);
+        let ch = rasterize_frame(atlas, mesh, frame, Some(bbox), options.harmonic_gutter);
         for (pi, p) in atlas.panels.iter().enumerate() {
             let block_len = p.w * p.h;
             let scan = &panel_scans[pi];
@@ -1992,6 +1997,76 @@ pub fn encode_and_verify_sequence(
     Ok((deflated, report))
 }
 
+// A linear ramp has many nonzero DCT-II coefficients. Remove the best
+// affine placement of each cut in 3D before extrapolating into its gutter.
+fn panel_residuals(
+    atlas: &PatternAtlas,
+    frame: &mut [[f64; 3]],
+    mut previous: Option<&mut [[f64; 3]]>,
+) -> Result<(), GeometryVideoError> {
+    if frame
+        .iter()
+        .chain(previous.as_deref().unwrap_or_default())
+        .flatten()
+        .any(|&x| !(x as f32).is_finite())
+    {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "invalid display vertex coordinate".to_string(),
+        ));
+    }
+    for p in &atlas.panels {
+        let uv = &atlas.flat_uv[p.lo..p.hi];
+        let n = uv.len() as f64;
+        let u0 = uv.iter().map(|q| q[0]).sum::<f64>() / n;
+        let v0 = uv.iter().map(|q| q[1]).sum::<f64>() / n;
+        let (mut uu, mut uv_sum, mut vv) = (0.0, 0.0, 0.0);
+        for &[u, v] in uv {
+            uu += (u - u0) * (u - u0);
+            uv_sum += (u - u0) * (v - v0);
+            vv += (v - v0) * (v - v0);
+        }
+        let det = uu * vv - uv_sum * uv_sum;
+        if !det.is_finite() || det <= f64::EPSILON * uu * vv {
+            return Err(GeometryVideoError::InvalidDimensions(format!(
+                "singular flat panel {}",
+                p.name
+            )));
+        }
+        let detrend = |xyz: &mut [[f64; 3]]| {
+            let mean = xyz.iter().fold(Vec3::ZERO, |s, &q| s + Vec3::from(q)) / n;
+            let (mut ux, mut vx) = (Vec3::ZERO, Vec3::ZERO);
+            for (&[u, v], q) in uv.iter().zip(xyz.iter()) {
+                let centered = Vec3::from(*q) - mean;
+                ux += centered * (u - u0);
+                vx += centered * (v - v0);
+            }
+            let du = (ux * vv - vx * uv_sum) / det;
+            let dv = (vx * uu - ux * uv_sum) / det;
+            for (&[u, v], q) in uv.iter().zip(xyz) {
+                *q = (Vec3::from(*q) - (mean + du * (u - u0) + dv * (v - v0))).into();
+            }
+            let normal = du.cross(dv);
+            let x = du.normalized();
+            let z = normal.normalized();
+            (normal.norm() > 1e-8 * du.norm2().max(dv.norm2())).then_some([x, z.cross(x), z])
+        };
+        let current = detrend(&mut frame[p.lo..p.hi]);
+        if let Some(prev) = previous.as_deref_mut() {
+            let prior = &mut prev[p.lo..p.hi];
+            let before = detrend(prior);
+            // Rotate the previous residual into the current panel frame.
+            // Keep both in world axes if either fit has no stable normal.
+            if let (Some(from), Some([x, y, z])) = (before, current) {
+                for q in prior {
+                    let [a, b, c] = from.map(|axis| axis.dot((*q).into()));
+                    *q = (x * a + y * b + z * c).into();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Analyze per-panel 2D-DCT spatial wavelengths, warp/weft fold anisotropy, high-frequency
 /// ringing ratio, and optional temporal high-frequency flicker between `prev_frame` and `frame`.
 pub fn analyze_wrinkle_spectrum(
@@ -2014,14 +2089,11 @@ pub fn analyze_wrinkle_spectrum(
             "prev_frame vertex count mismatch".to_string(),
         ));
     }
-    let bbox = if let Some(prev) = prev_frame {
-        compute_bbox(&[prev.to_vec(), frame.to_vec()])?
-    } else {
-        compute_bbox(&[frame.to_vec()])?
-    };
-
-    let ch_cur = rasterize_frame(atlas, mesh, frame, bbox, true);
-    let ch_prev = prev_frame.map(|pf| rasterize_frame(atlas, mesh, pf, bbox, true));
+    let mut cur = frame.to_vec();
+    let mut prev = prev_frame.map(<[_]>::to_vec);
+    panel_residuals(atlas, &mut cur, prev.as_deref_mut())?;
+    let ch_cur = rasterize_frame(atlas, mesh, &cur, None, true);
+    let ch_prev = prev.map(|points| rasterize_frame(atlas, mesh, &points, None, true));
 
     let mut panel_reports = Vec::with_capacity(atlas.panels.len());
     let mut sum_hf = 0.0;
@@ -2033,8 +2105,9 @@ pub fn analyze_wrinkle_spectrum(
         let block_len = p.w * p.h;
         let denom_u = (p.w.saturating_sub(1)).max(1) as f64;
         let denom_v = (p.h.saturating_sub(1)).max(1) as f64;
-        let panel_span_u_mm = (p.w.saturating_sub(1) as f64 / p.scale_x) * 1000.0;
-        let panel_span_v_mm = (p.h.saturating_sub(1) as f64 / p.scale_y) * 1000.0;
+        // DCT-II reflects half a sample outside each end of the grid.
+        let panel_span_u_mm = p.w as f64 / p.scale_x * 1000.0;
+        let panel_span_v_mm = p.h as f64 / p.scale_y * 1000.0;
 
         let mut e_low = 0.0_f64;
         let mut e_mid = 0.0_f64;
@@ -2100,18 +2173,26 @@ pub fn analyze_wrinkle_spectrum(
             }
         }
 
-        let e_ac = (e_low + e_mid + e_high).max(1e-18);
-        let low_band_frac = e_low / e_ac;
-        let mid_band_frac = e_mid / e_ac;
-        let high_band_frac = e_high / e_ac;
-        let anisotropy_u_over_v = e_u_dom / e_v_dom.max(1e-18);
-        let temporal_hf_flicker = if dt_total > 1e-14 {
+        // Ignore roundoff below 0.1 micrometre RMS on the f32 display grid.
+        let noise = 1e-14 * block_len as f64;
+        let e_ac = e_low + e_mid + e_high;
+        let spatial = e_ac > noise;
+        let fraction = |e| if spatial { e / e_ac } else { 0.0 };
+        let low_band_frac = fraction(e_low);
+        let mid_band_frac = fraction(e_mid);
+        let high_band_frac = fraction(e_high);
+        let anisotropy_u_over_v = if spatial {
+            e_u_dom / e_v_dom.max(1e-18)
+        } else {
+            0.0
+        };
+        let temporal_hf_flicker = if dt_total > noise {
             dt_high / dt_total
         } else {
             0.0
         };
 
-        // Dominant non-DC fold mode (ku + kv >= 2 excludes pure linear rigid tilt modes (1,0)/(0,1)).
+        // Exclude the DC and first axial modes from the reported bands.
         let mut best_idx = 0_usize;
         let mut best_e = -1.0_f64;
         for kv in 0..p.h {
@@ -2126,11 +2207,11 @@ pub fn analyze_wrinkle_spectrum(
                 }
             }
         }
-        let dominant_wavelength_mm = if best_e > 0.0 {
+        let dominant_wavelength_mm = if spatial && best_e > 0.0 {
             let ku = (best_idx % p.w) as f64;
             let kv = (best_idx / p.w) as f64;
-            let k_u_mm = ku / (2.0 * panel_span_u_mm.max(1.0));
-            let k_v_mm = kv / (2.0 * panel_span_v_mm.max(1.0));
+            let k_u_mm = ku / (2.0 * panel_span_u_mm);
+            let k_v_mm = kv / (2.0 * panel_span_v_mm);
             let k_mag = (k_u_mm * k_u_mm + k_v_mm * k_v_mm).sqrt();
             if k_mag > 1e-9 { 1.0 / k_mag } else { 0.0 }
         } else {
@@ -2212,7 +2293,7 @@ pub fn export_luma3w_y4m_10bit(
 
     for frame in frames {
         y4m.extend_from_slice(b"FRAME\n");
-        let ch = rasterize_frame(atlas, mesh, frame, bbox, true);
+        let ch = rasterize_frame(atlas, mesh, frame, Some(bbox), true);
         for y in 0..video_h {
             let row = y * atlas.width;
             for plane in &ch {
@@ -2433,6 +2514,49 @@ mod tests {
         let mut incomplete = mesh.clone();
         incomplete.panels.remove("back");
         assert!(build_pattern_atlas(&incomplete, &flat_uv, 48, 32, None).is_err());
+    }
+
+    #[test]
+    fn panel_wavelength_is_in_metres_and_independent_of_placement() {
+        let (mut mesh, _, _) = synthetic_two_panel_garment();
+        mesh.vertices = 144;
+        mesh.panels.remove("back");
+        mesh.seams.clear();
+        mesh.triangles.retain(|t| t[0] < 144);
+        let uv: Vec<_> = (0..144)
+            .map(|i| [f64::from(i % 12) * 0.01, f64::from(i / 12) * 0.01])
+            .collect();
+        let atlas = build_pattern_atlas(&mesh, &uv, 12, 12, None).unwrap();
+        let mut original = None;
+        for (s, c) in [(0.0, 1.0), (0.6, 0.8)] {
+            let placed = |amplitude| {
+                uv.iter()
+                    .enumerate()
+                    .map(|(i, &[x, y])| {
+                        let phase = ((i % 12) as f64 + 0.5) * 10.0 * std::f64::consts::PI / 12.0;
+                        let z = amplitude * det::cos(phase);
+                        [c * x - s * z, y, s * x + c * z + 0.25]
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let plane = placed(0.0);
+            let flat = analyze_wrinkle_spectrum(&atlas, &mesh, &plane, None, 0, None).unwrap();
+            assert_eq!(flat.panels[0].dominant_wavelength_mm, 0.0);
+            assert!(!flat.any_ringing_or_jitter_flag);
+            let wave = placed(0.0001);
+            let report =
+                analyze_wrinkle_spectrum(&atlas, &mesh, &wave, Some(&plane), 1, Some(0)).unwrap();
+            let p = &report.panels[0];
+            assert!((p.dominant_wavelength_mm - 24.0).abs() < 1e-6);
+            assert!(p.high_band_frac > 0.999 && p.temporal_hf_flicker > 0.999);
+            let first = original.get_or_insert_with(|| wave.clone());
+            for (current, reversed) in [(&wave, false), (&placed(-0.0001), true)] {
+                let comparison =
+                    analyze_wrinkle_spectrum(&atlas, &mesh, current, Some(first), 1, Some(0))
+                        .unwrap();
+                assert_eq!(comparison.panels[0].temporal_hf_flicker > 0.999, reversed);
+            }
+        }
     }
 
     #[test]

@@ -8,7 +8,8 @@ import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
 import {cuttingTable,sampleIndex} from "../construction/replay";
 import { dressCloth, unfoldCords } from "./garment";
-import { insetForm } from "./cloth";
+import { makeTrim, type RecordedTrim } from "./trim";
+import { insetDisplayForm } from "./cloth";
 import { MATERIALS } from "../doll/materials";
 import type { Fabric } from "./weave";
 import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
@@ -77,12 +78,9 @@ export interface SolverDrapeProps {
   onFailure?: () => void;
 }
 
-interface Package {
-  sourcePc2Sha256: string;
-  vertices: number; triangles: number[]; panels: Record<string, [number, number]>;
+interface Package extends RecordedTrim {
   seams: Record<string, { side_a: number[]; side_b: number[] }>;
   frames: number[]; phases: DrapeInfo["phases"];
-  cords: { instance?: string; width_mm: number; kind?: string; anchors: number[] }[]; buttons: { instance?: string; anchor: [number, number, number] }[];
   /** The cloth of each draped piece (by instance), and applied pieces as outlines on the board (x, z pairs, metres). */
   cloth?: Record<string, string>; patches?: { instance: string; cloth: string; outline: number[] }[];
 }
@@ -230,7 +228,7 @@ function endPlate(body: T.BufferGeometry, y: number, depth: number, axis: number
         polygon.push(xyz.length/3);
         xyz.push(p.x,p.y,p.z); ns.push(n.x,n.y,n.z);
       }
-      // Match the linen form's vertex shader, including its inward offset.
+      // Seat the plate on the form after its display inset.
       cut[inside(i) ? 1 : 0] = p.addScaledVector(n, -FORM_INSET);
     }
     if (!cut[0].equals(cut[1])) rim.push(cut[0], cut[1]);
@@ -494,7 +492,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       studio.key.shadow.radius = 2;
       studio.key.shadow.autoUpdate = false;
     }
-    const form = formMaterial(undefined, { inset: FORM_INSET }), body = new T.BufferGeometry();
+    const form = formMaterial(), body = new T.BufferGeometry();
     const disposables: { dispose(): void }[] = [];
     // The camera shows `span` either side of its target vertically and at least `reach` either side horizontally.
     let span = 0.5, reach = 0.34, aspect = 1, steered = false;
@@ -790,187 +788,20 @@ export default function SolverDrape(props: SolverDrapeProps) {
         threadXYZ.needsUpdate = true;
       }
 
-      const tri = pack.triangles, a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), normal = new T.Vector3();
-      const edge = new T.Vector3();
-      const triangleAt = (t: number, at: Float32Array) => {
-        a.fromArray(at, tri[t * 3] * 3); b.fromArray(at, tri[t * 3 + 1] * 3); c.fromArray(at, tri[t * 3 + 2] * 3);
-      };
-      // Measure braid length and pair matching on the settled mid-surface.
-      const sewnPoint = (t: number, w0: number, w1: number, out: T.Vector3) => {
-        triangleAt(t, sewn);
-        return out.copy(a).multiplyScalar(w0).addScaledVector(b, w1).addScaledVector(c, 1 - w0 - w1);
-      };
-      // One cord material per kind of braid (all the look's cord colour unless the cloths give a colour per kind).
-      const cordMaterials = new Map<string, T.MeshStandardMaterial>();
-      const cordMaterial = (kind: string) => {
-        if (!cordMaterials.has(kind)) {
-          const m = new T.MeshStandardMaterial({ roughness: .72, metalness: .12, vertexColors: true });
-          if (wardrobe) {
-            // Lay opposed yarns along the two lobes of the soutache. The fine
-            // diagonal ribs disappear at a distance before they can shimmer.
-            m.onBeforeCompile = shader => {
-              shader.vertexShader = "varying vec2 braidAt;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-                "#include <begin_vertex>\nbraidAt = uv;");
-              shader.fragmentShader = "varying vec2 braidAt;\n" + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
-                float turns = (braidAt.y + .68*abs(braidAt.x)) / .00145;
-                float ribs = cos(6.283185 * turns) * (1. - smoothstep(.24, .68, fwidth(turns)));
-                diffuseColor.rgb *= 1. + .29 * ribs;`).replace("#include <roughnessmap_fragment>",
-                "#include <roughnessmap_fragment>\nroughnessFactor -= .14 * ribs;");
-            };
-          }
-          cordMaterials.set(kind, m);
-        }
-        return cordMaterials.get(kind)!;
-      };
-      const buttonMaterial = new T.MeshStandardMaterial({ roughness: 0.32, metalness: 0.83 });
-      const radius = buttonDiameterMm ? buttonDiameterMm / 2000 : buttonFront ? .0056 : .0042;
-      // The turned rim and recessed groove catch the light separately from the domed face.
-      // Ball buttons on the hussar braids keep their rounded profile.
-      const domed = buttonDiameterMm && buttonFront;
-      const buttonShape = domed ? new T.LatheGeometry([
-        [0, -.13], [.88, -.13], [.99, -.04], [1, .10], [.94, .18], [.87, .17],
-        [.82, .08], [.78, .15], [.68, .23], [.46, .32], [.23, .37], [0, .39],
-      ].map(([r, z]) => new T.Vector2(radius*r, radius*z)), 24).rotateX(Math.PI / 2)
-        : new T.SphereGeometry(radius, 16, 12);
-      const fasteners = buttonFront ? pack.buttons.filter(b =>
-        b.instance?.split("::").at(-1) !== (buttonFront === "L" ? "front.R" : "front.L")) : pack.buttons;
-      // Match by proximity on the final sewn surface. The two 6 mm toggle
-      // marks meet there, while the three ball buttons on each side stay apart.
-      const partners = new Map<number, number>();
-      if (pairedToggles) {
-        const final = fasteners.map(b => sewnPoint(...b.anchor, new T.Vector3()));
-        fasteners.forEach((button, k) => {
-          if (!button.instance?.endsWith("front.R")) return;
-          const mate = fasteners.findIndex((other, i) => other.instance?.endsWith("front.L") &&
-            !partners.has(i) && final[k].distanceToSquared(final[i]) < .006 ** 2);
-          if (mate >= 0) { partners.set(k, mate); partners.set(mate, k); }
-        });
-      }
-      const trim = new T.Group(); scene.add(trim);
-      // The braid lies flat against its own panel. Use its recorded anchor samples
-      // directly, retaining the topology and buffers through every seek and replay.
-      const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand).filter(cord => !(pipedFront && cord.kind === "soutache" &&
-        cord.instance?.split("::").at(-1) === (pipedFront === "L" ? "front.R" : "front.L"))).map(cord => {
-        const count = cord.anchors.length / 3;
-        // Keep the duplicate endpoint for the yarn UV, but use the same
-        // tangent and shading normal at both ends of a continuous motif.
-        const loop = count > 3 && cord.anchors.slice(0, 3).every((x, k) => x === cord.anchors[3*count-3+k]);
-        const width = cord.width_mm / 1000;
-        const braid = width >= .003;
-        // Two raised cords with a central channel for the stitching, or a single
-        // rounded piping on a narrow edge. x spans the cut width, y is relief.
-        const profile = braid
-          ? [[-1,0],[-.86,.72],[-.54,1],[-.22,.75],[0,.32],[.22,.75],[.54,1],[.86,.72],[1,0],[.8,-.48],[-.8,-.48]]
-          : [[-1,0],[-.7,.7],[0,1],[.7,.7],[1,0],[.7,-.7],[0,-1],[-.7,-.7]];
-        // Seat the underside on the shell. Triangulate the cut ends using
-        // the same raised cross section as the sides.
-        const height = braid ? .0011 : width*.5;
-        const section = profile.map(([x,y]) => new T.Vector2(x*width*.5,
-          height * (braid ? (y < 0 ? 0 : 1.15+y) : 1+y)));
-        const sides = profile.length, geometry = new T.BufferGeometry();
-        const vertices = new T.BufferAttribute(new Float32Array(count*sides*3), 3).setUsage(T.DynamicDrawUsage);
-        const shades = new T.BufferAttribute(new Float32Array(count*sides*3), 3);
-        const yarn = wardrobe ? new T.BufferAttribute(new Float32Array(count*sides*2), 2) : null;
-        const prior = new T.Vector3(), sample = new T.Vector3();
-        let length = 0;
-        const indices: number[] = [];
-        for (let i = 0; i < count; i++) for (let j = 0; j < sides; j++) {
-          const at = i*sides+j, next = i*sides+(j+1)%sides;
-          if (yarn && j === 0) {
-            sewnPoint(cord.anchors[3*i], cord.anchors[3*i+1], cord.anchors[3*i+2], sample);
-            if (i) length += sample.distanceTo(prior);
-            prior.copy(sample);
-          }
-          yarn?.setXY(at, profile[j][0]*width*.5, length);
-          if (i) indices.push(at-sides, next-sides, at, at, next-sides, next);
-          const shade = braid ? .48 + .6*Math.max(0, profile[j][1]) : 1;
-          shades.setXYZ(at, shade, shade, shade);
-        }
-        if (!loop && count >= 2) {
-          const end = (count-1)*sides;
-          // Counterclockwise in the profile plane points back along the cord.
-          for (const [i,j,k] of T.ShapeUtils.triangulateShape(section, [])) {
-            indices.push(i,j,k, end+k,end+j,end+i);
-          }
-        }
-        geometry.setIndex(indices).setAttribute("position", vertices).setAttribute("color", shades);
-        if (yarn) geometry.setAttribute("uv", yarn);
-        const mesh = new T.Mesh(geometry, cordMaterial(cord.kind ?? "soutache"));
-        mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; trim.add(mesh);
-        const path = Array.from({ length: count }, () => new T.Vector3());
-        const normals = path.map(() => new T.Vector3());
-        const tangent = new T.Vector3(), across = new T.Vector3(), face = new T.Vector3(), q = new T.Vector3();
-        function update() {
-          for (let i = 0; i < count; i++) {
-            const j = 3*i;
-            triangleAt(cord.anchors[j], points);
-            normals[i].subVectors(b, a).cross(edge.subVectors(c, a)).normalize();
-            garment!.shell.facePoint(cord.anchors[j], cord.anchors[j+1], cord.anchors[j+2], path[i]);
-          }
-          for (let i = 0; i < count; i++) {
-            const prev = i ? i-1 : loop ? count-2 : 0;
-            const next = i < count-1 ? i+1 : loop ? 1 : i;
-            tangent.subVectors(path[next], path[prev]).normalize();
-            face.copy(normals[i]).multiplyScalar(2).add(normals[prev]).add(normals[next]).normalize();
-            across.crossVectors(tangent, face).normalize();
-            for (let j = 0; j < sides; j++) {
-              q.copy(path[i]).addScaledVector(across, section[j].x).addScaledVector(face, section[j].y);
-              vertices.setXYZ(i*sides+j, q.x, q.y, q.z);
-            }
-          }
-          vertices.needsUpdate = true;
-          geometry.computeVertexNormals();
-          if (loop) {
-            const attr = geometry.getAttribute("normal");
-            for (let i = 0; i < sides; i++) {
-              const end = (count-1)*sides+i;
-              q.fromBufferAttribute(attr, i).add(face.fromBufferAttribute(attr, end)).normalize();
-              attr.setXYZ(i, q.x, q.y, q.z);
-              attr.setXYZ(end, q.x, q.y, q.z);
-            }
-          }
-        }
-        return { geometry, update };
-      });
-      const buttons = new T.InstancedMesh(buttonShape, buttonMaterial, fasteners.length); buttons.castShadow = true; buttons.frustumCulled = false; trim.add(buttons);
-      disposables.push(buttonMaterial, buttonShape, buttons, { dispose() { for (const mesh of cords) mesh.geometry.dispose(); for (const m of cordMaterials.values()) m.dispose(); } });
+      const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand);
+      const trim = makeTrim({ triangles: pack.triangles, buttons: pack.buttons, cords }, sewn,
+        { wardrobe, buttonFront, buttonDiameterMm, pairedToggles, pipedFront });
+      scene.add(trim.group);
+      disposables.push(trim);
       // `shownView` is the page's view object, not its name: choosing the same preset again is a new object, and
       // brings the camera back after the visitor has turned it.
       let garment: ReturnType<typeof dressCloth> | undefined, shownLook: string | undefined, shownFrame = -1, shownView: SolverDrapeProps["view"] | undefined;
-      const place = new T.Matrix4(), spot = new T.Vector3(), up = new T.Vector3(0, 0, 1), turn = new T.Quaternion();
-      const squash = new T.Vector3(1, 1, domed ? 1 : buttonDiameterMm ? .84 : .55);
-      const mate = new T.Vector3(), toggle = new T.Vector3(.69, .69, .67);
-      const mateNormal = new T.Vector3();
-      buttonShape.computeBoundingBox();
-      const underside = -buttonShape.boundingBox!.min.z;
-      function carryTrim() {
-        for (const cord of cords) cord.update();
-        let count = 0;
-        fasteners.forEach((button, k) => {
-          const partner = partners.get(k);
-          const scale = partner !== undefined ? toggle : squash;
-          garment!.shell.facePoint(...button.anchor, spot, normal);
-          if (partner !== undefined) {
-            // Join by the distance between the attachment points. The
-            // thickness of the hardware must not make two panels meet.
-            garment!.shell.facePoint(...fasteners[partner].anchor, mate, mateNormal);
-            if (spot.distanceToSquared(mate) < .007 ** 2) {
-              if (k > partner) return;
-              spot.lerp(mate, .5);
-              if (normal.dot(mateNormal) > 0) normal.add(mateNormal).normalize();
-            }
-          }
-          spot.addScaledVector(normal, underside * scale.z);
-          buttons.setMatrixAt(count++, place.compose(spot, turn.setFromUnitVectors(up, normal), scale));
-        });
-        buttons.count = count;
-        buttons.instanceMatrix.needsUpdate = true;
-      }
       // Kept-frame indices: the first frame of sewing, the first under gravity, and the settled endpoint.
       const wrapped = stageStart(drape, 2), hung = frameCount - 1;
       let firstHung = frameCount - 1;
       for (let i = 0; i < frameCount; i++) if (stageOf(drape, i) === 3) { firstHung = i; break; }
-      const surface = wardrobe ? insetForm(body, FORM_INSET) : undefined;
+      const surface = insetDisplayForm(body, FORM_INSET);
+      if (headEgg) insetDisplayForm(headEgg, FORM_INSET);
       let shownTint: boolean | undefined;
       function change() {
         const next = latest.current, look = next.looks[next.look];
@@ -982,10 +813,9 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, panelFabrics, edge: look.edge ?? "hem",
-            roundOutline: wardrobe, form: () => mount.visible ? surface : undefined });
+            roundOutline: wardrobe, form: () => wardrobe && mount.visible ? surface : undefined });
           garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;
-          for (const [kind, m] of cordMaterials) m.color.set(next.cloths?.trims?.[kind] ?? look.cord ?? "#cfa648");
-          buttonMaterial.color.set(look.button ?? "#a98a43");
+          trim.colour(look.cord, look.button, next.cloths?.trims);
           shownLook = next.look; shownFrame = -1;
         }
         const stage = stageOf(drape, index);
@@ -999,7 +829,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
           mount.visible=!onBoard;
           dressed = wardrobe && index === frameCount - 1;
           if (extras) extras.visible = dressed;
-          garment!.update(points); carryTrim();
+          garment!.update(points);
+          trim.update(garment!.shell);
           threads.visible = stage === 1; if (threads.visible) carryThreads();
           studio.key.shadow.needsUpdate = true; shownFrame = index; el.dataset.frame = String(pack.frames[sourceIndex]);
           // Follow the making unless the visitor has taken the camera: wide on the flat cut, then in on the form.

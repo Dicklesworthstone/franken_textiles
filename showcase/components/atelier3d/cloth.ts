@@ -26,43 +26,79 @@ export interface FormSurface {
   triangles: ArrayLike<number>;
 }
 
-/** Mirror formMaterial on the retained triangles, after updating the posed vertex normals. */
-export function insetForm(body: THREE.BufferGeometry, inset: number, previous?: FormSurface): FormSurface {
+/** Apply once to a freshly posed display mesh, never to the rig. Drawing,
+ * shadows, picking and clearance must all see the very same surface. */
+export function insetDisplayForm(body: THREE.BufferGeometry, inset: number, neckRing?: number[]): FormSurface {
   const { position, normal } = body.attributes;
-  const triangles = body.getIndex()!.array;
-  const surface = previous?.triangles === triangles && previous.points.length === position.array.length
-    ? previous : { points: new Float32Array(position.array.length), triangles };
-  const { points } = surface;
-  for (let i = 0; i < points.length; i++) points[i] = position.array[i] - inset * normal.array[i];
-  return surface;
+  const points = position.array;
+  if (!(points instanceof Float32Array)) throw Error("Expected a Float32 display form");
+  if (neckRing) {
+    // Some edges of the shoulder cut are shorter than the inset. Using
+    // different facet normals at their ends can turn the collar inside out.
+    // The last ring is rigid with the cap. Offset both ends of each strip
+    // along the same smooth radial direction in the moving cap plane.
+    const start = position.count - neckRing.length;
+    const center = new THREE.Vector3(), radial = new THREE.Vector3();
+    for (let i = start; i < position.count; i++) center.add(radial.fromBufferAttribute(position, i));
+    center.divideScalar(neckRing.length);
+    for (let i = 0; i < neckRing.length; i++) {
+      radial.fromBufferAttribute(position, start + i).sub(center).normalize();
+      normal.setXYZ(start + i, radial.x, radial.y, radial.z);
+      normal.setXYZ(neckRing[i], radial.x, radial.y, radial.z);
+    }
+    normal.needsUpdate = true;
+  }
+  for (let i = 0; i < points.length; i++) points[i] -= inset * normal.array[i];
+  position.needsUpdate = true;
+  if (body.boundingSphere) body.computeBoundingSphere();
+  if (body.boundingBox) body.computeBoundingBox();
+  return { points, triangles: body.getIndex()!.array };
 }
 
 /** Close the distance from a cut below the jaw to the wooden cap. Join
  * the existing open edges so the plaster has no gap at a moving shoulder.
  * The new ring rides with the cap. Only the display mesh gains vertices. */
-export function extendFormNeck(base: Float32Array, kept: number[], cutY: number, capY: number) {
+export function extendFormNeck(base: Float32Array, kept: number[], cutY: number, capY: number, standingCollar = false) {
   const n = base.length / 3, open = new Map<number, number>();
   for (let i = 0; i < kept.length; i += 3) for (let j = 0; j < 3; j++) {
     const a = kept[i+j], b = kept[i+(j+1)%3];
     if (Math.min(base[3*a+1], base[3*b+1]) < cutY - .04) continue;
+    if (a === b || open.has(a*n+b)) throw Error("The displayed form has a repeated neck edge");
     if (!open.delete(b*n+a)) open.set(a*n+b, a);
   }
-  const ring = [...open.values()], top = new Map(ring.map((v,i) => [v, n+i]));
-  const ends = [...open.keys()].map(key => key % n);
-  if (!ring.length || top.size !== ring.length || ends.some(v => !top.has(v))) {
-    throw Error("The displayed form has no closed neck opening");
+  const next = new Map([...open].map(([key,a]) => [a, key % n]));
+  const ring: number[] = [];
+  let current = next.keys().next().value;
+  while (current !== undefined && next.has(current)) {
+    ring.push(current);
+    const end = next.get(current);
+    next.delete(current);
+    current = end;
   }
-  const center = new THREE.Box3().setFromPoints(ring.map(v => new THREE.Vector3().fromArray(base,3*v))).getCenter(new THREE.Vector3());
+  if (ring.length < 3 || ring.length !== open.size || current !== ring[0]) {
+    throw Error("The displayed form needs one closed neck opening");
+  }
+  const lower = ring.map(v => new THREE.Vector3().fromArray(base,3*v));
+  const bounds = new THREE.Box3().setFromPoints(lower);
+  const center = bounds.getCenter(new THREE.Vector3()), size = bounds.getSize(new THREE.Vector3());
+  // Project onto the ellipse of the turned cap. Check the whole opening
+  // before appending anything to the retained triangle list.
+  // On the dolman the cap sits inside the standing collar. The ordinary
+  // 80% mount cuts through both sides of that collar on the saved pose.
+  const taper = standingCollar ? .60 : .80;
+  const upper = lower.map(p => {
+    p.sub(center);
+    const radius = Math.hypot(p.x / size.x, p.z / size.z);
+    if (!(radius > 0 && Number.isFinite(radius))) throw Error("Degenerate neck opening");
+    return p.multiplyScalar(.5 * taper / radius).add(center).setY(capY);
+  });
   const rest = new Float32Array(3 * (n + ring.length));
   rest.set(base);
-  const neck = new THREE.Box3();
+  const neck = new THREE.Box3().setFromPoints(upper);
   for (const [i,a] of ring.entries()) {
-    const b = ends[i], u = n+i, v = top.get(b)!;
+    const j = (i+1) % ring.length, b = ring[j], u = n+i, v = n+j;
     kept.push(b,a,u, b,u,v);
-    const p = new THREE.Vector3().fromArray(base,3*a).lerp(center, .2);
-    p.y = capY;
-    p.toArray(rest,3*u);
-    neck.expandByPoint(p);
+    upper[i].toArray(rest,3*u);
   }
   return { ring, rest, neck };
 }

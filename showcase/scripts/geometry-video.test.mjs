@@ -29,7 +29,7 @@ async function loadTsModule(relPath, extraMocks = {}) {
     if (extraMocks[id]) return extraMocks[id];
     throw new Error(`Unexpected require('${id}') in ${relPath}`);
   };
-  runInNewContext(out, { exports: mod.exports, module: mod, require: req, DecompressionStream, Uint8Array, ArrayBuffer });
+  runInNewContext(out, { exports: mod.exports, module: mod, require: req, DecompressionStream, Uint8Array, Float32Array, ArrayBuffer });
   return mod.exports;
 }
 
@@ -178,6 +178,36 @@ test("bolero & trousers real exhibits compress cleanly, weld seams to 0.0000 mm,
     assert.ok(rep.compressionRatioVsRaw > 250, `${name} ratio=${rep.compressionRatioVsRaw}`);
     assert.ok(rep.meanRmsMm < 2.6, `${name} meanRmsMm=${rep.meanRmsMm}`);
     assert.ok(rawBytes > 1_500_000);
+  }
+});
+
+test("a flat patch and a 24 mm wave keep their spectra under rotation and translation", async () => {
+  const { buildPatternAtlasFromUv, analyzeWrinkleSpectrum } = await loadTsModule("components/geometry-video/codec.ts");
+  const uv = [], triangles = [], n = 12;
+  for (let i = 0; i < n*n; i++) {
+    uv.push(.01*(i%n), .01*Math.floor(i/n));
+    if (i >= n && i%n) triangles.push(i-n-1,i-n,i, i,i-1,i-n-1);
+  }
+  const mesh = { vertices: n*n, triangles, panels: { front: [0,n*n] }, seams: {} };
+  const atlas = buildPatternAtlasFromUv(mesh, uv, n, n);
+  let original;
+  for (const [s,c] of [[0,1],[.6,.8]]) {
+    const placed = amplitude => Array.from({ length: n*n }, (_,i) => {
+      const x = uv[2*i], z = amplitude * Math.cos((i%n+.5)*10*Math.PI/n);
+      return [c*x-s*z, uv[2*i+1], s*x+c*z+.25];
+    }).flat();
+    const plane = placed(0);
+    const flat = analyzeWrinkleSpectrum(atlas, mesh, plane, null, 0);
+    assert.equal(flat.panels[0].dominantWavelengthMm, 0);
+    assert.equal(flat.anyRingingOrJitterFlag, false);
+    const wave = analyzeWrinkleSpectrum(atlas, mesh, placed(.0001), plane, 1, 0).panels[0];
+    assert.ok(Math.abs(wave.dominantWavelengthMm - 24) < 1e-6);
+    assert.ok(wave.highBandFrac > .999 && wave.temporalHfFlicker > .999);
+    original ??= placed(.0001);
+    const flicker = amplitude => analyzeWrinkleSpectrum(atlas, mesh, placed(amplitude), original, 1, 0).panels[0].temporalHfFlicker;
+    assert.equal(flicker(.0001), 0);
+    assert.ok(flicker(-.0001) > .999);
+    assert.throws(() => analyzeWrinkleSpectrum(atlas, mesh, plane.slice(3), null, 0), /vertex count/);
   }
 });
 
@@ -438,20 +468,27 @@ test("a satin panel keeps its own finish through refinement and the cut rim carr
   const { dressCloth } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": cloth, "./weave": weave });
   const mesh = { vertices: 6, triangles: [0,1,2, 3,4,5], seams: [], panels: { wool: [0,3], satin: [3,6] } };
   const flat = [0,0, .02,0, .02,.02, .03,0, .05,0, .03,.02];
-  const satin = { ...weave.fabrics.rustTwill, finish: "silk" };
+  const satin = { ...weave.fabrics.rustTwill, finish: "silk", yarnPitchMm: .45 };
   for (const roundOutline of [false, true]) {
     const garment = dressCloth(mesh, flat, weave.fabrics.navyTwill, { roundOutline, panelFabrics: new Map([["satin", satin]]) });
     const geo = garment.mesh.geometry, size = roundOutline ? 12 : 3;
     garment.tints([0,0,1, 0,0,1, 0,0,1, 1,0,0, 1,0,0, 1,0,0]);
     garment.update(flat.flatMap((x, i) => i % 2 ? [x, 0] : [x]));
-    const [w, s, back, edge] = geo.groups;
+    const [w, s, woolBack, satinBack, edge] = geo.groups;
     assert.equal(w.count, size);
     assert.equal(s.start, size);
     assert.equal(s.count, size);
     assert.equal(garment.materials[w.materialIndex].anisotropy, 0);
     assert.ok(garment.materials[s.materialIndex].anisotropy > 0);
-    assert.equal(back.start, 2*size);
-    assert.equal(back.count, 2*size);
+    assert.equal(woolBack.start, 2*size);
+    assert.equal(woolBack.count, size);
+    assert.equal(satinBack.start, 3*size);
+    assert.equal(satinBack.count, size);
+    const inner = garment.materials[satinBack.materialIndex];
+    assert.equal(inner.anisotropy, 0);
+    assert.ok(inner.roughness > garment.materials[s.materialIndex].roughness);
+    assert.equal(inner.map.repeat.x, garment.materials[s.materialIndex].map.repeat.x);
+    assert.notEqual(inner.map.repeat.x, garment.materials[woolBack.materialIndex].map.repeat.x);
     assert.equal(edge.start, 4*size);
     assert.equal(edge.start + edge.count, geo.index.count);
     const edgeRed = Array.from(geo.index.array.slice(edge.start), i => geo.attributes.color.getX(i));
@@ -527,6 +564,69 @@ test("trim anchors follow the actual outer faces through two levels of curved su
     }
     shell.dispose();
   }
+});
+
+test("the 1761 dolman carries every cord and button on the live shell through bending and rewind", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const { makeTrim, matchesTrim } = await loadTsModule("components/atelier3d/trim.ts", { three: THREE });
+  const dir = join(showcaseRoot, "public/live/dolman");
+  const h = JSON.parse(await readFile(join(dir, "garment.json")));
+  const pack = JSON.parse(await readFile(join(showcaseRoot, "public", h.source.drape)));
+  const bin = await readFile(join(dir, "garment.bin"));
+  const arr = (key, Type) => new Type(bin.buffer, bin.byteOffset + h.arrays[key].offset, h.arrays[key].count);
+  const triangles = arr("mesh_triangles", Uint32Array), x = arr("mesh_xyz", Float32Array);
+  const matches = (layout, hash = h.source.pc2_sha256) => matchesTrim(layout, hash, triangles, h.display);
+  assert.ok(matches(pack));
+  assert.ok(!matches(pack, "other"));
+  const changed = structuredClone(pack);
+  changed.triangles.reverse();
+  assert.ok(!matches(changed));
+  changed.triangles.reverse();
+  changed.panels[h.display.pieces[0].id][1]--;
+  assert.ok(!matches(changed));
+  assert.equal(pack.cords.length, 24);
+  assert.equal(pack.buttons.length, 24);
+  const shell = new ClothShell({ triangles, vertices: pack.vertices, seams: h.display.seams,
+    weld: arr("weld", Uint32Array) }, .0011, x, 1);
+  const trim = makeTrim(pack, x, { wardrobe: true });
+  const [braid, buttons] = trim.group.children;
+  assert.equal(trim.group.children.length, 2);
+  const p = braid.geometry.attributes.position;
+  const bent = Float32Array.from(x, (v,i) => i%3 === 1 ? v + .15*x[i-1]**2 : v);
+  const point = new THREE.Vector3(), contact = new THREE.Vector3(), matrix = new THREE.Matrix4();
+  const poses = [];
+  for (const pose of [x, bent, x]) {
+    shell.update(pose);
+    trim.update(shell);
+    assert.equal(braid.geometry.attributes.position, p);
+    let start = 0;
+    for (const { anchors } of pack.cords) {
+      for (let i = 0; i < anchors.length; i += 3) {
+        shell.facePoint(anchors[i], anchors[i+1], anchors[i+2], point);
+        // The two corners of the channel's underside straddle the attachment.
+        contact.fromBufferAttribute(p, start+9).lerp(new THREE.Vector3().fromBufferAttribute(p, start+10), .5);
+        assert.ok(point.distanceTo(contact) < 1e-7);
+        start += 11;
+      }
+    }
+    assert.equal(start, p.count);
+    const reference = new THREE.BufferGeometry().setIndex(braid.geometry.index).setAttribute("position", p);
+    reference.computeVertexNormals();
+    assert.deepEqual(braid.geometry.attributes.normal.array, reference.attributes.normal.array);
+    reference.dispose();
+    assert.equal(buttons.count, 24);
+    pack.buttons.forEach(({ anchor }, i) => {
+      shell.facePoint(...anchor, point);
+      buttons.getMatrixAt(i, matrix);
+      contact.set(0,0,buttons.geometry.boundingBox.min.z).applyMatrix4(matrix);
+      assert.ok(point.distanceTo(contact) < 1e-7);
+    });
+    poses.push(createHash("sha256").update(p.array).update(buttons.instanceMatrix.array).digest("hex"));
+  }
+  assert.notEqual(poses[0], poses[1]);
+  assert.equal(poses[0], poses[2]);
+  trim.dispose();
+  shell.dispose();
 });
 
 test("cut-on-fold braid follows both halves of the Hussar back and collar on their own triangles", async () => {
@@ -826,7 +926,7 @@ test("a crowded stack retains every layer pair on subsequent updates", async () 
 
 test("the four live forms end below the jaw with a single joined neck under the cap", async () => {
   const { parseRig } = await import("../public/live/engine/rig.mjs");
-  const { extendFormNeck } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const { ClothShell, extendFormNeck, insetDisplayForm } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   for (const id of ["bolero", "trousers", "sundress", "dolman"]) {
     const dir = join(showcaseRoot, "public/live", id);
     const { form } = JSON.parse(await readFile(join(dir, "manifest.json")));
@@ -849,7 +949,7 @@ test("the four live forms end below the jaw with a single joined neck under the 
       if (f.every(v => arms[v] || base[3*v+1] < cut)) kept.push(...f);
     }
     const before = kept.length;
-    const { rest, ring } = extendFormNeck(base, kept, cut, cap);
+    const { rest, ring, neck } = extendFormNeck(base, kept, cut, cap, id === "dolman");
     assert.equal(kept.length - before, 6*ring.length);
     const loop = new Map();
     for (let i = 0; i < ring.length; i++) {
@@ -863,11 +963,47 @@ test("the four live forms end below the jaw with a single joined neck under the 
     let v = ring[0];
     while (loop.size) { const next = loop.get(v); assert.ok(loop.delete(v), id); v = next; }
     assert.equal(v,ring[0]);
+    const geom = new THREE.BufferGeometry().setIndex(kept);
+    geom.setAttribute("position", new THREE.BufferAttribute(rest, 3));
+    geom.computeVertexNormals();
+    const { points } = insetDisplayForm(geom, .0025, ring);
+    const mid = neck.getCenter(new THREE.Vector3()), size = neck.getSize(new THREE.Vector3());
+    const relative = i => new THREE.Vector3().fromArray(points, 3*i).sub(mid);
+    for (let i = before; i < kept.length; i += 3) {
+      const face = new THREE.Triangle(...kept.slice(i, i+3).map(relative));
+      const radial = face.getMidpoint(new THREE.Vector3()).setY(0);
+      assert.ok(face.getNormal(new THREE.Vector3()).dot(radial) > 0, id);
+    }
+    for (let i = d.vertices; i < points.length/3; i++) {
+      const p = relative(i);
+      assert.ok(Math.hypot(p.x / size.x, p.z / size.z) < .525, id);
+    }
+    if (id === "dolman") {
+      const head = JSON.parse(await readFile(join(dir, "garment.json")));
+      const bin = await readFile(join(dir, "garment.bin"));
+      const arr = (key, Type) => new Type(bin.buffer, bin.byteOffset + head.arrays[key].offset, head.arrays[key].count);
+      const upright = arr("mesh_xyz", Float32Array).slice();
+      for (let i = 0; i < upright.length; i += 3) [upright[i+1], upright[i+2]] = [upright[i+2], -upright[i+1]];
+      const jacket = new ClothShell({ vertices: head.display.mesh_vertices, triangles: arr("mesh_triangles", Uint32Array),
+        seams: head.display.seams, weld: arr("weld", Uint32Array) }, .0011, upright, 1);
+      const plate = new THREE.CylinderGeometry(1, 1.04, .017, 64)
+        .scale(size.x*.525, 1, size.z*.525).translate(mid.x, cap+.0045, mid.z);
+      jacket.update(upright, { points, triangles: kept.slice(before) });
+      assert.equal(jacket.clearance.unresolvedFormPairs, 0, "neck under the standing collar");
+      jacket.update(upright, { points: plate.attributes.position.array, triangles: plate.index.array });
+      assert.equal(jacket.clearance.unresolvedFormPairs, 0, "wooden cap under the standing collar");
+      plate.dispose();
+      jacket.dispose();
+    }
+    geom.dispose();
   }
+  const split = [0,1,2, 3,4,5];
+  assert.throws(() => extendFormNeck(new Float32Array(18), split, .01, .02), /one closed/);
+  assert.deepEqual(split, [0,1,2, 3,4,5]);
 });
 
-test("the moving form reuses the inset buffer and checks only retained faces in the current pose", async () => {
-  const { ClothShell, insetForm } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+test("picking, drawing and clearance share one inset on only the retained faces of each pose", async () => {
+  const { ClothShell, insetDisplayForm } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const x = Float32Array.of(0,0,0, .03,0,0, 0,.03,0);
   const shell = new ClothShell({ vertices: 3, triangles: [0,1,2], seams: [] }, .001, x, 1);
   const geom = new THREE.BufferGeometry().setIndex([0,1,2]);
@@ -876,14 +1012,14 @@ test("the moving form reuses the inset buffer and checks only retained faces in 
     0,0,.0027, .03,0,.0027, 0,.03,.0027,
   ], 3);
   geom.setAttribute("position", p);
-  geom.computeVertexNormals();
-  let form = insetForm(geom, .0025);
-  const original = form.points;
+  const mesh = new THREE.Mesh(geom);
+  const ray = new THREE.Raycaster(new THREE.Vector3(.01,.01,.1), new THREE.Vector3(0,0,-1));
   for (const z of [.006, .0027, .0023, -.01, .006]) {
     for (let i = 0; i < 3; i++) p.setZ(i, z);
     geom.computeVertexNormals();
-    form = insetForm(geom, .0025, form);
-    assert.equal(form.points, original);
+    const form = insetDisplayForm(geom, .0025);
+    assert.equal(form.points, p.array);
+    assert.ok(Math.abs(ray.intersectObject(mesh)[0].point.z - (z-.0025)) < 1e-8);
     shell.update(x, form);
     assert.equal(shell.clearance.formChecked, true);
     assert.equal(shell.clearance.reducedVertices, Math.abs(z-.0025) < .0005 ? 3 : 0);
@@ -891,9 +1027,10 @@ test("the moving form reuses the inset buffer and checks only retained faces in 
   }
   geom.setIndex([3,4,5]);
   geom.computeVertexNormals();
-  shell.update(x, insetForm(geom, .0025, form));
+  shell.update(x, insetDisplayForm(geom, .0025));
   assert.equal(shell.clearance.reducedVertices, 3);
-  assert.equal(p.getZ(3), Math.fround(.0027));
+  assert.ok(Math.abs(p.getZ(3)-.0002) < 1e-8);
+  mesh.material.dispose();
   shell.dispose();
   geom.dispose();
 });

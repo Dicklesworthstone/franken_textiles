@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import SolverDrape, { type DrapeLook, type DrapeView } from "../atelier3d/SolverDrape";
+import { fabrics } from "../atelier3d/weave";
 import report from "../../public/exhibits/hussar/dolman-summary.json";
 
 export type Regiment = "Blue" | "Yellow";
@@ -10,7 +11,7 @@ export type Framing = "Jacket" | "Chest" | "Reverse" | "Figure";
 // Fulled wool broadcloth is a plain weave with the yarns closed up and a raised nap, lined in unbleached linen.
 // Colours follow the 1761 plate; the fabric constants of the drape are in the method note.
 const looks: Record<Regiment, DrapeLook> = {
-  Blue: { fabric: { colour: "#111a31", lining: "#b7aa90", sheen: "#46587f", weave: "plain", yarnPitchMm: 0.9, thickness: 0.0022, nap: 0.8, wrinkleMm: 16 }, cord: "#cfa648", button: "#a98a43" },
+  Blue: { fabric: fabrics.dolmanBlue, cord: "#cfa648", button: "#a98a43" },
   Yellow: { fabric: { colour: "#161717", lining: "#b7aa90", sheen: "#55595d", weave: "plain", yarnPitchMm: 0.9, thickness: 0.0022, nap: 0.8, wrinkleMm: 16 }, cord: "#dedacb", button: "#b9b8b2" },
 };
 const views: Record<Framing, DrapeView> = {

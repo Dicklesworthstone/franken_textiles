@@ -240,6 +240,8 @@ test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, t
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("dolman:", readout);
   assert.match(readout, /2,284/);
+  assert.match(await page.textContent(".live-panel"), /24 rows of braid and 24 buttons/);
+  assert.match(await page.textContent(".live-panel"), /pointed cuffs and facing/);
   assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /dolman/);
   assert.deepEqual(errors, []);
   await page.close();

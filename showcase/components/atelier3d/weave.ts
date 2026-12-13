@@ -188,6 +188,8 @@ export interface Fabric {
 }
 
 export const fabrics = {
+  // The blue 1761 exhibit, including its pale linen reverse. Appearance only.
+  dolmanBlue: { colour: "#111a31", lining: "#b7aa90", sheen: "#46587f", weave: "plain", yarnPitchMm: 0.9, thickness: 0.0022, nap: 0.8, wrinkleMm: 16 },
   greenWool: { colour: "#124038", lining: "#0f2a27", sheen: "#4f8f7c", weave: "twill", yarnPitchMm: 1.5, thickness: 0.002 },
   rustTwill: { colour: "#8a4a26", lining: "#55301c", sheen: "#c98554", weave: "twill", yarnPitchMm: 1.3, thickness: 0.002 },
   navyTwill: { colour: "#1f3156", lining: "#16223c", sheen: "#6f81b3", weave: "twill", yarnPitchMm: 1.3, thickness: 0.002 },

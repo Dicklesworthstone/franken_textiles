@@ -1119,8 +1119,8 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
               )}
             </div>
             <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#414e53", lineHeight: 1.5 }}>
-              Per-panel 2D-DCT decomposes folds into low (drape silhouette), mid (physical pleats), and high
-              (micro-wrinkles / numerical checkerboard ringing) bands directly in flat sewing-pattern coordinates.
+              Each panel’s spectrum shows departures from its best flat placement. λ is the strongest
+              wavelength along the pattern. A high-frequency signal can come from a fold or a numerical artifact.
             </p>
             {wrinkles && (
               <table className="gv-bench-table" aria-label="Per-panel frequency-domain wrinkle diagnostics">
@@ -1156,8 +1156,8 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
                       <td style={{ color: p.temporalHfJitterSuspect ? "var(--rust)" : undefined }}>
                         {(p.temporalHfFlicker * 100).toFixed(0)}%
                       </td>
-                      <td>{p.dominantWavelengthMm.toFixed(0)}</td>
-                      <td>{p.anisotropyUOverV > 99 ? ">99" : p.anisotropyUOverV.toFixed(2)}</td>
+                      <td>{p.dominantWavelengthMm ? p.dominantWavelengthMm.toFixed(0) : "–"}</td>
+                      <td>{!p.dominantWavelengthMm ? "–" : p.anisotropyUOverV > 99 ? ">99" : p.anisotropyUOverV.toFixed(2)}</td>
                     </tr>
                   ))}
                 </tbody>

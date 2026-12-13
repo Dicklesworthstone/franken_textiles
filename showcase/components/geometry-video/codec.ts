@@ -604,12 +604,13 @@ export function buildPatternAtlas(
   return buildPatternAtlasFromUv(mesh, extractFlatUvFromFrame0(flatFrame, mesh.vertices), width, height, sewnFrame);
 }
 
-/** Rasterize one 3D frame into 3 normalized [0, 1] channels of length W × H (panel-private fill). */
+/** Rasterize one frame with panel-private fill. Pass null for signed
+ * diagnostic displacements in metres, a box for [0, 1] transport channels. */
 export function rasterizeFrame(
   atlas: PatternAtlas,
   mesh: GarmentMeshDescriptor,
   frame: ArrayLike<number>,
-  bbox: BBox3,
+  bbox: BBox3 | null,
   harmonicGutter: boolean,
 ): [Float32Array, Float32Array, Float32Array] {
   const { width, height, panels, texelMask, texelTri, texelBary, gutterSeed, skirtMask, skirtTri, skirtBary } = atlas;
@@ -617,9 +618,14 @@ export function rasterizeFrame(
   const chX = new Float32Array(total);
   const chY = new Float32Array(total);
   const chZ = new Float32Array(total);
-  const invX = 1 / (bbox.max[0] - bbox.min[0]);
-  const invY = 1 / (bbox.max[1] - bbox.min[1]);
-  const invZ = 1 / (bbox.max[2] - bbox.min[2]);
+  const invX = bbox ? 1 / (bbox.max[0] - bbox.min[0]) : 1;
+  const invY = bbox ? 1 / (bbox.max[1] - bbox.min[1]) : 1;
+  const invZ = bbox ? 1 / (bbox.max[2] - bbox.min[2]) : 1;
+  function store(i: number, x: number, y: number, z: number) {
+    chX[i] = bbox ? Math.max(0, Math.min(1, (x - bbox.min[0]) * invX)) : x;
+    chY[i] = bbox ? Math.max(0, Math.min(1, (y - bbox.min[1]) * invY)) : y;
+    chZ[i] = bbox ? Math.max(0, Math.min(1, (z - bbox.min[2]) * invZ)) : z;
+  }
   const tris = mesh.triangles;
 
   for (let i = 0; i < total; i++) {
@@ -630,9 +636,7 @@ export function rasterizeFrame(
     const x = w0 * frame[a] + w1 * frame[b] + w2 * frame[c];
     const y = w0 * frame[a + 1] + w1 * frame[b + 1] + w2 * frame[c + 1];
     const z = w0 * frame[a + 2] + w1 * frame[b + 2] + w2 * frame[c + 2];
-    chX[i] = Math.max(0, Math.min(1, (x - bbox.min[0]) * invX));
-    chY[i] = Math.max(0, Math.min(1, (y - bbox.min[1]) * invY));
-    chZ[i] = Math.max(0, Math.min(1, (z - bbox.min[2]) * invZ));
+    store(i, x, y, z);
   }
 
   if (harmonicGutter) {
@@ -649,9 +653,7 @@ export function rasterizeFrame(
             const x = w0 * frame[a] + w1 * frame[b] + w2 * frame[c];
             const y = w0 * frame[a + 1] + w1 * frame[b + 1] + w2 * frame[c + 1];
             const z = w0 * frame[a + 2] + w1 * frame[b + 2] + w2 * frame[c + 2];
-            chX[idx] = Math.max(0, Math.min(1, (x - bbox.min[0]) * invX));
-            chY[idx] = Math.max(0, Math.min(1, (y - bbox.min[1]) * invY));
-            chZ[idx] = Math.max(0, Math.min(1, (z - bbox.min[2]) * invZ));
+            store(idx, x, y, z);
           } else {
             const s = gutterSeed[idx];
             if (s >= 0) {
@@ -1042,6 +1044,67 @@ export function encodeDecodeFrame(
   };
 }
 
+// A tilted plane contributes energy even at high odd DCT frequencies.
+// Fit each coordinate against the two pattern axes before filling the gutter.
+function panelResiduals(atlas: PatternAtlas, frame: ArrayLike<number>, previous: ArrayLike<number> | null) {
+  const flat = atlas.flatUv;
+  const copy = (points: ArrayLike<number>) => {
+    if (points.length !== 3*atlas.vertices) throw Error("Spectrum frame vertex count mismatch");
+    const out = Float64Array.from(points);
+    if (!out.every(x => Number.isFinite(Math.fround(x)))) throw Error("Invalid display vertex coordinate");
+    return out;
+  };
+  const cur = copy(frame), prev = previous && copy(previous);
+  const cross = (a: number[], b: number[]) =>
+    [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const squared = ([x,y,z]: number[]) => x*x+y*y+z*z;
+  for (const { lo, hi, name } of atlas.panels) {
+    const n = hi-lo;
+    let u0 = 0, v0 = 0;
+    for (let i = lo; i < hi; i++) { u0 += flat[2*i]; v0 += flat[2*i+1]; }
+    u0 /= n; v0 /= n;
+    let uu = 0, uv = 0, vv = 0;
+    for (let i = lo; i < hi; i++) {
+      const u = flat[2*i]-u0, v = flat[2*i+1]-v0;
+      uu += u*u; uv += u*v; vv += v*v;
+    }
+    const det = uu*vv - uv*uv;
+    if (!Number.isFinite(det) || det <= Number.EPSILON*uu*vv) throw Error("Singular flat panel " + name);
+    const detrend = (out: Float64Array) => {
+      const du = [], dv = [];
+      for (let axis = 0; axis < 3; axis++) {
+        let mean = 0, ux = 0, vx = 0;
+        for (let i = lo; i < hi; i++) mean += out[3*i+axis];
+        mean /= n;
+        for (let i = lo; i < hi; i++) {
+          const x = out[3*i+axis]-mean;
+          ux += (flat[2*i]-u0)*x;
+          vx += (flat[2*i+1]-v0)*x;
+        }
+        du[axis] = (vv*ux - uv*vx)/det;
+        dv[axis] = (uu*vx - uv*ux)/det;
+        for (let i = lo; i < hi; i++) out[3*i+axis] -= mean + du[axis]*(flat[2*i]-u0) + dv[axis]*(flat[2*i+1]-v0);
+      }
+      const normal = cross(du,dv), length = Math.sqrt(squared(normal));
+      if (length <= 1e-8*Math.max(squared(du), squared(dv))) return null;
+      const width = Math.sqrt(squared(du));
+      const x = du.map(t => t/width), z = normal.map(t => t/length);
+      return [x, cross(z,x), z];
+    };
+    const current = detrend(cur);
+    if (prev) {
+      // Align the old residual without removing changes in amplitude or sign.
+      // Without a stable panel normal, keep both samples in world axes.
+      const before = detrend(prev);
+      if (before && current) for (let i = 3*lo; i < 3*hi; i += 3) {
+        const [a,b,c] = before.map(v => v[0]*prev[i] + v[1]*prev[i+1] + v[2]*prev[i+2]);
+        for (let k = 0; k < 3; k++) prev[i+k] = current[0][k]*a + current[1][k]*b + current[2][k]*c;
+      }
+    }
+  }
+  return { cur, prev };
+}
+
 /** Frequency-domain drape, wrinkle wavelength, warp/weft anisotropy, and numerical ringing diagnostics. */
 export function analyzeWrinkleSpectrum(
   atlas: PatternAtlas,
@@ -1051,11 +1114,9 @@ export function analyzeWrinkleSpectrum(
   frameIndex: number,
   prevFrameIndex: number | null = null,
 ): WrinkleDiagnosticsReport {
-  const bbox = prevFrame
-    ? computeSequenceBBox([prevFrame, frame], atlas.vertices)
-    : computeSequenceBBox([frame], atlas.vertices);
-  const chCur = rasterizeFrame(atlas, mesh, frame, bbox, true);
-  const chPrev = prevFrame ? rasterizeFrame(atlas, mesh, prevFrame, bbox, true) : null;
+  const { cur, prev } = panelResiduals(atlas, frame, prevFrame);
+  const chCur = rasterizeFrame(atlas, mesh, cur, null, true);
+  const chPrev = prev ? rasterizeFrame(atlas, mesh, prev, null, true) : null;
 
   const panels: PanelWrinkleDiagnostics[] = [];
   let sumHf = 0, maxHf = 0, maxFlicker = 0;
@@ -1065,8 +1126,9 @@ export function analyzeWrinkleSpectrum(
     const blockLen = p.w * p.h;
     const denomU = Math.max(1, p.w - 1);
     const denomV = Math.max(1, p.h - 1);
-    const spanUMm = ((p.w - 1) / p.scaleX) * 1000;
-    const spanVMm = ((p.h - 1) / p.scaleY) * 1000;
+    // DCT-II reflects half a sample outside each end of the grid.
+    const spanUMm = p.w / p.scaleX * 1000;
+    const spanVMm = p.h / p.scaleY * 1000;
 
     let eLow = 0, eMid = 0, eHigh = 0;
     let eUDom = 0, eVDom = 0;
@@ -1101,12 +1163,13 @@ export function analyzeWrinkleSpectrum(
       }
     }
 
-    const eAc = Math.max(1e-18, eLow + eMid + eHigh);
-    const lowBandFrac = eLow / eAc;
-    const midBandFrac = eMid / eAc;
-    const highBandFrac = eHigh / eAc;
-    const anisotropyUOverV = eUDom / Math.max(1e-18, eVDom);
-    const temporalHfFlicker = dtTotal > 1e-14 ? dtHigh / dtTotal : 0;
+    const noise = 1e-14 * blockLen; // 0.1 micrometre RMS on the f32 display grid
+    const eAc = eLow + eMid + eHigh;
+    const lowBandFrac = eAc > noise ? eLow / eAc : 0;
+    const midBandFrac = eAc > noise ? eMid / eAc : 0;
+    const highBandFrac = eAc > noise ? eHigh / eAc : 0;
+    const anisotropyUOverV = eAc > noise ? eUDom / Math.max(1e-18, eVDom) : 0;
+    const temporalHfFlicker = dtTotal > noise ? dtHigh / dtTotal : 0;
 
     let bestIdx = 0, bestE = -1;
     for (let kv = 0; kv < p.h; kv++) {
@@ -1120,11 +1183,11 @@ export function analyzeWrinkleSpectrum(
       }
     }
     let dominantWavelengthMm = 0;
-    if (bestE > 0) {
+    if (eAc > noise && bestE > 0) {
       const ku = bestIdx % p.w;
       const kv = (bestIdx - ku) / p.w;
-      const kU = ku / (2 * Math.max(1, spanUMm));
-      const kV = kv / (2 * Math.max(1, spanVMm));
+      const kU = ku / (2 * spanUMm);
+      const kV = kv / (2 * spanVMm);
       const kMag = Math.hypot(kU, kV);
       if (kMag > 1e-9) dominantWavelengthMm = 1 / kMag;
     }

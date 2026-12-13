@@ -20,7 +20,7 @@ const GARMENTS = [
   { id: "bolero", defaultCloth: "default", name: "Zouave bolero", form: "a child's form", print: { href: "/patterns/bolero.pdf", label: "Print this pattern · A4 PDF", download: true,
     note: "The bolero on the form is cut from exactly these pieces: tile the pages, cut and sew." } },
   { id: "dolman", defaultCloth: "default", name: "Hussar dolman, 1761", form: "an adult form", print: { href: "/wardrobe/hussar/", label: "The hussar's pattern", download: false,
-    note: "The dolman and the rest of the 1761 uniform, piece by piece, with full-scale PDFs." } },
+    note: "The full-scale pattern includes the pointed cuffs and facing. This drape leaves them out and joins the front edges. The pale lining is a surface finish." } },
   { id: "sundress", defaultCloth: "shirting", name: "Garden sundress", form: "a woman's form", print: { href: "/wardrobe/sundress/", label: "The sundress pattern", download: false,
     note: "The bodice and both skirt cuts, compared on the same fitted form, printable at full size." } },
   { id: "trousers", defaultCloth: "default", name: "Gathered trousers", form: "a child's form", print: { href: "/patterns/trousers.pdf", label: "Print this pattern · A4 PDF", download: true,
@@ -210,6 +210,9 @@ export default function LiveRoom() {
 
             <a className="live-check live-print" href={g.print.href} download={g.print.download || undefined}>{g.print.label}</a>
             <p className="live-note">{g.print.note}</p>
+            {live && status.trim !== undefined && <p className="live-note">{status.trim
+              ? `The pattern’s ${status.trim.cords} rows of braid and ${status.trim.buttons} buttons follow the cloth. Their weight and contact are outside the solve.`
+              : "Showing the jacket without trim. The matching pattern marks were unavailable."}</p>}
 
             <dl className="live-readout">
               <div><dt>Solver</dt><dd>{nedo ? "NeDO + VBD, WebGPU" : "VBD, WebGPU"}{autoRefine ? " → IPC" : ""}</dd></div>

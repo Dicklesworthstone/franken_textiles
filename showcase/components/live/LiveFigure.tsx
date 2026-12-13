@@ -6,9 +6,12 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atelier3d/studio";
 import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
-import { extendFormNeck, insetForm, type FormSurface } from "../atelier3d/cloth";
+import { makeTrim, matchesTrim, type RecordedTrim } from "../atelier3d/trim";
+import { replayAsset } from "../replayAsset";
+import dolman from "../../public/exhibits/hussar/dolman-summary.json";
+import { extendFormNeck, insetDisplayForm, type FormSurface } from "../atelier3d/cloth";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
-import { fabrics } from "../atelier3d/weave";
+import { fabrics, type Fabric } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
 
 const FORM_INSET = 0.0025;
@@ -72,6 +75,7 @@ export type LiveStatus = {
   vertices?: number;
   /** Smallest distance from the cloth to the form (mm) in the last diagnostic; negative inside. */
   clearanceMm?: number;
+  trim?: { cords: number; buttons: number } | null;
   shell?: { reducedVertices: number; collapsedVertices: number; unresolvedPairs: number; unresolvedFormPairs: number; formChecked: boolean };
   adapter?: string;
   grabbing?: string;
@@ -108,10 +112,10 @@ function checkedPose(r: { schema: string; admitted: boolean; settled: boolean; c
 
 /** Garments the live figure can wear: their baked directory under /live/, and the look of a cloth not in the posing
  *  room's presets (materials.ts, by cloth id). */
-export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof fabrics.greenWool; edge: "braid" | "hem" }; mount?: boolean }> = {
+export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: Fabric; edge: "braid" | "hem" }; mount?: boolean }> = {
   bolero: { dir: "/live/bolero/" },
   // A jacket on a whole form is drawn on a torso mount, like the bolero: the form cut 6 cm below the hem.
-  dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" }, mount: true },
+  dolman: { dir: "/live/dolman/", look: { look: fabrics.dolmanBlue, edge: "hem" }, mount: true },
   // A dress on the whole woman's form, legs and all, standing on its own feet; its cloths' looks are materials.ts's.
   sundress: { dir: "/live/sundress/" },
   // Gathered trousers with elastic waistband on the whole child form (6° standing hip abduction, standing on its feet).
@@ -279,11 +283,13 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       publish();
       const manifest = await (await bytes(BASE + "manifest.json")).json();
       const cloth = manifest.cloths.find((c: LiveCloth) => c.id === clothId) ?? manifest.cloths[0];
-      const [formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
+      const [formHeader, formBin, garmentHeader, garmentBin, marks] = await Promise.all([
         bytes(BASE + manifest.form.header).then(r => r.json()),
         bytes(BASE + manifest.form.data).then(gunzip),
         bytes(BASE + cloth.header).then(r => r.json()),
         bytes(BASE + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
+        garmentId === "dolman" ? replayAsset("/exhibits/hussar/dolman.json", dolman.layoutIntegrity)
+          .then(r => r.json() as Promise<RecordedTrim>).catch(() => null) : null,
       ]);
       if (!alive) return;
       // Explicit solverMode prop takes precedence; otherwise ?solver=nedo runs the neural optimizer
@@ -311,7 +317,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         idleRefined = true;
       }
       history.set(engine.latest.frame, engine.transforms());
-      build(formHeader, garmentHeader, garmentBin, cloth.id, initialChecked ?? settled);
+      build(formHeader, garmentHeader, garmentBin, cloth.id, initialChecked ?? settled, marks);
       initialChecked = null;
       Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n });
       publish();
@@ -349,6 +355,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let displayRows: Float32Array = new Float32Array(0);
     let dominant = new Uint32Array(0);
     let garment: ReturnType<typeof dressCloth> | null = null;
+    let trim: ReturnType<typeof makeTrim> | undefined;
     let meshOf: Uint32Array | null = null;       // display mesh vertex -> solver vertex
     let meshPoints = new Float32Array(0);
     let capRig: { cap: THREE.Mesh; ring: number[]; top: Float32Array; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
@@ -434,6 +441,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         toThree(x, meshPoints);
       }
       garment.update(meshPoints);
+      trim?.update(garment.shell);
       const { reducedVertices, collapsedVertices, unresolvedPairs, unresolvedFormPairs, formChecked } = garment.shell.clearance;
       const old = status.shell;
       if (!old || old.reducedVertices !== reducedVertices || old.collapsedVertices !== collapsedVertices || old.unresolvedPairs !== unresolvedPairs ||
@@ -444,8 +452,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     }
 
     function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
-      garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number } },
-      garmentBin: Uint8Array, clothIdNow: string, settled: Float32Array) {
+      garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number }; source?: { pc2_sha256?: string } },
+      garmentBin: Uint8Array, clothIdNow: string, settled: Float32Array, marks: RecordedTrim | null) {
       if (!engine) return;
       idleSince = performance.now();
       const display = engine.rig.surfaces.display;
@@ -480,12 +488,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         if (!(head(a) || head(b) || head(c) || below(a) || below(b) || below(c))) kept.push(a, b, c);
       }
       const bodyIndexCount = kept.length;
-      const { neck, ring, rest } = extendFormNeck(base, kept, neckCut, neckY);
+      const { neck, ring, rest } = extendFormNeck(base, kept, neckCut, neckY, garmentId === "dolman");
       bodyGeometry.setAttribute("position", new THREE.BufferAttribute(rest, 3));
       bodyGeometry.setIndex(kept);
       bodyGeometry.computeVertexNormals();
-      displayedForm = insetForm(bodyGeometry, FORM_INSET);
-      const plaster = formMaterial(undefined, { inset: FORM_INSET });
+      const plaster = formMaterial();
       bodyMesh = new THREE.Mesh(bodyGeometry, plaster);
       bodyMesh.castShadow = bodyMesh.receiveShadow = true;
       scene.add(bodyMesh);
@@ -509,6 +516,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         const centroid = ring.reduce((s, v) => s.add(p(v)), new THREE.Vector3()).multiplyScalar(1 / ring.length);
         capRig = { cap, ring, top: rest.slice(base.length), idx, restBasis: neckBasis(idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]), restCentroid: centroid, restPosition: cap.position.clone() };
       }
+      // Save the unmodified cap ring first. Each skin update writes both
+      // the original vertices and that ring before applying the inset.
+      displayedForm = insetDisplayForm(bodyGeometry, FORM_INSET, ring);
       const cutMm = formHeader.trunk_cut_above_floor_mm;
       const cutY = Number.isFinite(mountY) ? mountY : cutMm == null ? box.min.y : floorY + cutMm / 1000;
       if (Number.isFinite(mountY)) {
@@ -579,18 +589,30 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       meshPoints = new Float32Array(3 * m);
       const material = LIVE_GARMENTS[garmentId]?.look ?? MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
       clothColour = material.look.colour;
+      const sewn = toThree(meshXyz);
       garment = dressCloth({
         vertices: m, triangles: meshTris,
         weld: meshOf ?? undefined,
         seams: garmentHeader.display.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
         panels: Object.fromEntries(garmentHeader.display.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
       }, Float32Array.from(flat, v => v / 1000), material.look, {
-        sewn: toThree(meshXyz),
+        sewn,
         edge: material.edge ?? "braid",
         roundOutline: true,
         form: () => displayedForm,
       });
       garment.tintAmount.value = 0;
+      if (garmentId === "dolman") {
+        status.trim = null;
+        if (marks && garmentHeader.source?.pc2_sha256 === dolman.sourcePc2Sha256 &&
+            matchesTrim(marks, dolman.sourcePc2Sha256, meshTris, garmentHeader.display)) {
+          trim = makeTrim(marks, sewn, { wardrobe: true });
+          trim.colour();
+          scene.add(trim.group);
+          disposables.push(trim);
+          status.trim = { cords: marks.cords.length, buttons: marks.buttons.length };
+        }
+      }
       writeClothPoints(settled);
       // Frame the settled garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).
       fitBox = new THREE.Box3().setFromArray(meshPoints);
@@ -913,10 +935,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             pos.setXYZ(dominant.length+i, q.x, q.y, q.z);
           }
         }
-        pos.needsUpdate = true;
         bodyGeometry.computeVertexNormals();
-        displayedForm = insetForm(bodyGeometry, FORM_INSET, displayedForm);
-        bodyGeometry.computeBoundingSphere();
+        displayedForm = insetDisplayForm(bodyGeometry, FORM_INSET, capRig?.ring);
       }
       // Readbacks reuse the same typed array. A new frame or a comparison toggle
       // changes the surface. Turning the camera and waiting on the GPU do not.

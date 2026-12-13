@@ -85,7 +85,7 @@ export interface DressOptions {
   thickness?: number;
   /** Add display midpoints where the solver surface leaves room for a rounded outline. */
   roundOutline?: boolean;
-  /** Public-face finish and displayed thickness of individual panels. The cloth
+  /** Swatch for both sides and displayed thickness of individual panels. The cloth
    *  still shares a single shell, seam graph and solver recording. */
   panelFabrics?: Map<string, Fabric>;
   /** The displayed form in the same pose as the cloth, including its visual inset. */
@@ -240,28 +240,33 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     vertexColors: !!options.panelFabrics, roughness: 1 });
   const materials: THREE.Material[] = [face.material, reverse.material, rim];
   if (options.panelFabrics?.size && topology.panels) {
-    const byFabric = new Map<Fabric, number>(), byVertex = new Uint32Array(n);
+    // Store the front slot. Every swatch's plainer reverse immediately
+    // follows it, including the default pair at slots zero and one.
+    const byFabric = new Map<Fabric, number>([[fabric, 0]]), byVertex = new Uint32Array(n);
     for (const [panel, swatch] of options.panelFabrics) {
       const [lo, hi] = topology.panels[panel];
       if (!byFabric.has(swatch)) {
-        const surface = finish(swatch, false);
-        surfaces.push(surface);
-        byFabric.set(swatch, materials.push(surface.material) - 1);
+        const outer = finish(swatch, false), inner = finish(swatch, true);
+        byFabric.set(swatch, materials.length);
+        materials.push(outer.material, inner.material);
+        surfaces.push(outer, inner);
       }
       byVertex.fill(byFabric.get(swatch)!, lo, hi);
     }
-    // Refinement leaves the children of every coarse triangle consecutive.
-    // Only split the public face at a material change, once at load time.
+    // Refinement leaves the children of every coarse triangle consecutive
+    // on both sides, with only the winding reversed on the inside.
     const [front, back, edge] = shell.geometry.groups;
     const stride = front.count / triangles.length;
     shell.geometry.clearGroups();
-    for (let start = 0, end; start < triangles.length; start = end) {
-      const slot = byVertex[triangles[start]];
-      end = start + 3;
-      while (end < triangles.length && byVertex[triangles[end]] === slot) end += 3;
-      shell.geometry.addGroup(start * stride, (end - start) * stride, slot);
+    for (const [side, group] of [front, back].entries()) {
+      for (let start = 0, end; start < triangles.length; start = end) {
+        const slot = byVertex[triangles[start]];
+        end = start + 3;
+        while (end < triangles.length && byVertex[triangles[end]] === slot) end += 3;
+        shell.geometry.addGroup(group.start + start * stride, (end - start) * stride, slot + side);
+      }
     }
-    for (const g of [back, edge]) shell.geometry.addGroup(g.start, g.count, g.materialIndex);
+    shell.geometry.addGroup(edge.start, edge.count, edge.materialIndex);
   }
   // The diagrams need room for lines on the cloth. Dressed outfits carry
   // raised trim already. A slope-dependent depth offset there can push a
