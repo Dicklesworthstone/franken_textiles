@@ -84,15 +84,13 @@ interface CorpusManifest {
   }[];
 }
 
-const GARMENT_INFO: Record<GarmentId, { label: string; gzipBytes: number; note: string }> = {
+const GARMENT_INFO: Record<GarmentId, { label: string; note: string }> = {
   bolero: {
     label: "Zouave bolero (5 panels, 69 frames)",
-    gzipBytes: 561_001,
     note: "2,012 vertices across back, two fronts, and two sleeves with 10 sewn seams.",
   },
   trousers: {
     label: "Toddler trousers (7 panels, 49 frames)",
-    gzipBytes: 1_883_915,
     note: "3,843 vertices across legs, waistband, and cuffs with 17 sewn seams.",
   },
 };
@@ -108,22 +106,14 @@ const PANEL_PALETTE: [number, number, number][] = [
 ];
 
 async function deflateBrowser(bytes: Uint8Array): Promise<number> {
-  if (typeof CompressionStream === "undefined") return bytes.length;
-  const cs = new CompressionStream("deflate");
-  const writer = cs.writable.getWriter();
-  // Write concurrently with draining the readable side so payloads exceeding backpressure never deadlock.
-  const writeDone = (async () => {
-    await writer.write(new Uint8Array(bytes));
-    await writer.close();
-  })();
-  const reader = cs.readable.getReader();
+  if (typeof CompressionStream === "undefined") throw new Error("This browser lacks ZLIB compression");
+  const reader = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new CompressionStream("deflate")).getReader();
   let total = 0;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
     total += value.byteLength;
   }
-  await writeDone;
   return total;
 }
 
@@ -252,7 +242,7 @@ function WebGpuLumaViewport({
         }}
       />
       <div className="gv-viewport-note">
-        WebGPU WGSL `textureLoad` (3W×H `rgba16float`) + live 4-neighbor finite-diff normals
+        WebGPU 3W×H r32float · normals from four adjacent samples
         {uploadMs !== null ? ` · ${uploadMs.toFixed(2)} ms CPU pack and submit` : ""}
       </div>
     </div>
@@ -484,7 +474,8 @@ function GarmentViewport({
 
 export default function GeometryVideoLab() {
   const [garment, setGarment] = useState<GarmentId>("bolero");
-  const [exhibit, setExhibit] = useState<LoadedExhibit | null>(null);
+  const [loaded, setExhibit] = useState<LoadedExhibit | null>(null);
+  const exhibit = loaded?.id === garment ? loaded : null;
   const [manifest, setManifest] = useState<CorpusManifest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [frameIdx, setFrameIdx] = useState(68);
@@ -504,6 +495,7 @@ export default function GeometryVideoLab() {
 
   const [benchRunning, setBenchRunning] = useState(false);
   const [benchResult, setBenchResult] = useState<LiveBenchResult | null>(null);
+  const [benchError, setBenchError] = useState<string | null>(null);
   const benchGenRef = useRef(0);
 
   const atlasCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -519,13 +511,19 @@ export default function GeometryVideoLab() {
     return () => controller.abort();
   }, []);
 
-  // Fetch real existing exhibit JSON + FP32 binary (the lab inspects exact reference vs decoded).
+  useEffect(() => {
+    benchGenRef.current += 1;
+    setBenchResult(null);
+    setBenchError(null);
+    setBenchRunning(false);
+  }, [garment, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+
+  // Fetch the exhibit JSON and FP32 binary as one recording. Never show
+  // the previous geometry or its measurements under the next garment name.
   useEffect(() => {
     const controller = new AbortController();
     setLoadError(null);
-    benchGenRef.current += 1;
-    setBenchResult(null);
-    setBenchRunning(false);
+    setExhibit(null);
     setPlaying(false);
     Promise.all([
       fetch(`/exhibits/${garment}.json`, { signal: controller.signal }).then(r => {
@@ -538,9 +536,14 @@ export default function GeometryVideoLab() {
       }),
     ])
       .then(([meta, buf]) => {
+        if (controller.signal.aborted) return;
         const f32 = new Float32Array(buf);
         const stride = meta.vertices * 3;
-        const count = Array.isArray(meta.frames) ? meta.frames.length : Math.floor(f32.length / stride);
+        const count = Array.isArray(meta.frames) ? meta.frames.length : meta.frames;
+        if (!Number.isSafeInteger(meta.vertices) || stride < 3 || !Number.isSafeInteger(count) ||
+            count < 1 || f32.length !== count * stride) {
+          throw new Error("Recording and frame dimensions disagree");
+        }
         const frames: Float32Array[] = [];
         for (let f = 0; f < count; f++) frames.push(f32.subarray(f * stride, (f + 1) * stride));
         const bbox = computeSequenceBBox(frames, meta.vertices);
@@ -549,7 +552,7 @@ export default function GeometryVideoLab() {
         setFrameIdx(frames.length - 1);
       })
       .catch(err => {
-        if (err?.name !== "AbortError") setLoadError(String(err));
+        if (!controller.signal.aborted) setLoadError(String(err));
       });
     return () => controller.abort();
   }, [garment]);
@@ -580,14 +583,14 @@ export default function GeometryVideoLab() {
 
   const decoded = useMemo<PreviewFrame | null>(() => {
     if (!exhibit || !activeFrame) return null;
+    const reference = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
     const frame = encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, {
       freqCutoff,
       bits,
       harmonicGutter,
       simulate420,
       weldSeams,
-    });
-    const reference = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
+    }, reference);
     return { ...frame, viewBounds: computeSequenceBBox([reference], exhibit.meta.vertices) };
   }, [exhibit, activeFrame, frameIdx, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
 
@@ -733,6 +736,8 @@ export default function GeometryVideoLab() {
   const runLiveSequenceBenchmark = async () => {
     if (!exhibit || benchRunning) return;
     const gen = ++benchGenRef.current;
+    setBenchResult(null);
+    setBenchError(null);
     setBenchRunning(true);
     try {
       const t0 = performance.now();
@@ -779,12 +784,15 @@ export default function GeometryVideoLab() {
         worstSeamCrackMm: worstSeam,
         elapsedMs: performance.now() - t0,
       });
+    } catch (err) {
+      if (benchGenRef.current === gen) setBenchError(String(err));
     } finally {
       if (benchGenRef.current === gen) setBenchRunning(false);
     }
   };
 
   const info = GARMENT_INFO[garment];
+  const asset = manifest?.entries.find(e => e.id === `exhibits/${garment}` && e.rawFloat32Bytes === exhibit?.rawBytes);
 
   return (
     <div className="gv-page">
@@ -798,10 +806,8 @@ export default function GeometryVideoLab() {
             <h1>Cloth is a <em>2D video</em>.</h1>
           </div>
           <p>
-            Every FrankenTextiles garment starts as flat 2D sewing panels. Packing those panels into a
-            64×64 Geometry Video atlas shrinks all 24 showcase trajectories from 29.4 MB on disk to 444 KB
-            (98.5% smaller, 1.48 mm mean RMS, 0.0000 mm seam cracks), feeds zero-CPU-normal WebGPU shaders,
-            and catches numerical ringing directly in frequency space.
+            Each sewing panel occupies a tile in a 64×64 image. Change the compression settings to see
+            which folds survive, then compare the decoded cloth with the original recording.
           </p>
         </header>
 
@@ -864,7 +870,7 @@ export default function GeometryVideoLab() {
               <strong>{useWebGpu ? "WebGPU 3W×H Shader Cloth" : "3D Decoded Cloth"}</strong>
               <span>{useWebGpu ? "WGSL textureLoad · 4-Nbr Normals" : showHeatmap ? "mm Error Heatmap" : "Live Normals · 0 B Stream"}</span>
             </div>
-            {useWebGpu ? (
+            {!exhibit ? <div className="gv-viewport-3d" /> : useWebGpu ? (
               <WebGpuLumaViewport
                 exhibit={exhibit}
                 decoded={decoded}
@@ -891,11 +897,11 @@ export default function GeometryVideoLab() {
               <span>{lumaPackedView ? "192×64 Y-Only" : "64×64 (R,G,B)=(X,Y,Z)"}</span>
             </div>
             <div className="gv-canvas-wrap">
-              <canvas
+              {decoded && <canvas
                 ref={atlasCanvasRef}
                 className={`gv-pixel-canvas ${lumaPackedView ? "is-luma" : ""}`}
                 aria-label="Normalized Geometry Video position atlas"
-              />
+              />}
             </div>
             <div className="gv-card-foot">
               {lumaPackedView
@@ -907,14 +913,14 @@ export default function GeometryVideoLab() {
           <article className="gv-card">
             <div className="gv-card-head">
               <strong>Per-Panel 2D-DCT Spectrum</strong>
-              <span>{decoded ? `${(decoded.zeroCoeffFraction * 100).toFixed(1)}% Zeroed` : "Loading…"}</span>
+              <span>{decoded ? `${(decoded.zeroCoeffFraction * 100).toFixed(1)}% Zeroed` : loadError ? "Unavailable" : "Loading…"}</span>
             </div>
             <div className="gv-canvas-wrap">
-              <canvas
+              {decoded && <canvas
                 ref={specCanvasRef}
                 className="gv-pixel-canvas"
                 aria-label="Per-panel 2D-DCT log magnitude spectrum"
-              />
+              />}
             </div>
             <div className="gv-card-foot">
               Fabric bending stiffness piles energy into each panel&apos;s top-left corner (copper). High-frequency spikes reveal checkerboard ringing immediately.
@@ -1025,7 +1031,7 @@ export default function GeometryVideoLab() {
                 <input type="checkbox" checked={injectRinging} onChange={e => setInjectRinging(e.target.checked)} />
                 <span>
                   <strong>Inject synthetic ringing</strong>
-                  <small>Adds ±16 mm checkerboard noise to test the frequency-domain jitter detector below.</small>
+                  <small>Adds ±16 mm to the preview input. Seam matching, error reference and full-sequence runs use the original recording.</small>
                 </span>
               </label>
             </div>
@@ -1060,8 +1066,8 @@ export default function GeometryVideoLab() {
                 <strong>{decoded ? `${decoded.activeSeamPairs}` : "—"}</strong>
               </div>
               <div className="gv-metric">
-                <span>Raw / gzip-9 Asset</span>
-                <strong>{exhibit ? `${(exhibit.rawBytes / 1024).toFixed(0)} / ${(info.gzipBytes / 1024).toFixed(0)} KB` : "—"}</strong>
+                <span>Raw / published .ftxgv</span>
+                <strong>{exhibit ? `${(exhibit.rawBytes / 1024).toFixed(0)} / ${asset ? (asset.ftxgvBytes / 1024).toFixed(1) : "—"} KiB` : "—"}</strong>
               </div>
             </div>
 
@@ -1077,10 +1083,10 @@ export default function GeometryVideoLab() {
                   {benchRunning ? "Encoding + Decoding…" : "Run full-sequence round-trip"}
                 </button>
               </div>
-              {benchResult ? (
+              {benchError ? <div role="alert">{benchError}</div> : benchResult ? (
                 <div>
-                  raw {(benchResult.rawBytes / 1024).toFixed(1)} KB → DPCM {(benchResult.dpcmBytes / 1024).toFixed(1)} KB →{" "}
-                  <strong>ZLIB {(benchResult.deflatedBytes / 1024).toFixed(2)} KB ({benchResult.ratioVsRaw.toFixed(1)}×)</strong>
+                  raw {(benchResult.rawBytes / 1024).toFixed(1)} KiB → DPCM {(benchResult.dpcmBytes / 1024).toFixed(1)} KiB →{" "}
+                  <strong>ZLIB {(benchResult.deflatedBytes / 1024).toFixed(2)} KiB ({benchResult.ratioVsRaw.toFixed(1)}×)</strong>
                   <br />
                   zeroed temporal DCT deltas: <strong>{benchResult.zeroDeltaPct.toFixed(1)}%</strong> · mean RMS{" "}
                   <strong>{benchResult.meanRmsMm.toFixed(2)} mm</strong> · worst max {benchResult.worstMaxMm.toFixed(2)} mm · seam crack{" "}
@@ -1161,18 +1167,17 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
 
           <div className="gv-panel">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
-              <h2 style={{ margin: 0 }}>Real Showcase Corpus Audit (24 Trajectories)</h2>
+              <h2 style={{ margin: 0 }}>Published recordings {manifest && `(${manifest.totals.exhibitsCount})`}</h2>
               {manifest && (
                 <span className="gv-badge is-ok">
-                  {(manifest.totals.totalSourceDiskBytes / (1024 * 1024)).toFixed(1)} MB → {(manifest.totals.totalFtxgvBytes / 1024).toFixed(0)} KB (-{manifest.totals.diskReductionPct}%)
+                  {(manifest.totals.totalSourceDiskBytes / (1024 * 1024)).toFixed(1)} MiB → {(manifest.totals.totalFtxgvBytes / 1024).toFixed(0)} KiB (-{manifest.totals.diskReductionPct}%)
                 </span>
               )}
             </div>
             <p style={{ margin: "0 0 8px", fontSize: 13.5, color: "#414e53", lineHeight: 1.5 }}>
-              Every trajectory below was packed into a standalone <code>.ftxgv</code> v2 stream (with embedded
-              flat UVs) and verified by standalone decode round-trip. Mean RMS:{" "}
-              <strong>{manifest ? `${manifest.totals.meanRmsMm.toFixed(2)} mm` : "1.48 mm"}</strong> · max seam crack:{" "}
-              <strong>0.0000 mm</strong>.
+              {manifest ? <>Across the published <code>.ftxgv</code> v2 recordings, the mean RMS error was{" "}
+                <strong>{manifest.totals.meanRmsMm.toFixed(2)} mm</strong> and the largest measured seam gap was{" "}
+                <strong>{manifest.totals.worstSeamCrackMm.toFixed(4)} mm</strong>.</> : "Recording statistics unavailable."}
             </p>
             {manifest && (
               <div className="gv-manifest-scroll">
@@ -1190,8 +1195,8 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
                     {manifest.entries.map(e => (
                       <tr key={e.id}>
                         <td>{e.id}</td>
-                        <td>{(e.sourceDiskBytes / 1024).toFixed(0)} KB</td>
-                        <td>{(e.ftxgvBytes / 1024).toFixed(1)} KB</td>
+                        <td>{(e.sourceDiskBytes / 1024).toFixed(0)} KiB</td>
+                        <td>{(e.ftxgvBytes / 1024).toFixed(1)} KiB</td>
                         <td>{e.ratioVsDisk}×</td>
                         <td>{e.meanRmsMm.toFixed(2)} mm</td>
                       </tr>

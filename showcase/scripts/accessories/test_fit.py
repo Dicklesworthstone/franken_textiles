@@ -227,6 +227,8 @@ class CostumeFit(unittest.TestCase):
                             names.add("sash")
                         if name == "zouave":
                             names.update({"cross_strap", "strap_binding"})
+                            if size == "child-5y":
+                                names.update({"collar_frill", "collar_turn", "vest_back"})
                         if size == "child-5y" or name == "zouave":
                             names.update({"neck_binding", "shirt", "gathered_frill", "frill_edge"})
                     for key in sorted(names):
@@ -234,7 +236,8 @@ class CostumeFit(unittest.TestCase):
                             p = parts[key]
                             triangles = np.array(p["positions"]).reshape(-1, 3)[np.array(p["indices"]).reshape(-1, 3)]
                             self.assertFalse(crosses(triangles, d.cloth[d.faces]))
-                            if key in ("gathered_frill", "frill_edge", "neck_binding", "shirt"):
+                            if key in ("gathered_frill", "frill_edge", "neck_binding", "shirt",
+                                       "collar_frill", "collar_turn", "vest_back"):
                                 self.assertFalse(crosses(triangles, form))
                             if key.startswith(("shirt_", "strap_")) or key == "cross_strap" or entry is shirt:
                                 self.assertFalse(crosses(triangles, d.body[d.body_faces]))
@@ -271,7 +274,18 @@ class CostumeFit(unittest.TestCase):
         np.testing.assert_allclose(rows[-1], m.parts["gathered_frill"]["v"][0][:65])
         back = m.parts["shirt_back"]["v"][0].reshape(-1, 81, 3)
         np.testing.assert_allclose(back[:, [0, -1]], rows[:len(back), [-1, 0]])
-        self.assertEqual(len(m.parts["vest_buttons"]["v"]), 5)
+        left, right = m.parts["vest_front"]["v"]
+        sides = m.parts["vest_back"]["v"][0].reshape(-1, 81, 3)
+        np.testing.assert_allclose(sides[:, 0], right.reshape(len(rows)-3, -1, 3)[:len(sides), -1])
+        np.testing.assert_allclose(sides[:, -1], left.reshape(len(rows)-3, -1, 3)[:len(sides), 0])
+        for name, count, radius in (("vest_buttons", 5, .0065), ("placket_buttons", 3, .005)):
+            self.assertEqual(len(m.parts[name]["v"]), count)
+            for v in m.parts[name]["v"]:
+                self.assertAlmostEqual(np.linalg.norm(v-v.mean(0), axis=1).max(), radius)
+        self.assertEqual(len(m.parts["vest_holes"]["v"]), 5)
+        for v in m.parts["vest_holes"]["v"]:
+            slit = v[:-2].reshape(-1, 6, 3).mean(1)
+            self.assertAlmostEqual(np.linalg.norm(np.diff(slit, axis=0), axis=1).sum(), .016, places=5)
         packed = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())
         parts = {p["id"]: p for p in packed["parts"]}
         triangles = {}
@@ -283,11 +297,18 @@ class CostumeFit(unittest.TestCase):
         # seam endpoints as transverse crossings through the other panel.
         shirt, back = (np.rint(triangles[k]*10000).astype(np.int64) for k in ("shirt", "shirt_back"))
         self.assertFalse(crosses(shirt, back))
-        for name in ("shirt", "shirt_back", "vest_front", "vest_turn", "vest_buttons"):
+        for key in ("sash", "cross_strap", "strap_binding"):
+            p = parts[key]
+            triangles[key] = np.array(p["positions"]).reshape(-1, 3)[np.array(p["indices"]).reshape(-1, 3)]
+        for name in ("shirt", "shirt_back", "vest_front", "vest_back", "vest_turn", "vest_buttons",
+                     "vest_holes", "vest_stitches", "placket_buttons", "placket_edge", "placket_thread"):
             with self.subTest(part=name):
                 self.assertFalse(crosses(triangles[name], d.cloth[d.faces]))
-                if name.startswith("vest"):
+                if name.startswith("vest") or name in ("placket_buttons", "placket_thread"):
                     self.assertFalse(crosses(triangles[name], triangles["shirt"]))
+                    self.assertFalse(crosses(triangles[name], triangles["shirt_back"]))
+                for layer in ("sash", "cross_strap", "strap_binding"):
+                    self.assertFalse(crosses(triangles[name], triangles[layer]), layer)
 
     def test_separate_shirts_use_their_own_gathers_and_both_plackets(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())

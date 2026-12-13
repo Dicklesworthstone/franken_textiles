@@ -14,6 +14,7 @@ import ts from "typescript";
 import { runInNewContext } from "node:vm";
 import * as THREE from "three";
 import { createHash } from "node:crypto";
+import { recordedPieces } from "./outfit-cloth.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const showcaseRoot = join(here, "..");
@@ -137,6 +138,26 @@ test("bolero & trousers real exhibits compress cleanly, weld seams to 0.0000 mm,
       for (let c = 0; c < 3; c++) assert.equal(packed[offset + c], withHarmonic.positions[3 * v + c]);
     }
     assert.equal(upload.pack(unwelded), null);
+    const noisy = Float32Array.from(drapedFrame);
+    for (let v = 0; v < meta.vertices; v++) {
+      noisy[3*v+1] += ((Math.round(atlas.vertU[v])+Math.round(atlas.vertV[v])) & 1) ? -.016 : .016;
+    }
+    const perturbed = codec.encodeDecodeFrame(atlas, meta, noisy, bbox, {
+      freqCutoff: 0.45, bits: 12, harmonicGutter: true, simulate420: false, weldSeams: true,
+    }, drapedFrame);
+    assert.equal(perturbed.activeSeamPairs, withHarmonic.activeSeamPairs);
+    assert.deepEqual(perturbed.weldedVertices, withHarmonic.weldedVertices);
+    assert.equal(codec.applySeamWeldAndMeasure(perturbed.positions, drapedFrame,
+      atlas.seamPairs, meta.vertices, false).maxCrackMm, 0);
+    for (let i = 0; i < meta.vertices; i++) {
+      const p = 3*i;
+      const distance = Math.hypot(...[0,1,2].map(k => perturbed.positions[p+k] - drapedFrame[p+k]));
+      assert.equal(perturbed.vertexErrorMm[i], Math.fround(1000 * distance));
+    }
+    const invalid = drapedFrame.slice();
+    invalid[0] = NaN;
+    assert.throws(() => codec.encodeDecodeFrame(atlas, meta, noisy, bbox, {}, invalid), /Non-finite/);
+    assert.throws(() => codec.encodeDecodeFrame(atlas, meta, noisy, bbox, {}, noisy.subarray(3)), /vertex count/);
 
     // 3. YUV 4:2:0 trap demonstrably degrades spatial accuracy vs full 4:4:4 / 3W×H luma
     const full444 = codec.encodeDecodeFrame(atlas, meta, drapedFrame, bbox, {
@@ -202,8 +223,15 @@ test("10-bit 3W×H luma shader math & live 4-neighbor finite-difference normals 
   assert.equal(gpu.f32ToF16(2 ** -25), 0);
   assert.equal(gpu.f32ToF16(3 * 2 ** -25), 2);
   assert.equal(gpu.f32ToF16(2 ** -14 - 2 ** -25), 0x400);
-  assert.throws(() => gpu.packAtlasRgbToLuma3wF16(new Float32Array(5), 2, 1), /channels/);
-  assert.throws(() => gpu.packAtlasRgbToLuma3wF16(new Float32Array([0, NaN, 0]), 1, 1), /finite/);
+  assert.throws(() => gpu.packAtlasRgbToLuma3w(new Float32Array(5), 2, 1), /channels/);
+  assert.throws(() => gpu.packAtlasRgbToLuma3w(new Float32Array([0, NaN, 0]), 1, 1), /finite/);
+  const rgb = new Float32Array([1, .5, 0, 65534/65535, .51, .03, .7, .4, .1, .71, .41, .11]);
+  const scratch = new Float32Array(rgb.length);
+  const planar = gpu.packAtlasRgbToLuma3w(rgb, 2, 2, scratch);
+  assert.equal(planar, scratch);
+  assert.deepEqual([...planar], [0,3,1,4,2,5,6,9,7,10,8,11].map(i => rgb[i]));
+  assert.notEqual(planar[0], planar[1], "adjacent 16-bit coordinates stay distinct");
+  assert.deepEqual([...gpu.packAtlasRgbToLuma3w(rgb, 2, 2, rgb)], [...planar]);
 
   // Verify 10-bit 3W×H luma decode + 4-neighbor normals on real draped bolero.
   const { meta, frames } = await loadExhibit("bolero");
@@ -430,6 +458,38 @@ test("a satin panel keeps its own finish through refinement and the cut rim carr
     assert.deepEqual(new Set(edgeRed), new Set([0, 1]));
     assert.equal(garment.materials[edge.materialIndex].vertexColors, true);
     garment.dispose();
+  }
+});
+
+test("trim anchors follow the actual outer faces through two levels of curved subdivision", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const mesh = { vertices: 4, triangles: [0,1,2, 2,1,3], seams: [] };
+  const points = [0,0,0, .03,0,0, 0,.03,0, .03,.03,.012];
+  for (const levels of [0, 1, 2]) {
+    const shell = new ClothShell(mesh, .0011, undefined, levels);
+    shell.rest([0,0, .03,0, 0,.03, .03,.03]);
+    // Interpolate coarse barycentric coordinates independently through
+    // the shell's own vertex attributes. Read back every child's interior.
+    const basis = shell.attribute("basis", [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], 4);
+    for (const height of [0, .012, -.012]) {
+      points[11] = height;
+      shell.update(points);
+      const { index, attributes, groups } = shell.geometry;
+      for (let i = 0; i < groups[0].count; i+=3) {
+        const coarse = Math.floor(i / (3 * 4**levels));
+        const expected = new THREE.Vector3(), actual = new THREE.Vector3();
+        const weights = [0,0,0];
+        for (const [k,w] of [.2,.35,.45].entries()) {
+          const v = index.array[i+k];
+          expected.addScaledVector(new THREE.Vector3().fromBufferAttribute(attributes.position, v), w);
+          for (let j = 0; j < 3; j++) weights[j] += w * basis.array[4*v+mesh.triangles[3*coarse+j]];
+        }
+        shell.facePoint(coarse, weights[0], weights[1], actual);
+        assert.ok(actual.distanceTo(expected) < 1e-9);
+        if (height === 0) assert.ok(Math.abs(actual.z - .00055) < 1e-9);
+      }
+    }
+    shell.dispose();
   }
 });
 
@@ -856,6 +916,27 @@ test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN 
   const decShifted = codec.decodeStandaloneStream(meta, encShifted.bytes);
   assert.equal(decShifted.frames.length, 2);
   assert.ok(decShifted.packed.every((v) => Number.isFinite(v)));
+});
+
+test("costume replays keep the solved wrap with updated flat markings", async () => {
+  const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
+  const { source } = data.zouave["child-5y"];
+  const solved = JSON.parse(await readFile(join(showcaseRoot, "public", source + "-pattern.json")));
+  const flat = structuredClone(solved);
+  const front = flat.pieces.find(p => p.id === "jacket::front");
+  front.placement.clearance_mm = 20;
+  front.decor[0].width_mm = 5;
+  flat.pieces.find(p => p.id === "trousers::waistband").placement.clearance_mm = 15;
+  flat.pieces.push({ id: "new trim", sim: false });
+  const pieces = recordedPieces(flat, { pieces: solved.pieces.toReversed() });
+  const recorded = pieces.find(p => p.id === front.id);
+  assert.equal(recorded.placement.clearance_mm, 45);
+  assert.equal(pieces.find(p => p.id === "trousers::waistband").placement.clearance_mm, 6);
+  assert.equal(recorded.decor[0].width_mm, 5);
+  assert.equal(recorded.cut.material, "dark blue wool");
+  assert.equal(front.placement.clearance_mm, 20);
+  assert.equal(pieces.at(-1).id, "new trim");
+  assert.throws(() => recordedPieces(flat, { pieces: [] }), /Missing recorded panel/);
 });
 
 test("TS 2D-DCT satisfies Parseval energy conservation and all 10 showcase costumes carry PDFs + settled drapes", async () => {

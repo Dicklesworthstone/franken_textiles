@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import sharp from "sharp";
-import { CLOTH_COLOURS, clothSheet, trimOf } from "./outfit-cloth.mjs";
+import { CLOTH_COLOURS, clothSheet, recordedPieces, trimOf } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
 if (!root || (root !== "--accessories-only" && !existsSync(root))) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT | --accessories-only");
@@ -329,18 +329,9 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         // pattern and the packer (which never overwrites a different drape): a new drape, a re-marked round or a
         // changed packer gets new files, and one already packed from all three is kept (packing re-runs the contact
         // check, about a minute).
-        // the garment's pieces named by the cloth they are cut from (its own fabric for a piece without one)
-        const clothed = { ...flatPattern, pieces: flatPattern.pieces.map(p => ({ ...p,
-          cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatPattern.fabric?.name ?? "cloth" } })) };
-        // The flat download can predate a change to the wrap. Keep the initial folds
-        // with the recording along with its real closure pairs and seam definitions.
         const solved = json(pattern);
-        const pieces = clothed.pieces.map(p => {
-          const original = solved.pieces.find(q => q.id === p.id);
-          return original && (original.placement?.flutes || p.placement?.flutes)
-            ? { ...p, placement: original.placement } : p;
-        });
-        const packing = JSON.stringify(scrub({ ...solved, meta: clothed.meta, pieces }), null, 1) + "\n";
+        const pieces = recordedPieces(flatPattern, solved);
+        const packing = JSON.stringify(scrub({ ...solved, meta: flatPattern.meta, pieces }), null, 1) + "\n";
         const { name, source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
           `${outfit}-${wearer}-${garment}`);
         entry.drape = { closed, source, recording, cloths: clothsOf(path.join(out, `${name}.json`), outfit, wearer) };
@@ -359,16 +350,22 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
     for (const run of existsSync(ensembleRoot) ? readdirSync(ensembleRoot).sort() : []) {
       const sim = path.join(ensembleRoot, run, "drape");
       if (!admitted(sim)) continue;
-      const request = json(path.join(ensembleRoot, run, "request.json"));
+      // Prefer the input frozen alongside the trajectory. A later placement
+      // trial can change the workspace request without changing the cut.
+      const saved = path.join(sim, "outfit_request.json");
+      const request = json(existsSync(saved) ? saved : path.join(ensembleRoot, run, "request.json"));
       const stale = request.garments.filter(g => !flatOf[g.id] || drapeKey(g.pattern) !== drapeKey(flatOf[g.id]));
       if (stale.length) { console.log(`${outfit} ${wearer} outfit ${run}: of other pieces than the staged ${stale.map(g => g.id).join(", ")}`); continue; }
       chosen = { run, sim, request };
     }
     if (chosen) {
       const ids = chosen.request.garments.map(g => g.id);
-      const pieces = [...ids.flatMap(id => flatOf[id].pieces.map(p => ({ ...p, id: `${id}::${p.id}`,
-        cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatOf[id].fabric?.name ?? "cloth" } }))),
-        ...wornAtWaist(outfit, flatOf, ids)];
+      const worn = { ...flatOf };
+      for (const { id, pattern } of chosen.request.garments) {
+        worn[id] = { ...flatOf[id], pieces: recordedPieces(flatOf[id], pattern) };
+      }
+      const pieces = [...ids.flatMap(id => worn[id].pieces.map(p => ({ ...p, id: `${id}::${p.id}` }))),
+        ...wornAtWaist(outfit, worn, ids)];
       const first = flatOf[ids[0]];
       const packing = JSON.stringify(scrub({ schema: first.schema, units: first.units, style: "JOINT_OUTFIT",
         meta: { title: `${outfit} (${ids.join(", ")})` }, fabric: first.fabric, pieces, seams: [] }), null, 1) + "\n";

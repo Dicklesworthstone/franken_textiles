@@ -49,6 +49,7 @@ export class ClothShell {
   private readonly m: number;                // refined vertices; the first n are the solver's
   private readonly parents: Uint32Array;     // for each refined vertex past n, the two it lies between
   private readonly coarse: Uint32Array;      // the solver's triangles, for normals
+  private readonly levels: number;
   private readonly rimVertex: Uint32Array;   // outline slot -> refined vertex
   private readonly rimEdges: Uint32Array;    // directed outline edges, as pairs of slots
   private readonly coarseRim: Uint32Array;   // original open edges, before display subdivision
@@ -98,6 +99,7 @@ export class ClothShell {
    */
   constructor(topology: ClothTopology, thickness: number, sewn?: ArrayLike<number>, levels = 2) {
     this.thickness = thickness;
+    this.levels = levels;
     const n = this.n = topology.vertices;
     this.coarse = Uint32Array.from(topology.triangles);
     // Identify sewn boundary edges so thickness rims are built ONLY on true unsewn cut/hem edges,
@@ -245,6 +247,24 @@ export class ClothShell {
     this.geometry.addGroup(0, tris.length, 0);
     this.geometry.addGroup(tris.length, tris.length, 1);
     this.geometry.addGroup(tris.length * 2, rimEdges.length * 3, 2);
+  }
+
+  /** Locate a solver triangle's barycentric anchor on the visible face.
+   * Follow the same four children as subdivision, including the rotated
+   * central triangle (ab, bc, ca). The positions include curvature and
+   * the local thickness reduction where the cloth meets another layer. */
+  facePoint(triangle: number, a: number, b: number, out: THREE.Vector3) {
+    for (let i = 0; i < this.levels; i++) {
+      const c = 1-a-b;
+      triangle *= 4;
+      if (a >= .5) { a = 2*a-1; b *= 2; }
+      else if (b >= .5) { triangle++; a *= 2; b = 2*b-1; }
+      else if (c >= .5) { triangle += 2; a *= 2; b *= 2; }
+      else { triangle += 3; b = 1-2*a; a = 1-2*c; }
+    }
+    const t = 3*triangle, index = this.geometry.index!.array, p = this.position.array;
+    const u = 3*index[t], v = 3*index[t+1], w = 3*index[t+2], c = 1-a-b;
+    return out.set(a*p[u]+b*p[v]+c*p[w], a*p[u+1]+b*p[v+1]+c*p[w+1], a*p[u+2]+b*p[v+2]+c*p[w+2]);
   }
 
   /** Spread a per-solver-vertex attribute over the refined face, reverse and edge vertices. */

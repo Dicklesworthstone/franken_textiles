@@ -775,10 +775,14 @@ export default function SolverDrape(props: SolverDrapeProps) {
       }
 
       const tri = pack.triangles, a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), normal = new T.Vector3();
+      const edge = new T.Vector3();
+      const faceNormal = (t: number, out: T.Vector3, at = points) => {
+        a.fromArray(at, tri[t * 3] * 3); b.fromArray(at, tri[t * 3 + 1] * 3); c.fromArray(at, tri[t * 3 + 2] * 3);
+        out.subVectors(b, a).cross(edge.subVectors(c, a)).normalize();
+      };
       // A point carried on the cloth: its triangle and two weights, lifted off the face along the triangle's normal.
       const carried = (t: number, w0: number, w1: number, lift: number, out: T.Vector3, at = points) => {
-        a.fromArray(at, tri[t * 3] * 3); b.fromArray(at, tri[t * 3 + 1] * 3); c.fromArray(at, tri[t * 3 + 2] * 3);
-        normal.copy(b).sub(a).cross(out.copy(c).sub(a)).normalize();
+        faceNormal(t, normal, at);
         return out.copy(a).multiplyScalar(w0).addScaledVector(b, w1).addScaledVector(c, 1 - w0 - w1).addScaledVector(normal, lift);
       };
       // One cord material per kind of braid (all the look's cord colour unless the cloths give a colour per kind).
@@ -833,6 +837,9 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand).filter(cord => !(pipedFront && cord.kind === "soutache" &&
         cord.instance?.split("::").at(-1) === (pipedFront === "L" ? "front.R" : "front.L"))).map(cord => {
         const count = cord.anchors.length / 3;
+        // Keep the duplicate endpoint for the yarn UV, but use the same
+        // tangent and shading normal at both ends of a continuous motif.
+        const loop = count > 3 && cord.anchors.slice(0, 3).every((x, k) => x === cord.anchors[3*count-3+k]);
         const width = cord.width_mm / 1000;
         const braid = width >= .003;
         // Two raised cords with a central channel for the stitching, or a single
@@ -840,6 +847,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const profile = braid
           ? [[-1,0],[-.86,.72],[-.54,1],[-.22,.75],[0,.32],[.22,.75],[.54,1],[.86,.72],[1,0],[.8,-.48],[-.8,-.48]]
           : [[-1,0],[-.7,.7],[0,1],[.7,.7],[1,0],[.7,-.7],[0,-1],[-.7,-.7]];
+        // Seat the underside on the shell. Triangulate the cut ends using
+        // the same raised cross section as the sides.
+        const height = braid ? .0011 : width*.5;
+        const section = profile.map(([x,y]) => new T.Vector2(x*width*.5,
+          height * (braid ? (y < 0 ? 0 : 1.15+y) : 1+y)));
         const sides = profile.length, geometry = new T.BufferGeometry();
         const vertices = new T.BufferAttribute(new Float32Array(count*sides*3), 3).setUsage(T.DynamicDrawUsage);
         const shades = new T.BufferAttribute(new Float32Array(count*sides*3), 3);
@@ -859,6 +871,13 @@ export default function SolverDrape(props: SolverDrapeProps) {
           const shade = braid ? .48 + .6*Math.max(0, profile[j][1]) : 1;
           shades.setXYZ(at, shade, shade, shade);
         }
+        if (!loop && count >= 2) {
+          const end = (count-1)*sides;
+          // Counterclockwise in the profile plane points back along the cord.
+          for (const [i,j,k] of T.ShapeUtils.triangulateShape(section, [])) {
+            indices.push(i,j,k, end+k,end+j,end+i);
+          }
+        }
         geometry.setIndex(indices).setAttribute("position", vertices).setAttribute("color", shades);
         if (yarn) geometry.setAttribute("uv", yarn);
         const mesh = new T.Mesh(geometry, cordMaterial(cord.kind ?? "soutache"));
@@ -866,26 +885,34 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const path = Array.from({ length: count }, () => new T.Vector3());
         const normals = path.map(() => new T.Vector3());
         const tangent = new T.Vector3(), across = new T.Vector3(), face = new T.Vector3(), q = new T.Vector3();
-        const height = braid ? .0011 : width*.5;
-        function update(thickness: number) {
+        function update() {
           for (let i = 0; i < count; i++) {
             const j = 3*i;
-            carried(cord.anchors[j], cord.anchors[j+1], cord.anchors[j+2], 0, path[i]);
-            normals[i].copy(normal);
+            faceNormal(cord.anchors[j], normals[i]);
+            garment!.shell.facePoint(cord.anchors[j], cord.anchors[j+1], cord.anchors[j+2], path[i]);
           }
           for (let i = 0; i < count; i++) {
-            const prev = Math.max(0, i-1), next = Math.min(count-1, i+1);
+            const prev = i ? i-1 : loop ? count-2 : 0;
+            const next = i < count-1 ? i+1 : loop ? 1 : i;
             tangent.subVectors(path[next], path[prev]).normalize();
             face.copy(normals[i]).multiplyScalar(2).add(normals[prev]).add(normals[next]).normalize();
             across.crossVectors(tangent, face).normalize();
             for (let j = 0; j < sides; j++) {
-              const [x,y] = profile[j];
-              q.copy(path[i]).addScaledVector(across, x*width*.5).addScaledVector(face, thickness*.5 + height*(.75+y));
+              q.copy(path[i]).addScaledVector(across, section[j].x).addScaledVector(face, section[j].y);
               vertices.setXYZ(i*sides+j, q.x, q.y, q.z);
             }
           }
           vertices.needsUpdate = true;
           geometry.computeVertexNormals();
+          if (loop) {
+            const attr = geometry.getAttribute("normal");
+            for (let i = 0; i < sides; i++) {
+              const end = (count-1)*sides+i;
+              q.fromBufferAttribute(attr, i).add(face.fromBufferAttribute(attr, end)).normalize();
+              attr.setXYZ(i, q.x, q.y, q.z);
+              attr.setXYZ(end, q.x, q.y, q.z);
+            }
+          }
         }
         return { geometry, update };
       });
@@ -899,7 +926,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const mate = new T.Vector3(), toggle = new T.Vector3(.69, .69, .67);
       const ownNormal = new T.Vector3();
       function carryTrim(thickness: number) {
-        for (const cord of cords) cord.update(thickness);
+        for (const cord of cords) cord.update();
         let count = 0;
         fasteners.forEach((button, k) => {
           const partner = partners.get(k);

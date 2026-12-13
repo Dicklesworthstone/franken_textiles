@@ -6,6 +6,19 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+/** Refresh the trim from the flat round, keeping the actual wrap of each
+ * simulated panel. The caller checks that the cuts match before packing. */
+export function recordedPieces(flat, solved) {
+  const original = new Map(solved.pieces.map(p => [p.id, p]));
+  return flat.pieces.map(p => {
+    const cut = { ...p.cut, material: p.cut?.material ?? flat.fabric?.name ?? "cloth" };
+    if (p.sim === false) return { ...p, cut };
+    const panel = original.get(p.id);
+    if (!panel || panel.sim === false) throw new Error(`Missing recorded panel ${p.id}`);
+    return { ...p, cut, placement: panel.placement };
+  });
+}
+
 // Every cloth named on a costume sheet. A sheet naming any other refuses to draw: add it here.
 export const CLOTH_COLOURS = {
   // blues

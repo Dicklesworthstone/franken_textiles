@@ -919,15 +919,26 @@ function writePanelBlock(dst: Float32Array, atlasW: number, p: PanelRect, block:
   }
 }
 
-/** Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT. */
+/** Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT.
+ * Diagnostics can perturb the input. The original pose still defines which
+ * seams have closed and the reference surface for the error heatmap. */
 export function encodeDecodeFrame(
   atlas: PatternAtlas,
   mesh: GarmentMeshDescriptor,
   frame: ArrayLike<number>,
   bbox: BBox3,
   options: EncodeOptions,
+  reference: ArrayLike<number> = frame,
 ): DecodedFrameResult {
   const { width, height, vertices, panels } = atlas;
+  if (mesh.vertices !== vertices || reference.length !== 3 * vertices || frame.length !== 3 * vertices) {
+    throw new RangeError("Frame and reference must match the atlas vertex count");
+  }
+  for (let i = 0; i < frame.length; i++) {
+    if (!Number.isFinite(frame[i]) || (reference !== frame && !Number.isFinite(reference[i]))) {
+      throw new RangeError("Non-finite frame or reference coordinate");
+    }
+  }
   const total = width * height;
   const [chX, chY, chZ] = rasterizeFrame(atlas, mesh, frame, bbox, options.harmonicGutter);
   const srcChannels = [chX, chY, chZ];
@@ -994,7 +1005,7 @@ export function encodeDecodeFrame(
 
   const positions = sampleAtlasToVertices(atlas, decodedChannels[0], decodedChannels[1], decodedChannels[2], bbox);
   const { maxCrackMm, activePairs, weldedVertices } = applySeamWeldAndMeasure(
-    positions, frame, atlas.seamPairs, vertices, options.weldSeams,
+    positions, reference, atlas.seamPairs, vertices, options.weldSeams,
   );
 
   const vertexErrorMm = new Float32Array(vertices);
@@ -1002,9 +1013,9 @@ export function encodeDecodeFrame(
   let maxMm = 0;
   for (let v = 0; v < vertices; v++) {
     const errMm = Math.hypot(
-      positions[v * 3] - frame[v * 3],
-      positions[v * 3 + 1] - frame[v * 3 + 1],
-      positions[v * 3 + 2] - frame[v * 3 + 2],
+      positions[v * 3] - reference[v * 3],
+      positions[v * 3 + 1] - reference[v * 3 + 1],
+      positions[v * 3 + 2] - reference[v * 3 + 2],
     ) * 1000;
     vertexErrorMm[v] = errMm;
     sumSq += errMm * errMm;

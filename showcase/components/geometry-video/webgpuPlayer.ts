@@ -6,8 +6,8 @@
  *    YUV 4:2:0 chroma subsampling).
  * 2. Hardware-decoded `VideoFrame`s from `VideoDecoder` (10-bit AV1 / HEVC produced by
  *    `ftx viewer SIMDIR --export-y4m`) upload straight to GPU memory via
- *    `device.queue.copyExternalImageToTexture`. The lab uploads its decoded atlas via
- *    `device.queue.writeTexture` plus canonical positions for sewn vertices only.
+ *    `device.queue.copyExternalImageToTexture`. The lab keeps the decoder's float precision
+ *    in a single-channel texture, plus canonical positions for sewn vertices only.
  * 3. The WGSL vertex shader runs `textureLoad` (WGSL equivalent of `texelFetch`) clamped strictly
  *    inside each vertex's own sewing-panel tile and computes smooth normals live via 4-neighbor
  *    finite differences `normalize(cross(P(u+1,v)-P(u-1,v), P(u,v+1)-P(u,v-1)))`.
@@ -94,7 +94,7 @@ fn vs_main(vin: VertexIn) -> VertexOut {
   let dp_dv = p_u - p_d;
   let raw_n = cross(dp_du, dp_dv);
   let n_len = length(raw_n);
-  let nrm = select(vec3<f32>(0.0, -1.0, 0.0), raw_n / n_len, n_len > 1e-7);
+  let nrm = select(vec3<f32>(0.0, -1.0, 0.0), raw_n / max(n_len, 1e-7), n_len > 1e-7);
 
   var out: VertexOut;
   out.clip_pos = u.mvp * vec4<f32>(p, 1.0);
@@ -105,7 +105,7 @@ fn vs_main(vin: VertexIn) -> VertexOut {
 
 @fragment
 fn fs_main(fin: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
-  let n = normalize(select(-fin.world_normal, fin.world_normal, is_front));
+  let n = select(-fin.world_normal, fin.world_normal, is_front) / max(length(fin.world_normal), 1e-7);
   let l_key = normalize(u.light_dir.xyz);
   let l_rim = normalize(vec3<f32>(-0.7, 0.5, 0.5));
   let ndl = max(dot(n, l_key), 0.0);
@@ -136,36 +136,28 @@ export function f32ToF16(val: number): number {
   return (Math.max(0, exp) << 10) + ((mantissa + bias) >>> shift);
 }
 
-/**
- * Pack a W×H normalized RGB atlas (`atlasRgb`, length `W * H * 3`) into an `rgba16float`
- * `3W × H` luma-packed upload buffer (`Uint16Array`, 4 half-floats per texel `[L, L, L, 1.0]`).
- */
-export function packAtlasRgbToLuma3wF16(
+/** One float per texel, [X | Y | Z] per row. Avoid a second quantization
+ * at upload, especially for 12- and 16-bit geometry near the top of the range. */
+export function packAtlasRgbToLuma3w(
   atlasRgb: Float32Array,
   width: number,
   height: number,
-  reuse?: Uint16Array,
-): Uint16Array {
+  reuse?: Float32Array,
+): Float32Array {
   const w3 = width * 3;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
       width < 1 || height < 1 || atlasRgb.length !== w3 * height) {
     throw new RangeError("Expected three atlas channels per pixel and positive integer dimensions");
   }
-  const needed = w3 * height * 4;
-  const out = reuse && reuse.length === needed ? reuse : new Uint16Array(needed);
-  const oneHalf = 0x3c00; // 1.0 in binary16
+  const out = reuse && reuse.length === atlasRgb.length && reuse.buffer !== atlasRgb.buffer
+    ? reuse : new Float32Array(atlasRgb.length);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const s = (y * width + x) * 3;
       for (let c = 0; c < 3; c++) {
         const sample = atlasRgb[s + c];
         if (!Number.isFinite(sample)) throw new RangeError("Non-finite atlas sample");
-        const h = f32ToF16(sample);
-        const d = (y * w3 + c * width + x) * 4;
-        out[d] = h;
-        out[d + 1] = h;
-        out[d + 2] = h;
-        out[d + 3] = oneHalf;
+        out[y * w3 + c * width + x] = sample;
       }
     }
   }
@@ -306,6 +298,8 @@ interface GpuLikeDevice {
     destroy(): void;
   };
   createRenderPipeline(desc: unknown): { getBindGroupLayout(i: number): unknown };
+  createBindGroupLayout(desc: unknown): unknown;
+  createPipelineLayout(desc: unknown): unknown;
   createBindGroup(desc: unknown): unknown;
   createCommandEncoder(): {
     beginRenderPass(desc: unknown): {
@@ -370,7 +364,7 @@ export interface WebGpuLuma3wPlayer {
   readonly backend: "webgpu";
   readonly videoWidth: number;
   readonly videoHeight: number;
-  /** Upload a live normalized W×H RGB atlas as `3W×H` `rgba16float` luma & render one frame. */
+  /** Upload a live normalized W×H RGB atlas as `3W×H` `r32float` luma & render one frame. */
   uploadAtlasRgbAndRender(frame: LabFrame, yaw: number, pitch: number, zoom: number): number;
   /** Zero-CPU-copy WebCodecs `VideoFrame` GPU upload via `copyExternalImageToTexture` + render. */
   uploadVideoFrameAndRender(frame: VideoFrame, yaw: number, pitch: number, zoom: number): number;
@@ -469,8 +463,8 @@ export async function createWebGpuLuma3wPlayer(
 
   const lumaTexture = device.createTexture({
     size: [videoWidth, videoHeight],
-    format: "rgba16float",
-    usage: GPUTextureUsageTextureBinding | GPUTextureUsageCopyDst | GPUTextureUsageRenderAttachment,
+    format: "r32float",
+    usage: GPUTextureUsageTextureBinding | GPUTextureUsageCopyDst,
   });
 
   let depthWidth = Math.max(1, canvas.width);
@@ -482,8 +476,15 @@ export async function createWebGpuLuma3wPlayer(
   });
 
   const shader = device.createShaderModule({ code: LUMA_3W_WGSL });
+  // textureLoad never filters. This layout accepts both r32float and the
+  // external video texture without requiring optional float32 filtering.
+  const layout = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: 3, buffer: { type: "uniform" } },
+    { binding: 1, visibility: 1, texture: { sampleType: "unfilterable-float" } },
+    { binding: 2, visibility: 1, buffer: { type: "read-only-storage" } },
+  ] });
   const pipeline = device.createRenderPipeline({
-    layout: "auto",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
     vertex: {
       module: shader,
       entryPoint: "vs_main",
@@ -508,19 +509,22 @@ export async function createWebGpuLuma3wPlayer(
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
   });
 
-  const bindGroup = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
+  const bind = (texture: typeof lumaTexture) => device.createBindGroup({
+    layout,
     entries: [
       { binding: 0, resource: { buffer: uniformBuffer } },
-      { binding: 1, resource: lumaTexture.createView() },
+      { binding: 1, resource: texture.createView() },
       { binding: 2, resource: { buffer: seamBuffer } },
     ],
   });
+  const atlasGroup = bind(lumaTexture);
+  let bindGroup = atlasGroup;
+  let video: { texture: typeof lumaTexture; group: unknown } | undefined;
 
   let viewBounds = bbox;
   const span = [bbox.max[0] - bbox.min[0], bbox.max[1] - bbox.min[1], bbox.max[2] - bbox.min[2]];
   const uniformScratch = new Float32Array(28);
-  const lumaF16Scratch = new Uint16Array(videoWidth * videoHeight * 4);
+  const lumaScratch = new Float32Array(videoWidth * videoHeight);
 
   const render = (yaw: number, pitch: number, zoom: number) => {
     const aspect = depthWidth / depthHeight;
@@ -573,27 +577,41 @@ export async function createWebGpuLuma3wPlayer(
     videoHeight,
     uploadAtlasRgbAndRender(frame, yaw, pitch, zoom) {
       const t0 = performance.now();
-      const f16 = packAtlasRgbToLuma3wF16(frame.atlasRgb, atlas.width, atlas.height, lumaF16Scratch);
+      const luma = packAtlasRgbToLuma3w(frame.atlasRgb, atlas.width, atlas.height, lumaScratch);
       const seams = seamUpload.pack(frame);
       if (seams) device.queue.writeBuffer(seamBuffer, 0, seams);
-      useSeams = seams !== null;
-      viewBounds = frame.viewBounds;
       device.queue.writeTexture(
         { texture: lumaTexture },
-        f16,
-        { bytesPerRow: videoWidth * 8, rowsPerImage: videoHeight },
+        luma,
+        { bytesPerRow: videoWidth * 4, rowsPerImage: videoHeight },
         [videoWidth, videoHeight],
       );
+      bindGroup = atlasGroup;
+      useSeams = seams !== null;
+      viewBounds = frame.viewBounds;
       render(yaw, pitch, zoom);
       return performance.now() - t0;
     },
     uploadVideoFrameAndRender(frame, yaw, pitch, zoom) {
       const t0 = performance.now();
+      if (frame.displayWidth !== videoWidth || frame.displayHeight !== videoHeight) {
+        throw new RangeError("Video frame dimensions do not match the 3W × H atlas");
+      }
+      if (!video) {
+        // External image copies require a renderable colour destination.
+        const texture = device.createTexture({
+          size: [videoWidth, videoHeight],
+          format: "rgba16float",
+          usage: GPUTextureUsageTextureBinding | GPUTextureUsageCopyDst | GPUTextureUsageRenderAttachment,
+        });
+        video = { texture, group: bind(texture) };
+      }
       device.queue.copyExternalImageToTexture(
         { source: frame },
-        { texture: lumaTexture },
+        { texture: video.texture },
         [videoWidth, videoHeight],
       );
+      bindGroup = video.group;
       useSeams = false;
       viewBounds = bbox;
       render(yaw, pitch, zoom);
@@ -621,6 +639,7 @@ export async function createWebGpuLuma3wPlayer(
       indexBuffer.destroy();
       uniformBuffer.destroy();
       lumaTexture.destroy();
+      video?.texture.destroy();
       depthTexture.destroy();
       device.destroy();
     },
@@ -644,6 +663,9 @@ export function createWebCodecsLuma3wDecoder(
       try {
         const cam = getCamera();
         player.uploadVideoFrameAndRender(frame, cam.yaw, cam.pitch, cam.zoom);
+      } catch (err) {
+        if (!onError) throw err;
+        onError(err);
       } finally {
         frame.close();
       }

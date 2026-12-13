@@ -842,7 +842,7 @@ def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=
     x0 = .86*sh[0]+.14*fig.axis[0]
     z0 = sh[2]-.033
     layers = [fig.dressed, fig.d.body]
-    for name in ("belt", "sash", "dress_sash", "vest", "back_buttons"):
+    for name in ("belt", "sash", "dress_sash", "vest", "vest_front", "vest_buttons", "placket_buttons", "back_buttons"):
         if name in mesh.parts:
             layers.extend(mesh.parts[name]["v"])
     trunk = np.vstack(layers)
@@ -1540,27 +1540,77 @@ def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False):
             side = [*fig.axis, z] + direction(arc)*(r-.0005)[:, None]
             back.append(np.vstack([row[-1], side, row[0]]))
         mesh.add("shirt_back", "cloth", "#eeeade", *loft(back, closed=False))
-        # Reuse shirt vertices on the wearer's right. Independently sampled
-        # rings can cut through the shirt or the jacket at the turned edge.
-        edge = int(np.argmin(np.abs(u + .1875)))
-        front = np.array(rows[:-2])[:, :edge+1] - [0, .0012, 0]
-        mesh.add("vest_front", "cloth", "#1b2442", *loft(front, closed=False))
-        turn = np.vstack([front[:, -1], front[-1, -2::-1]])
-        mesh.add("vest_turn", "cloth", "#243154", *tube(turn - [0, .00025, 0], .00065, 6))
-        button = sphere(.004, 6, 12, squash=.55)
-        for row in np.linspace(9, len(front)-2, 5, dtype=int):
-            across = front[row, -3] - front[row, -5]
-            across /= np.linalg.norm(across)
-            normal = np.cross(across, front[row+1, -4]-front[row-1, -4])
-            normal /= np.linalg.norm(normal)
-            _place(mesh, "vest_buttons", "brass", "#c9a24a", button, front[row, -4]+.002*normal,
-                   across, np.cross(normal, across), normal)
+        _open_zouave_vest(mesh, np.asarray(rows), np.asarray(back), fig.waist_z)
     if stand is None:
         mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(rows[-1], .0022, 7))
     else:
         rows.append(stand)
         mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(stand, .001, 6))
     mesh.add("shirt", "cloth", "#eeeade", *loft(rows, closed=False))
+
+
+def _open_zouave_vest(mesh, shirt, back, waist):
+    """Age-five underlayers. Reuse the shirt grid so the two open edges
+    follow the chest even in the narrow space below the jacket neckline."""
+    mid = shirt.shape[1]//2
+    left, right = mid-6, mid+6
+    front = shirt[:-2] - [0, .0012, 0]
+    for panel, edge, step in ((front[:, :left+1], -1, -1), (front[:, right:], 0, 1)):
+        mesh.add("vest_front", "cloth", "#1b2442", *loft(panel, closed=False))
+        turn = np.vstack([panel[:, edge], panel[-1, edge+step::step]])
+        mesh.add("vest_turn", "cloth", "#243154", *tube(turn - [0, .00025, 0], .00065, 6))
+
+    # Continue the waist around the flanks. Join the fronts exactly,
+    # easing their forward offset into the outward normal at each side.
+    delta = np.roll(back, -1, axis=1) - np.roll(back, 1, axis=1)
+    outside = np.cross(delta, [0, 0, 1])
+    outside /= np.linalg.norm(outside, axis=2, keepdims=True)
+    for i in range(4):
+        for j in (i, -1-i):
+            outside[:, j] = (i/4)*outside[:, j] + (1-i/4)*np.array([0, -1, 0])
+    mesh.add("vest_back", "cloth", "#1b2442", *loft(back+.0012*outside, closed=False))
+
+    def at_height(grid, height):
+        z = grid[:, mid, 2]
+        i = np.searchsorted(z, height)
+        if i == 0 or i == len(z):
+            raise ValueError("front fastening outside the shirt grid")
+        return grid[i-1] + (grid[i]-grid[i-1])*((height-z[i-1])/(z[i]-z[i-1]))
+
+    def button_frame(grid, height, index):
+        row = at_height(grid, height)
+        across = row[index+1] - row[index-1]
+        across /= np.linalg.norm(across)
+        up = at_height(grid, height+.001)[index] - row[index]
+        normal = np.cross(across, up)
+        normal /= np.linalg.norm(normal)
+        return row, across, np.cross(normal, across), normal
+
+    # Keep the marked spacing. The vest lifts 7 mm at the waistband,
+    # with the lowest fastening tucked between the casing and the sash.
+    for height in waist + .007 + np.linspace(.010, .19238, 5):
+        row, across, up, normal = button_frame(front, height, left-4)
+        centre = row[left-4]+.0026*normal
+        _place(mesh, "vest_buttons", "brass", "#c9a24a", sphere(.0065, 8, 20, squash=.38),
+               centre, across, up, normal)
+        # The left front has a 16 mm worked slit, 13 mm in from its edge.
+        edge = row[right:]
+        length = np.r_[0., np.cumsum(np.linalg.norm(np.diff(edge, axis=0), axis=1))]
+        slit = np.column_stack([np.interp(np.linspace(.013, .029, 9), length, c) for c in edge.T])
+        mesh.add("vest_holes", "cloth", "#080c19", *tube(slit-[0, .0007, 0], .00075, 6))
+        loop = np.vstack([slit+[0, 0, .001], slit[::-1]-[0, 0, .001], slit[0]+[0, 0, .001]])
+        mesh.add("vest_stitches", "cloth", "#41537c", *tube(loop-[0, .0008, 0], .00045, 6, cap=False))
+
+    # Only three of the cotton shirt's five 10 mm buttons lie above the sash.
+    for i in (mid-3, mid+3):
+        mesh.add("placket_edge", "cloth", "#d9cebb", *tube(shirt[:, i]-[0, .0004, 0], .00042, 6))
+    for y in (.05306, .12660, .20013):
+        row, across, up, normal = button_frame(shirt, waist+y, mid)
+        centre = row[mid]+.0018*normal
+        _place(mesh, "placket_buttons", "enamel", "#e6d9c0", sphere(.005, 8, 16, squash=.32),
+               centre, across, up, normal)
+        mesh.add("placket_thread", "cloth", "#9b8b74", *tube(
+            [centre+.0016*normal+h*up for h in (-.0014, .0014)], .00048, 6))
 
 
 def zouave_buttonholes(mesh, drape, pattern, *, slit="#080c19", thread="#243253"):
@@ -2022,8 +2072,8 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
                 # sized to the widest axis pierces the doublet at the sides.
                 z = origin[2] + length*u
                 radius = _body_section(fig.d, origin[:2], z, np.arctan2(rad[:, 0], -rad[:, 1]), .125)
-                radius += .0006 * w * w
                 h = length * u + np.zeros_like(t)
+                radius += .0006 * w * w
             elif plain:
                 radius = r + length * w * w * .12 + np.zeros_like(t)
                 h = length * u + np.zeros_like(t)
@@ -2040,8 +2090,30 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
                     if len(near):
                         radius += np.maximum(0., (near@rad.T).max(0) + .001 - r - length*w*.32)
             rows.append(origin + rad * radius[:, None] + np.outer(h, axis))
+        if plain and vest:
+            # Drop the stand below the chin along its fitted sections,
+            # preserving the lower edge where the shirt joins it.
+            fall = np.maximum(0., -rad[:, 1])
+            column = np.arange(len(t))
+            stand = np.asarray(rows)
+            for i in range(1, len(rows)):
+                level = i*(1 - .0065/(1.55*length)*fall)
+                lower = np.floor(level).astype(int)
+                rows[i] = stand[lower, column] + (level-lower)[:, None]*(
+                    stand[np.ceil(level).astype(int), column] - stand[lower, column])
         mesh.add("gathered_frill", "cloth", colour, *loft(rows))
         mesh.add("frill_edge", "cloth", colour, *tube(np.vstack([rows[-1], rows[-1][0]]), .0009, 4, cap=False))
+        if plain and vest:
+            # The same folded 24 mm strip as on the separate shirt, turned
+            # out over the stand. Leave the two ends open at centre front.
+            order = np.arange(len(t)//4+1, len(t)*5//4) % len(t)
+            wave = np.sin(np.linspace(0, 48*math.pi, len(order)))
+            edge = rows[-1][order]
+            angle = .76 - 1.32*fall[order] + .65*np.maximum(0., rad[order, 1])**2 + .18*wave
+            gathers = [edge + rad[order]*(.012*u*np.cos(angle))[:, None]
+                       + np.outer(.012*u*np.sin(angle), axis) for u in (0, .32, .7, 1)]
+            mesh.add("collar_frill", "cloth", colour, *loft(gathers, closed=False))
+            mesh.add("collar_turn", "cloth", "#ede5d6", *tube(gathers[-1], .0007, 5))
         return rows[0]
 
     if collar:

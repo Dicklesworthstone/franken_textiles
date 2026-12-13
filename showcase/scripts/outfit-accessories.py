@@ -28,7 +28,7 @@ BROWN, TAN, BLACK = "#4a2e1c", "#a8835a", "#141414"
 
 def zouave(m, f, size):
     w = f.waist_z
-    # The older form wears a buttoned vest over one continuous shirt front.
+    # Both fronts of the older vest hang open over one continuous shirt front.
     older = size == "child-5y"
     it.frills(m, f, "#f3f0e8", shirt=True, depth=.009, plain_collar=True, vest=older)
     if size == "child-5y":
