@@ -380,6 +380,14 @@ function smoothHead(body: T.BufferGeometry) {
       c.z + size.z * (points.getZ(i) * .45 + .16 * chin - .02));
   }
   block.computeVertexNormals();
+  // LatheGeometry splits the first and last meridians for UVs. The chin
+  // reshaping above must still shade continuously across centre front.
+  const normals = block.getAttribute("normal"), average = new T.Vector3(), other = new T.Vector3();
+  for (let j = 0; j < profile.length; j++) {
+    const end = points.count - profile.length + j;
+    average.fromBufferAttribute(normals, j).add(other.fromBufferAttribute(normals, end)).normalize();
+    for (const index of [j, end]) normals.setXYZ(index, average.x, average.y, average.z);
+  }
   // leave out the body's triangles above the neck section: the neck below it stays as solved
   const cut = neckY + 0.004, index = body.getIndex()!, kept: number[] = [];
   for (let t = 0; t < index.count; t += 3) {

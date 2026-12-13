@@ -658,12 +658,13 @@ def _waist(fig, centre, width, n=96, *, cloth_only=False):
     return np.nanmin(support / np.where(dots > 0, dots, np.nan), axis=1)
 
 
-def waistband(mesh, fig, pid, material, colour, *, centre, width, lift, thickness=0.003, n=96, under=None):
+def waistband(mesh, fig, pid, material, colour, *, centre, width, lift, thickness=0.003, n=96, under=None,
+              cloth_only=False):
     """A band round the dressed trunk between centre - width/2 and centre + width/2 (above the floor in the solver
     frame), `lift` outside the outermost cloth."""
     # A broad band is a shallow cone, particularly over bloused trousers.
     zs = np.linspace(centre-width/2, centre+width/2, 7)
-    radii = np.array([_waist(fig, z, width/4, n) + lift for z in zs])
+    radii = np.array([_waist(fig, z, width/4, n, cloth_only=cloth_only) + lift for z in zs])
     if under is not None:
         heights, turns = under
         for i, z in enumerate(zs):
@@ -1675,8 +1676,10 @@ def dress_waist(mesh, fig, *, colour):
         ix = d.piece(panel)
         waist.extend(d.cloth[ix[d.flat[ix, 1] >= d.flat[ix, 1].max() - 1e-6], 2])
     centre = float(np.median(waist)) + .015
+    # The skirt is attached all the way around. At low arm angles there
+    # is no reliable gap between the elbow and the waist in a body slice.
     radii = waistband(mesh, fig, "dress_sash", "cloth", colour, centre=centre, width=.030,
-                      lift=.0025, thickness=.002)
+                      lift=.0025, thickness=.002, cloth_only=True)
     for i in (0, 6):
         line = ring(fig.axis, radii[i]+.002, centre+(i-3)*.005)
         mesh.add("sash_selvedge", "cloth", "#f2adca", *tube([*line, line[0]], .00085, 6, cap=False))
@@ -1691,25 +1694,30 @@ def bow(mesh, fig, *, colour, centre, seat=None):
     up = np.array([0.0, 0.0, 1.0])
     side = np.cross(up, d)
     for s in (-1, 1):
+        # The sash is doubled to 30 mm. Gather that width into the knot,
+        # then turn the 70 mm loop back on itself over a rounded end.
         rows = []
-        for a in np.linspace(0, TAU, 36):
+        for a in np.linspace(0, TAU, 57):
             u = .5 - .5*math.cos(a)
-            rows.append([p + side*s*(.006 + .076*u + .004*t*t - .005*s*t*u)
-                         + up*((.009+.004*s)*u + t*(.009 + .031*u))
-                         + d*(.019*math.sin(a) + .009*math.cos(5*t+u*s)*(1-.62*u)) for t in np.linspace(-1, 1, 17)])
+            rows.append([p + side*s*(.006 + .069*u - .003*t*t - .004*t*u)
+                         + up*((.009+.005*s)*u + .005*math.sin(a) + t*(.008 + .006*u))
+                         + d*(.014*math.sin(a) + .004*math.cos(5*t+u*s)*(1-.68*u))
+                         for t in np.linspace(-1, 1, 17)])
         mesh.add("bow", "cloth", colour, *loft(rows, closed=False))
+        for edge in (0, -1):
+            mesh.add("bow_selvedge", "cloth", "#f2adca", *tube(np.asarray(rows)[:, edge], .0008, 6, cap=False))
         tail = []
         for u in np.linspace(0, 1, 34):
-            z = centre - (.12 + .015*s)*u
-            q, _ = fig.outer_point(z, s*(.055+.27*u), .012)
-            q[1] = min(q[1], p[1]+.01)
-            row = np.array([q + side*t*(.012+.022*u) + d*.006*math.sin(4*t+3*u)
-                            - up*.021*u**7*t*s for t in np.linspace(-1, 1, 13)])
+            z = centre - (.129 + .005*s)*u
+            q = p + side*s*(.006 + .043*u + .006*math.sin(math.pi*u)) - d*.01
+            q[2] = z
+            row = np.array([q + side*t*(.011+.003*u) + d*.0027*math.sin(4*t+3*u)
+                            - up*.009*u**7*t*s for t in np.linspace(-1, 1, 13)])
             # A broad bias-cut end spans several skirt folds. Bridge them
             # without letting a pleat break through either edge of the tail.
             panel = fig.dressed
-            strip = panel[(np.abs(panel[:, 0]-q[0]) < .019+.022*u) &
-                          (np.abs(panel[:, 2]-z) < .009+.021*u**7)]
+            strip = panel[(np.abs(panel[:, 0]-q[0]) < .018+.003*u) &
+                          (np.abs(panel[:, 2]-z) < .009+.009*u**7)]
             if len(strip):
                 row[:, 1] -= max(0., row[:, 1].max()-strip[:, 1].min()+.004)
             tail.append(row)
@@ -1717,11 +1725,18 @@ def bow(mesh, fig, *, colour, centre, seat=None):
         for seq in (tail, tail[::-1]):
             for prev, row in zip(seq, seq[1:]):
                 row[:, 1] -= max(0., (row[:, 1]-prev[:, 1]).max()-.004)
+        # A ribbon bridges close peaks. Fair its centre line only outward
+        # (-y), retaining both the transverse curl and the clearance above.
+        for _ in range(12):
+            y = tail[:, :, 1]
+            y[1:-1] -= np.maximum(0., (y[1:-1]-.5*(y[:-2]+y[2:])).mean(1))[:, None]
         mesh.add("bow", "cloth", colour, *loft(tail, closed=False))
+        for edge in (tail[:, 0], tail[:, -1], tail[-1]):
+            mesh.add("bow_selvedge", "cloth", "#f2adca", *tube(edge, .0008, 6))
     # A gathered ribbon turns around the pinched loops at the centre.
     t = angles(24)
-    knot = [p + side*x*.016 + d*.006 + np.outer(.017*np.cos(t), d) +
-            np.outer((.016+.002*x*x)*np.sin(t), up) for x in np.linspace(-1, 1, 9)]
+    knot = [p + side*x*.014 + d*.003 + np.outer((.013+.001*x*x)*np.cos(t), d) +
+            np.outer((.012+.002*x*x)*np.sin(t), up) for x in np.linspace(-1, 1, 9)]
     mesh.add("bow", "cloth", colour, *loft(knot, cap_start=True, cap_end=True))
 
 

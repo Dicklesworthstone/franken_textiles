@@ -2055,13 +2055,13 @@
      "preview": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/preview.svg"
     },
     "drape": {
-     "closed": false,
-     "source": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/drape-548e62d783f6",
+     "closed": true,
+     "source": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/drape-043e1af077df",
      "recording": {
-      "sourcePc2Sha256": "398685a13b63a19da4466cf52a7426a8de81ab9d57101ddac5d4011c353ab2aa",
-      "layoutIntegrity": "sha256-YwRvkkhdp4Kf90NtbmbZ7GXEC2XUJ01oix4H/MstNEs=",
-      "geometryIntegrity": "sha256-a+8U/VxQmKDTHpFyVEytjzdYnpQ9n1fo8OAd8RvgQVI=",
-      "rise": "37 mm with arms at 35°"
+      "sourcePc2Sha256": "b671da70645fec75937417187c0c2c6a6931a39ae9bac6dc9cc7cc0e5c8ffc05",
+      "layoutIntegrity": "sha256-6niAuzz8liDs44VjQCZIZqo6wNt6077Acgn+upStCxI=",
+      "geometryIntegrity": "sha256-CEO80nzpgFD1K2Bwa8HMHqkG12WgVDFZe+TnAKccL1U=",
+      "rise": "32 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -2081,7 +2081,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-ef1706afa2a0.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-36a234ce21a0.json",
      "head": "smooth",
      "crown": 1.056
     }

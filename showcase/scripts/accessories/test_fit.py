@@ -216,7 +216,19 @@ class CostumeFit(unittest.TestCase):
             self.assertAlmostEqual(np.linalg.norm(button-button.mean(0), axis=1).max(), .0055)
         self.assertTrue(np.all(np.diff(np.mean(buttons, axis=1)[:, 2]) < -.025))
         dress_waist(m, fig, colour="#ec8fb9")
-        self.assertAlmostEqual(np.ptp(m.parts["dress_sash"]["v"][0][:, 2]), .03)
+        band = m.parts["dress_sash"]["v"][0]
+        self.assertAlmostEqual(np.ptp(band[:, 2]), .03)
+        # The belt rides on the bodice even if a forearm is close enough
+        # to bridge the gap the dress form uses to find its trunk.
+        waist = fig.dressed[np.abs(fig.dressed[:, 2]-np.median(band[:, 2])) < .024]
+        self.assertLess(np.ptp(band[:, 0]), np.ptp(waist[:, 0])+.02)
+        self.assertEqual(len(m.parts["bow_selvedge"]["v"]), 10)
+        for loop, tail in zip(m.parts["bow"]["v"][::2], m.parts["bow"]["v"][1::2]):
+            self.assertAlmostEqual(np.ptp(loop[:, 0]), .07, delta=.008)
+            self.assertLess(np.ptp(loop[:, 2]), .045)
+            rows = tail.reshape(-1, 13, 3)
+            self.assertAlmostEqual(np.linalg.norm(np.diff(rows[:, 6], axis=0), axis=1).sum(), .14, delta=.012)
+            self.assertLess(np.abs(np.diff(rows[:, 6, 0], n=2)).max(), .0001)
         drum(m, fig, side=1, z=fig.waist_z-.099, radius=.083, depth=.107,
              shell=["#68311c"], hoop="#2a1d14")
         strap = m.parts["drum_webbing"]["v"][0][:-2].reshape(-1, 4, 3)
