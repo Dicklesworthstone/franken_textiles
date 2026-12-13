@@ -1610,9 +1610,10 @@ def prussian_facings(mesh, drape, pattern, colours):
         finish(strap, pointed, across)
 
 
-def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None):
-    """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves."""
-    def ruffle(origin, axis, r, length, count):
+def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None, plain_collar=False):
+    """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves. `plain_collar`: the neck
+    is a plain standing band (a shirt's collar), not a gathered frill."""
+    def ruffle(origin, axis, r, length, count, plain=False):
         axis = axis / np.linalg.norm(axis)
         x = np.cross(axis, [0., 1., 0.])
         x /= np.linalg.norm(x)
@@ -1622,8 +1623,12 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
         rows = []
         for u in [-.55, 0, .25, .55, .8, 1]:
             w = max(u, 0)
-            radius = r + length * w * (.56 + .24*np.sin(count*t + .6*w))
-            h = length * (u + w*w*.11*np.cos(count*t))
+            if plain:  # a smooth band standing almost upright, its top turned out a little
+                radius = r + length * w * w * .12 + np.zeros_like(t)
+                h = length * u + np.zeros_like(t)
+            else:
+                radius = r + length * w * (.56 + .24*np.sin(count*t + .6*w))
+                h = length * (u + w*w*.11*np.cos(count*t))
             rows.append(origin + rad * radius[:, None] + np.outer(h, axis))
         mesh.add("gathered_frill", "cloth", colour, *loft(rows))
         mesh.add("frill_edge", "cloth", colour, *tube(np.vstack([rows[-1], rows[-1][0]]), .0009, 4, cap=False))
@@ -1633,7 +1638,8 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
         neck = fig.d.body
         section = neck[(np.abs(neck[:, 2]-fig.neck_z) < .006) & (np.abs(neck[:, 0]-fig.axis[0]) < .075)]
         centre = (section.min(0) + section.max(0))/2
-        base = ruffle(centre - [0, 0, .018], np.array([0., 0., 1.]), np.ptp(section[:, :2], axis=0).max()/2+.004, depth, 16)
+        base = ruffle(centre - [0, 0, .018], np.array([0., 0., 1.]), np.ptp(section[:, :2], axis=0).max()/2+.004, depth, 16,
+                      plain=plain_collar)
         if shirt:
             # From the wearer's right at -x around the front (-y) to +x.
             shirt_front(mesh, fig, z_lo=fig.neck_z-.062, half_width=.052, stand=base[:len(base)//2+1])

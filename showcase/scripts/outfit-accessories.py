@@ -27,7 +27,8 @@ BROWN, TAN, BLACK = "#4a2e1c", "#a8835a", "#141414"
 
 def zouave(m, f, size):
     w = f.waist_z
-    it.frills(m, f, "#f3f0e8", shirt=True, collar=size == "child-5y", depth=.012)
+    # photo: the shirt shows a plain round neck in the open jacket, no frill
+    it.frills(m, f, "#f3f0e8", shirt=True, collar=size == "child-5y", depth=.009, plain_collar=True)
     if size == "child-5y":
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
         # photo: the vest hangs open over the white shirt, its right front's edge showing a row of brass buttons
@@ -158,7 +159,7 @@ def landsknecht(m, f, size):
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK)
     # The shirt shows as a narrow standing edge inside the doublet.
-    it.frills(m, f, "#f3f0e8", shirt=True, depth=.010, wrist_frill=.022)
+    it.frills(m, f, "#f3f0e8", shirt=True, depth=.016, wrist_frill=.022, plain_collar=True)  # photo: a plain standing collar
     it.halberd(m, f, side=-1)  # photo: held upright in the right hand
     # photo: the yellow lining puffs out between the hose's panes
     it.pane_puffs(m, f.d, "#e8c050", prefix="hose::")
@@ -182,8 +183,9 @@ def viking(m, f, size):
         # photo: the helmet down to the brows, big horns; one shaggy fur cloak over both shoulders hanging to the
         # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
         top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2", depth=0.47, horns=1.35)
-        it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.2, back_lo=f.knee_z - 0.09, pile=0.04, opening=0.5,
-                    front_drop=(-1, w - 0.04))  # photo: the pelt hangs down the right front to the hip
+        # photo: the pelt hangs to the ankles behind and down the right front to the knee
+        it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.04, opening=0.5,
+                    front_drop=(-1, f.knee_z + 0.03))
         it.belt_tool(m, f, theta=-0.75, waist=w, kind="axe", haft=0.3)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
