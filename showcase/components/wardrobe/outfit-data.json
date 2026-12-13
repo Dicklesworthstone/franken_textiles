@@ -32,7 +32,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#2346a0"
+       "royal blue wool": "#2f5592"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -72,7 +72,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#2346a0"
+       "royal blue wool": "#2f5592"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -112,7 +112,7 @@
      },
      "cloths": {
       "colours": {
-       "madder red wool": "#8c1f1c"
+       "madder red wool": "#761618"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -327,7 +327,7 @@
      },
      "cloths": {
       "colours": {
-       "madder red wool": "#8c1f1c"
+       "madder red wool": "#761618"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -543,7 +543,7 @@
      },
      "cloths": {
       "colours": {
-       "madder red wool": "#8c1f1c"
+       "madder red wool": "#761618"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -651,7 +651,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "010",
+     "round": "013",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 235/235 checks",
@@ -671,11 +671,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-8b874f60228d",
+     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-32ea65825d15",
      "recording": {
-      "sourcePc2Sha256": "f99eeb25a82217fbcfdbd78d0753fabd4f9212f33d7ad6b56298ba35837ed178",
-      "layoutIntegrity": "sha256-8DTQiu7SCGljNjhyYrArKoudPF2nDkl4ShnDN+ln2A8=",
-      "geometryIntegrity": "sha256-ysDx9TgwP0P3PZjDovCnx1aYlgaIxJXSyi2jQDtCDvM="
+      "sourcePc2Sha256": "ee53cb062f7104a1706ab0121bf5bc0b3c5750d0bd7b0cd6f2675a08832d27c7",
+      "layoutIntegrity": "sha256-MW0BED/mz1Biv14dwvp6fD3k8TTQzUDdt4dE+ivL5Pg=",
+      "geometryIntegrity": "sha256-+4xoYP98of8B1RnQI6MS/OtadwQCHp1eIpLdloZfZmI="
      },
      "cloths": {
       "colours": {
@@ -969,7 +969,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "008",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -989,11 +989,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-2369abc922e9",
+     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-21133605b1b8",
      "recording": {
-      "sourcePc2Sha256": "15a1a5df6885d58775aaff7226f7474adc540a9a582f5565948a44099ea7601c",
-      "layoutIntegrity": "sha256-NwthD0IEoM3P3lrzC7tqvV32dCElgqYsoCRU2zneCOw=",
-      "geometryIntegrity": "sha256-mXWe+HRT/PhHtGQbFf0UUGcfp3T4q+FGALL41yzzEbw="
+      "sourcePc2Sha256": "ff6891a2ca725b3d950c5b06d0abf729fa86cfaee86af49331ac9cabfd73c954",
+      "layoutIntegrity": "sha256-xI+D10EHui2khbRPF/Dsx3sEgB0pL56QXD+o2yu/SwY=",
+      "geometryIntegrity": "sha256-UFom7aDiSMT8rtLHSBtX9y0Ygb0q7jFdmlfZstlQYTU="
      },
      "cloths": {
       "colours": {
@@ -1010,7 +1010,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "009",
+     "round": "010",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1028,7 +1028,25 @@
      "fit": "/exhibits/outfits/hussar-pelisse/toddler-2y/trousers/fit.json",
      "preview": "/exhibits/outfits/hussar-pelisse/toddler-2y/trousers/preview.svg"
     },
-    "drape": null
+    "drape": {
+     "closed": false,
+     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/trousers/drape-d2eec8655fa4",
+     "recording": {
+      "sourcePc2Sha256": "49e0cd4eec64dda77bd66ff0d67fb04dd05aa5e6df29ea6c97cabe74b51d62d4",
+      "layoutIntegrity": "sha256-4OQ/tXRsBkK0+W7dRvmtpgTuHtwFcC+bCwJQqLarcJU=",
+      "geometryIntegrity": "sha256-99+nx1oFar5rM/HhqN07a2rwx6WiVglVBzG7Lg4qutQ="
+     },
+     "cloths": {
+      "colours": {
+       "dark blue wool": "#1d2747",
+       "red wool": "#b0262a"
+      },
+      "trims": {
+       "soutache": "#d9b45a",
+       "embroidery": "#d9b45a"
+      }
+     }
+    }
    }
   },
   "child-5y": {
@@ -1143,7 +1161,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "012",
+     "round": "014",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 290/290 checks",
@@ -1163,16 +1181,16 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-0393df2a47a7",
+     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-2fb957179a70",
      "recording": {
-      "sourcePc2Sha256": "5150471bbd7e2ca88e7b99b6c886f6b896bdfa6af003f9809a09b7dcf8092717",
-      "layoutIntegrity": "sha256-0KY95zfBnfxMRdAI5+xDECUUOrS1GIodSqBvUnb2epc=",
-      "geometryIntegrity": "sha256-I/wZU/5p/jcRyZYnyqk1Wnbv04hKLdXH/c4ddEo7ct8=",
-      "rise": "32 mm with arms at 35°"
+      "sourcePc2Sha256": "5fd1b4257fdf18569eb35e9cc33c3687bfd5ac10aed5c425e1c5b15d62ba9584",
+      "layoutIntegrity": "sha256-WxRoH3nCejNlX9bP0uUza+FcBViSLF9xZM6ownLujx0=",
+      "geometryIntegrity": "sha256-JHQHzKy+4puzLm8rrv9YTCFH+BjVIBa4boazbJOnzD4=",
+      "rise": "28 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#2f4636"
+       "dark green wool": "#2b4134"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1184,7 +1202,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "005",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -1272,7 +1290,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "013",
+     "round": "015",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 290/290 checks",
@@ -1292,15 +1310,16 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-83c8d9d05306",
+     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-6c8404bbb035",
      "recording": {
-      "sourcePc2Sha256": "379185e2d32c2495b5fbaad6d27c7854dbbcbcfa67ea6f595717c1efbd13ba64",
-      "layoutIntegrity": "sha256-+0NA1XbUqOA1eGtMr0Fbn6wArjr6AiBhg/GBzo500Tw=",
-      "geometryIntegrity": "sha256-lwMwZnLGUrduNr1iiAR00u9qDXh8H3UOJiklK2Aoggo="
+      "sourcePc2Sha256": "70506f83291768c1991d8783b9b30573bbedf5e7d1f074efc1a72948fafb0ccd",
+      "layoutIntegrity": "sha256-69bCLEYLurILaQXv5KAFzD8jLKk1C06Byzlp4feYGwM=",
+      "geometryIntegrity": "sha256-0pyYH3w0Ek6oiq32wEuWcvu+8oRnj1bjUtUw2+o2no8=",
+      "rise": "25 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#2f4636",
+       "dark green wool": "#2b4134",
        "scarlet wool": "#c02a2a"
       },
       "trims": {
@@ -1403,7 +1422,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "013",
+     "round": "014",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1423,11 +1442,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-34614b70174c",
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-d7b2ae814e9b",
      "recording": {
-      "sourcePc2Sha256": "7b54738edf55b1abe97beac4119ef82e07bb26df68951e2172184a64ff14c8e3",
-      "layoutIntegrity": "sha256-Y5pSZfgQ7ho1mcfwoUS4gVg0lGZQg+jR9fJuviCNpBU=",
-      "geometryIntegrity": "sha256-ARHQgnNbB/qvXOuRwcRPXrv640ydElE/kdksdmy3+/k="
+      "sourcePc2Sha256": "72c2d19f0f2c08808d5333e6edbb151fa5ce25840209c5b3489ea1a9fba02ace",
+      "layoutIntegrity": "sha256-2y1jjE1fsSffjkSVRzk0+C7KRXkukHbdga7W3vFp/uo=",
+      "geometryIntegrity": "sha256-GWGGKQmKXS4roI9fFZ+2IC93TZoJDzwoDowF5j74xlw="
      },
      "cloths": {
       "colours": {
@@ -1446,7 +1465,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "009",
+     "round": "010",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1464,14 +1483,32 @@
      "fit": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/fit.json",
      "preview": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/preview.svg"
     },
-    "drape": null
+    "drape": {
+     "closed": false,
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/drape-93812c1f1f54",
+     "recording": {
+      "sourcePc2Sha256": "49e0cd4eec64dda77bd66ff0d67fb04dd05aa5e6df29ea6c97cabe74b51d62d4",
+      "layoutIntegrity": "sha256-GtGjIVl48SANeoNRpBMTYxaOqSouCrELj3WPjfEFEuo=",
+      "geometryIntegrity": "sha256-99+nx1oFar5rM/HhqN07a2rwx6WiVglVBzG7Lg4qutQ="
+     },
+     "cloths": {
+      "colours": {
+       "dark blue wool": "#1d2747",
+       "scarlet wool": "#c02a2a"
+      },
+      "trims": {
+       "soutache": "#c8322e",
+       "embroidery": "#d9b45a"
+      }
+     }
+    }
    }
   },
   "child-5y": {
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "013",
+     "round": "014",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1491,11 +1528,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-34dd7abb56ea",
+     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-4fca6dca3720",
      "recording": {
-      "sourcePc2Sha256": "72ab5fadb80f146ea88d7b904dc363ae7a3ce7082c23a23615bce75e7fec676e",
-      "layoutIntegrity": "sha256-5MaWxtImhwutIM7DSMp72fihGNvSsAc3IDvsqXLRfpU=",
-      "geometryIntegrity": "sha256-FBnppEdfgq4XYDe3VLDSTEAfkEpfIqtqkkTlHvpOsqY="
+      "sourcePc2Sha256": "fe7e1f5e633edab4547d9bc0986c9dcf803f765886f69e51b62d675dd6da9f81",
+      "layoutIntegrity": "sha256-Xw7UdNEODl+QRbT3sV437+Y14xMjo2PSBxvKiyX+6ys=",
+      "geometryIntegrity": "sha256-HZhOWLb10faY/rVan3y3kF86vqqsNgXHTEZqQFcO4Ms="
      },
      "cloths": {
       "colours": {
@@ -1559,7 +1596,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "012",
+     "round": "013",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 295/295 checks",
@@ -1579,16 +1616,16 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-22ccd57cd3c4",
+     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-d81459eb20d9",
      "recording": {
-      "sourcePc2Sha256": "661101e07ad9db5be2ed12074067843622d78dd273256d48bc9d4556077e6f2e",
-      "layoutIntegrity": "sha256-pRQLT5/5OThBTQwPxYO7pQAhirKY0U5WMzovf5zZ6Zk=",
-      "geometryIntegrity": "sha256-4FDCu/EeF2u5ICyKRbMCl1XncDecfx8BdGg3/BOtyuI="
+      "sourcePc2Sha256": "84fa11ae93ec56336937bcdcc267da3ff933b2764add88b34b21ee968be1e4a1",
+      "layoutIntegrity": "sha256-v/lbnNh4gyYRLLhLqwJ5UOftp21KkUhbAoVLMmsF9Ns=",
+      "geometryIntegrity": "sha256-szxLAiKfamMniMoA/iuWvkeqi6EXk40DB+p1vIWgCwk="
      },
      "cloths": {
       "colours": {
-       "crimson wool": "#7a1f2b",
-       "dark green wool": "#2f4636",
+       "crimson wool": "#5e1420",
+       "dark green wool": "#2b4134",
        "gold lace": "#d9b45a"
       },
       "trims": {
@@ -1601,7 +1638,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "006",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -1621,11 +1658,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/drape-60ca4c292372",
+     "source": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/drape-9276d92039e7",
      "recording": {
-      "sourcePc2Sha256": "22185d237d84499e10ba1f2cbe3ff9fabb2b11d5ccf2ed3457c6ca7886da9bf4",
-      "layoutIntegrity": "sha256-1aQQ+vQLc53FFRwe80xs5qWIdXD4ZVi1MarkVgkVaGg=",
-      "geometryIntegrity": "sha256-hmmG6MDPSGMpUw4Jpw7G8m03Vcnlg/eoRaDC+6mQgB4="
+      "sourcePc2Sha256": "49e0cd4eec64dda77bd66ff0d67fb04dd05aa5e6df29ea6c97cabe74b51d62d4",
+      "layoutIntegrity": "sha256-PCopkc8QXXnFPfgtRUsifvIIZ2LKcZ+YI+xYh/HrNfA=",
+      "geometryIntegrity": "sha256-99+nx1oFar5rM/HhqN07a2rwx6WiVglVBzG7Lg4qutQ="
      },
      "cloths": {
       "colours": {
@@ -1644,7 +1681,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "012",
+     "round": "013",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 295/295 checks",
@@ -1664,15 +1701,15 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-23d6a1be7bf2",
+     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-54ae18cc0781",
      "recording": {
-      "sourcePc2Sha256": "fb9e2bbc1e54afbaa03aae952b86f664829dad630191443ea615d5365f263c90",
-      "layoutIntegrity": "sha256-tk9KXoc4M2Hj/C+IWwVR/1utzddwYVh/MCmyY4hR0VI=",
-      "geometryIntegrity": "sha256-RKiF2NMRI8P7bQcVmRQ7ccL0p9Cp1ReIcmfN/C3nVec="
+      "sourcePc2Sha256": "9db2a2fbacf80b27ef49b15c5b9cc7e3a5f73c95c0694cd8cde2d2480b19fb99",
+      "layoutIntegrity": "sha256-mMMkD1Vwma1/liGAaDOGmP1d2OLpQvdlCtXzfpoqbDs=",
+      "geometryIntegrity": "sha256-9G9oUSzwcAKm/L8Pi73DVg2+YzYKXCuEHr98EkgAFmc="
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#2f4636",
+       "dark green wool": "#2b4134",
        "gold lace": "#d9b45a",
        "scarlet wool": "#c02a2a"
       },
@@ -1741,7 +1778,7 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#2a4aa0",
+       "blue wool": "#22408f",
        "red wool": "#b0262a",
        "yellow satin": "#e8c050",
        "yellow wool": "#d9a62a"
@@ -1824,7 +1861,7 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#2a4aa0",
+       "blue wool": "#22408f",
        "red wool": "#b0262a",
        "yellow satin": "#e8c050"
       },
@@ -1917,7 +1954,7 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#2a4aa0",
+       "blue wool": "#22408f",
        "green wool": "#2f7a4f",
        "pink wool": "#e07fa6",
        "white linen": "#ece6d6"
@@ -1927,9 +1964,9 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-bdb4dae0e9c8.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-653b6afc4dfd.json",
      "head": "smooth",
-     "crown": 1.075
+     "crown": 1.085
     }
    },
    "beret": {
