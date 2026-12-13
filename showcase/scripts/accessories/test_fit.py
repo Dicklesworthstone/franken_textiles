@@ -10,7 +10,8 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh
-from items import boots, gaiters, lacing, pelt, prussian_facings, _clip_strip
+from items import (boots, bullion_epaulettes, gaiters, lacing, medal, pelt,
+                   prussian_facings, sash, waistband, _clip_strip)
 from package import Drape
 
 
@@ -19,6 +20,47 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_belt_clears_each_turn_and_follows_the_taper(self):
+        for name in ("zouave", "zouave-turban"):
+            for size, entry in ENSEMBLES[name].items():
+                with self.subTest(outfit=name, size=size):
+                    d = Drape(str(SITE / "public") + entry["source"])
+                    older = size == "child-5y"
+                    fig = Figure(d, 1.1 if older else .87)
+                    m = Mesh()
+                    under = sash(m, fig, colour="#123", centre=fig.waist_z-.005,
+                                 width=.075 if older else .06)
+                    z = fig.waist_z + (.002 if name == "zouave" else 0.)
+                    width = .034 if older or name == "zouave-turban" else .028
+                    waistband(m, fig, "belt", "leather", "#432", centre=z, width=width,
+                              lift=.003, under=under)
+                    inside = m.parts["belt"]["v"][0].reshape(15, 96, 3)[-2:6:-1]
+                    h, turns = under
+                    radii = np.linalg.norm(inside[:, :, :2] - fig.axis, axis=2)
+                    self.assertGreater(np.ptp(radii, axis=0).max(), .002)
+                    for r, layers, k in zip(radii.T, np.array(turns).T, range(96)):
+                        # The minimum of a difference of piecewise linear functions
+                        # occurs at an endpoint or a knot of either function.
+                        levels = inside[:, k, 2]
+                        at = np.r_[levels, h[(h > levels[0]) & (h < levels[-1])]]
+                        gap = np.interp(at, levels, r) - np.interp(at, h, layers)
+                        self.assertGreaterEqual(gap.min(), .0008-1e-10)
+
+    def test_bullion_hangs_down_and_the_medals_stay_on_the_bar(self):
+        d = Drape(str(SITE / "public") + ENSEMBLES["generals-tunic"]["child-5y"]["source"])
+        fig, mesh = Figure(d, 1.1), Mesh()
+        bullion_epaulettes(mesh, fig, field="#b00", metal="#dc8", fringe="#dc8")
+        strands = mesh.parts["epaulette_fringe"]["v"]
+        self.assertGreater(len(strands), 40)
+        for strand in strands:
+            rings = strand[:-2].reshape(-1, 6, 3).mean(1)
+            self.assertTrue((np.diff(rings[:, 2]) < 0).all())
+        medal(mesh, fig, "bar", "ribbons", ["#123"]*6, z=fig.neck_z-.078, theta=.87, size=.067)
+        for k, cross in zip((2, 5), mesh.parts["bar_mini_cross"]["v"], strict=True):
+            offset = cross.mean(0) - mesh.parts[f"bar_{k}"]["v"][0].mean(0)
+            self.assertLess(np.linalg.norm(offset[:2]), .005)
+            self.assertLess(offset[2], -.01)
+
     def test_prussian_flaps_and_pointed_straps_stay_on_their_own_side(self):
         for size, entry in ENSEMBLES["prussian-tunic"].items():
             base = str(SITE / "public") + entry["source"]
@@ -94,6 +136,11 @@ class CostumeFit(unittest.TestCase):
         tail = mesh.parts["pelt_tail"]["v"][0]
         np.testing.assert_allclose(tail[:10].mean(0), rows[-1, 12], atol=1e-9)
         self.assertTrue(fig.floor < tail[:, 2].min() < fig.knee_z)
+        leg = mesh.parts["pelt_foreleg"]["v"][0][:-2].reshape(-1, 12, 3).mean(1)
+        self.assertGreater(leg[0, 2]-leg[-1, 2], .15)
+        self.assertLess(np.linalg.norm(leg[:, None] - v, axis=2).min(), .016)
+        for toe in mesh.parts["pelt_paw"]["v"]:
+            self.assertLess(np.linalg.norm(toe.mean(0)-leg[-1]), .016)
 
     def test_lower_leg_and_tucked_cuff_stay_inside_footwear(self):
         for costume in ("hussar-dolman", "zouave-turban", "prussian-tunic"):
@@ -110,6 +157,8 @@ class CostumeFit(unittest.TestCase):
                         shafts = mesh.parts["gaiters"]
                     else:
                         boots(mesh, fig, colour="#111", top_z=fig.knee_z + (.02 if costume == "prussian-tunic" else -.01))
+                        for trim in ("boot_top", "boot_seam", "heel_counter", "welt"):
+                            self.assertEqual(len(mesh.parts[trim]["v"]), 2)
                         shafts = mesh.parts["boots"]
                     for side, vertices in zip((-1, 1), shafts["v"], strict=True):
                         # Cross each original body edge at its midpoint too. Sparse
