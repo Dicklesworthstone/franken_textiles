@@ -12,14 +12,14 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-f34ed205309e.json",
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-e6fd0c642a76.json",
    "head": "smooth",
    "crown": 1.065,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
      "madder red wool": "#761618",
-     "royal blue wool": "#22407c"
+     "royal blue wool": "#1b2f62"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -463,12 +463,12 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-3976ed2f4d08.json",
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-60d29766111a.json",
    "head": "smooth",
-   "crown": 1.154,
+   "crown": 1.165,
    "cloths": {
     "colours": {
-     "blue wool": "#182f80",
+     "blue wool": "#142a6e",
      "red wool": "#9e1622",
      "yellow satin": "#efbb1c",
      "yellow wool": "#eab20a"

@@ -32,7 +32,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#22407c"
+       "royal blue wool": "#1b2f62"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -79,7 +79,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#22407c"
+       "royal blue wool": "#1b2f62"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1939,7 +1939,7 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#182f80",
+       "blue wool": "#142a6e",
        "red wool": "#9e1622",
        "yellow satin": "#efbb1c",
        "yellow wool": "#eab20a"
@@ -1949,7 +1949,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-81efccea97d6.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-c74ef4c1a9e3.json"
     }
    },
    "shirt": {
@@ -2025,7 +2025,7 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#182f80",
+       "blue wool": "#142a6e",
        "red wool": "#9e1622",
        "yellow satin": "#efbb1c"
       },
@@ -2034,7 +2034,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-8c86afa1aada.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-8b0b2d02b0f0.json"
     }
    },
    "stockings": {
@@ -2119,7 +2119,7 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#182f80",
+       "blue wool": "#142a6e",
        "green wool": "#1f6a3e",
        "pink wool": "#dc5a8e",
        "white linen": "#ece6d6"
@@ -2135,7 +2135,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-beebca7fd487.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-41418ed6d5b2.json",
      "head": "smooth",
      "crown": 1.062
     }

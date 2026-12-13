@@ -578,8 +578,8 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     # is black. Per direction the profile is a quarter-plus of an ellipse about a centre over the band.
     up = np.array([0.0, 0.0, 1.0])
     tilt = 0.08  # radians, down to the wearer's left (+x), as in the photo
-    az = .045
-    hc = centre[2] + axes[2] + 0.045 - az - z0  # the pouf's centre over the band
+    az = .058
+    hc = centre[2] + axes[2] + 0.058 - az - z0  # the pouf's centre over the band
     crown = hc + az
 
     def spread(a):  # the pouf's half-width in direction a: little to the front, most to the sides

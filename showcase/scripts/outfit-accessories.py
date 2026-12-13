@@ -44,7 +44,7 @@ def zouave(m, f, size):
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
-        it.closed_vest(m, f, "#22407c")
+        it.closed_vest(m, f, "#1b2f62")
         sash = it.sash(m, f, colour="#2e4fa6", centre=w - 0.005, width=0.06)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)
@@ -173,7 +173,7 @@ def landsknecht(m, f, size):
 
 def renaissance(m, f, size):
     # photo: a big soft beret worn on the back of the head, the band framing the face, the crown fanned out behind
-    top = it.beret(m, f, crown="#22449e", band_colour="#1f6a3e", piping="#dc5a8e", puffs="#dc5a8e", tilt=0.96,
+    top = it.beret(m, f, crown="#1c3a86", band_colour="#1f6a3e", piping="#dc5a8e", puffs="#dc5a8e", tilt=0.96,
                    radius=.17, height=.05)
     it.dress_waist(m, f, colour="#e0609a")
     it.frills(m, f, "#e0709f", collar=False)
