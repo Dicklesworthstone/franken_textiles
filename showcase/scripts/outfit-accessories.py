@@ -168,7 +168,6 @@ def viking(m, f, size):
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
         it.pelt(m, f, colour="#8a7f70", head_colour="#7d7264")
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
-    it.lacing(m, f)
     it.shoes(m, f, colour="#3a2617")
     return top
 
@@ -207,11 +206,14 @@ def main():
     top = OUTFITS[outfit](mesh, fig, size)
     it.applied_fur(mesh, drape)
     under = SLASH_UNDERLAYS.get(outfit)
-    if under:
+    if under or outfit == "viking" or colours:
         try:
             pattern = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
+    if outfit == "viking":
+        it.lacing(mesh, drape, pattern)
+    if under:
         it.slashes(mesh, drape, pattern, under)
         if outfit == "renaissance-dress" and colours:
             it.sleeve_panes(mesh, drape, pattern, colours)
@@ -219,12 +221,8 @@ def main():
     if colours:
         trims = colours.pop("__trims", {})
         covered = it.applied_overlays(mesh, drape, colours)
-        try:
-            packed = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
-        it.applied_decor(mesh, drape, packed, trims)
-        it.embroidery(mesh, drape, packed, trims.get("embroidery", "#d9b45a"))
+        it.applied_decor(mesh, drape, pattern, trims)
+        it.embroidery(mesh, drape, pattern, trims.get("embroidery", "#d9b45a"))
     parts = mesh.document()
     doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
            "frame": "the packed drape's (z up, the wearer facing -y)",

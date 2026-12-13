@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh
-from items import boots, gaiters, pelt, _clip_strip
+from items import boots, gaiters, lacing, pelt, _clip_strip
 from package import Drape
 
 
@@ -19,6 +19,30 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_viking_slits_and_eyelets_follow_both_folds(self):
+        for size, length in (("toddler-2y", .100), ("child-5y", .150)):
+            with self.subTest(size=size):
+                base = str(SITE / "public") + ENSEMBLES["viking"][size]["source"]
+                mesh = Mesh()
+                lacing(mesh, Drape(base), json.loads(Path(base + "-pattern.json").read_text()))
+                slits = mesh.parts["applied_hem_slit"]["v"]
+                self.assertEqual(len(slits), 4)
+                self.assertEqual(len(mesh.parts["tab_edges"]["v"]), 8)
+                # Each of the two sides must have one front and one rear slit.
+                for sign in (-1, 1):
+                    side = [s for s in slits if sign*s[:, 0].mean() > 0]
+                    self.assertEqual(len(side), 2)
+                    self.assertGreater(abs(side[0][:, 1].mean() - side[1][:, 1].mean()), .1)
+                    for slit in side:
+                        self.assertAlmostEqual(np.ptp(slit[:, 2]), length, delta=.004)
+                eyes = mesh.parts["eyelets"]["v"]
+                ties = mesh.parts["neck_tie"]["v"]
+                self.assertEqual((len(eyes), len(ties)), (8, 2))
+                # Both cords must reach every alternating eye, even where the chest curves.
+                for i, ring in enumerate(eyes):
+                    tie = ties[(i + i//2) % 2]
+                    self.assertLess(np.linalg.norm(tie - ring.mean(0), axis=1).min(), .002)
+
     def test_pelt_hangs_outside_both_tunics(self):
         entry = ENSEMBLES["viking"]["toddler-2y"]
         d = Drape(str(SITE / "public") + entry["source"])

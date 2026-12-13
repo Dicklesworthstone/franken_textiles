@@ -994,26 +994,55 @@ def animal_head(mesh, fig, height, angle, head_colour):
     mesh.parts["pelt_head"]["pile"] = .009
 
 
-def lacing(mesh, fig):
-    """Paired metal eyelets and interlaced leather ties along the neck slit."""
-    eyelets = []
-    for i in range(4):
-        z = fig.neck_z - fig.stature*(.047 + i*.019)
-        pair = []
-        for side in (-1, 1):
-            q, _ = fig.outer_point(z, side * (.26 - .032*i), .004)
-            pair.append(q)
-            loop = [q + [.004*math.cos(a), 0, .004*math.sin(a)] for a in np.linspace(0, TAU, 12)]
-            mesh.add("eyelets", "brass", "#b69b60", *tube(loop, .0012, 5))
-        eyelets.append(pair)
-    for side in range(2):
-        line = []
-        for i, pair in enumerate(eyelets):
-            p = pair[(side+i)%2]
-            if i:
-                line.append((p+line[-1])/2 - [0, .003+side*.003, 0])
-            line.append(p)
-        mesh.add("neck_tie", "leather", "#382115", *tube(line, .0024, 6))
+def lacing(mesh, drape, pattern):
+    """Finish the Viking tunic on the settled cut. Slits are visual insets only."""
+    for piece in pattern["pieces"]:
+        name = piece["id"]
+        if name not in ("tunic::front", "tunic::back", "front", "back"):
+            continue
+        instance = next(k for k in drape.panels if k == name or k.startswith(name + "."))
+        lo, hi = drape.panels[instance]
+        host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
+        maps = _board_maps(drape, piece, instance)
+        pairs = []
+        for mark in piece.get("internal", []):
+            # The group label is only on the first of the four drawn circles.
+            if name.endswith("front") and mark.get("kind") == "draw" and mark.get("closed"):
+                pair = []
+                for board in maps:
+                    ring = board(mark["pts"])
+                    pair.append(ring[:-1].mean(0))
+                    xyz, n = _map_flat(drape, host, ring)
+                    mesh.add("eyelets", "brass", "#b69b60", *tube(xyz + n*.004, .0011, 6, cap=False))
+                pairs.append(pair)
+            if mark.get("kind") != "cut" or len(mark["pts"]) != 2:
+                continue
+            for board in maps:
+                a, b = board(mark["pts"])
+                if b[1] < a[1]:  # neck slit lies on the fold, so it occurs only once
+                    binding = np.array([a+[-.018, 0], a+[.018, 0], b+[.016, -.005], b+[-.016, -.005]])
+                    _clip_strip(mesh, drape, host, binding, "leather_placket", "#613d28", .0016)
+                    opening = np.array([a+[-.005, 0], a+[.005, 0], b])
+                    _clip_strip(mesh, drape, host, opening, "neck_slit", "#27190f", .0024)
+                    break
+                opening = np.array([a+[-.005, 0], a+[.005, 0], b])
+                _clip_strip(mesh, drape, host, opening, "hem_slit", "#4a3628", .0008)
+                for edge in opening[:2]:
+                    xyz, n = _map_flat(drape, host, np.linspace(edge, b, 32))
+                    mesh.add("tab_edges", "leather", "#68452d", *tube(xyz + n*.0016, .0011, 6))
+        # Trace each crossover on the cloth so the diagonal does not cut through a fold.
+        if not pairs:
+            continue
+        if len(pairs) != 4 or len(maps) != 2:
+            raise ValueError("expected four paired eyelets on the folded Viking front")
+        for side in range(2):
+            points = [pair[(i+side) % 2] for i, pair in enumerate(pairs)]
+            line = []
+            for i, (a, b) in enumerate(zip(points, points[1:])):
+                xyz, n = _map_flat(drape, host, np.linspace(a, b, 13))
+                height = .004 + (.002 + .003*((i+side) % 2))*np.sin(np.linspace(0, math.pi, len(xyz)))
+                line.extend((xyz + n*height[:, None])[1 if i else 0:])
+            mesh.add("neck_tie", "leather", "#af8154", *tube(line, .0015, 6))
 
 
 def frills(mesh, fig, colour, *, collar=True, wrists=True):
