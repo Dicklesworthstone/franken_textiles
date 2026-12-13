@@ -11,7 +11,7 @@ export interface GarmentTopology extends ClothTopology {
  * The two halves need not have matching triangles or a symmetric sewn pose. */
 export function unfoldCords<C extends { instance?: string; anchors: number[] }>(
   pack: { cords: C[]; triangles: number[]; panels: Record<string, [number, number]> },
-  flat: Float32Array, foldNormals?: Record<string, number[]>,
+  flat: Float32Array, foldNormals?: Record<string, number[]>, continuousBand?: string,
 ) {
   if (!foldNormals) return pack.cords;
   const cords = pack.cords.slice();
@@ -32,15 +32,17 @@ export function unfoldCords<C extends { instance?: string; anchors: number[] }>(
       faces.set(k/3, new THREE.Triangle(point(indices[k]), point(indices[k+1]), point(indices[k+2])));
     }
     const p = new THREE.Vector3(), near = new THREE.Vector3(), weights = new THREE.Vector3();
-    for (const cord of pack.cords) {
+    for (const [ordinal, cord] of pack.cords.entries()) {
       if (cord.instance !== id) continue;
       const mirrored: number[] = [];
-      let onFold = true;
+      let onFold = true, first = Infinity, last = Infinity;
       for (let k = 0; k < cord.anchors.length; k += 3) {
         const face = faces.get(cord.anchors[k])!;
         const a = cord.anchors[k+1], b = cord.anchors[k+2];
         p.copy(face.a).multiplyScalar(a).addScaledVector(face.b, b).addScaledVector(face.c, 1-a-b);
         const shift = min+max-2*(nx*p.x+ny*p.y);
+        if (k === 0) first = Math.abs(shift);
+        last = Math.abs(shift);
         if (Math.abs(shift) > 1e-6) onFold = false;
         p.x += shift*nx; p.y += shift*ny;
         let best = Infinity, index = -1;
@@ -57,7 +59,18 @@ export function unfoldCords<C extends { instance?: string; anchors: number[] }>(
         if (index < 0 || best > 1e-6) throw Error(`Reflected trim misses ${id} by more than 1 mm`);
         mirrored.push(index, weights.x, weights.y);
       }
-      if (!onFold) cords.push({ ...cord, anchors: mirrored });
+      if (onFold) continue;
+      // A single band can be drawn with the last millimetre trimmed
+      // off at the fold. Share one mesh across the join, preserving all
+      // original triangle anchors. Separate motifs stay separate.
+      if (id === continuousBand && Math.min(first, last) <= .00201) {
+        const backwards: number[] = [];
+        for (let k = mirrored.length-3; k >= 0; k -= 3) {
+          if ((k === 0 && first <= 1e-6) || (k === mirrored.length-3 && last <= 1e-6)) continue;
+          backwards.push(mirrored[k], mirrored[k+1], mirrored[k+2]);
+        }
+        cords[ordinal] = { ...cord, anchors: first < last ? backwards.concat(cord.anchors) : cord.anchors.concat(backwards) };
+      } else cords.push({ ...cord, anchors: mirrored });
     }
   }
   return cords;

@@ -27,10 +27,10 @@ BROWN, TAN, BLACK = "#4a2e1c", "#a8835a", "#141414"
 
 def zouave(m, f, size):
     w = f.waist_z
+    it.frills(m, f, "#f3f0e8", shirt=True, collar=size == "child-5y", depth=.012)
     if size == "child-5y":
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
         it.front_panel(m, f, "vest", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.55, lift=0.004, buttoned=True)
-        it.shirt_front(m, f, z_lo=f.neck_z-.062, half_width=.052)
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), belt_edge=edge)
@@ -51,6 +51,7 @@ def zouave(m, f, size):
 
 def zouave_turban(m, f, size):
     w = f.waist_z
+    it.frills(m, f, "#f3f0e8", shirt=True, collar=False)
     top = it.turban_fez(m, f, fez_colour="#7a4234", turban="#1f2a52", spray="#e1bf3a")  # photo: brown cap, navy wrap
     it.shirt_front(m, f, z_lo=w-.01, half_width=.034)
     sash = it.sash(m, f, colour="#3a5fae", centre=w - 0.005, width=0.06)
@@ -97,7 +98,7 @@ def hussar_pelisse(m, f, size):
 def prussian(m, f, size):
     w = f.waist_z
     if size == "child-5y":
-        top = it.jaeger_shako(m, f, felt="#20402a", band_colour=BLACK, piping="#b3171d", height=0.105)
+        top = it.jaeger_shako(m, f, felt="#20402a", band_colour=BLACK, piping="#b3171d", height=.095)
         edge = it.belt(m, f, colour="#5a3a22", centre=w + 0.015, width=0.038, buckle="frame", lift=0.003)
         it.pouch(m, f, colour="#5a3a22", centre=w + 0.015, theta=0.82, size=(0.09, 0.035, 0.07), belt_edge=edge)
         it.boots(m, f, colour=BLACK, top_z=f.knee_z + 0.02)
@@ -136,14 +137,14 @@ def dress_tunic(m, f, size):
 
 
 def landsknecht(m, f, size):
-    top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#b3201c", "#e2b62c"],
-                          puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
-                          plumes=["#e9c33a", "#d8301f"], radius=0.24, depth=0.42)
+    top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#b3201c"],
+                          puffs=["#f3d36b", "#d12a26"], ring_colour="#151515", band_colour="#151515",
+                          plumes=["#e9c33a", "#d8301f"], radius=.15, depth=.42)
     it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK)
     # The shirt shows as a narrow standing edge inside the doublet.
-    it.frills(m, f, "#f3f0e8", collar=True, wrists=False, depth=.009)
+    it.frills(m, f, "#f3f0e8", shirt=True, depth=.010, wrist_frill=.022)
     it.halberd(m, f, side=-1)  # photo: held upright in the right hand
     # photo: the yellow lining puffs out between the hose's panes
     it.pane_puffs(m, f.d, "#e8c050", prefix="hose::")

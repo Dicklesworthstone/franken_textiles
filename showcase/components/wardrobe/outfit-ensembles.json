@@ -12,7 +12,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-d0183dd02960.json",
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-14871b88ce82.json",
    "head": "smooth",
    "crown": 1.065,
    "cloths": {
@@ -45,7 +45,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-b98296700546.json",
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-a4472cdf8e65.json",
    "head": "smooth",
    "crown": 1.068,
    "cloths": {
@@ -81,7 +81,7 @@
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-b9ea3d15fc2f.json",
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-7543b04cd110.json",
    "head": "smooth",
    "crown": 1.037,
    "cloths": {
@@ -121,7 +121,7 @@
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-e22084569713.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-c480409d684b.json",
    "head": "smooth",
    "crown": 1.132,
    "cloths": {
@@ -158,7 +158,7 @@
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-b086498aade7.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-a47507b3fb7d.json",
    "head": "smooth",
    "crown": 1.211,
    "cloths": {
@@ -262,7 +262,7 @@
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-baab5bc1a77b.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-d5d024fd5f51.json",
    "head": "smooth",
    "crown": 1.098,
    "cloths": {
@@ -295,9 +295,9 @@
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-d6b2e6d09d48.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-ed28daa738e1.json",
    "head": "smooth",
-   "crown": 1.04,
+   "crown": 1.031,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -463,7 +463,7 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-29395a8907fc.json",
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-c77b987974b8.json",
    "head": "smooth",
    "crown": 1.172,
    "cloths": {

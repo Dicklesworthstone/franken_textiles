@@ -395,6 +395,30 @@ test("cut-on-fold braid follows both halves of the Hussar back and collar on the
   assert.equal(cords[2].anchors[3], 1);
 });
 
+test("the Renaissance neck band crosses the fold without two open ends", async () => {
+  const { unfoldCords } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": {}, "./weave": {} });
+  const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
+  const entry = data["renaissance-dress"]["toddler-2y"].dress.drape;
+  const base = join(showcaseRoot, "public", entry.source);
+  const pack = JSON.parse(await readFile(base + ".json"));
+  const raw = gunzipSync(await readFile(base + ".gz"));
+  const at = 16 + 12*raw.readUInt32LE(0) + 4*raw.readUInt32LE(4);
+  const flat = new Float32Array(raw.buffer, raw.byteOffset + at, 2*pack.vertices);
+  const bands = unfoldCords(pack, flat, entry.cloths.foldNormals, "stomacher").filter(c => c.instance === "stomacher");
+  assert.equal(bands.length, 1);
+  const original = pack.cords.find(c => c.instance === "stomacher").anchors;
+  const path = bands[0].anchors;
+  assert.equal(path.length, original.length*2);
+  assert.deepEqual(Array.from(path.slice(original.length)), original);
+  const xs = [];
+  for (let i = 0; i < path.length; i += 3) {
+    const k = 3*path[i], a = path[i+1], b = path[i+2];
+    xs.push(a*flat[2*pack.triangles[k]] + b*flat[2*pack.triangles[k+1]] + (1-a-b)*flat[2*pack.triangles[k+2]]);
+  }
+  assert.ok(xs[0]-xs.at(-1) > .119);
+  assert.ok(xs.slice(1).every((x, i) => x < xs[i] && xs[i]-x < .004));
+});
+
 test("the woven shell closes cut edges and keeps both sides welded through a fold", async () => {
   const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });

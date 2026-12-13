@@ -9,10 +9,11 @@ import unittest
 import numpy as np
 
 from figure import Figure
-from geometry import Mesh
-from items import (boots, bow, bullion_epaulettes, gaiters, lacing, medal, pelt,
+from geometry import Mesh, TAU, angles
+from items import (beret, boots, bow, bullion_epaulettes, frills, gaiters, lacing, medal, pelt,
                    prussian_facings, sash, shirt_front, slung_pelisse, waistband, zouave_buttonholes,
-                   _clip_strip, _map_flat, _piece_to_board)
+                   jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
+                   _clip_strip, _egg_band, _map_flat, _piece_to_board)
 from package import Drape
 
 
@@ -21,6 +22,138 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_packed_hat_details_survive_rounding(self):
+        for outfit in ("hussar-dolman", "prussian-tunic"):
+            for entry in ENSEMBLES[outfit].values():
+                path = str(SITE / "public")+entry["accessories"]
+                for part in json.loads(Path(path).read_text())["parts"]:
+                    if not part["id"].startswith(("helmet_", "shako_")):
+                        continue
+                    points = np.array(part["positions"]).reshape(-1, 3)
+                    a, b, c = points[np.array(part["indices"]).reshape(-1, 3)].transpose(1, 0, 2)
+                    self.assertGreater(np.linalg.norm(np.cross(b-a, c-a), axis=1).min(), 1e-13, part["id"])
+
+    def test_prussian_plates_follow_the_marked_size_and_crown(self):
+        for size, entry in ENSEMBLES["prussian-tunic"].items():
+            older = size == "child-5y"
+            fig = Figure(Drape(str(SITE / "public")+entry["source"]), 1.1 if older else .87)
+            m = Mesh()
+            if older:
+                jaeger_shako(m, fig, felt="#173", band_colour="#111", piping="#911", height=.095)
+                crown, plate = "shako_body", "shako_eagle"
+                width, height, bottom = .110, .060, .0099
+            else:
+                pickelhaube(m, fig, leather="#111", brass="#fb0")
+                crown, plate = "helmet_skull", "helmet_eagle"
+                width, height, bottom = .07388, .044, .018
+                strap = m.parts["helmet_chin_strap"]["v"]
+                self.assertEqual(len(strap), 2)
+                for side in strap:
+                    np.testing.assert_allclose(side.reshape(5, -1, 3)[2, :, 2]-side.reshape(5, -1, 3)[1, :, 2], .015)
+            relief = np.vstack(m.parts[plate]["v"])
+            np.testing.assert_allclose(np.ptp(relief[:, [0, 2]], axis=0), [width, height], atol=.001)
+            rings = m.parts[crown]["v"][0][:-1].reshape(-1, 96, 3)
+            self.assertAlmostEqual(relief[:, 2].min()-rings[0, 0, 2], bottom, delta=.0005)
+            # Both wing tips must turn towards the temples with the crown.
+            for sign in (-1, 1):
+                edge = relief[(relief[:, 0]-rings[0, 0, 0])*sign > .45*width]
+                self.assertGreater(edge[:, 1].min()-relief[:, 1].min(), .007)
+
+    def test_headwear_cords_stay_outside_the_crown(self):
+        for size, entry in ENSEMBLES["hussar-dolman"].items():
+            older = size == "child-5y"
+            fig = Figure(Drape(str(SITE / "public")+entry["source"]), 1.1 if older else .87)
+            height, flare = (.16, 1.17) if older else (.12, 1.15)
+            m = Mesh()
+            shako(m, fig, felt="#111", trim="#fc0", height=height, flare=flare)
+            centre, base, z = _egg_band(fig, .42, .004)
+            self.assertEqual(len(m.parts["shako_swag"]["v"]), 3)
+            for cord in m.parts["shako_swag"]["v"]:
+                x, y = (cord[:, :2]-centre).T
+                r = np.interp(np.arctan2(x, -y), angles(len(base)), base, period=TAU)
+                clearance = np.hypot(x, y)-r*(1+(flare-1)*(cord[:, 2]-z)/height)
+                self.assertGreater(clearance.min(), .001)
+                self.assertLess(clearance.max(), .011)
+        entry = ENSEMBLES["zouave-turban"]["toddler-2y"]
+        fig, m = Figure(Drape(str(SITE / "public")+entry["source"]), .87), Mesh()
+        turban_fez(m, fig, fez_colour="#900", turban="#123", spray="#fc0")
+        self.assertEqual(len(m.parts["fez_spray"]["v"]), 6)
+        spray = np.vstack(m.parts["fez_spray"]["v"])
+        wrap = np.vstack(m.parts["turban"]["v"])
+        self.assertGreater(spray[:, 2].min(), wrap[np.abs(wrap[:, 0]-fig.axis[0])<.036, 2].max())
+        self.assertLess(spray[:, 2].max(), m.parts["fez"]["v"][0][:, 2].max())
+
+    def test_slashed_crowns_meet_their_linings(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        dress = data["renaissance-dress"]["toddler-2y"]["dress"]["drape"]
+        for older, entry in [(False, dress), (True, ENSEMBLES["landsknecht"]["child-5y"])]:
+            fig, m = Figure(Drape(str(SITE / "public")+entry["source"]), 1.1 if older else .87), Mesh()
+            if older:
+                tellerbarett(m, fig, segments=["#000"]*8, puffs=["#fff"]*2, ring_colour="#000",
+                             band_colour="#000", plumes=["#fd0", "#f00"], depth=.42)
+            else:
+                beret(m, fig, crown="#123", band_colour="#456", piping="#789", puffs="#fff")
+            centre, axes = stage_egg(fig)
+            for name in ([f"bonnet_top_{k}" for k in range(8)] if older else ["beret_crown"]):
+                shell = m.parts[name]["v"]
+                lining = m.parts[name+"_lining"]["v"]
+                self.assertEqual(len(lining), 2 if older else 10)
+                for j, panel in enumerate(lining):
+                    # Every station on both lips must meet the lining, including the slit tips.
+                    first = 0 if older else 2*j
+                    for half, side, lip in [(first, 0, -1), (first+1, -1, 0)]:
+                        cloth = shell[half].reshape(-1, 7, 3)[:, lip]
+                        edge = panel.reshape(-1, 7, 3)[:, side]
+                        gaps = np.linalg.norm(cloth[:, None]-edge, axis=2).min(0)
+                        self.assertLess(gaps.max(), 1e-9)
+                for part in (m.parts[name], m.parts[name+"_lining"]):
+                    tri = np.vstack(part["v"])[np.vstack(part["f"])]
+                    probes = np.concatenate([tri, (tri+np.roll(tri, 1, axis=1))/2, tri.mean(1, keepdims=True)], axis=1)
+                    self.assertGreater(np.linalg.norm((probes-centre)/axes, axis=2).min(), 1.)
+
+    def test_shirt_bands_enclose_both_wrists_and_join_the_yoke(self):
+        for name in ("zouave", "zouave-turban", "landsknecht"):
+            for size, entry in ENSEMBLES[name].items():
+                with self.subTest(name=name, size=size):
+                    d = Drape(str(SITE / "public")+entry["source"])
+                    older = size == "child-5y"
+                    fig, m = Figure(d, 1.1 if older else .87), Mesh()
+                    frills(m, fig, "#fff", shirt=True, collar=older, depth=.01 if name=="landsknecht" else .012,
+                           wrist_frill=.022 if name=="landsknecht" else None)
+                    self.assertEqual(len(m.parts["shirt_buttons"]["v"]), 2)
+                    if older:
+                        gathers = m.parts["gathered_frill"]["v"]
+                        self.assertEqual(len(gathers), 3 if name=="landsknecht" else 1)
+                        np.testing.assert_allclose(gathers[0][:65], m.parts["shirt"]["v"][0][-65:])
+                    tri = d.body[d.body_faces]
+                    points = np.vstack([d.body, ((tri+np.roll(tri, 1, axis=1))/2).reshape(-1, 3)])
+                    for v in m.parts["shirt_band"]["v"]:
+                        lo, hi = v.reshape(2, 40, 3)
+                        height = .024 if older else .019
+                        normal = (hi[0]-lo[0])/height
+                        delta = points-lo.mean(0)
+                        h = delta@normal
+                        near = points[(h>=0)&(h<=height)&(np.linalg.norm(delta, axis=1)<.06)]
+                        self.assertGreater(len(near), 80)
+                        sides = np.cross(normal, np.roll(lo, -1, axis=0)-lo)
+                        self.assertGreater(np.einsum("ijk,jk->ij", near[:, None]-lo, sides).min(), 0)
+
+    def test_forearm_slashes_taper_to_the_lips_and_the_stomacher_unfolds_once(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        base = str(SITE / "public")+data["renaissance-dress"]["toddler-2y"]["dress"]["drape"]["source"]
+        d, m = Drape(base), Mesh()
+        pattern = json.loads(Path(base+"-pattern.json").read_text())
+        self.assertEqual(slashes(m, d, pattern, {"stomacher": "#123", "sleeve_lower": "#456"}), 14)
+        self.assertEqual(len(m.parts["slashes_123"]["v"]), 8)
+        self.assertNotIn("fold_trim", m.parts)
+        for panel in m.parts["slashes_456"]["v"]:
+            rows = panel.reshape(-1, 9, 3)
+            for tip in (rows[0], rows[-1]):
+                self.assertLess(np.ptp(tip, axis=0).max(), 1e-8)
+            rise = np.linalg.norm(rows[:, 4]-(rows[:, 0]+rows[:, -1])/2, axis=1)
+            self.assertGreater(rise.max(), .001)
+            self.assertLess(rise.max(), .004)
+
     def test_zouave_opening_follows_the_shirt_and_left_front_marks(self):
         base = str(SITE / "public") + ENSEMBLES["zouave-turban"]["toddler-2y"]["source"]
         drape = Drape(base)

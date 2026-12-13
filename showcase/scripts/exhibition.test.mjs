@@ -64,7 +64,18 @@ test("the younger Viking opens with both layers and reports the rise for the sel
     assert.equal(report.settled, true);
     assert.ok(report.flags.some(flag => flag.includes("29 mm with arms at 35°")));
     assert.deepEqual([...new Set(report.scope.simulated_instances.map(id => id.split("::")[0]))], ["undertunic", "tunic"]);
+    const hat = stage.getByRole("button", { name: "Headwear", exact: true });
+    await stage.locator(".mk-steps button").first().click();
+    const slider = stage.getByRole("slider", { name: "Sewing replay frame" });
+    assert.equal(await slider.inputValue(), "0");
+    await hat.click();
+    await page.waitForFunction(() => { const bar = document.querySelector(".ow-drape input[type=range]"); return bar.value === bar.max; });
+    assert.equal(await hat.getAttribute("aria-pressed"), "true");
+    const views = stage.locator(".ow-drape-controls").getByRole("group", { name: "View", exact: true });
+    assert.ok(await views.evaluate(el => el.scrollWidth <= el.clientWidth));
     await stage.getByRole("button", { name: "Under-tunic", exact: true }).click();
+    assert.equal(await hat.count(), 0);
+    assert.equal(await views.getByRole("button", { name: "Front", exact: true }).getAttribute("aria-pressed"), "true");
     assert.match(await note.innerText(), /27 mm with arms at 35°/);
     await stage.getByRole("button", { name: "Tunic", exact: true }).click();
     assert.equal(await note.count(), 0);

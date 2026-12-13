@@ -22,7 +22,7 @@ import "./solver-drape.css";
 
 export interface DrapeInfo { frames: number; phases: { fold: number; zip: number; sew: number; drape: number }; sourceFrames: number[] }
 /** Where the camera looks (metres above the floor), half the height it shows, and its angle round the form. */
-export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean }
+export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; elevation?: number }
 export interface DrapeLook { fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string }
 type Pose = (yaw: number, targetCm: number, spanCm: number) => void;
 declare global { interface Window { ftxHussarFrame?: Pose; ftxDressFrameDrape?: Pose; ftxMakingFrame?: Pose } }
@@ -67,7 +67,7 @@ export interface SolverDrapeProps {
    *  piece's `cloth`, and the applied pieces drawn on a draped one, its `patches`; "A / B" is cut A on the wearer's
    *  right and B on the left), and the colour of each kind of braid (soutache, embroidery). A look, not a fabric. */
   cloths?: { colours: Record<string, string>; trims?: Record<string, string>; finishes?: Record<string, Fabric>;
-    foldNormals?: Record<string, number[]> };
+    foldNormals?: Record<string, number[]>; continuousBand?: string };
   /** Captions laid over the stage. */
   children?: ReactNode;
   onFailure?: () => void;
@@ -153,15 +153,56 @@ function accessoryMaterial(kind: string, colour: string) {
   }
 }
 
+// The static trims have no flat-pattern UVs. Blend three projections in
+// metres so the grain wraps a rolled brim without a seam or camera shimmer.
+function trimGrain() {
+  const grain = new Uint8Array(128 * 128);
+  let seed = 19;
+  for (let i = 0; i < grain.length; i++) {
+    seed = seed * 16807 % 2147483647;
+    grain[i] = seed & 255;
+  }
+  const map = new T.DataTexture(grain, 128, 128, T.RedFormat);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.magFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+function dressSurface(m: T.MeshStandardMaterial, kind: string, grain: T.Texture) {
+  const felt = kind === "felt", leather = kind === "leather";
+  m.onBeforeCompile = shader => {
+    shader.uniforms.grain = { value: grain };
+    shader.uniforms.fibre = { value: new T.Vector2(felt ? 9 : 6, leather ? .19 : felt ? .56 : .34) };
+    const coords = "varying vec3 trimAt, trimFacing;\n";
+    shader.vertexShader = coords + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\ntrimAt = position; trimFacing = normal;");
+    shader.fragmentShader = coords + "uniform sampler2D grain; uniform vec2 fibre;\n" +
+      shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+  vec3 weight = trimFacing * trimFacing;
+  weight /= max(dot(weight, vec3(1.)), .0001);
+  vec3 p = trimAt * fibre.x;
+  float nap = dot(weight, vec3(texture2D(grain, p.yz).r, texture2D(grain, p.zx).r,
+                               texture2D(grain, p.xy).r)) - .5;
+  diffuseColor.rgb *= 1. + nap * fibre.y;`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+  roughnessFactor = clamp(roughnessFactor + .18 * nap, .04, 1.);`);
+  };
+}
+
 /** Turn the modelled pieces upright with the body. */
 function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
-  const group = new T.Group();
+  const group = new T.Group(), grain = trimGrain();
+  disposables.push(grain);
   for (const part of worn.parts) {
     if (!part.indices.length) continue;
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(part.positions, 3)); g.setIndex(part.indices);
     g.rotateX(-Math.PI / 2); g.computeVertexNormals();
     const m = accessoryMaterial(part.material, part.colour), mesh = new T.Mesh(g, m);
+    if (["cloth", "felt", "leather"].includes(part.material)) dressSurface(m, part.material, grain);
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
     disposables.push(g, m);
     if (part.material === "fur") group.add(furPile(g, part.colour, disposables, part.pile));
@@ -270,13 +311,21 @@ function smoothHead(body: T.BufferGeometry) {
 }
 
 export default function SolverDrape(props: SolverDrapeProps) {
-  const { source, recording, mountAt, headless, head: headMode, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook, className, children, pieceName } = props;
+  const { source, recording, mountAt, headless, head: headMode, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook, className, pieceName } = props;
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
   const latest = useRef({ ...props, frame, tinted }), began = useRef(0), offered = useRef(false);
   useEffect(() => { latest.current = { ...props, frame, tinted }; apply.current?.(); });
   const fail = useRef(() => { setFailed(true); play(false); latest.current.onFailure?.(); });
+
+  // A hat exists only on the dressed frame. Selecting it during a
+  // replay should take the visitor there, even on a second click.
+  useEffect(() => {
+    if (!info || !latest.current.views[props.view.preset]?.headwear) return;
+    play(false);
+    setFrame(info.frames - 1);
+  }, [props.view, info]);
 
   // Play the making once, the first time most of the stage is on screen. A visitor who prefers no motion
   // starts on the finished garment and can play or scrub. (The opening frame itself is set when the drape loads.)
@@ -329,6 +378,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
     let followAgain = () => {};
     const studio = lightStudio(renderer, scene, "warm");
     if (accessories) {
+      // Keep the darkest folds readable alongside polished metal and white linen.
+      renderer.toneMapping = T.AgXToneMapping;
+      renderer.toneMappingExposure = 1.18;
+      scene.environmentIntensity = .17;
+      studio.key.intensity = 4.4;
       // Keep the shadows of buttons and braid attached at millimetre scale.
       studio.key.shadow.normalBias = .00055;
       studio.key.shadow.radius = 2;
@@ -476,12 +530,30 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const dressedBounds = new T.Box3().setFromArray(sewn).union(box);
       if (extras) dressedBounds.expandByObject(extras, true);
       const extent = dressedBounds.getSize(new T.Vector3());
+      // Frame the visible millinery, including off-centre plumes. The
+      // crown height alone misses their projection from a raised camera.
+      const headBounds = headEgg ? new T.Box3().setFromBufferAttribute(
+        headEgg.getAttribute("position") as T.BufferAttribute) : null;
+      if (extras && headBounds) {
+        const neck = headBounds.min.y, temple = headBounds.max.y - .08;
+        for (const piece of extras.children) {
+          const bounds = new T.Box3().setFromObject(piece);
+          if (bounds.min.y > neck-.035 && bounds.max.y > temple) headBounds.union(bounds);
+        }
+      }
       const frameForm = (view:DrapeView) => {
+        if (view.headwear && headBounds && extras?.visible) {
+          const centre = headBounds.getCenter(new T.Vector3()), size = headBounds.getSize(new T.Vector3());
+          const s = Math.abs(Math.sin(view.yaw)), c = Math.abs(Math.cos(view.yaw)), tilt = view.elevation ?? .12;
+          const h = size.y*Math.cos(tilt) + (size.x*s + size.z*c)*Math.sin(tilt);
+          orient(view.yaw, centre.y-stand.y, h*.54, (size.x*c+size.z*s)*.54, tilt, centre.x, centre.z);
+          return;
+        }
         const halfWidth = view.fitWidth ? 0.53*(extent.x*Math.abs(Math.cos(view.yaw))+extent.z*Math.abs(Math.sin(view.yaw))) : undefined;
         // Plumes can extend well past a nominal crown. Reserve that space throughout sewing too.
         if (extras && view.fitWidth) {
           orient(view.yaw, dressedBounds.min.y - stand.y + extent.y / 2, extent.y * 0.548, halfWidth);
-        } else orient(view.yaw,view.target,view.span,halfWidth);
+        } else orient(view.yaw, view.target, view.span, halfWidth, view.elevation);
       };
 
       // One colour per cut piece, on the cloth while it is assembled and on the flat pattern under the stage.
@@ -642,7 +714,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const trim = new T.Group(); scene.add(trim);
       // The braid lies flat against its own panel. Use its recorded anchor samples
       // directly, retaining the topology and buffers through every seek and replay.
-      const cords = unfoldCords(pack, flat, cloths?.foldNormals).filter(cord => !(pipedFront && cord.kind === "soutache" &&
+      const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand).filter(cord => !(pipedFront && cord.kind === "soutache" &&
         cord.instance?.split("::").at(-1) === (pipedFront === "L" ? "front.R" : "front.L"))).map(cord => {
         const count = cord.anchors.length / 3;
         const width = (worn && cord.kind === "soutache" ? Math.max(2.6, cord.width_mm) : cord.width_mm) / 1000;
@@ -792,7 +864,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       {!failed && <ol className="mk-steps" aria-label="From flat pattern to sewn article">{STAGES.map((title, k) =>
         <li key={title} className={k === stage ? "is-now" : k < stage ? "is-done" : ""}>
           <button type="button" disabled={!info} aria-current={k === stage ? "step" : undefined} onClick={() => jump(k)}><b>{k + 1}</b>{title}</button></li>)}</ol>}
-      {!failed && children}
+      {!failed && props.children}
     </div>
     {!failed && <div className="mk-bar">
       <button type="button" className="mk-play" onClick={replay} disabled={!info} aria-label={playing ? "Pause the making" : "Play the making from the flat pattern"}><PlaybackMark playing={playing} /></button>

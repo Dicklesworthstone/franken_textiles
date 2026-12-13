@@ -130,12 +130,18 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const shown = garments.find(d => d.garment === garment) ?? garments[0];
   const look = lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer);
   const cloths = shown.cloths && { ...shown.cloths, finishes,
+    continuousBand: outfit.id === "renaissance-dress" ? "stomacher" : undefined,
     colours: { ...shown.cloths.colours, "tan leather": finishes["tan leather"].colour } };
   const base = outfit.id === "viking" && shown.garment === WHOLE ? LOOKS.viking.undertunic : look;
   const size = WEARERS.find(w => w.id === wearer)!;
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;
   const presets = views(shown.stature, mount !== undefined, shown.crown, outfit.id.startsWith("hussar-"));
+  if (shown.crown && shown.accessories) {
+    const elevation = outfit.id === "landsknecht" ? .50 : outfit.id === "renaissance-dress" ? .24 : .12;
+    presets.Headwear = { ...presets.Front, yaw: -.27, headwear: true, elevation };
+  }
+  const view = presets[framing.preset] ? framing : { preset: "Front" };
   if (outfit.id === "viking" && shown.garment === WHOLE) {
     // Keep the pelt and its downward-facing muzzle in the portrait aperture.
     presets.Detail = { target: .666*shown.stature, span: .215*shown.stature, yaw: -.26 };
@@ -145,7 +151,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
       looks={{ [shown.garment]: base }}
       look={shown.garment} cloths={cloths}
-      views={presets} view={framing} mountAt={mount} headless opensFinished
+      views={presets} view={view} mountAt={mount} headless opensFinished
       buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
       pairedToggles={outfit.id === "hussar-pelisse"}
       pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
@@ -168,7 +174,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       {garments.length > 1 && <div role="group" aria-label="Garment">{garments.map(d =>
         <button key={d.garment} type="button" aria-pressed={d.garment === shown.garment} onClick={() => setGarment(d.garment)}>{d.name}</button>)}</div>}
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>
-        <button key={v} type="button" aria-pressed={framing.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
+        <button key={v} type="button" aria-pressed={view.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
     {shown.recording.rise && <p className="ow-rise" role="status">
       The garment rides up {shown.recording.rise} on the chart form. Check underarm room before cutting.{" "}

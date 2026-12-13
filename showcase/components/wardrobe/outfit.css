@@ -20,6 +20,7 @@
 .ow-drape-controls button{font:500 13px var(--sans);padding:8px 14px;min-height:36px;border:0;background:#fffdf8;color:var(--ink);cursor:pointer}
 .ow-drape-controls button+button{border-left:1px solid #cfc6b4}
 .ow-drape-controls button[aria-pressed=true]{background:var(--ink);color:#fffdf8}
+@media(max-width:480px){.ow-drape-controls [role=group]{flex-wrap:wrap;border-radius:14px}.ow-drape-controls button{padding:8px 9px;flex:auto}}
 .ow-rise{margin:16px 0 0;padding-left:12px;border-left:3px solid var(--rust);color:#3f4b50;font:15px/1.55 var(--sans)}
 .ow-rise a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 

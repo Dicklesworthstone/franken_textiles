@@ -105,20 +105,28 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
         v, f = sphere(0.006, 5, 10)
         mesh.add("shako_emblem", "bullion", trim, v + emb, f)
     else:  # a heart-shaped knot
-        t = np.linspace(0, TAU, 40)
+        # Sample the cusp itself. Straddling it makes two coincident
+        # rings at the tip after the display file rounds to 0.1 mm.
+        t = np.linspace(0, TAU, 41)
         hx = 16 * np.sin(t) ** 3
         hz = 13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)
         pts = [emb + 0.0009 * (x * side + z * up) for x, z in zip(hx, hz)]
         v, f = tube(pts, 0.0024, 6)
         mesh.add("shako_emblem", "bullion", trim, v, f)
-    # the plaited cord swagged across the front between the sides, with tassels
-    left = np.array([c[0], c[1], z0 + 0.55 * height]) + direction(1.35) * (base[int(96 * 1.35 / TAU)] * (1 + (flare - 1) * 0.55) + 0.005)
-    right = np.array([c[0], c[1], z0 + 0.55 * height]) + direction(-1.35) * (base[int(96 * (TAU - 1.35) / TAU)] * (1 + (flare - 1) * 0.55) + 0.005)
-    swag = _arc_path(right, left, 0.03, 24, side=None)
-    swag = np.array([p + front * 0.02 * (4 * k / 23 * (1 - k / 23)) for k, p in enumerate(swag)])
-    v, f = tube(swag, 0.0035, 7)
-    mesh.add("shako_swag", "bullion", trim, v, f)
-    for end in (left, right):  # (photo: the swag's ends fall on cords to tassels by the ears)
+    # Wrap the plait over the actual flared, elliptical felt. A chord from
+    # ear to ear travels inside the crown for almost its entire length.
+    t = np.linspace(-1., 1., 97)
+    ray = direction(1.35*t)
+    h = .55*height - .033*(1-t*t)
+    r = np.interp(1.35*t, angles(len(base)), base, period=TAU) * (1 + (flare-1)*h/height)
+    swag = [c[0], c[1], z0] + ray*(r+.006)[:, None] + np.outer(h, up)
+    for phase in angles(3):
+        wave = 8*TAU*t + phase
+        path = swag + .0016*np.cos(wave)[:, None]*ray + np.outer(.0024*np.sin(wave), up)
+        mesh.add("shako_swag", "bullion", trim, *tube(path, .0017, 5))
+    for end in (swag[0], swag[-1]):
+        v, f = sphere(.006, 6, 10)
+        mesh.add("shako_rosettes", "bullion", trim, v+end, f)
         drop = end + np.array([0, 0, -0.55 * height]) + (end - np.array([c[0], c[1], end[2]])) * 0.12
         mesh.add("shako_tassels", "bullion", trim, *tube(_arc_path(end, drop, 0.0, 8), 0.0026, 6))
         _tassel(mesh, "shako_tassels", "bullion", trim, drop, 0.05, 0.012)
@@ -146,16 +154,15 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
     mesh.add("shako_peak", "leather", peak, v, f)
     if plume:
         _plume(mesh, "shako_plume", plume, loop_top + up * 0.03 - front * 0.012, up, side, front, height=0.15,
-               spread=0.08, strands=90, soft=True)
+               spread=0.08, feathers=32, soft=True)
     return z0 + height + (0.15 if plume else 0.06)
 
 
-def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, strands, lean=None, soft=False):
-    """A full feather plume: many fine curling strands from one root, fanning out and drooping at their tips (`soft`:
-    fewer, broader curling vanes that droop further, as ostrich and cock feathers do)."""
+def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, feathers, lean=None, soft=False):
+    """Fold each vane around a curved shaft. Split the trailing edges into barbs."""
     rng = np.random.default_rng(11)
     lean = np.zeros(3) if lean is None else np.asarray(lean)
-    for k in range(strands):
+    for k in range(feathers):
         a = rng.uniform(0, TAU)
         r = spread * math.sqrt(rng.uniform(0.05, 1.0))
         out = math.cos(a) * side + math.sin(a) * front
@@ -163,10 +170,77 @@ def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, strands
         tip = root + up * h + out * r + lean * h
         ctrl = root + up * h * 0.75 + out * r * 0.35 + lean * h * 0.5
         droop = root + up * (h - (0.6 if soft else 0.25) * r) + out * r * (1.6 if soft else 1.25) + lean * h
-        path = [(1 - t) ** 3 * root + 3 * (1 - t) ** 2 * t * ctrl + 3 * (1 - t) * t ** 2 * tip + t ** 3 * droop
-                for t in np.linspace(0, 1, 9)]
-        v, f = tube(path, np.linspace(0.0062, 0.0022, 9) if soft else np.linspace(0.0035, 0.0009, 9), 5 if soft else 4)
+        t = np.linspace(0., 1., 41)[:, None]
+        shaft = (1-t)**3*root + 3*(1-t)**2*t*ctrl + 3*(1-t)*t*t*tip + t**3*droop
+        tangent = np.gradient(shaft, axis=0)
+        tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+        across = np.cross(tangent, out + lean)
+        across /= np.linalg.norm(across, axis=1, keepdims=True)
+        twist = rng.uniform(-.8, .8) + 1.1*t
+        across = np.cos(twist)*across + np.sin(twist)*np.cross(tangent, across)
+        width = .0005 + (.012 if soft else .009)*np.sin(math.pi*t)**.7
+        centre = shaft + np.cross(tangent, across)*width*.22
+        edges = []
+        for sign in (-1, 1):
+            length = width*rng.uniform(.82, 1.05, t.shape)
+            split = rng.random(t.shape) < .28
+            length[split] *= rng.uniform(.63, .91, split.sum())
+            edges.append(shaft + (sign*across + tangent*.68)*length)
+        v, f = loft(np.stack([edges[0], centre, edges[1]], axis=1), closed=False)
         mesh.add(f"{pid}_{k % len(colours)}", "plume", colours[k % len(colours)], v, f)
+
+
+def _eagle_plate(mesh, pid, brass, rings, z, scale, lift):
+    """Illustrative embossed bird within the chart's brass-plate marks.
+    Project the relief onto the front of the actual loft, including its taper."""
+    n = len(rings[0])
+    front = np.arange(-n//4, n//4+1)
+    levels = np.array([r[0, 2] for r in rings])
+    unit = np.asarray(scale)*.001
+
+    def mount(v, f):
+        x, h, relief = v.T
+        x = rings[0][0, 0] + x*unit[0]
+        h = z + h*unit[1]
+        depth = np.array([np.interp(x, r[front, 0], r[front, 1]) for r in rings])
+        j = np.searchsorted(levels, h)
+        if j.min() == 0 or j.max() >= len(levels):
+            raise ValueError(f"{pid} beyond the crown")
+        t = (h-levels[j-1])/(levels[j]-levels[j-1])
+        k = np.arange(len(x))
+        y = (1-t)*depth[j-1, k] + t*depth[j, k]
+        mesh.add(pid, "brass", brass, np.column_stack([x, y-lift-relief*.001, h]), f)
+
+    def feather(a, b, width, raised=0.):
+        a, b = np.array(a), np.array(b)
+        d = b-a
+        cross = np.array([d[1], -d[0]])/np.linalg.norm(d)
+        rows = []
+        for t in np.linspace(0., 1., 8):
+            w = np.linspace(-1., 1., 5)
+            # Keep at least 0.15 mm between neighbouring tip samples
+            # on the smaller plate, even on the narrowest crest.
+            swell = .33+.67*math.sin(math.pi*t)**.6
+            xy = a+t*d+np.outer(w*width*swell, cross)
+            rows.append(np.column_stack([xy, raised+1.6*swell*(1-w*w)]))
+        mount(*loft(rows, closed=False))
+
+    # Local coordinates in a 110 by 60 mm spread. Overlapping rows of
+    # coverts catch light independently of the longer flight feathers.
+    for sign in (-1, 1):
+        for i in range(7):
+            feather((sign*(9+2*i), 2+2*i), (sign*(25+5*i), -17+6*i), 4.8)
+        feather((sign*3, 0), (sign*32, 20), 6., 1.)
+        for i in range(4):
+            feather((sign*(6+5*i), 6+3*i), (sign*(19+6*i), -5+5*i), 3., 1.5)
+    for i in range(-2, 3):
+        feather((0, -6), (i*7, -30+2*abs(i)), 4.)
+    feather((0, -18), (0, 16), 10., 2.)
+    feather((0, 8), (-4, 29), 5., 2.)
+    feather((-2, 24), (-13, 21), 3., 2.)
+    feather((-12, 22), (-12, 18), 1.4, 2.)
+    for i in range(-1, 2):
+        feather((i*3-3, 24), (i*5-3, 30), 1.6, 2.5)
 
 
 def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.44):
@@ -178,7 +252,10 @@ def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.44):
     rings = [_scaled_ring(c, base, z0 + height * h, r) + direction(0.0) * 0.006 * h for h, r in profile_]
     v, f = loft(rings, closed=True, cap_end=True)
     mesh.add("shako_body", "felt", felt, v, f)
-    v, f = band(_scaled_ring(c, base, z0 - 0.001, 1.0, 0.0015), _scaled_ring(c, base, z0 + 0.03, 1.01, 0.0015), 0.002)
+    seam = .42*height
+    scale = np.interp(.42, *zip(*profile_))
+    upper = _scaled_ring(c, base, z0 + seam, scale, .0006) + direction(0.)*.006*.42
+    v, f = band(_scaled_ring(c, base, z0 - .001, 1., .0006), upper, .0015)
     mesh.add("shako_band", "leather", band_colour, v, f)
     top = rings[4]  # the piping round the crown's widest edge
     path = np.concatenate([top, top[:1]])
@@ -186,21 +263,12 @@ def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.44):
     mesh.add("shako_piping", "felt", piping, v, f)
     front, up = direction(0.0), np.array([0.0, 0.0, 1.0])
     side = np.cross(up, front)
-    rf = base[0] * 1.09 + 0.006 * 0.55  # the crown's front where the eagle sits
-    # the eagle plate: a flat spread shape on the front
-    plate = np.array([c[0], c[1], z0 + 0.55 * height]) + front * (rf + 0.004)
-    wing = [(-1.0, 0.1), (-0.8, 0.5), (-0.45, 0.35), (-0.2, 0.75), (0.0, 0.9), (0.2, 0.75), (0.45, 0.35), (0.8, 0.5),
-            (1.0, 0.1), (0.5, -0.1), (0.25, -0.55), (0.0, -0.8), (-0.25, -0.55), (-0.5, -0.1)]
-    pts = np.array([[x * 0.032, 0.0, y * 0.024] for x, y in wing])
-    v = np.concatenate([pts, [[0, 0, 0]], pts + [0, 0.003, 0]])
-    m = len(pts)
-    f = [(m, i, (i + 1) % m) for i in range(m)]
-    mesh.add("shako_eagle", "brass", "#c9a24a", transform(v[:m + 1], plate, side, front, up), f)
-    cock = np.array([c[0], c[1], z0 + 0.84 * height]) + front * (base[0] * 1.13 + 0.006 * 0.84 + 0.004)
+    _eagle_plate(mesh, "shako_eagle", "#c9a24a", rings, z0+seam, (1., 1.), .0038)
+    cock = np.array([c[0], c[1], z0+height-.016]) + front * (base[0] * 1.13 + 0.006 * 0.84 + 0.004)
     for r, col in ((0.012, "#151515"), (0.009, "#eeeeee"), (0.006, "#b3171d"), (0.003, "#151515")):
         v, f = _disc(r, 0.003, 20)
         _place(mesh, f"shako_cockade_{col}", "enamel", col, (v, f), cock + front * (0.012 - r) * 0.3, side, up, front)
-    _peak(mesh, c, base, z0, 0.04, "#111111", "#c9a24a")
+    _peak(mesh, c, base, z0, .030, "#111111", "#c9a24a")
     return z0 + height + 0.02
 
 
@@ -242,24 +310,30 @@ def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.075, depth=0.34
     rings = [_scaled_ring(c, base, z0 + height * k / 4, 1.0 - 0.06 * k / 4) for k in range(5)]
     v, f = loft(rings, closed=True, cap_end=True)
     mesh.add("fez", "felt", fez_colour, v, f)
-    # the turban: a strip of cloth wound flat round the base in three overlapping turns, each a little tilted, the
-    # upper edge of each turn rolled over (photo: a flat navy wrap, not a roll)
-    for k, (lift, tilt) in enumerate(((0.0, 0.005), (0.012, -0.006), (0.024, 0.004))):
+    # The folded wrap finishes at 30 mm. Keep the crossed turns below
+    # the yellow cordwork, whose stem begins 36 mm above the lower edge.
+    for k, (lift, tilt) in enumerate(((0., .004), (.008, -.004), (.016, .003))):
         lo = np.array([np.array([c[0], c[1], z0 + lift + tilt * math.sin(a)]) + direction(a) * (base[int(round(a / TAU * 96)) % 96] + 0.004 + 0.003 * k)
                        for a in angles(96)])
-        hi = lo + np.array([0.0, 0.0, 0.019])
+        hi = lo + np.array([0.0, 0.0, 0.014])
         hi[:, :2] = np.array([c[0], c[1]]) + (hi[:, :2] - np.array([c[0], c[1]])) * 0.985
         mesh.add("turban", "cloth", turban, *band(lo, hi, 0.004))
         mesh.add("turban", "cloth", turban, *tube(np.vstack([hi, hi[:1]]) + [0, 0, 0.001], 0.0028, 6, cap=False))
-    # the embroidered spray on the front: a stem and curling leaves of cord
-    front, up = direction(0.0), np.array([0.0, 0.0, 1.0])
-    side = np.cross(up, front)
-    root = np.array([c[0], c[1], z0 + 0.034]) + front * (base[0] + 0.003)
-    for ang in (-0.9, -0.45, 0.0, 0.45, 0.9):
-        tip = root + up * 0.022 * math.cos(ang) + side * 0.02 * math.sin(ang)
-        path = [root + (tip - root) * s + front * 0.001 for s in np.linspace(0, 1, 6)]
-        v, f = tube(path, 0.0012, 5)
-        mesh.add("fez_spray", "bullion", spray, v, f)
+    # The six embroidered lines of the crown draft, in mm from front centre.
+    def cord(x, y, width):
+        h = np.asarray(y)*.001
+        theta = np.asarray(x)*.001/(base[0]*(1-.06*h/height))
+        r = np.interp(theta, angles(len(base)), base, period=TAU)*(1-.06*h/height)
+        p = [c[0], c[1], z0] + direction(theta)*(r+.0012)[:, None] + np.outer(h, [0., 0., 1.])
+        mesh.add("fez_spray", "bullion", spray, *tube(p, width*.0005, 6))
+
+    cord([0, 0], [36, 54], 2)
+    for x in (-5.16, 0., 5.16):
+        cord([0, x], [54, 61.37 if x else 63], 3)
+    t, a = np.linspace(0., 1., 13), np.linspace(0., TAU, 17)[1:]
+    for sign in (-1, 1):
+        cord(sign*np.r_[4+30*t, 34+5*np.sin(a)],
+             np.r_[40+8*np.sin(math.pi*t), 45-5*np.cos(a)], 2)
     return z0 + height + 0.01
 
 
@@ -269,10 +343,13 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
     c, base, z0 = _egg_band(fig, depth, 0.006)
     crown = fig.top + 0.02
     rings = []
-    for k in range(9):
+    # End the dome with one apex. A 96-point ring at the pole
+    # collapses into coincident vertices in the packed geometry.
+    for k in range(8):
         a = math.pi / 2 * k / 8
         rings.append(_scaled_ring(c, base, z0 + (crown - z0) * math.sin(a), math.cos(a) * 0.98 + 0.02))
     v, f = loft(rings, closed=True, cap_end=True)
+    v[-1] = [c[0], c[1], crown]
     mesh.add("helmet_skull", "leather", leather, v, f)
     _peak(mesh, c, base, z0, 0.035, leather, brass, span=1.0, droop=0.55)
     # the rear peak: a neck guard sloping down at the back
@@ -292,29 +369,27 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
     mesh.add("helmet_spike", "brass", brass, v + top + up * 0.006, f)
     v, f = cylinder(0.0035, 0.025, 16, radius_top=0.0004)
     mesh.add("helmet_spike", "brass", brass, v + top + up * 0.036, f)
-    front = direction(0.0)
-    side = np.cross(up, front)
-    plate_c = np.array([c[0], c[1], z0 + 0.55 * (crown - z0)]) + front * (base[0] * 0.85 + 0.006)
-    wing = [(-1.0, 0.3), (-0.7, 0.8), (-0.3, 0.55), (0.0, 1.0), (0.3, 0.55), (0.7, 0.8), (1.0, 0.3), (0.6, -0.2),
-            (0.3, -0.7), (0.0, -1.0), (-0.3, -0.7), (-0.6, -0.2)]
-    pts = np.array([[x * 0.036, 0.0, y * 0.03] for x, y in wing])
-    v = np.concatenate([pts, [[0, 0, 0]]])
-    m = len(pts)
-    f = [(m, i, (i + 1) % m) for i in range(m)]
-    mesh.add("helmet_eagle", "brass", brass, transform(v, plate_c, side, front * 0.4 + up * 0.6, np.cross(side, front * 0.4 + up * 0.6)), f)
+    _eagle_plate(mesh, "helmet_eagle", brass, rings, z0+.040, (.07388/.110, .044/.060), .001)
+    # Worn up over the peak. The 15 mm strap passes through two open slides.
     for s in (-1, 1):
-        a = s * math.pi / 2
-        p = np.array([c[0], c[1], z0 + 0.012]) + direction(a) * (base[int(round(np.mod(a, TAU) / TAU * 96)) % 96] + 0.003)
-        v, f = _disc(0.01, 0.003, 16)
-        _place(mesh, "helmet_rosettes", "brass", brass, (v, f), p, np.cross(up, direction(a)), up, direction(a))
-        # (photo: the chin strap is worn up, round the front of the band just above the peak)
-        strap = [np.array([c[0], c[1], z0 + 0.012]) + direction(b) * (base[int(round(np.mod(b, TAU) / TAU * 96)) % 96] + 0.005)
-                 for b in np.linspace(a, 0.0, 14)]
-        v, f = tube(strap, 0.0035, 6)
-        mesh.add("helmet_chin_strap", "leather", leather, v, f)
-        sl = strap[2]
-        v, f = box((0.012, 0.012, 0.004))
-        _place(mesh, "helmet_slides", "brass", brass, (v, f), sl, np.cross(up, direction(a)), up, direction(a))
+        t = np.linspace(0., s*math.pi/2, 33)
+        ray = direction(t)
+        radii = np.interp(t, angles(len(base)), base, period=TAU)
+        strap = [c[0], c[1], z0+.0105] + ray*(radii+.003)[:, None]
+        strap[:, 2] += .0035*np.sin(t)**2
+        rows = [strap + dr*ray + dh*up for dr, dh in
+                [(0., -.0075), (.002, -.0075), (.002, .0075), (0., .0075), (0., -.0075)]]
+        v, f = loft(rows, closed=False)
+        mesh.add("helmet_chin_strap", "leather", leather, v, f if s<0 else f[:, ::-1])
+        normal = ray[-1]
+        _place(mesh, "helmet_rosettes", "brass", brass, _disc(.010, .004, 20),
+               strap[-1]+normal*.002, np.cross(up, normal), up, normal)
+        normal = ray[14]
+        side = np.cross(up, normal)
+        for sign in (-1, 1):
+            for x, z, width, height in ((0., .009, .019, .002), (.0085, 0., .002, .017)):
+                at = strap[14]+.0025*normal+sign*(x*side+z*up)
+                _place(mesh, "helmet_slides", "brass", brass, box((width, height, .003)), at, side, up, normal)
     return crown + 0.065
 
 
@@ -389,7 +464,42 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0):
     return crown + 0.09 * horns
 
 
-def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=0.24, depth=0.3):
+def _slashed_sector(mesh, pid, colour, lining, surface, start, end, slits):
+    """Split a crown sector along its radial marks. The lining and both
+    cut edges share their boundary samples, including the two slit tips."""
+    mid = (start+end)/2
+    stations = sorted(set(np.linspace(0., 1., 14)).union(
+        *(np.linspace(lo, hi, 11) for lo, hi, _ in slits)))
+    left, right = [], []
+    panels = [[] for _ in slits]
+    for u in stations:
+        width = 0.
+        for panel, (lo, hi, half) in zip(panels, slits):
+            if not lo <= u <= hi:
+                continue
+            t = (u-lo)/(hi-lo)
+            swell = 0. if u in (lo, hi) else math.sin(math.pi*t)**.7
+            tangent = surface(u, mid+.001)-surface(u, mid-.001)
+            width = half*swell*.002/np.linalg.norm(tangent)
+            outward = np.cross(surface(u+.001, mid)-surface(u-.001, mid), tangent)
+            outward /= np.linalg.norm(outward)
+            row = []
+            for w in np.linspace(-1., 1., 7):
+                fold = .88+.12*math.cos(2*TAU*w + 3*t)
+                row.append(surface(u, mid+width*w) + outward*half*swell*(1-w*w)**.6*fold)
+            panel.append(row)
+        left.append([surface(u, a) for a in np.linspace(start, mid-width, 7)])
+        right.append([surface(u, a) for a in np.linspace(mid+width, end, 7)])
+    for rows, name, dye in [(left, pid, colour), (right, pid, colour),
+                            *((panel, pid+"_lining", lining) for panel in panels)]:
+        v, f = loft(rows, closed=False)
+        # At the pole and slit tips a row contracts to one point.
+        a, b, c = v[f].transpose(1, 0, 2)
+        keep = np.linalg.norm(np.cross(b-a, c-a), axis=1) > 1e-12
+        mesh.add(name, "cloth", dye, v, np.asarray(f)[keep, ::-1])
+
+
+def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes, radius=.15, depth=0.3):
     """A soft Landsknecht bonnet on the stage's plain head: a puffed crown of eight segments standing over the head,
     a thick rolled rim and a dark underside turning in to a velvet head band; each segment slashed over a contrasting
     puff, a plume on each side; worn tilted down to the wearer's right."""
@@ -404,9 +514,9 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
         return np.array([[centre[0] + direction(a)[0] * (head_r(a) + extra), centre[1] + direction(a)[1] * (head_r(a) + extra), z]
                          for a in angles(96)])
     mesh.add("bonnet_band", "cloth", band_colour, *band(flat_ring(z0, 0.001), flat_ring(z0 + 0.028, 0.001), 0.004))
-    big = radius * 0.7  # the bonnet's outer radius
+    big = radius
     crown = centre[2] + axes[2] + 0.065 - z0  # (photo: a puffed crown standing well over the head)
-    rim_h, roll = 0.04, 0.02
+    rim_h, roll = .037, .013
     tilt = 0.16  # radians, down to the wearer's right
     up = np.array([0.0, 0.0, 1.0])
 
@@ -419,7 +529,10 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     def top_h(u):
         return crown * (1 - u ** 3) + rim_h * u ** 3
 
-    top = [(big * u, top_h(u)) for u in np.linspace(0.0, 1.0, 10)]
+    def surface(u, a):
+        gather = .005*math.sin(math.pi*u)*(math.cos(8*a)+.4*math.sin(16*a+2*u))
+        return at(a, big*u, top_h(u)-gather)
+
     rim = [(big + roll * math.sin(t), rim_h - roll + roll * math.cos(t)) for t in np.linspace(0.0, math.pi, 8)]
 
     def under(a):
@@ -429,22 +542,17 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
 
     for k in range(8):
         a0, a1 = TAU * k / 8, TAU * (k + 1) / 8
-        sweep = np.linspace(a0, a1, 7)
-        rows = [[at(a, rho, h) for a in sweep] for rho, h in top]
-        mesh.add(f"bonnet_top_{k}", "cloth", segments[k % len(segments)], *loft(rows, closed=False))
-        rows = [[at(a, *(rim + under(a))[i]) for a in sweep] for i in range(len(rim) + 7)]
+        sweep = np.linspace(a0, a1, 13)
+        # 30 and 52 mm openings on each of the eight 150 mm crown wedges.
+        _slashed_sector(mesh, f"bonnet_top_{k}", segments[k], puffs[k%2], surface, a0, a1,
+                        [(.33-.015/big, .33+.015/big, .006), (.62-.026/big, .62+.026/big, .009)])
+        rows = [[at(a, *(rim + under(a)[1:])[i]) for a in sweep] for i in range(len(rim) + 6)]
         mesh.add("bonnet_ring", "cloth", ring_colour, *loft(rows, closed=False))
-        mid_a = (a0 + a1) / 2
-        mid = at(mid_a, big * 0.62, top_h(0.62) + 0.004)
-        v, f = sphere(0.014, 5, 10, squash=0.45)
-        d = direction(mid_a)
-        v[:, 0] *= 1.8
-        _place(mesh, f"bonnet_puffs_{k % len(puffs)}", "cloth", puffs[k % len(puffs)], (v, f), mid, d, np.cross(up, d), up)
     for s_, colour in zip((-1, 1), plumes):
         a = s_ * math.pi / 2
-        root = at(a, big * 0.82, rim_h + 0.012)
+        root = surface(.92, a)
         d = direction(a)
-        _plume(mesh, f"bonnet_plume_{s_}", [colour], root, up, np.cross(up, d), d, height=0.12, spread=0.09, strands=110,
+        _plume(mesh, f"bonnet_plume_{s_}", [colour], root, up, np.cross(up, d), d, height=0.12, spread=0.09, feathers=22,
                lean=d * 0.7)
     return z0 + crown + 0.12
 
@@ -457,28 +565,20 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36):
     pts = np.concatenate([ring(c, base + 0.006, z0 + 0.002), ring(c, base + 0.006, z0 + 0.002)[:1]])
     v, f = tube(pts, 0.002, 6, cap=False)
     mesh.add("beret_piping", "cloth", piping, v, f)
-    zc = z0 + 0.02
-    # (photo: a large soft crown puffing out well past the band all round, worn back so the band frames the face;
-    # pink slashes round its swell)
-    back = -direction(0.0)
-    rings = []
-    for k in range(12):
-        u = k / 11
-        bulge = 1.0 + 0.95 * math.sin(math.pi * min(1.0, u * 1.2)) * (1 - u) ** 0.25
-        ring_ = _scaled_ring(c, base, zc + 0.085 * math.sin(math.pi / 2 * u) + 0.004, bulge * math.cos(math.pi / 2 * u ** 2) + 0.02)
-        rings.append(ring_ + back * 0.022 * math.sin(math.pi / 2 * u))
-    v, f = loft(rings, closed=True, cap_end=True)
-    mesh.add("beret_crown", "cloth", crown, v, f)
-    up = np.array([0.0, 0.0, 1.0])
-    for k in range(12):
-        a = TAU * (k + 0.5) / 12
-        d = direction(a)
-        r = base[int(round(a / TAU * 96)) % 96] * 1.86
-        p = np.array([c[0], c[1], zc + 0.04]) + d * r + back * 0.012
-        v, f = sphere(1.0, 6, 12)
-        v *= np.array([0.028, 0.006, 0.009])
-        _place(mesh, "beret_puffs", "cloth", puffs, (v, f), p, np.cross(up, d), d, up)
-    return zc + 0.11
+    zc = z0 + .019
+    # Gather the 290 mm disc into the band. Radial distance on the cut
+    # increases from the centre to the band, bending under at the swell.
+    def surface(u, a):
+        band_r = np.interp(a, angles(len(base)), base, period=TAU) + .004
+        pleat = (.006*math.cos(10*a)+.003*math.cos(20*a+4*u))*math.sin(math.pi*u)**2
+        r = band_r*u + .063*math.sin(math.pi*u) - pleat
+        z = zc + .085*math.cos(math.pi*u/2) - pleat*.65
+        return [c[0], c[1]+.015*(1-u), z] + direction(a)*r
+
+    for k in range(10):
+        _slashed_sector(mesh, "beret_crown", crown, puffs, surface, TAU*(k-.5)/10, TAU*(k+.5)/10,
+                        [(.8-.020/.145, .8+.020/.145, .010)])
+    return zc + .085
 
 
 # --- waist ---------------------------------------------------------------------------------------------------------
@@ -989,11 +1089,11 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
 
 
 # --- inner layers and fur ------------------------------------------------------------------------------------------
-def shirt_front(mesh, fig, *, z_lo, half_width):
+def shirt_front(mesh, fig, *, z_lo, half_width, stand=None):
     """A bound crew neck under the open jacket. Fit its yoke to the chart
     form in x,z so the neckline follows the hollows beside the neck."""
-    u = np.linspace(-1., 1., 33)
-    top = fig.neck_z - .042 + .022*u*u
+    u = np.linspace(-1., 1., 33 if stand is None else len(stand))
+    top = fig.neck_z - .042 + (.022 if stand is None else .010)*u*u
     triangles = fig.d.body[fig.d.body_faces]
     triangles = triangles[(triangles[:, :, 2].max(1) >= z_lo) &
                           (triangles[:, :, 2].min(1) <= top.max()) &
@@ -1013,8 +1113,12 @@ def shirt_front(mesh, fig, *, z_lo, half_width):
         if not np.isfinite(y).all():
             raise ValueError("shirt yoke extends beyond the chart form")
         rows.append(np.column_stack([x, y-.0016, z]))
+    if stand is None:
+        mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(rows[-1], .0022, 7))
+    else:
+        rows.append(stand)
+        mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(stand, .001, 6))
     mesh.add("shirt", "cloth", "#eeeade", *loft(rows, closed=False))
-    mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(rows[-1], .0022, 7))
 
 
 def zouave_buttonholes(mesh, drape, pattern):
@@ -1346,7 +1450,7 @@ def prussian_facings(mesh, drape, pattern, colours):
         finish(strap, pointed, across)
 
 
-def frills(mesh, fig, colour, *, collar=True, wrists=True, depth=.024):
+def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None):
     """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves."""
     def ruffle(origin, axis, r, length, count):
         axis = axis / np.linalg.norm(axis)
@@ -1363,24 +1467,71 @@ def frills(mesh, fig, colour, *, collar=True, wrists=True, depth=.024):
             rows.append(origin + rad * radius[:, None] + np.outer(h, axis))
         mesh.add("gathered_frill", "cloth", colour, *loft(rows))
         mesh.add("frill_edge", "cloth", colour, *tube(np.vstack([rows[-1], rows[-1][0]]), .0009, 4, cap=False))
+        return rows[0]
 
     if collar:
         neck = fig.d.body
         section = neck[(np.abs(neck[:, 2]-fig.neck_z) < .006) & (np.abs(neck[:, 0]-fig.axis[0]) < .075)]
         centre = (section.min(0) + section.max(0))/2
-        ruffle(centre - [0, 0, .018], np.array([0., 0., 1.]), np.ptp(section[:, :2], axis=0).max()/2+.004, depth, 16)
-    if wrists:
-        for side in (-1, 1):
-            idx = fig.d.piece("sleeve_lower.L" if side == 1 else "sleeve_lower.R")
-            if not len(idx):
-                continue
-            sleeve = fig.d.cloth[idx]
-            axis = np.array([side*.53, .05, -.85])
-            depth = sleeve @ axis
-            rim = sleeve[depth > depth.max()-.015]
-            centre = (rim.min(0) + rim.max(0))/2
-            centre += axis * (depth.max() - centre @ axis)
+        base = ruffle(centre - [0, 0, .018], np.array([0., 0., 1.]), np.ptp(section[:, :2], axis=0).max()/2+.004, depth, 16)
+        if shirt:
+            # From the wearer's right at -x around the front (-y) to +x.
+            shirt_front(mesh, fig, z_lo=fig.neck_z-.062, half_width=.052, stand=base[:len(base)//2+1])
+    for side, suffix in ((-1, ".R"), (1, ".L")):
+        idx = fig.d.piece("sleeve_lower"+suffix)
+        if not len(idx):
+            idx = fig.d.piece("sleeve"+suffix)
+        if not len(idx):
+            raise ValueError("missing sleeve for wrist trim")
+        sleeve = fig.d.cloth[idx]
+        axis = np.array([side*.53, .05, -.85])
+        axis /= np.linalg.norm(axis)
+        along = sleeve @ axis
+        rim = sleeve[along > along.max()-.015]
+        centre = (rim.min(0) + rim.max(0))/2
+        centre += axis*(along.max()-centre@axis)
+        if not shirt:
             ruffle(centre, axis, .031*fig.stature, .029*fig.stature, 14)
+            continue
+        # Centre the shirt on the wrist inside the loose sleeve. The turned
+        # band extends under the outer coat, with its fastener on the visible lap.
+        x = np.cross(axis, [0., 1., 0.])
+        x /= np.linalg.norm(x)
+        y = np.cross(axis, x)
+        height, girth = (.024, .148) if fig.stature == 1.10 else (.019, .137)
+        # The sleeve can already reach the base of the thumb. Fit the entire
+        # band, including the intersections of long hand edges with either end.
+        end = centre + axis*height*.42
+        pts = fig.d.body-end
+        h = pts@axis
+        within = (h >= -height) & (h <= 0)
+        samples = [pts[within]]
+        a = fig.d.body_faces.ravel()
+        b = np.roll(fig.d.body_faces, 1, axis=1).ravel()
+        for z in (-height, 0.):
+            i = (h[a]<z) & (h[b]>=z)
+            p, q = a[i], b[i]
+            samples.append(pts[p] + (pts[q]-pts[p])*((z-h[p])/(h[q]-h[p]))[:, None])
+        near = np.vstack(samples)
+        near = near[np.linalg.norm(near, axis=1) < .06]
+        if not len(near):
+            raise ValueError("no wrist under shirt band")
+        plane = np.stack([x, y])
+        section = near@plane.T
+        offset = (section.min(0)+section.max(0))/2
+        end += offset@plane
+        radii = np.ptp(section, axis=0)/2
+        radii *= max(girth/(TAU*radii.mean()), np.linalg.norm((section-offset)/radii, axis=1).max())
+        radii += .001
+        t = angles(40)
+        ring = end + np.outer(radii[0]*np.cos(t), x) + np.outer(radii[1]*np.sin(t), y)
+        rings = [ring-axis*height, ring]
+        mesh.add("shirt_band", "cloth", colour, *loft(rings))
+        mesh.add("shirt_turn", "cloth", colour, *tube(np.vstack([rings[1], rings[1][0]]), .001, 5, cap=False))
+        _place(mesh, "shirt_buttons", "enamel", "#e2d9bf", sphere(.005, 6, 12, squash=.4),
+               end-axis*height*.24 + y*(radii[1]+.0015), axis, x, y)
+        if wrist_frill:
+            ruffle(end, axis, radii.max(), wrist_frill, 14)
 
 
 def bow(mesh, fig, *, colour, centre):
@@ -1847,7 +1998,7 @@ def _piece_to_board(drape, piece, instance):
     return lambda pts: (np.asarray(pts, dtype=np.float64) / 1000.0) * (np.array([-1.0, 1.0]) if mirror else 1.0) + offset
 
 
-def slashes(mesh, drape, pattern, underlay, lift=0.0034, puff=0.0075):
+def slashes(mesh, drape, pattern, underlay):
     """The slashes cut in a piece (a closed lens mark around a cut line) as openings showing the underlay puffing
     through: each lens laid on the draped piece in the underlay's colour, a little proud at its middle. `underlay` maps a
     piece id (as packed, `doublet::front`) to its colour, or to (right, left) for a pair cut in two cloths."""
@@ -1871,16 +2022,28 @@ def slashes(mesh, drape, pattern, underlay, lift=0.0034, puff=0.0075):
         for instance in [k for k in drape.panels if k == piece["id"] or k.startswith(piece["id"] + ".")]:
             to_board = _piece_to_board(drape, piece, instance)
             c = colour if isinstance(colour, str) else colour[1 if instance.endswith(".L") else 0]
-            if fold:
-                lo, hi = drape.panels[instance]
-                host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
-                for line in piece.get("decor", []):
-                    pts = np.asarray(line["pts"])
-                    p3, n3 = _map_flat(drape, host, to_board(a + (pts-a) @ mirror))
-                    mesh.add("fold_trim", "cloth", c, *tube(p3+n3*.004, .0035, 6))
+            # Folded decorative cords already travel with the solver replay.
+            lo, hi = drape.panels[instance]
+            host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
             for lens in lenses:
-                if overlay_polygon(mesh, drape, instance, to_board(lens), "slashes_" + c.lstrip("#"), "cloth", c, lift, puff=puff):
-                    count += 1
+                # The drawn mark runs tip to tip and back. Join corresponding
+                # points, with the relief dying away at both lips and tips.
+                if len(lens)%2 == 0 or not np.allclose(lens[0], lens[-1]):
+                    raise ValueError(f"expected a closed, paired slash on {instance}")
+                n = len(lens)//2 + 1
+                left, right = to_board(lens[:n]), to_board(lens[::-1][:n])
+                w = np.linspace(0., 1., 9)
+                flat = left[:, None] + w[None, :, None]*(right-left)[:, None]
+                xyz, normals = _map_flat(drape, host, flat.reshape(-1, 2))
+                width = np.linalg.norm(right-left, axis=1)[:, None]
+                roll = .29+.07*np.sin(3*TAU*w+np.linspace(0., 3., n)[:, None])
+                lift = .0013 + width*roll*np.sin(math.pi*w)**.65
+                v, f = loft((xyz+normals*lift.reshape(-1, 1)).reshape(n, len(w), 3), closed=False)
+                a3, b3, c3 = v[f].transpose(1, 0, 2)
+                area = np.einsum("ij,ij->i", np.cross(b3-a3, c3-a3), normals[f].mean(1))
+                f[area < 0] = f[area < 0, ::-1]
+                mesh.add("slashes_"+c.lstrip("#"), "cloth", c, v, f[np.abs(area) > 1e-12])
+                count += 1
     return count
 
 
