@@ -878,6 +878,17 @@ function renderSvg(container, svgText) {
   container.textContent = String(svgText || "");
 }
 
+// Rust hashes the source strings. Blob.text() drops a leading BOM and silently
+// replaces malformed UTF-8, which changes the bytes bound to a receipt.
+async function readSourceText(file) {
+  const bytes = await file.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("The selected source contains invalid UTF-8. Save it as UTF-8 and try again.");
+  }
+}
+
 function parseFiniteInput(id, label) {
   const raw = document.getElementById(id).value.trim();
   if (!raw) throw new Error(`${label} is required.`);
@@ -2633,7 +2644,7 @@ document.getElementById("swatchTemplateFile").addEventListener("change", async (
       throw new Error("A saved swatch template must be a nonempty JSON file no larger than 4 MiB.");
     }
     statusEl.textContent = "Reading saved swatch template; the current observation remains available…";
-    const text = await file.text();
+    const text = await readSourceText(file);
     if (revision !== swatchTemplateRevision) return;
     if (new TextEncoder().encode(text).byteLength > MAX_EXPORT_INPUT_BYTES) {
       throw new Error("The saved swatch template exceeds the 4 MiB budget.");
@@ -2819,7 +2830,7 @@ runPanelBtn.addEventListener("click", async () => {
       if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_EXPORT_INPUT_BYTES) {
         throw new Error("Swatch qualification must be a nonempty JSON file within 4 MiB.");
       }
-      const qualificationJson = await file.text();
+      const qualificationJson = await readSourceText(file);
       if (request !== latestRequestByKind.panel || !engineReady) return;
       source = { swatch: { qualification_json: qualificationJson, material_sha256: digest } };
     } else {
@@ -3250,7 +3261,7 @@ runOutlineBtn.addEventListener("click", async () => {
       pendingOutlineRequests.add(request);
       cancelOutlineBtn.disabled = false;
       statusEl.textContent = "Reading local 2D outline file…";
-      pointsText = await outlineFile.text();
+      pointsText = await readSourceText(outlineFile);
       if (request !== latestRequestByKind.outline || !engineReady) return;
     } else {
       pointsText = document.getElementById("outlinePoints").value.trim();
@@ -3471,8 +3482,8 @@ runPulloverBtn.addEventListener("click", async () => {
     cancelPulloverBtn.disabled = false;
     statusEl.textContent = "Reading pullover qualification and drape receipts…";
     const [qualificationJson, drapeReceiptsJson] = await Promise.all([
-      qualFile ? qualFile.text() : Promise.resolve(undefined),
-      drapeReceiptsFile ? drapeReceiptsFile.text() : Promise.resolve(undefined),
+      qualFile ? readSourceText(qualFile) : Promise.resolve(undefined),
+      drapeReceiptsFile ? readSourceText(drapeReceiptsFile) : Promise.resolve(undefined),
     ]);
     if (request !== latestRequestByKind.pullover || !engineReady) return;
     // Read-only inspection aligns drafted gauge/cam/lot to the supplied qualification while
@@ -3694,7 +3705,7 @@ runExportBtn.addEventListener("click", async () => {
     cancelExportBtn.disabled = false;
     // Original shell, measurement, accepted-body and sealed-evidence texts stay unchanged.
     const texts = Object.fromEntries(await Promise.all(
-      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+      Object.entries(sources).map(async ([name, file]) => [name, await readSourceText(file)]),
     ));
     if (request !== latestRequestByKind.export || !engineReady) return;
     const payload = {
@@ -3988,7 +3999,7 @@ runSurfaceBtn.addEventListener("click", async () => {
       pendingSurfaceRequests.add(request);
       syncCancelDrapeBtn();
       statusEl.textContent = "Reading local knit pattern…";
-      patternJson = await patternFile.text();
+      patternJson = await readSourceText(patternFile);
       if (request !== latestRequestByKind.surface || !engineReady) return;
     } else {
       patternJson = snapshotPattern.pattern_json;
@@ -4165,7 +4176,7 @@ runDrapeBtn.addEventListener("click", async () => {
     cancelDrapeBtn.disabled = false;
     statusEl.textContent = "Reading local knitting, material and body sources…";
     const texts = Object.fromEntries(await Promise.all(
-      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+      Object.entries(sources).map(async ([name, file]) => [name, await readSourceText(file)]),
     ));
     if (request !== latestRequestByKind.drape || !engineReady) return;
     const resolvedPatternJson = snapshotDrapePattern ? snapshotDrapePattern.pattern_json : texts.pattern_json;
@@ -4521,12 +4532,12 @@ runDyeBtn.addEventListener("click", () => {
       statusEl.textContent = "Reading target motif image, custom dye rig, knit pattern, and companion files…";
       const [imageBuf, customMachineJson, knitoutText, patternJson, drapeReceiptJson] = await Promise.all([
         imageFile ? imageFile.arrayBuffer() : Promise.resolve(null),
-        machineFile ? machineFile.text() : Promise.resolve(null),
+        machineFile ? readSourceText(machineFile) : Promise.resolve(null),
         knitoutFile
-          ? knitoutFile.text()
+          ? readSourceText(knitoutFile)
           : Promise.resolve(useHandedOffKnitout ? (snapshotPattern?.knitout_text ?? null) : null),
-        patternFile ? patternFile.text() : Promise.resolve(snapshotPattern?.pattern_json ?? null),
-        drapeReceiptFile ? drapeReceiptFile.text() : Promise.resolve(snapshotPattern?.receipt_json ?? null),
+        patternFile ? readSourceText(patternFile) : Promise.resolve(snapshotPattern?.pattern_json ?? null),
+        drapeReceiptFile ? readSourceText(drapeReceiptFile) : Promise.resolve(snapshotPattern?.receipt_json ?? null),
       ]);
       if (request !== latestRequestByKind.dye || !engineReady) return;
       let targetImageBase64 = null;
@@ -4724,7 +4735,7 @@ runDyeExportBtn.addEventListener("click", async () => {
       ? "Reading custom dye rig file (if any) and building Exp-4 swatch kit…"
       : "Reading local dye program and evidence files…";
     const texts = Object.fromEntries(await Promise.all(
-      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+      Object.entries(sources).map(async ([name, file]) => [name, await readSourceText(file)]),
     ));
     if (request !== latestRequestByKind.dye_export || !engineReady) return;
     const payload = kind === "swatch"
@@ -4828,7 +4839,7 @@ runShellBtn.addEventListener("click", async () => {
       pendingShellRequests.add(request);
       cancelShellBtn.disabled = false;
       statusEl.textContent = "Reading explicit anatomical source JSON…";
-      const sourceJson = await sourceFile.text();
+      const sourceJson = await readSourceText(sourceFile);
       if (request !== latestRequestByKind.shell || !engineReady) return;
       if (new TextEncoder().encode(sourceJson).byteLength > MAX_SHELL_INPUT_BYTES) {
         throw new Error("Explicit anatomical source JSON exceeds the 16 MiB budget.");
@@ -4886,7 +4897,7 @@ runShellBtn.addEventListener("click", async () => {
       pendingShellRequests.add(request);
       cancelShellBtn.disabled = false;
       statusEl.textContent = "Reading accepted body report and matching Anny model…";
-      const acceptedReportJson = await bodyFitFile.text();
+      const acceptedReportJson = await readSourceText(bodyFitFile);
       if (request !== latestRequestByKind.shell || !engineReady) return;
       if (new TextEncoder().encode(acceptedReportJson).byteLength > MAX_SHELL_INPUT_BYTES) {
         throw new Error("Accepted body report JSON exceeds the 16 MiB budget.");
@@ -5024,7 +5035,7 @@ runInspectBtn.addEventListener("click", async () => {
     cancelInspectBtn.disabled = false;
     statusEl.textContent = "Reading the local pattern, actual gauge, and qualification…";
     const texts = Object.fromEntries(await Promise.all(
-      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+      Object.entries(sources).map(async ([name, file]) => [name, await readSourceText(file)]),
     ));
     if (request !== latestRequestByKind.inspect || !engineReady) return;
     if (actualGauge) {

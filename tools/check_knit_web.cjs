@@ -481,7 +481,7 @@ let workerInstance = null;
 const windowHandlers = {};
 
 const ctx = vm.createContext({
-  JSON, Number, String, Boolean, Error, Map, WeakMap, Set, Math, Array, Object, Uint8Array, TextEncoder,
+  JSON, Number, String, Boolean, Error, Map, WeakMap, Set, Math, Array, Object, Uint8Array, TextEncoder, TextDecoder,
   atob, btoa,
   Blob,
   DOMParser: class {
@@ -1359,6 +1359,12 @@ const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615
 const rawQualification = '{\n  "sample": 0.123456789012345678901, "sealed": true\n}\n';
 const rawReceipt = '{"residual":1.234567890123456789e-12,"sealed_sha256":"abc"}\r\n';
 const localFile = (text) => new Blob([text], { type: "application/json" });
+const deferredFile = (size, start) => ({
+  size,
+  arrayBuffer: () => new Promise((resolve, reject) => {
+    start(text => resolve(new TextEncoder().encode(text).buffer), reject);
+  }),
+});
 // Manual gauge reaches both drafters without invented density, thickness or washing.
 for (const prefix of ["panel", "pullover"]) {
   const run = elMap[prefix === "panel" ? "runPanel" : "runPullover"];
@@ -1437,14 +1443,14 @@ workerInstance.onmessage({ data: { type: "result", kind: "panel", request: quali
 assert.match(elMap.panelSummary.textContent, /swatch lot test-lot/);
 assert(elMap.panelDownloads.children.some(a => a.download === "panel_cert.json"));
 let releasePanelRead;
-elMap.panelQualification.files = [{ size: 32, text: () => new Promise(resolve => { releasePanelRead = resolve; }) }];
+elMap.panelQualification.files = [deferredFile(32, resolve => { releasePanelRead = resolve; })];
 const pendingPanel = elMap.runPanel.handlers.click();
 elMap.panelMaterialSha256.handlers.change();
 releasePanelRead(panelRawSwatch);
 await pendingPanel;
 assert.equal(posted.at(-1), qualifiedPanel);
 assert.equal(elMap.panelDownloads.children.length, 0);
-elMap.panelQualification.files = [{ size: 4 * 1024 * 1024 + 1, text: () => { throw Error("oversized panel evidence read"); } }];
+elMap.panelQualification.files = [{ size: 4 * 1024 * 1024 + 1, arrayBuffer: () => { throw Error("oversized panel evidence read"); } }];
 await elMap.runPanel.handlers.click();
 assert.match(elMap.error.textContent, /within 4 MiB/);
 elMap.panelQualification.files = [localFile("\n".repeat(3 * 1024 * 1024))];
@@ -1471,7 +1477,7 @@ assert.equal(posted.length, beforeMissingFile);
 assert.match(elMap.error.textContent, /Choose a saved pattern JSON/);
 
 let oversizedReadCount = 0;
-const oversizedFile = (size) => ({ size, text: async () => { oversizedReadCount++; return "{}"; } });
+const oversizedFile = (size) => ({ size, arrayBuffer: async () => { oversizedReadCount++; return new ArrayBuffer(0); } });
 elMap.exportPattern.files = [oversizedFile(2 * 1024 * 1024)];
 elMap.exportQualification.files = [oversizedFile(2 * 1024 * 1024)];
 elMap.exportDrapeReceipt.files = [oversizedFile(1)];
@@ -1562,7 +1568,7 @@ for (const id of ["exportPattern", "exportQualification", "exportDrapeReceipt", 
 
 // File reads are asynchronous: an edited selection must not submit the old in-flight file.
 let resolveRead;
-elMap.exportPattern.files = [{ size: 10, text: () => new Promise((resolve) => { resolveRead = resolve; }) }];
+elMap.exportPattern.files = [deferredFile(10, resolve => { resolveRead = resolve; })];
 const beforePendingRead = posted.length;
 const pendingRead = elMap.runExport.handlers.click();
 elMap.exportPattern.files = [localFile(rawPattern)];
@@ -1573,7 +1579,7 @@ assert.equal(posted.length, beforePendingRead, "a stale file read must never rea
 
 // Starting another export also supersedes a read already in progress, even without input edits.
 let resolveSupersededRead;
-elMap.exportPattern.files = [{ size: 10, text: () => new Promise((resolve) => { resolveSupersededRead = resolve; }) }];
+elMap.exportPattern.files = [deferredFile(10, resolve => { resolveSupersededRead = resolve; })];
 const supersededRead = elMap.runExport.handlers.click();
 elMap.exportPattern.files = [localFile(rawPattern)];
 elMap.exportQualification.files = [];
@@ -1613,7 +1619,7 @@ replyExport(posted.at(-1).request, { ...exportResult, archive_base64: "not base6
 assert.equal(elMap.error.hidden, false);
 assert.equal(elMap.exportDownloads.children.length, 0, "invalid ZIP encoding must leave no partial download");
 
-elMap.exportPattern.files = [{ size: 2, text: async () => { throw new Error("Local file could not be read"); } }];
+elMap.exportPattern.files = [{ size: 2, arrayBuffer: async () => { throw new Error("Local file could not be read"); } }];
 const beforeReadFailure = posted.length;
 await elMap.runExport.handlers.click();
 assert.equal(posted.length, beforeReadFailure);
@@ -1701,7 +1707,7 @@ assert.match(elMap.error.textContent, /whole number/);
 bodyControl("cuff_rib_courses", "trousers").value = "4";
 // A declaration change during source reading withdraws the entire old request.
 let finishGuidedRead;
-elMap.exportMeasurements.files = [{ size: 10, text: () => new Promise((resolve) => { finishGuidedRead = resolve; }) }];
+elMap.exportMeasurements.files = [deferredFile(10, resolve => { finishGuidedRead = resolve; })];
 const guidedPending = elMap.runExport.handlers.click();
 bodyControl("waist_ease_mm", "trousers").value = "-11";
 bodyControl("waist_ease_mm", "trousers").handlers.input();
@@ -1850,7 +1856,7 @@ elMap.shapeCam.value = "7";
 elMap.shapeGaugeMode.value = "automatic";
 elMap.shapeGaugeMode.handlers.change();
 let finishGuidedShellRead;
-elMap.exportShell.files = [{ size: 16, text: () => new Promise(resolve => { finishGuidedShellRead = resolve; }) }];
+elMap.exportShell.files = [deferredFile(16, resolve => { finishGuidedShellRead = resolve; })];
 const beforePendingShape = posted.length;
 const pendingGuidedShape = elMap.runExport.handlers.click();
 elMap.shapeAgeClass.value = "child3_to14";
@@ -2078,7 +2084,7 @@ assert.equal(elMap.exportQualificationHandoff.hidden, false);
 
 // Superseded imports cannot replace later source choices or fresh manual observations.
 let finishOldTemplate;
-elMap.swatchTemplateFile.files = [{ size: 16, text: () => new Promise(resolve => { finishOldTemplate = resolve; }) }];
+elMap.swatchTemplateFile.files = [deferredFile(16, resolve => { finishOldTemplate = resolve; })];
 const oldTemplateRead = elMap.swatchTemplateFile.handlers.change();
 elMap.swatchTemplateFile.files = [localFile(JSON.stringify(nativeSwatchTemplate))];
 await elMap.swatchTemplateFile.handlers.change();
@@ -2088,7 +2094,7 @@ fillSwatchRecord();
 await elMap.createSwatchRecord.handlers.click();
 assert.equal(JSON.parse(await blobByUrl.get(elMap.swatchRecordDownloads.children[0].href).text()).material_sha256, nativeSwatchTemplate.material_sha256);
 let finishEditedTemplate;
-elMap.swatchTemplateFile.files = [{ size: 16, text: () => new Promise(resolve => { finishEditedTemplate = resolve; }) }];
+elMap.swatchTemplateFile.files = [deferredFile(16, resolve => { finishEditedTemplate = resolve; })];
 const editedTemplateRead = elMap.swatchTemplateFile.handlers.change();
 elMap.swatchRecordWales.value = "23.5";
 elMap.swatchRecordWales.handlers.input();
@@ -2109,7 +2115,7 @@ assert.equal(elMap.swatchRecordDownloads.children.length, 0);
 assert.equal(elMap.swatchRecordLot.value, "");
 assert.equal(elMap.swatchRecordWashed.checked, false);
 let finishPreKitTemplate;
-elMap.swatchTemplateFile.files = [{ size: 16, text: () => new Promise(resolve => { finishPreKitTemplate = resolve; }) }];
+elMap.swatchTemplateFile.files = [deferredFile(16, resolve => { finishPreKitTemplate = resolve; })];
 const preKitTemplateRead = elMap.swatchTemplateFile.handlers.change();
 elMap.swatchMaterialSha256.value = "";
 replyRecordingKit({ ...nativeSwatchTemplate, material_sha256: "browser-unqualified-yarn-placeholder" });
@@ -2326,9 +2332,9 @@ for (const prefix of ["panel", "pullover"]) {
   const input = elMap[`${prefix}Qualification`];
   for (const rejectRead of [false, true]) {
     let finishRead;
-    input.files = [{ size: 512, text: () => new Promise((resolve, reject) => {
+    input.files = [deferredFile(512, (resolve, reject) => {
       finishRead = () => rejectRead ? reject(Error("retired read failed")) : resolve(prefix === "panel" ? panelRawSwatch : rawPulloverQual);
-    }) }];
+    })];
     elMap[`${prefix}MaterialSha256`].value = "a".repeat(64);
     input.handlers.change();
     const pending = run.handlers.click();
@@ -2456,6 +2462,22 @@ elMap.drapeRayleighMembraneS.value = "0";
 elMap.drapeRayleighBendingS.value = "0";
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeTimeSubdivision.checked = false;
+// An invalid byte inside a JSON string must not turn into a new, apparently valid material.
+elMap.drapeMaterial.files = [new Blob(['{"material_id":"', new Uint8Array([0xff]), '"}'])];
+const beforeMalformedDrape = posted.length;
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeMalformedDrape, "invalid UTF-8 must not reach the solver");
+assert.match(elMap.error.textContent, /UTF-8/);
+assert.equal(elMap.cancelDrape.disabled, true);
+assert.equal(elMap.drapeOut.hidden, true);
+elMap.drapeMaterial.files = [localFile(rawQualification)];
+// A BOM belongs to the original bytes. Leave JSON admission to the same parser as native.
+elMap.drapePattern.files = [localFile("\ufeff" + rawPattern)];
+await elMap.runDrape.handlers.click();
+const marked = posted.at(-1);
+assert.equal(marked.payload.pattern_json, "\ufeff" + rawPattern);
+workerInstance.onmessage({ data: { type: "error", kind: "drape", request: marked.request, message: "Invalid JSON" } });
+elMap.drapePattern.files = [localFile(rawPattern)];
 await elMap.runDrape.handlers.click();
 const drapeReq = posted.at(-1);
 assert.equal(drapeReq.type, "drape");
@@ -3071,7 +3093,7 @@ const supersededDrape = posted.at(-1);
 elMap.drapeMaterial.handlers.change();
 assert.equal(elMap.cancelDrape.disabled, false, "input edits must not disable cancellation of a running solve");
 assert.equal(elMap.drapeOut.hidden, true);
-elMap.drapeMaterial.files = [{ size: 2, text: async () => { throw new Error("Drape material could not be read"); } }];
+elMap.drapeMaterial.files = [{ size: 2, arrayBuffer: async () => { throw new Error("Drape material could not be read"); } }];
 const beforeDrapeReadFailure = posted.length;
 await elMap.runDrape.handlers.click();
 assert.equal(posted.length, beforeDrapeReadFailure);
@@ -3215,7 +3237,7 @@ windowHandlers.pagehide();
 assert.equal(activeUrls.size, 0, "pagehide must revoke Section 7 dye export URLs");
 assert.equal(elMap.dyeExportOut.hidden, true);
 
-// Oversized dye source refuses before reading .text(); unsafe claim refuses render.
+// Oversized dye source refuses before reading its bytes; unsafe claim refuses render.
 const beforeDyeOversize = oversizedReadCount;
 elMap.dyeExportProgram.files = [oversizedFile(4 * 1024 * 1024 + 1)];
 await elMap.runDyeExport.handlers.click();
@@ -3864,7 +3886,7 @@ elMap.dyeAgeClass.value = "calibration_swatch_only";
   assert.equal(elMap.exportOut.hidden, true, "retired export reply must not resurrect a download");
   await completeReturnDrape();
   let releaseReturnRead;
-  elMap.exportQualification.files = [{ size: 32, text: () => new Promise(resolve => { releaseReturnRead = resolve; }) }];
+  elMap.exportQualification.files = [deferredFile(32, resolve => { releaseReturnRead = resolve; })];
   const beforeReturnRead = posted.length;
   const pendingReturn = elMap.runExport.handlers.click();
   elMap.drapeArm.handlers.change();
@@ -4281,7 +4303,7 @@ const beforeInspect = posted.length;
 await elMap.runInspect.handlers.click();
 assert.equal(posted.length, beforeInspect);
 assert.match(elMap.error.textContent, /Choose a saved knitting pattern/);
-elMap.inspectPattern.files = [{ size: 4 * 1024 * 1024 + 1, text: () => { throw new Error("oversize input was read"); } }];
+elMap.inspectPattern.files = [{ size: 4 * 1024 * 1024 + 1, arrayBuffer: () => { throw new Error("oversize input was read"); } }];
 await elMap.runInspect.handlers.click();
 assert.equal(posted.length, beforeInspect);
 assert.match(elMap.error.textContent, /4 MiB/);
@@ -4370,7 +4392,7 @@ workerInstance.onmessage({ data: { type: "refusal", kind: "inspect", request: re
 assert.equal(elMap.error.hidden, true, "stale refusal must not overwrite edited inspection state");
 
 let releaseInspectRead;
-elMap.inspectPattern.files = [{ size: 10, text: () => new Promise((resolve) => { releaseInspectRead = resolve; }) }];
+elMap.inspectPattern.files = [deferredFile(10, resolve => { releaseInspectRead = resolve; })];
 const readingInspect = elMap.runInspect.handlers.click();
 const beforeInspectRead = posted.length;
 elMap.inspectMachines.handlers.input();
@@ -4862,9 +4884,9 @@ for (const [kind, suffix, sourceId, sourceText, editId] of [
   for (const cancelRead of [false, true]) {
     for (const rejectRead of [false, true]) {
       let finishRead;
-      source.files = [{ size: 512, text: () => new Promise((resolve, reject) => {
+      source.files = [deferredFile(512, (resolve, reject) => {
         finishRead = () => rejectRead ? reject(Error("Retired source read failed.")) : resolve(sourceText);
-      }) }];
+      })];
       source.handlers.change();
       const reading = run.handlers.click();
       assert.equal(cancel.disabled, false, `${kind}: source preparation must enable cancel`);
@@ -4893,7 +4915,7 @@ for (const [kind, suffix, sourceId, sourceText, editId] of [
     }
   }
 
-  source.files = [{ size: 512, text: () => Promise.reject(Error("Selected source cannot be read.")) }];
+  source.files = [{ size: 512, arrayBuffer: () => Promise.reject(Error("Selected source cannot be read.")) }];
   const beforeUnreadable = posted.length;
   await run.handlers.click();
   assert.equal(posted.length, beforeUnreadable);
