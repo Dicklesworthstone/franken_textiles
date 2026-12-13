@@ -10,8 +10,9 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh
-from items import (boots, bullion_epaulettes, gaiters, lacing, medal, pelt,
-                   prussian_facings, sash, waistband, _clip_strip)
+from items import (boots, bow, bullion_epaulettes, gaiters, lacing, medal, pelt,
+                   prussian_facings, sash, shirt_front, waistband, zouave_buttonholes,
+                   _clip_strip, _map_flat, _piece_to_board)
 from package import Drape
 
 
@@ -20,6 +21,52 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_zouave_opening_follows_the_shirt_and_left_front_marks(self):
+        base = str(SITE / "public") + ENSEMBLES["zouave-turban"]["toddler-2y"]["source"]
+        drape = Drape(base)
+        fig, mesh = Figure(drape, .87), Mesh()
+        shirt_front(mesh, fig, z_lo=fig.waist_z-.01, half_width=.034)
+        top = mesh.parts["shirt"]["v"][0][-33:]
+        self.assertLess(top[16, 2], min(top[0, 2], top[-1, 2])-.015)
+        neck = mesh.parts["neck_binding"]["v"][0][:-2].reshape(-1, 7, 3)
+        np.testing.assert_allclose(neck.mean(1), top, atol=1e-9)
+        pattern = json.loads(Path(base+"-pattern.json").read_text())
+        zouave_buttonholes(mesh, drape, pattern)
+        slits = mesh.parts["buttonholes"]["v"]
+        self.assertEqual(len(slits), 6)
+        self.assertEqual(len(mesh.parts["buttonhole_stitches"]["v"]), len(slits))
+        front = next(p for p in pattern["pieces"] if p["id"] == "jacket::front")
+        board = _piece_to_board(drape, front, "jacket::front.L")
+        lo, hi = drape.panels["jacket::front.L"]
+        host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
+        for slit, mark in zip(slits, front["internal"][6:12], strict=True):
+            self.assertGreater(slit[:, 0].mean(), fig.axis[0])
+            # The 14 mm flat length is not the chord across the folded neck.
+            # Each end must stay on its own mark at the stitch relief.
+            flat = board(mark["pts"])
+            self.assertAlmostEqual(np.linalg.norm(flat[1]-flat[0]), .014)
+            placed, normals = _map_flat(drape, host, flat)
+            np.testing.assert_allclose(slit[-2:], placed+.0015*normals, atol=1e-9)
+
+    def test_renaissance_tails_bridge_the_gathered_skirt(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        dress = data["renaissance-dress"]["toddler-2y"]["dress"]["drape"]
+        fig = Figure(Drape(str(SITE / "public") + dress["source"]), .87)
+        m = Mesh()
+        bow(m, fig, colour="#d88", centre=fig.waist_z+.03)
+        for ribbon in m.parts["bow"]["v"][1:4:2]:
+            rows = ribbon.reshape(-1, 13, 3)
+            self.assertLess(rows[-1, 6, 2], rows[0, 6, 2]-.1)
+            checked = 0
+            for row in rows:
+                local = fig.dressed[(fig.dressed[:, 0] >= row[:, 0].min()) &
+                                    (fig.dressed[:, 0] <= row[:, 0].max()) &
+                                    (np.abs(fig.dressed[:, 2]-row[6, 2]) < .006)]
+                if len(local):
+                    self.assertLess(row[:, 1].max(), local[:, 1].min())
+                    checked += len(local)
+            self.assertGreater(checked, 50)
+
     def test_belt_clears_each_turn_and_follows_the_taper(self):
         for name in ("zouave", "zouave-turban"):
             for size, entry in ENSEMBLES[name].items():

@@ -136,6 +136,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;
   const presets = views(shown.stature, mount !== undefined, shown.crown, outfit.id.startsWith("hussar-"));
+  if (outfit.id === "viking" && shown.garment === WHOLE) {
+    // Keep the pelt and its downward-facing muzzle in the portrait aperture.
+    presets.Detail = { target: .666*shown.stature, span: .215*shown.stature, yaw: -.26 };
+  }
   if (outfit.garments.find(g => g.id === shown.garment)?.lower) presets.Detail.target = 0.37 * shown.stature;
   return <div className="ow-drape">
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
@@ -143,8 +147,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       look={shown.garment} cloths={cloths}
       views={presets} view={framing} mountAt={mount} headless opensFinished
       buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
+      pairedToggles={outfit.id === "hussar-pelisse"}
       pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
-      buttonFront={["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht", "zouave-turban"].includes(outfit.id) ? "L" : undefined}
+      buttonFront={outfit.id === "zouave-turban" ? "R" :
+        ["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht"].includes(outfit.id) ? "L" : undefined}
       head={shown.accessories ? "smooth" : shown.head} accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}

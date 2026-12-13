@@ -30,7 +30,7 @@ def zouave(m, f, size):
     if size == "child-5y":
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
         it.front_panel(m, f, "vest", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.55, lift=0.004, buttoned=True)
-        it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=f.neck_z - .057, z_hi=f.neck_z - .02, half_angle=.54, lift=.003)
+        it.shirt_front(m, f, z_lo=f.neck_z-.062, half_width=.052)
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), belt_edge=edge)
@@ -52,7 +52,7 @@ def zouave(m, f, size):
 def zouave_turban(m, f, size):
     w = f.waist_z
     top = it.turban_fez(m, f, fez_colour="#7a4234", turban="#1f2a52", spray="#e1bf3a")  # photo: brown cap, navy wrap
-    it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=w - 0.01, z_hi=f.neck_z - 0.03, half_angle=0.3, lift=0.001)
+    it.shirt_front(m, f, z_lo=w-.01, half_width=.034)
     sash = it.sash(m, f, colour="#3a5fae", centre=w - 0.005, width=0.06)
     it.belt(m, f, colour="#b48c5e", centre=w, width=0.034, buckle="ring", under=sash)
     it.gaiters(m, f, colour="#ece8df")
@@ -83,10 +83,10 @@ def hussar_pelisse(m, f, size):
         it.brocade(m, f, w+.01, GOLD)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
         # photo: a gold cord from the left shoulder across the chest to the right hip
-        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.1, to_z=w + 0.03)
+        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.1, to_z=w + 0.03, over_pile=.4)
         # photo: a brown fur collar rising to the ears and a broad fur band down the left front edge to the hem
         it.fur_collar(m, f, "#6e4f35", height=0.06)
-        it.fur_band(m, f, "#6e4f35", theta=0.3, z_top=f.neck_z - 0.04, z_bot=w - 0.09, width=0.045)
+        it.fur_band(m, f, "#6e4f35", theta=.4, z_top=f.neck_z-.035, z_bot=w-.09, width=.037)
     else:
         # photo: a dark fur collar; the fronts are edged in dark fur (the pattern's applied fur carries the edges)
         it.fur_collar(m, f, "#3f2b1f", height=0.045, opening=0.4)
@@ -155,8 +155,8 @@ def renaissance(m, f, size):
     it.bow(m, f, colour="#ec8fb9", centre=f.waist_z + 0.03)
     it.frills(m, f, "#f1a5c1", collar=False)
     # photo: a side drum on a black strap from the right shoulder, at the left hip
-    it.drum(m, f, side=1, z=f.waist_z - 0.09, radius=0.09, depth=0.11,
-            shell=["#b3261e", "#e1b23a", "#7a4a26", "#e1b23a"], hoop="#2a1d14")
+    it.drum(m, f, side=1, z=f.waist_z - .099, radius=.083, depth=.107,
+            shell=["#68311c", "#935533", "#582a1b", "#713c26"], hoop="#2a1d14")
     it.shoes(m, f, colour="#3b2a20")
     return top
 
@@ -214,25 +214,32 @@ def main():
     fig = Figure(drape, STATURE[size])
     mesh = Mesh()
     top = OUTFITS[outfit](mesh, fig, size)
-    it.applied_fur(mesh, drape)
+    # The closed pelisse has one exposed facing over the braid. The two
+    # flat allowances underneath would cover the entire row of fasteners.
+    covered = []
+    if outfit == "hussar-pelisse" and size == "child-5y":
+        covered = [i for i, p in enumerate(drape.patches)
+                   if "fur" in p["cloth"] and "::front." in p["instance"]]
+    it.applied_fur(mesh, drape, covered=covered)
     under = SLASH_UNDERLAYS.get(outfit)
-    if under or outfit in ("viking", "prussian-tunic") or colours:
+    if under or outfit in ("viking", "prussian-tunic", "zouave-turban") or colours:
         try:
             pattern = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
     if outfit == "viking":
         it.lacing(mesh, drape, pattern)
+    if outfit == "zouave-turban":
+        it.zouave_buttonholes(mesh, drape, pattern)
     if outfit == "prussian-tunic":
         it.prussian_facings(mesh, drape, pattern, colours)
     if under:
         it.slashes(mesh, drape, pattern, under)
         if outfit == "renaissance-dress" and colours:
             it.sleeve_panes(mesh, drape, pattern, colours)
-    covered = []
     if colours:
         trims = colours.pop("__trims", {})
-        covered = it.applied_overlays(mesh, drape, colours)
+        covered.extend(it.applied_overlays(mesh, drape, colours))
         it.applied_decor(mesh, drape, pattern, trims)
         it.embroidery(mesh, drape, pattern, trims.get("embroidery", "#d9b45a"))
         # SolverDrape carries the raised soutache tubes on the actual faces throughout the replay.

@@ -59,6 +59,8 @@ export interface SolverDrapeProps {
    *  When fastened, only the overlapping panel wears those buttons. */
   buttonFront?: "L" | "R";
   buttonDiameterMm?: number;
+  /** The two short marks at centre front close on a single pelisse toggle. */
+  pairedToggles?: boolean;
   /** Only the exposed facing of a double-breasted coat carries piping. */
   pipedFront?: "L" | "R";
   /** Each piece in its own cloth once sewn, as on its pattern sheet: the colour of each cloth the package names (a
@@ -267,7 +269,7 @@ function smoothHead(body: T.BufferGeometry) {
 }
 
 export default function SolverDrape(props: SolverDrapeProps) {
-  const { source, recording, mountAt, headless, head: headMode, accessories, buttonFront, buttonDiameterMm, pipedFront, label, captureHook, className, children, pieceName } = props;
+  const { source, recording, mountAt, headless, head: headMode, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook, className, children, pieceName } = props;
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
@@ -601,8 +603,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
 
       const tri = pack.triangles, a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), normal = new T.Vector3();
       // A point carried on the cloth: its triangle and two weights, lifted off the face along the triangle's normal.
-      const carried = (t: number, w0: number, w1: number, lift: number, out: T.Vector3) => {
-        a.fromArray(points, tri[t * 3] * 3); b.fromArray(points, tri[t * 3 + 1] * 3); c.fromArray(points, tri[t * 3 + 2] * 3);
+      const carried = (t: number, w0: number, w1: number, lift: number, out: T.Vector3, at = points) => {
+        a.fromArray(at, tri[t * 3] * 3); b.fromArray(at, tri[t * 3 + 1] * 3); c.fromArray(at, tri[t * 3 + 2] * 3);
         normal.copy(b).sub(a).cross(out.copy(c).sub(a)).normalize();
         return out.copy(a).multiplyScalar(w0).addScaledVector(b, w1).addScaledVector(c, 1 - w0 - w1).addScaledVector(normal, lift);
       };
@@ -624,6 +626,18 @@ export default function SolverDrape(props: SolverDrapeProps) {
         : new T.SphereGeometry(radius, 16, 12);
       const fasteners = buttonFront ? pack.buttons.filter(b =>
         b.instance?.split("::").at(-1) !== (buttonFront === "L" ? "front.R" : "front.L")) : pack.buttons;
+      // Match by proximity on the final sewn surface. The two 6 mm toggle
+      // marks meet there, while the three ball buttons on each side stay apart.
+      const partners = new Map<number, number>();
+      if (pairedToggles) {
+        const final = fasteners.map(b => carried(...b.anchor, 0, new T.Vector3(), sewn));
+        fasteners.forEach((button, k) => {
+          if (!button.instance?.endsWith("front.R")) return;
+          const mate = fasteners.findIndex((other, i) => other.instance?.endsWith("front.L") &&
+            !partners.has(i) && final[k].distanceToSquared(final[i]) < .006 ** 2);
+          if (mate >= 0) { partners.set(k, mate); partners.set(mate, k); }
+        });
+      }
       const trim = new T.Group(); scene.add(trim);
       // The braid lies flat against its own panel. Use its recorded anchor samples
       // directly, retaining the topology and buffers through every seek and replay.
@@ -683,13 +697,24 @@ export default function SolverDrape(props: SolverDrapeProps) {
       let garment: ReturnType<typeof dressCloth> | undefined, shownLook: string | undefined, shownFrame = -1, shownView: SolverDrapeProps["view"] | undefined;
       const place = new T.Matrix4(), spot = new T.Vector3(), up = new T.Vector3(0, 0, 1), turn = new T.Quaternion();
       const squash = new T.Vector3(1, 1, domed ? 1 : buttonDiameterMm ? .84 : .55);
+      const mate = new T.Vector3(), toggle = new T.Vector3(.69, .69, .67);
       function carryTrim(thickness: number) {
         for (const cord of cords) cord.update(thickness);
+        let count = 0;
         fasteners.forEach((button, k) => {
-          const lift = buttonDiameterMm && !domed ? radius*.95 : .0016;
-          carried(button.anchor[0], button.anchor[1], button.anchor[2], thickness / 2 + lift, spot);
-          buttons.setMatrixAt(k, place.compose(spot, turn.setFromUnitVectors(up, normal), squash));
+          const partner = partners.get(k);
+          const lift = thickness/2 + (partner !== undefined ? .003 : buttonDiameterMm && !domed ? radius*.95 : .0016);
+          carried(...button.anchor, lift, spot);
+          if (partner !== undefined) {
+            carried(...fasteners[partner].anchor, lift, mate);
+            if (spot.distanceToSquared(mate) < .007 ** 2) {
+              if (k > partner) return;
+              spot.lerp(mate, .5);
+            }
+          }
+          buttons.setMatrixAt(count++, place.compose(spot, turn.setFromUnitVectors(up, normal), partner !== undefined ? toggle : squash));
         });
+        buttons.count = count;
         buttons.instanceMatrix.needsUpdate = true;
       }
       // Kept-frame indices: the first frame of sewing, the first under gravity, and the settled endpoint.
@@ -756,7 +781,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();
     };
-  }, [source, recording, mountAt, headless, headMode, accessories, buttonFront, buttonDiameterMm, pipedFront, label, captureHook]);
+  }, [source, recording, mountAt, headless, headMode, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook]);
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));
