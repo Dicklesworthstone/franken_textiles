@@ -32,7 +32,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#2f5592"
+       "royal blue wool": "#22407c"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -79,7 +79,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#2f5592"
+       "royal blue wool": "#22407c"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -279,8 +279,8 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747",
-       "red wool": "#b0262a"
+       "dark blue wool": "#1a2140",
+       "red wool": "#9e1622"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -327,7 +327,7 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747"
+       "dark blue wool": "#1a2140"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -524,7 +524,7 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747"
+       "dark blue wool": "#1a2140"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1111,8 +1111,8 @@
      },
      "cloths": {
       "colours": {
-       "dark brown fur": "#3b2a20",
-       "red wool": "#b0262a"
+       "dark brown fur": "#2a1d16",
+       "red wool": "#9e1622"
       },
       "trims": {
        "soutache": "#d9b45a",
@@ -1159,8 +1159,8 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747",
-       "red wool": "#b0262a"
+       "dark blue wool": "#1a2140",
+       "red wool": "#9e1622"
       },
       "trims": {
        "soutache": "#d9b45a",
@@ -1205,7 +1205,7 @@
      "cloths": {
       "colours": {
        "brown fur": "#7a5a3c",
-       "dark blue wool": "#1d2747"
+       "dark blue wool": "#1a2140"
       },
       "trims": {
        "soutache": "#d9b45a",
@@ -1252,7 +1252,7 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747"
+       "dark blue wool": "#1a2140"
       },
       "trims": {
        "soutache": "#d9b45a",
@@ -1321,7 +1321,7 @@
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#2b4134"
+       "dark green wool": "#25392c"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1440,8 +1440,8 @@
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#2b4134",
-       "scarlet wool": "#c02a2a"
+       "dark green wool": "#25392c",
+       "scarlet wool": "#a8141f"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1579,9 +1579,9 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747",
+       "dark blue wool": "#1a2140",
        "gold lace": "#d9b45a",
-       "scarlet wool": "#c02a2a",
+       "scarlet wool": "#a8141f",
        "silver lace": "#d4d8d4"
       },
       "trims": {
@@ -1629,8 +1629,8 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747",
-       "scarlet wool": "#c02a2a"
+       "dark blue wool": "#1a2140",
+       "scarlet wool": "#a8141f"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1673,9 +1673,9 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747",
+       "dark blue wool": "#1a2140",
        "gold lace": "#d9b45a",
-       "scarlet wool": "#c02a2a",
+       "scarlet wool": "#a8141f",
        "silver lace": "#d4d8d4"
       },
       "trims": {
@@ -1723,8 +1723,8 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747",
-       "scarlet wool": "#c02a2a"
+       "dark blue wool": "#1a2140",
+       "scarlet wool": "#a8141f"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1771,7 +1771,7 @@
      "cloths": {
       "colours": {
        "crimson wool": "#5e1420",
-       "dark green wool": "#2b4134",
+       "dark green wool": "#25392c",
        "gold lace": "#d9b45a"
       },
       "trims": {
@@ -1820,7 +1820,7 @@
      "cloths": {
       "colours": {
        "black wool": "#1b1b1f",
-       "scarlet wool": "#c02a2a"
+       "scarlet wool": "#a8141f"
       },
       "trims": {
        "soutache": "#2f4636",
@@ -1863,9 +1863,9 @@
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#2b4134",
+       "dark green wool": "#25392c",
        "gold lace": "#d9b45a",
-       "scarlet wool": "#c02a2a"
+       "scarlet wool": "#a8141f"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1939,10 +1939,10 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#22408f",
-       "red wool": "#b0262a",
-       "yellow satin": "#e8c050",
-       "yellow wool": "#d9a62a"
+       "blue wool": "#182f80",
+       "red wool": "#9e1622",
+       "yellow satin": "#efbb1c",
+       "yellow wool": "#eab20a"
       },
       "trims": {
        "soutache": "#d9b45a",
@@ -2025,9 +2025,9 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#22408f",
-       "red wool": "#b0262a",
-       "yellow satin": "#e8c050"
+       "blue wool": "#182f80",
+       "red wool": "#9e1622",
+       "yellow satin": "#efbb1c"
       },
       "trims": {
        "soutache": "#d9b45a",
@@ -2119,9 +2119,9 @@
      },
      "cloths": {
       "colours": {
-       "blue wool": "#22408f",
-       "green wool": "#2f7a4f",
-       "pink wool": "#e07fa6",
+       "blue wool": "#182f80",
+       "green wool": "#1f6a3e",
+       "pink wool": "#dc5a8e",
        "white linen": "#ece6d6"
       },
       "trims": {

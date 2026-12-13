@@ -86,28 +86,30 @@ export function recordedPieces(flat, solved) {
 }
 
 // Every cloth named on a costume sheet. A sheet naming any other refuses to draw: add it here.
+// The stage's light lifts and greys every dye: these values are chosen so the rendered cloth matches the photos
+// (re-measured against them 2026-12-13), not as swatch colours.
 export const CLOTH_COLOURS = {
   // blues
-  "dark blue wool": "#1d2747", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#2f5592", "blue wool": "#22408f",
+  "dark blue wool": "#1a2140", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#22407c", "blue wool": "#182f80",
   "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78", "black velvet": "#141214",
   "navy black wool": "#121730",
   // reds
-  "madder red wool": "#761618", "red wool": "#b0262a", "scarlet wool": "#c02a2a", "crimson wool": "#5e1420",
+  "madder red wool": "#761618", "red wool": "#9e1622", "scarlet wool": "#a8141f", "crimson wool": "#5e1420",
   "red felt": "#9c1f1c", "rust felt": "#8a3b22",
   // greens
-  "dark green wool": "#2b4134", "green wool": "#2f7a4f", "bottle green wool": "#24503a",
+  "dark green wool": "#25392c", "green wool": "#1f6a3e", "bottle green wool": "#24503a",
   // others
   "black wool": "#1b1b1f", "black felt": "#1b1b1f", "teal wool": "#1d5c63", "teal felt": "#1d5c63",
-  "yellow wool": "#d9a62a", "pink wool": "#e07fa6", "white wool": "#ece6d6", "white linen": "#ece6d6",
+  "yellow wool": "#eab20a", "pink wool": "#dc5a8e", "white wool": "#ece6d6", "white linen": "#ece6d6",
   "white cotton": "#f3efe6", "natural linen": "#d9ceb4", "buckram": "#e6dcc4",
   // leather, fur, metal-look
   "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "rust-brown leather": "#6e4428", "black leather": "#232121", "suede": "#4f3a28",
-  "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#3b2a20", "black fur": "#1d1a18",
+  "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#2a1d16", "black fur": "#1d1a18",
   "grey wolf fur": "#9a8f80", "pewter vinyl": "#6e6c68", "bronze vinyl": "#8a6a3c", "horn-coloured felt": "#d8ccb0",
   // lace and braid as cloth (a lace belt, a lace-covered collar, a sabretache face)
   "gold lace": "#d9b45a", "silver lace": "#d4d8d4", "gold brocade": "#a8823a", "red velvet": "#9a1f24",
   "dark brown wool": "#4a3628", "brown wool": "#6b5a45",
-  "yellow satin": "#e8c050", "white satin": "#f2ead8", "red satin": "#c8322e", "gold cord": "#d9b45a",
+  "yellow satin": "#efbb1c", "white satin": "#f2ead8", "red satin": "#c8322e", "gold cord": "#d9b45a",
 };
 // A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and
 // half; a striped cloth (two colours and the stripe width in mm) in vertical stripes.

@@ -19,7 +19,7 @@
     "colours": {
      "brown leather": "#6b4226",
      "madder red wool": "#761618",
-     "royal blue wool": "#2f5592"
+     "royal blue wool": "#22407c"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -51,9 +51,9 @@
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark blue wool": "#1d2747",
+     "dark blue wool": "#1a2140",
      "madder red wool": "#761618",
-     "red wool": "#b0262a"
+     "red wool": "#9e1622"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -85,7 +85,7 @@
    "crown": 1.037,
    "cloths": {
     "colours": {
-     "dark blue wool": "#1d2747",
+     "dark blue wool": "#1a2140",
      "madder red wool": "#761618",
      "mid blue wool": "#2a3c78",
      "tan leather": "#a8835a"
@@ -199,9 +199,9 @@
    "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-0942d858b21a.json",
    "cloths": {
     "colours": {
-     "dark blue wool": "#1d2747",
-     "dark brown fur": "#3b2a20",
-     "red wool": "#b0262a"
+     "dark blue wool": "#1a2140",
+     "dark brown fur": "#2a1d16",
+     "red wool": "#9e1622"
     },
     "trims": {
      "soutache": "#d9b45a",
@@ -232,7 +232,7 @@
    "cloths": {
     "colours": {
      "brown fur": "#7a5a3c",
-     "dark blue wool": "#1d2747",
+     "dark blue wool": "#1a2140",
      "gold brocade": "#a8823a"
     },
     "trims": {
@@ -268,7 +268,7 @@
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark green wool": "#2b4134",
+     "dark green wool": "#25392c",
      "navy black wool": "#121730"
     },
     "trims": {
@@ -301,9 +301,9 @@
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark green wool": "#2b4134",
+     "dark green wool": "#25392c",
      "navy black wool": "#121730",
-     "scarlet wool": "#c02a2a"
+     "scarlet wool": "#a8141f"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -332,9 +332,9 @@
    ],
    "cloths": {
     "colours": {
-     "dark blue wool": "#1d2747",
+     "dark blue wool": "#1a2140",
      "gold lace": "#d9b45a",
-     "scarlet wool": "#c02a2a",
+     "scarlet wool": "#a8141f",
      "silver lace": "#d4d8d4"
     },
     "trims": {
@@ -364,9 +364,9 @@
    ],
    "cloths": {
     "colours": {
-     "dark blue wool": "#1d2747",
+     "dark blue wool": "#1a2140",
      "gold lace": "#d9b45a",
-     "scarlet wool": "#c02a2a",
+     "scarlet wool": "#a8141f",
      "silver lace": "#d4d8d4"
     },
     "trims": {
@@ -401,9 +401,9 @@
     "colours": {
      "black wool": "#1b1b1f",
      "crimson wool": "#5e1420",
-     "dark green wool": "#2b4134",
+     "dark green wool": "#25392c",
      "gold lace": "#d9b45a",
-     "scarlet wool": "#c02a2a"
+     "scarlet wool": "#a8141f"
     },
     "trims": {
      "soutache": "#2f4636",
@@ -432,9 +432,9 @@
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
-     "dark green wool": "#2b4134",
+     "dark green wool": "#25392c",
      "gold lace": "#d9b45a",
-     "scarlet wool": "#c02a2a"
+     "scarlet wool": "#a8141f"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -468,10 +468,10 @@
    "crown": 1.145,
    "cloths": {
     "colours": {
-     "blue wool": "#22408f",
-     "red wool": "#b0262a",
-     "yellow satin": "#e8c050",
-     "yellow wool": "#d9a62a"
+     "blue wool": "#182f80",
+     "red wool": "#9e1622",
+     "yellow satin": "#efbb1c",
+     "yellow wool": "#eab20a"
     },
     "trims": {
      "soutache": "#d9b45a",
