@@ -30,7 +30,10 @@ def zouave(m, f, size):
     it.frills(m, f, "#f3f0e8", shirt=True, collar=size == "child-5y", depth=.012)
     if size == "child-5y":
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
-        it.front_panel(m, f, "vest", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.55, lift=0.004, buttoned=True)
+        # photo: the vest hangs open over the white shirt, its right front's edge showing a row of brass buttons
+        it.shirt_front(m, f, z_lo=w - 0.01, half_width=.05)
+        it.front_panel(m, f, "vest_front", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.24,
+                       lift=0.004, buttoned=True, centre=-0.42, button_col=10)
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), belt_edge=edge)
@@ -147,8 +150,9 @@ def dress_tunic(m, f, size):
 
 
 def landsknecht(m, f, size):
-    top = it.tellerbarett(m, f, segments=["#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#e2b62c", "#151515", "#b3201c"],
-                          puffs=["#f3d36b", "#d12a26"], ring_colour="#151515", band_colour="#151515",
+    # photo: black and yellow quarters, a yellow one at the front slashed over red, the black ones over yellow
+    top = it.tellerbarett(m, f, segments=["#e2b62c", "#151515"] * 4,
+                          puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
                           plumes=["#e9c33a", "#d8301f"], radius=.15, depth=.42)
     it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
@@ -244,8 +248,9 @@ def main():
     if outfit == "viking":
         it.lacing(mesh, drape, pattern)
         # photo: the leather tunic's hem cut ragged into irregular points over the long undertunic
-        it.dagged_hem(mesh, drape, ["tunic::front", "tunic::back"], colours.get("suede", "#4f3a28"),
-                      depth=(0.03, 0.075) if size == "child-5y" else (0.022, 0.05))
+        it.dagged_hem(mesh, drape, ["tunic::front", "tunic::back"], "#6a4e36",
+                      depth=(0.04, 0.1) if size == "child-5y" else (0.03, 0.065),
+                      width=(0.03, 0.055) if size == "child-5y" else (0.025, 0.045))
     if outfit == "zouave-turban":
         it.zouave_buttonholes(mesh, drape, pattern)
     if outfit == "prussian-tunic":

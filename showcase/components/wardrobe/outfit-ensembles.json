@@ -12,7 +12,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-4fe8dd9f8e08.json",
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-8be7b1138192.json",
    "head": "smooth",
    "crown": 1.065,
    "cloths": {
@@ -45,7 +45,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-13fc268f4bab.json",
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-87e82a0df1ab.json",
    "head": "smooth",
    "crown": 1.068,
    "cloths": {
@@ -147,10 +147,10 @@
    }
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-72651d8ef682",
+   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-5b213b97aa12",
    "recording": {
     "sourcePc2Sha256": "1a5370e8c2dd8e9a4cd2d366ba9505f8cf77395b6cb6287978dced3e87e725a1",
-    "layoutIntegrity": "sha256-sqzFyGOc4rOHz4jknKYpts0NkpTUrnERQEebmRftlJM=",
+    "layoutIntegrity": "sha256-TMxJbSY3YlxHcJhjbDatl16X3Jh/MREgw55PZV+/84o=",
     "geometryIntegrity": "sha256-iRlYuW8mhtZGArFYNt+oXKbLJ3hiPPuXbaGLPfuIM1Q="
    },
    "garments": [
@@ -185,10 +185,10 @@
  },
  "hussar-pelisse": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-89bd9e02ebe0",
+   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-d98ac51ca532",
    "recording": {
     "sourcePc2Sha256": "41fe6494a969a8ac44f5abc776ac80a016df02751ca8769903deb8e23b91e4a9",
-    "layoutIntegrity": "sha256-ADHw8+F2KgeISgcQJC3jplqJkvRdIXuBofUOHMg9rRk=",
+    "layoutIntegrity": "sha256-0yVWwi+ZE13kNQaLg5oXKTx7QfVlDqGGDUT/Mb8F668=",
     "geometryIntegrity": "sha256-SCeCxd1nWcvKbZksEQzNwVXACDIuZK/Ik7vvF7CsmKs=",
     "rise": "26 mm with arms at 35°"
    },
@@ -217,10 +217,10 @@
    }
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-f76c99852e2f",
+   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-fb9db37897b2",
    "recording": {
     "sourcePc2Sha256": "35bf91f0467ce3211d80e60fc7727ca7e9aa4063846ceaf089fb2424dd238055",
-    "layoutIntegrity": "sha256-Ee4uFlBaeTZsV2kb5Keg9/tB08mg1F1jY4QeB4DCHC0=",
+    "layoutIntegrity": "sha256-j5AFlQ4gCvTi5CYGpSfYUa5p14RT3EVwRvUebD6D7ew=",
     "geometryIntegrity": "sha256-AvN4bm5jInR/zcgvup8WonhttQoJAUzemWYflgxpBms=",
     "rise": "26 mm with arms at 35°"
    },
@@ -463,7 +463,7 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-70b02bba6375.json",
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-d136c01f706a.json",
    "head": "smooth",
    "crown": 1.172,
    "cloths": {
@@ -494,7 +494,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-75c8253d49c0.json",
+   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-f5661fe7b46c.json",
    "head": "smooth",
    "crown": 1.136,
    "cloths": {
@@ -520,7 +520,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-3180f1ccd20b.json",
+   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-d2df56a23175.json",
    "head": "smooth",
    "crown": 1.12,
    "cloths": {

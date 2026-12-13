@@ -186,10 +186,10 @@ def _ostrich(mesh, pid, colour, root, reach, *, length, rise=0.35, droop=0.45, s
                 fan = rng.uniform(-0.55, 0.75)
                 d = sign * sd * math.cos(fan) + nrm * math.sin(fan) * 0.8 + tg * rng.uniform(0.35, 0.75)
                 d /= np.linalg.norm(d)
-                ln = length * 0.24 * full * rng.uniform(0.75, 1.15)
+                ln = length * 0.3 * full * rng.uniform(0.75, 1.15)
                 curl = ln * rng.uniform(0.25, 0.5)
                 pts = [base + d * ln * u - up * curl * u * u + tg * ln * 0.25 * u * u for u in np.linspace(0, 1, 6)]
-                w = 0.0026 * (0.6 + full)
+                w = 0.0042 * (0.6 + full)
                 start = len(verts)
                 for u, p in zip(np.linspace(0, 1, 6), pts):
                     half = w * (1.0 - 0.8 * u) / 2
@@ -198,6 +198,17 @@ def _ostrich(mesh, pid, colour, root, reach, *, length, rise=0.35, droop=0.45, s
                     a = start + 2 * i
                     faces += [(a, a + 2, a + 3), (a, a + 3, a + 1)]
     mesh.add(f"{pid}_barbs", "plume", colour, np.asarray(verts), np.asarray(faces))
+    # the soft body of the plume: two crossed ribbons along the shaft carrying a fur pile, so it reads full and fluffy
+    # from any side rather than as a fern of separate barbs
+    keep = np.arange(0, len(shaft), 2)
+    nrm_all = np.cross(side, tangent)
+    for o, across in enumerate((side, nrm_all)):
+        rows = []
+        for i in keep:
+            u = i / (len(shaft) - 1)
+            half = length * 0.1 * math.sin(math.pi * min(1.0, 0.08 + u * 1.05)) ** 0.6
+            rows.append([shaft[i] + across[i] * half * w - up * half * 0.25 * w * w for w in (-1.0, -0.5, 0.0, 0.5, 1.0)])
+        mesh.add(f"{pid}_fluff{o}", "fur", colour, *loft(np.asarray(rows), closed=False), pile=length * 0.07)
 
 
 def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, feathers, lean=None, soft=False):
@@ -583,7 +594,7 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
                 for v in np.linspace(0.0, 1.0, 7)]
 
     for k in range(8):
-        a0, a1 = TAU * k / 8, TAU * (k + 1) / 8
+        a0, a1 = TAU * (k - 0.5) / 8, TAU * (k + 0.5) / 8  # segment 0 centred on the front
         sweep = np.linspace(a0, a1, 13)
         # 30 and 52 mm openings on each of the eight 150 mm crown wedges.
         _slashed_sector(mesh, f"bonnet_top_{k}", segments[k], puffs[k%2], surface, a0, a1,
@@ -594,16 +605,16 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     # red sweeping out and up on the left
     back = np.array([0.0, 1.0, 0.0])
     for s_, colour in zip((-1, 1), plumes):
-        for j, da in enumerate((-0.28, 0.0, 0.3)):
+        for j, da in enumerate((-0.2, 0.25)):
             a = s_ * math.pi / 2 + da
             d = direction(a)
-            root = surface(.88, a) + up * 0.004
-            if s_ < 0:
-                reach, rise, droop = d * 0.9 + back * 0.25 - up * 0.1, 0.22, 0.62 + 0.08 * j
-            else:
-                reach, rise, droop = d * 0.85 + back * 0.3 + up * 0.25, 0.42, 0.3 + 0.07 * j
-            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, root, reach, length=(0.2 - 0.025 * abs(j - 1)) * big / .15,
-                     rise=rise, droop=droop, seed=5 + 3 * j + (s_ > 0))
+            root = surface(.9, a) + up * 0.004
+            if s_ < 0:  # the yellow falls past the right ear to the shoulder
+                reach, rise, droop = d * 0.8 + back * 0.15 + up * 0.15, 0.18, 0.85 + 0.12 * j
+            else:  # the red sweeps up and out over the left side, then falls
+                reach, rise, droop = d * 0.8 + back * 0.25 + up * 0.35, 0.4, 0.45 + 0.12 * j
+            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, root, reach, length=(0.29 - 0.04 * j) * big / .15,
+                     rise=rise, droop=droop, seed=5 + 3 * j + (s_ > 0), stations=44, barbs=4)
     return z0 + crown + 0.12
 
 
@@ -728,6 +739,19 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         v[:, 0] *= (plate or (0.06, 0.04))[0] / 2
         v[:, 1] *= (plate or (0.06, 0.04))[1] / 2
         _place(mesh, "belt_plate", "brass", metal, (v, f), p, side, up, front)
+        # a flat stamped plate, not a lump: a raised rim and an eagle with spread wings in relief (photo 3)
+        a, b = (plate or (0.06, 0.04))[0] / 2, (plate or (0.06, 0.04))[1] / 2
+        face = p + front * 0.0042
+        rim = [face + side * a * 0.9 * math.cos(t) + up * b * 0.88 * math.sin(t) for t in np.linspace(0, TAU, 41)]
+        mesh.add("belt_plate_relief", "brass", metal, *tube(rim, 0.0014, 6, cap=False))
+        for s in (-1, 1):
+            for k, lift in enumerate((0.0, -0.18, -0.36)):  # three rows of wing feathers
+                wing = [face + side * s * a * (0.1 + 0.55 * u) + up * b * (0.12 + lift + 0.42 * math.sin(math.pi * u * 0.85)
+                        - 0.1 * k * u) for u in np.linspace(0, 1, 9)]
+                mesh.add("belt_plate_relief", "brass", metal, *tube(wing, 0.0011 - 0.0002 * k, 5))
+        body = [face + up * b * y for y in (0.38, 0.1, -0.35, -0.55)]
+        mesh.add("belt_plate_relief", "brass", metal, *tube(body, 0.0019, 6))
+        mesh.add("belt_plate_relief", "brass", metal, *_placed_sphere(face + up * b * 0.5, 0.0026))
     elif buckle == "ring":
         t = angles(28)
         pts = [p + 0.022 * (math.cos(a) * side + math.sin(a) * up) for a in t] + [p + 0.022 * side]
@@ -1275,9 +1299,11 @@ def cotton_shirt(mesh, fig, pattern):
     mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], .0007, 5))
 
 
-def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lift, rows=12, buttoned=False):
+def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lift, rows=12, buttoned=False,
+                centre=0.0, button_col=6):
     """A layer seen in a jacket's opening (a shirt front, a vest): a patch of the dressed surface's shape just inside
-    the jacket, from z_lo to z_hi and half_angle either side of the front."""
+    the jacket, from z_lo to z_hi and half_angle either side of `centre` (radians from the front); `buttoned` puts
+    five brass buttons down column `button_col` of the 13 across (6 the middle, 12 the edge toward +angle)."""
     grid = []
     for z in np.linspace(z_lo, z_hi, rows):
         r = profile_body(fig, z)
@@ -1285,7 +1311,7 @@ def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lif
         if pid == "vest":
             spread += 1.22 * max(0, 1 - (z-z_lo)/.13)
         row = []
-        for a in np.linspace(-spread, spread, 13):
+        for a in np.linspace(centre - spread, centre + spread, 13):
             k = int(round(np.mod(a, TAU) / TAU * len(r))) % len(r)
             d = direction(a)
             row.append(np.array([fig.axis[0] + d[0] * (r[k] + lift), fig.axis[1] + d[1] * (r[k] + lift), z]))
@@ -1300,7 +1326,7 @@ def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lif
     if buttoned:
         for i in np.linspace(2, rows-2, 5, dtype=int):
             v, faces = sphere(.004, 6, 10)
-            mesh.add("vest_buttons", "brass", "#c9a24a", v + grid[i][6] + [0, -.003, 0], faces)
+            mesh.add("vest_buttons", "brass", "#c9a24a", v + grid[i][button_col] + [0, -.003, 0], faces)
 
 
 def profile_body(fig, z):
@@ -3086,7 +3112,7 @@ def dagged_hem(mesh, drape, instances, colour, *, depth=(0.025, 0.065), width=(0
                     row.append(top + np.array([0.0, 0.0, -1.0]) * reach + out * (0.0025 + 0.12 * reach))
                 rows.append(row)
             # a single sheet: the stage draws accessory materials two-sided
-            mesh.add(part, "leather", colour, *loft(np.asarray(rows), closed=False))
+            mesh.add(part, "cloth", colour, *loft(np.asarray(rows), closed=False))
             a += w
 
 

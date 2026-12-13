@@ -844,7 +844,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "009",
+     "round": "010",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -864,10 +864,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/child-5y/dolman/drape-21166cfded56",
+     "source": "/exhibits/outfits/hussar-dolman/child-5y/dolman/drape-edaf0839e215",
      "recording": {
       "sourcePc2Sha256": "f6d9d49afe43b0d15699d19adb0e9bc54b6dd94e91cf8d23558250d87c63bc68",
-      "layoutIntegrity": "sha256-LDHeZFG6rF2/rBPyxKtkr8Qgb9QdtdyRIZ8lErjz44c=",
+      "layoutIntegrity": "sha256-Nt5VUidL7VpR7+auL6DRH94mC3F24Gt9xLQMJaqKr3c=",
       "geometryIntegrity": "sha256-Qog8jBPMJJ1B8AnV4WVyB7pzFRpAZVU15r9w7Sw+OAk="
      },
      "cloths": {
@@ -894,7 +894,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "009",
+     "round": "010",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -914,10 +914,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/drape-184be04f241e",
+     "source": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/drape-47226cc94eb7",
      "recording": {
       "sourcePc2Sha256": "679e59a06d9072652f8d96dc6c8e59e90ee672f640e3eadac932fe5258a3f98e",
-      "layoutIntegrity": "sha256-p1xfzX73do4RYUsluVRdnGJ+G0wmL8B2a3ZCNtvaLeU=",
+      "layoutIntegrity": "sha256-62O/1kGMRDr3IcEAbjDrlthghko0w38SPULA2Hle53w=",
       "geometryIntegrity": "sha256-kcfiqtttZUJ78YKqDMYUsPay8GxC7I0xtpNmZCc+r7k="
      },
      "cloths": {
@@ -1031,7 +1031,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "009",
+     "round": "011",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -1051,10 +1051,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-21133605b1b8",
+     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-57fbb581967f",
      "recording": {
       "sourcePc2Sha256": "ff6891a2ca725b3d950c5b06d0abf729fa86cfaee86af49331ac9cabfd73c954",
-      "layoutIntegrity": "sha256-xI+D10EHui2khbRPF/Dsx3sEgB0pL56QXD+o2yu/SwY=",
+      "layoutIntegrity": "sha256-rJATJ1URldD9EobQFunh6A3PYVTyIL7BFIdijnUz9aM=",
       "geometryIntegrity": "sha256-UFom7aDiSMT8rtLHSBtX9y0Ygb0q7jFdmlfZstlQYTU="
      },
      "cloths": {
@@ -1121,7 +1121,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "008",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -1141,10 +1141,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/drape-cfdf6b0ff160",
+     "source": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/drape-bf9202f0a6ef",
      "recording": {
       "sourcePc2Sha256": "53a169b924b796981923720bf81754a8e2bd1125aa2898380755aa39a261682d",
-      "layoutIntegrity": "sha256-xJAD+6wloumWo0lSMeBqbCcjOfo000cs/YHD1H/O/Yo=",
+      "layoutIntegrity": "sha256-qzzDbOmi2Pwg7sr1QP2a4lQBPV9CSeRRXOcED8xPLMk=",
       "geometryIntegrity": "sha256-1QYCuelqLBzvNHkhKFLlrGs0CCf+0RDi+MCYojmn8Oo="
      },
      "cloths": {
@@ -1168,7 +1168,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "010",
+     "round": "012",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1188,10 +1188,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/child-5y/trousers/drape-dbee9a751d51",
+     "source": "/exhibits/outfits/hussar-pelisse/child-5y/trousers/drape-7e95d0587eee",
      "recording": {
       "sourcePc2Sha256": "6eec59e4ac7fa34fd485fa3956d3413dec61731a4e250f35ee2395305a7abec1",
-      "layoutIntegrity": "sha256-brlt4rUQ5nWp1tfIgmDxoiD4V7l1HUC3RjgfrSx3GRs=",
+      "layoutIntegrity": "sha256-Xp9MVguDDEZZapqPGZcjBRpg9u6AIT+asFtj5l1+7w8=",
       "geometryIntegrity": "sha256-YmpXo/msv8HRgXF0vUV8viA5sU2l+T3HSZ5HWWB+htw="
      },
      "cloths": {
