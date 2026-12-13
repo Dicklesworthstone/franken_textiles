@@ -131,6 +131,8 @@ export interface EncodeOptions {
 
 export interface DecodedFrameResult {
   positions: Float32Array;
+  /** Members of nontrivial seam groups in this frame, absent before sewing or with welding off. */
+  weldedVertices?: Uint8Array;
   atlasRgb: Float32Array;
   spectrumLog: Float32Array;
   vertexErrorMm: Float32Array;
@@ -836,7 +838,7 @@ export function applySeamWeldAndMeasure(
   seamPairs: Int32Array,
   n: number,
   weld: boolean,
-): { maxCrackMm: number; activePairs: number } {
+): { maxCrackMm: number; activePairs: number; weldedVertices?: Uint8Array } {
   let activePairs = 0;
   let maxCrackSq = 0;
   const parent = weld ? new Int32Array(n) : null;
@@ -872,6 +874,7 @@ export function applySeamWeldAndMeasure(
   }
 
   if (parent && activePairs > 0) {
+    const weldedVertices = new Uint8Array(n);
     const sum = new Float64Array(n * 3);
     const cnt = new Int32Array(n);
     for (let i = 0; i < n; i++) {
@@ -885,13 +888,14 @@ export function applySeamWeldAndMeasure(
     for (let i = 0; i < n; i++) {
       const r = parent[i];
       if (cnt[r] > 1) {
+        weldedVertices[i] = 1;
         const inv = 1 / cnt[r];
         decoded[i * 3] = sum[r * 3] * inv;
         decoded[i * 3 + 1] = sum[r * 3 + 1] * inv;
         decoded[i * 3 + 2] = sum[r * 3 + 2] * inv;
       }
     }
-    return { maxCrackMm: 0, activePairs };
+    return { maxCrackMm: 0, activePairs, weldedVertices };
   }
 
   return { maxCrackMm: Math.sqrt(maxCrackSq) * 1000, activePairs };
@@ -989,7 +993,9 @@ export function encodeDecodeFrame(
   }
 
   const positions = sampleAtlasToVertices(atlas, decodedChannels[0], decodedChannels[1], decodedChannels[2], bbox);
-  const { maxCrackMm, activePairs } = applySeamWeldAndMeasure(positions, frame, atlas.seamPairs, vertices, options.weldSeams);
+  const { maxCrackMm, activePairs, weldedVertices } = applySeamWeldAndMeasure(
+    positions, frame, atlas.seamPairs, vertices, options.weldSeams,
+  );
 
   const vertexErrorMm = new Float32Array(vertices);
   let sumSq = 0;
@@ -1010,6 +1016,7 @@ export function encodeDecodeFrame(
 
   return {
     positions,
+    weldedVertices,
     atlasRgb,
     spectrumLog,
     vertexErrorMm,

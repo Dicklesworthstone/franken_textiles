@@ -45,6 +45,8 @@ export interface SolverDrapeProps {
    *  `ftx-outfit-accessories/1` file built from the settled drape (scripts/outfit-accessories.py), shown on the
    *  settled garment only. */
   accessories?: string;
+  /** Wardrobe lighting, sewn-edge refinement and braid shading also apply to garments worn alone. */
+  wardrobe?: boolean;
   /** What the canvas is, for a screen reader. */
   label: string;
   /** A readable name for a packaged panel, such as "Front, right" for `dolman_front.R`. */
@@ -400,6 +402,7 @@ function smoothHead(body: T.BufferGeometry) {
 
 export default function SolverDrape(props: SolverDrapeProps) {
   const { source, recording, mountAt, headless, head: headMode, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook, className, pieceName } = props;
+  const wardrobe = props.wardrobe || !!accessories;
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
@@ -469,7 +472,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
     // Hands the camera back to the film; set once the recording has loaded.
     let followAgain = () => {};
     const studio = lightStudio(renderer, scene, "warm");
-    if (accessories) {
+    if (wardrobe) {
       // Keep the darkest folds readable alongside polished metal and white linen.
       renderer.toneMapping = T.AgXToneMapping;
       renderer.toneMappingExposure = 1.18;
@@ -486,7 +489,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
     let span = 0.5, reach = 0.34, aspect = 1, steered = false;
     // Where the form stands in the solver's frame: its floor height and the middle of its footprint.
     const stand = new T.Vector3();
-    const shadows = accessories && costumeShadows(renderer);
+    const shadows = wardrobe && costumeShadows(renderer);
     if (shadows) disposables.push(shadows);
     let dressed = false, orienting = false;
     const draw = () => dressed && shadows ? shadows.draw(scene, camera) : renderer.render(scene, camera);
@@ -783,7 +786,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const cordMaterial = (kind: string) => {
         if (!cordMaterials.has(kind)) {
           const m = new T.MeshStandardMaterial({ roughness: .72, metalness: .12, vertexColors: true });
-          if (worn) {
+          if (wardrobe) {
             // Lay opposed yarns along the two lobes of the soutache. The fine
             // diagonal ribs disappear at a distance before they can shimmer.
             m.onBeforeCompile = shader => {
@@ -830,7 +833,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand).filter(cord => !(pipedFront && cord.kind === "soutache" &&
         cord.instance?.split("::").at(-1) === (pipedFront === "L" ? "front.R" : "front.L"))).map(cord => {
         const count = cord.anchors.length / 3;
-        const width = (worn && cord.kind === "soutache" ? Math.max(2.6, cord.width_mm) : cord.width_mm) / 1000;
+        const width = cord.width_mm / 1000;
         const braid = width >= .003;
         // Two raised cords with a central channel for the stitching, or a single
         // rounded piping on a narrow edge. x spans the cut width, y is relief.
@@ -840,7 +843,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const sides = profile.length, geometry = new T.BufferGeometry();
         const vertices = new T.BufferAttribute(new Float32Array(count*sides*3), 3).setUsage(T.DynamicDrawUsage);
         const shades = new T.BufferAttribute(new Float32Array(count*sides*3), 3);
-        const yarn = worn ? new T.BufferAttribute(new Float32Array(count*sides*2), 2) : null;
+        const yarn = wardrobe ? new T.BufferAttribute(new Float32Array(count*sides*2), 2) : null;
         const prior = new T.Vector3(), sample = new T.Vector3();
         let length = 0;
         const indices: number[] = [];
@@ -894,6 +897,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const place = new T.Matrix4(), spot = new T.Vector3(), up = new T.Vector3(0, 0, 1), turn = new T.Quaternion();
       const squash = new T.Vector3(1, 1, domed ? 1 : buttonDiameterMm ? .84 : .55);
       const mate = new T.Vector3(), toggle = new T.Vector3(.69, .69, .67);
+      const ownNormal = new T.Vector3();
       function carryTrim(thickness: number) {
         for (const cord of cords) cord.update(thickness);
         let count = 0;
@@ -902,11 +906,16 @@ export default function SolverDrape(props: SolverDrapeProps) {
           const lift = thickness/2 + (partner !== undefined ? .003 : buttonDiameterMm && !domed ? radius*.95 : .0016);
           carried(...button.anchor, lift, spot);
           if (partner !== undefined) {
+            // Sampling the mate changes the shared face normal. Each open half
+            // follows its own panel until the two anchors meet.
+            ownNormal.copy(normal);
             carried(...fasteners[partner].anchor, lift, mate);
             if (spot.distanceToSquared(mate) < .007 ** 2) {
               if (k > partner) return;
               spot.lerp(mate, .5);
+              if (ownNormal.dot(normal) > 0) ownNormal.add(normal).normalize();
             }
+            normal.copy(ownNormal);
           }
           buttons.setMatrixAt(count++, place.compose(spot, turn.setFromUnitVectors(up, normal), partner !== undefined ? toggle : squash));
         });
@@ -917,7 +926,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const wrapped = stageStart(drape, 2), hung = frameCount - 1;
       let firstHung = frameCount - 1;
       for (let i = 0; i < frameCount; i++) if (stageOf(drape, i) === 3) { firstHung = i; break; }
-      const surface = extras ? {
+      const surface = wardrobe ? {
         points: Float32Array.from(body.getAttribute("position").array,
           (x, i) => x - FORM_INSET * body.getAttribute("normal").array[i]),
         triangles: body.getIndex()!.array,
@@ -933,7 +942,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, panelFabrics, edge: look.edge ?? "hem",
-            roundOutline: !!extras, form: () => extras?.visible ? surface : undefined });
+            roundOutline: wardrobe, form: () => dressed ? surface : undefined });
           garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;
           for (const [kind, m] of cordMaterials) m.color.set(next.cloths?.trims?.[kind] ?? look.cord ?? "#cfa648");
           buttonMaterial.color.set(look.button ?? "#a98a43");
@@ -948,7 +957,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           upright(sourceIndex);
           if(onBoard)arrange(points);
           mount.visible=!onBoard;
-          dressed = !!extras && index === frameCount - 1;
+          dressed = wardrobe && index === frameCount - 1;
           if (extras) extras.visible = dressed;
           garment!.update(points); carryTrim(look.fabric.thickness);
           threads.visible = stage === 1; if (threads.visible) carryThreads();
@@ -984,7 +993,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();
     };
-  }, [source, recording, mountAt, headless, headMode, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook]);
+  }, [source, recording, mountAt, headless, headMode, wardrobe, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook]);
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));

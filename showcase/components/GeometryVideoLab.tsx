@@ -22,11 +22,13 @@ import {
 } from "./geometry-video/codec";
 import {
   createWebGpuLuma3wPlayer,
+  garmentFraming,
   type WebGpuLuma3wPlayer,
 } from "./geometry-video/webgpuPlayer";
 import "./geometry-video.css";
 
 type GarmentId = "bolero" | "trousers";
+type PreviewFrame = DecodedFrameResult & { viewBounds: BBox3 };
 
 interface ExhibitMeta extends GarmentMeshDescriptor {
   frames: number[];
@@ -145,7 +147,7 @@ function WebGpuLumaViewport({
   onFallback,
 }: {
   exhibit: LoadedExhibit | null;
-  decoded: DecodedFrameResult | null;
+  decoded: PreviewFrame | null;
   onFallback: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -161,10 +163,14 @@ function WebGpuLumaViewport({
     const canvas = canvasRef.current;
     if (!canvas || !exhibit) return;
     let cancelled = false;
-    canvas.width = canvas.clientWidth || 440;
-    canvas.height = canvas.clientHeight || 370;
+    const size = () => {
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      return [Math.round((canvas.clientWidth || 440) * scale), Math.round((canvas.clientHeight || 370) * scale)] as const;
+    };
+    [canvas.width, canvas.height] = size();
 
-    createWebGpuLuma3wPlayer(canvas, exhibit.atlas, exhibit.meta, exhibit.bbox).then(player => {
+    const fallback = () => { if (!cancelled) onFallbackRef.current(); };
+    createWebGpuLuma3wPlayer(canvas, exhibit.atlas, exhibit.meta, exhibit.bbox, fallback).then(player => {
       if (cancelled) {
         player?.dispose();
         return;
@@ -174,19 +180,18 @@ function WebGpuLumaViewport({
         return;
       }
       playerRef.current = player;
+      player.resize(...size());
       const cur = latestDecodedRef.current;
       if (cur) {
         const c = camRef.current;
-        setUploadMs(player.uploadAtlasRgbAndRender(cur.atlasRgb, c.yaw, c.pitch, c.zoom));
+        setUploadMs(player.uploadAtlasRgbAndRender(cur, c.yaw, c.pitch, c.zoom));
       }
-    }).catch(() => {
-      if (!cancelled) onFallbackRef.current();
-    });
+    }).catch(fallback);
 
     const ro = new ResizeObserver(() => {
       const p = playerRef.current;
       if (!p || !canvas) return;
-      p.resize(canvas.clientWidth || 440, canvas.clientHeight || 370);
+      p.resize(...size());
       const c = camRef.current;
       p.render(c.yaw, c.pitch, c.zoom);
     });
@@ -204,7 +209,7 @@ function WebGpuLumaViewport({
     const p = playerRef.current;
     if (!p || !decoded) return;
     const c = camRef.current;
-    setUploadMs(p.uploadAtlasRgbAndRender(decoded.atlasRgb, c.yaw, c.pitch, c.zoom));
+    setUploadMs(p.uploadAtlasRgbAndRender(decoded, c.yaw, c.pitch, c.zoom));
   }, [decoded]);
 
   return (
@@ -248,7 +253,7 @@ function WebGpuLumaViewport({
       />
       <div className="gv-viewport-note">
         WebGPU WGSL `textureLoad` (3W×H `rgba16float`) + live 4-neighbor finite-diff normals
-        {uploadMs !== null ? ` · ${uploadMs.toFixed(2)} ms upload+draw` : ""}
+        {uploadMs !== null ? ` · ${uploadMs.toFixed(2)} ms CPU pack and submit` : ""}
       </div>
     </div>
   );
@@ -262,7 +267,7 @@ function GarmentViewport({
   showGhost,
 }: {
   exhibit: LoadedExhibit | null;
-  decoded: DecodedFrameResult | null;
+  decoded: PreviewFrame | null;
   frameIdx: number;
   showHeatmap: boolean;
   showGhost: boolean;
@@ -273,6 +278,7 @@ function GarmentViewport({
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     controls: OrbitControls;
+    reframe: (bounds: BBox3) => void;
     decGeo: THREE.BufferGeometry;
     decMesh: THREE.Mesh;
     refGeo: THREE.BufferGeometry;
@@ -307,18 +313,27 @@ function GarmentViewport({
       0.01,
       20,
     );
-    const b = exhibit.bbox;
-    const cx = 0.5 * (b.min[0] + b.max[0]);
-    const cy = 0.5 * (b.min[1] + b.max[1]);
-    const cz = 0.5 * (b.min[2] + b.max[2]);
-    const span = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
-    camera.position.set(cx + span * 0.42, cz + span * 0.25, -cy + span * 1.65);
+    camera.position.set(0.42, 0.25, 1.65).normalize();
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.target.set(cx, cz, -cy);
-    controls.update();
+    let viewBounds = exhibit.bbox, distance = 1;
+    const centre = new THREE.Vector3();
+    const reframe = (bounds: BBox3) => {
+      viewBounds = bounds;
+      const view = garmentFraming(bounds, camera.aspect);
+      // Preserve the visitor's orbit, pan and relative zoom across the cut-to-sewn transition.
+      camera.position.sub(controls.target).multiplyScalar(view.distance / distance);
+      controls.target.sub(centre);
+      centre.set(view.x, view.z, -view.y);
+      controls.target.add(centre);
+      camera.position.add(controls.target);
+      distance = view.distance;
+      camera.far = Math.max(20, distance * 4);
+      camera.updateProjectionMatrix();
+      controls.update();
+    };
 
     scene.add(new THREE.HemisphereLight(0xfaf6ec, 0x263842, 0.95));
     const key = new THREE.DirectionalLight(0xfff6e5, 1.45);
@@ -367,6 +382,7 @@ function GarmentViewport({
       scene,
       camera,
       controls,
+      reframe,
       decGeo,
       decMesh,
       refGeo,
@@ -382,7 +398,7 @@ function GarmentViewport({
       const w = host.clientWidth || 420;
       const h = host.clientHeight || 370;
       camera.aspect = w / Math.max(1, h);
-      camera.updateProjectionMatrix();
+      reframe(viewBounds);
       renderer.setSize(w, h);
     });
     ro.observe(host);
@@ -416,6 +432,8 @@ function GarmentViewport({
     (s.posAttr.array as Float32Array).set(decoded.positions);
     s.posAttr.needsUpdate = true;
     s.decGeo.computeVertexNormals();
+    s.decGeo.computeBoundingSphere();
+    s.reframe(decoded.viewBounds);
 
     const cols = s.colAttr.array as Float32Array;
     if (showHeatmap) {
@@ -441,6 +459,7 @@ function GarmentViewport({
     if (refFrame) {
       (s.refPosAttr.array as Float32Array).set(refFrame);
       s.refPosAttr.needsUpdate = true;
+      s.refGeo.computeBoundingSphere();
     }
     s.refMesh.visible = showGhost;
   }, [exhibit, decoded, frameIdx, showHeatmap, showGhost]);
@@ -559,16 +578,18 @@ export default function GeometryVideoLab() {
     return noisy;
   }, [exhibit, frameIdx, injectRinging]);
 
-  const decoded = useMemo<DecodedFrameResult | null>(() => {
+  const decoded = useMemo<PreviewFrame | null>(() => {
     if (!exhibit || !activeFrame) return null;
-    return encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, {
+    const frame = encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, {
       freqCutoff,
       bits,
       harmonicGutter,
       simulate420,
       weldSeams,
     });
-  }, [exhibit, activeFrame, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+    const reference = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
+    return { ...frame, viewBounds: computeSequenceBBox([reference], exhibit.meta.vertices) };
+  }, [exhibit, activeFrame, frameIdx, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
 
   const wrinkles = useMemo<WrinkleDiagnosticsReport | null>(() => {
     if (!exhibit || !activeFrame) return null;
@@ -955,7 +976,12 @@ export default function GeometryVideoLab() {
                 className="gv-btn"
                 aria-pressed={useWebGpu}
                 disabled={webGpuUnsupported}
-                onClick={() => setUseWebGpu(v => !v)}
+                onClick={() => {
+                  // The heatmap and wireframe are available on the decoded mesh only.
+                  setShowHeatmap(false);
+                  setShowGhost(false);
+                  setUseWebGpu(v => !v);
+                }}
               >
                 {webGpuUnsupported ? "WebGPU unavailable" : "WebGPU 3W×H shader"}
               </button>

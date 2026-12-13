@@ -61,8 +61,49 @@ test("2D orthonormal DCT-II / IDCT-II round-trips to machine precision on non-sq
   assert.ok(maxErr < 1e-6, `DCT/IDCT round-trip maxErr=${maxErr}`);
 });
 
+test("seam upload closes a three-panel junction, then reopens just the released edge", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const gpu = await loadTsModule("components/geometry-video/webgpuPlayer.ts");
+  const seamPairs = new Int32Array([1, 0, 2, 1]);
+  const { slots, pack } = gpu.createSeamUpload({ vertices: 4, seamPairs });
+  assert.equal(slots[3], 0);
+  const frame = (x, weld = true) => {
+    const positions = new Float32Array([0,0,0, 1,0,0, 5,0,0, 3,0,0]);
+    const reference = new Float32Array(12);
+    reference[6] = x;
+    const result = codec.applySeamWeldAndMeasure(positions, reference, seamPairs, 4, weld);
+    return pack({ positions, ...result });
+  };
+  const joined = frame(0);
+  for (const slot of slots.slice(0, 3)) {
+    assert.deepEqual(Array.from(joined.slice(4 * slot - 4, 4 * slot)), [2, 0, 0, 1]);
+  }
+  const open = frame(0.02);
+  assert.equal(open[4 * slots[2] - 1], 0);
+  assert.equal(open[4 * slots[0] - 4], 0.5);
+  assert.equal(frame(0, false), null);
+});
+
+test("the preview follows the sewn garment and keeps its orbit in a portrait card", async () => {
+  const gpu = await loadTsModule("components/geometry-video/webgpuPlayer.ts");
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  for (const name of ["bolero", "trousers"]) {
+    const { meta, frames } = await loadExhibit(name);
+    const all = codec.computeSequenceBBox(frames, meta.vertices);
+    const bounds = codec.computeSequenceBBox([frames.at(-1)], meta.vertices);
+    const wide = gpu.garmentFraming(bounds, 1.5);
+    const narrow = gpu.garmentFraming(bounds, 0.6);
+    assert.ok(wide.distance < gpu.garmentFraming(all, 1.5).distance);
+    assert.ok(narrow.distance > wide.distance);
+    const radius = Math.hypot(...bounds.max.map((v, i) => v - bounds.min[i])) / 2;
+    assert.ok(radius / narrow.distance < Math.sin(Math.atan(Math.tan(Math.PI / 10) * 0.6)));
+    assert.equal(wide.z, (bounds.min[2] + bounds.max[2]) / 2);
+  }
+});
+
 test("bolero & trousers real exhibits compress cleanly, weld seams to 0.0000 mm, and prove all 4 traps", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const gpu = await loadTsModule("components/geometry-video/webgpuPlayer.ts");
   for (const name of ["bolero", "trousers"]) {
     const { meta, frames, rawBytes } = await loadExhibit(name);
     const atlas = codec.buildPatternAtlas(meta, frames[0], 64, 64, frames[frames.length - 1]);
@@ -87,6 +128,15 @@ test("bolero & trousers real exhibits compress cleanly, weld seams to 0.0000 mm,
     assert.ok(unwelded.activeSeamPairs > 50);
     assert.ok(unwelded.maxSeamCrackMm > 0.2);
     assert.equal(withHarmonic.maxSeamCrackMm, 0);
+    const upload = gpu.createSeamUpload(atlas);
+    const packed = upload.pack(withHarmonic);
+    assert.equal(packed.length, new Set(atlas.seamPairs).size * 4);
+    for (const v of atlas.seamPairs) {
+      const offset = (upload.slots[v] - 1) * 4;
+      assert.equal(packed[offset + 3], withHarmonic.weldedVertices[v]);
+      for (let c = 0; c < 3; c++) assert.equal(packed[offset + c], withHarmonic.positions[3 * v + c]);
+    }
+    assert.equal(upload.pack(unwelded), null);
 
     // 3. YUV 4:2:0 trap demonstrably degrades spatial accuracy vs full 4:4:4 / 3W×H luma
     const full444 = codec.encodeDecodeFrame(atlas, meta, drapedFrame, bbox, {
@@ -146,6 +196,14 @@ test("10-bit 3W×H luma shader math & live 4-neighbor finite-difference normals 
   assert.equal(gpu.f32ToF16(0), 0x0000);
   assert.equal(gpu.f32ToF16(1), 0x3c00);
   assert.equal(gpu.f32ToF16(0.5), 0x3800);
+  assert.equal(gpu.f32ToF16(0.5 + 2 ** -12), 0x3800);
+  assert.equal(gpu.f32ToF16(0.5 + 3 * 2 ** -12), 0x3802);
+  assert.equal(gpu.f32ToF16(1 - 2 ** -12), 0x3c00);
+  assert.equal(gpu.f32ToF16(2 ** -25), 0);
+  assert.equal(gpu.f32ToF16(3 * 2 ** -25), 2);
+  assert.equal(gpu.f32ToF16(2 ** -14 - 2 ** -25), 0x400);
+  assert.throws(() => gpu.packAtlasRgbToLuma3wF16(new Float32Array(5), 2, 1), /channels/);
+  assert.throws(() => gpu.packAtlasRgbToLuma3wF16(new Float32Array([0, NaN, 0]), 1, 1), /finite/);
 
   // Verify 10-bit 3W×H luma decode + 4-neighbor normals on real draped bolero.
   const { meta, frames } = await loadExhibit("bolero");
@@ -320,6 +378,30 @@ test("the sewn ensemble keeps both skins on their own sides of the trouser folds
   assert.ok(normal.dot(v(pos,j+n).sub(p)) <= 0);
   if (v(pos,j).equals(v(pos,j+n))) assert.ok(shell.clearance.collapsedVertices > 0);
   shell.dispose();
+});
+
+test("material changes retain independent yarn and leather pixels, repeat and sampling state", async () => {
+  const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
+  const hashes = new Set();
+  for (const make of [n => weave.weaveMaps("twill", n), n => weave.weaveMaps("plain", n), weave.leatherMaps]) {
+    const first = make(2);
+    const hash = maps => createHash("sha256").update(maps.colour.image.data).update(maps.normal.image.data).digest("hex");
+    const expected = hash(first);
+    hashes.add(expected);
+    for (const tex of Object.values(first)) {
+      tex.image.data.fill(0);
+      tex.repeat.set(3, 5);
+      tex.dispose();
+    }
+    const next = make(4);
+    assert.equal(hash(next), expected);
+    for (const tex of Object.values(next)) {
+      assert.equal(tex.anisotropy, 4);
+      assert.deepEqual(tex.repeat.toArray(), [1, 1]);
+      tex.dispose();
+    }
+  }
+  assert.equal(hashes.size, 3);
 });
 
 test("a satin panel keeps its own finish through refinement and the cut rim carries the panel dye", async () => {

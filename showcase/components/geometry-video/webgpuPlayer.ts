@@ -1,13 +1,13 @@
 /**
  * Hardware-accelerated WebCodecs `VideoDecoder` + WebGPU `3W×H` Luma-Packed Geometry Video Player.
  *
- * Pipeline (zero CPU vertex streaming, zero normal stream):
+ * Pipeline (no normal stream):
  * 1. A single `3W × H` grayscale luma texture stores `[X | Y | Z]` side-by-side (100% immune to
  *    YUV 4:2:0 chroma subsampling).
  * 2. Hardware-decoded `VideoFrame`s from `VideoDecoder` (10-bit AV1 / HEVC produced by
  *    `ftx viewer SIMDIR --export-y4m`) upload straight to GPU memory via
- *    `device.queue.copyExternalImageToTexture` (< 0.2 ms, zero CPU readback), OR live decoded
- *    `.ftxgv` frames upload via `device.queue.writeTexture` into the same `rgba16float` texture.
+ *    `device.queue.copyExternalImageToTexture`. The lab uploads its decoded atlas via
+ *    `device.queue.writeTexture` plus canonical positions for sewn vertices only.
  * 3. The WGSL vertex shader runs `textureLoad` (WGSL equivalent of `texelFetch`) clamped strictly
  *    inside each vertex's own sewing-panel tile and computes smooth normals live via 4-neighbor
  *    finite differences `normalize(cross(P(u+1,v)-P(u-1,v), P(u,v+1)-P(u,v-1)))`.
@@ -16,7 +16,7 @@
  * - Strictly display & GPU web-replay transport; never authoritative for measurements or contact.
  */
 
-import type { BBox3, GarmentMeshDescriptor, PatternAtlas } from "./codec";
+import type { BBox3, DecodedFrameResult, GarmentMeshDescriptor, PatternAtlas } from "./codec";
 
 /** WGSL vertex + fragment shader: `textureLoad` on `3W×H` luma atlas + 4-neighbor live normals. */
 export const LUMA_3W_WGSL = /* wgsl */ `
@@ -24,16 +24,18 @@ struct Uniforms {
   mvp: mat4x4<f32>,
   bbox_min: vec4<f32>,   // .xyz = min (m), .w = atlas_width
   bbox_span: vec4<f32>,  // .xyz = span (m), .w = atlas_height
-  light_dir: vec4<f32>,  // .xyz = key light (Z-up world)
+  light_dir: vec4<f32>,  // .xyz = key light (Z-up world), .w = frame has seam corrections
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var uLumaTex: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> seams: array<vec4<f32>>;
 
 struct VertexIn {
   @location(0) atlas_uv: vec2<f32>,     // (vertU - 0.5, vertV - 0.5)
   @location(1) tile_bounds: vec4<f32>,  // (x0, y0, x0 + w - 1, y0 + h - 1)
   @location(2) color: vec3<f32>,
+  @location(3) seam_slot: u32,
 };
 
 struct VertexOut {
@@ -72,9 +74,17 @@ fn sample_panel_pos(u_in: f32, v_in: f32, bounds: vec4<f32>) -> vec3<f32> {
   return u.bbox_min.xyz + norm_pos * u.bbox_span.xyz;
 }
 
+fn garment_position(vin: VertexIn) -> vec3<f32> {
+  if (u.light_dir.w > 0.0 && vin.seam_slot != 0u) {
+    let correction = seams[vin.seam_slot - 1u];
+    if (correction.w > 0.0) { return correction.xyz; }
+  }
+  return sample_panel_pos(vin.atlas_uv.x, vin.atlas_uv.y, vin.tile_bounds);
+}
+
 @vertex
 fn vs_main(vin: VertexIn) -> VertexOut {
-  let p = sample_panel_pos(vin.atlas_uv.x, vin.atlas_uv.y, vin.tile_bounds);
+  let p = garment_position(vin);
   // Live 4-neighbor finite-difference normal strictly inside owning panel tile (0 B normal stream).
   let p_r = sample_panel_pos(vin.atlas_uv.x + 1.0, vin.atlas_uv.y, vin.tile_bounds);
   let p_l = sample_panel_pos(vin.atlas_uv.x - 1.0, vin.atlas_uv.y, vin.tile_bounds);
@@ -116,16 +126,14 @@ export function f32ToF16(val: number): number {
   const clamped = Math.min(1, val);
   _f32Scratch[0] = clamped;
   const bits = _u32Scratch[0];
-  const sign = (bits >>> 16) & 0x8000;
   const exp = ((bits >>> 23) & 0xff) - 127 + 15;
-  let frac = (bits >>> 13) & 0x03ff;
-  if (exp <= 0) {
-    if (exp < -10) return sign;
-    frac = ((bits & 0x007fffff) | 0x00800000) >>> (14 - exp);
-    return sign | frac;
-  }
-  if (exp >= 31) return sign | 0x7c00;
-  return sign | (exp << 10) | frac;
+  if (exp < -10) return 0;
+  // Round to nearest, ties to even. Addition carries into the next exponent,
+  // including the transition from the last subnormal to the first normal.
+  const shift = exp <= 0 ? 14 - exp : 13;
+  const mantissa = (bits & 0x7fffff) | (exp <= 0 ? 0x800000 : 0);
+  const bias = (1 << (shift - 1)) - 1 + ((mantissa >>> shift) & 1);
+  return (Math.max(0, exp) << 10) + ((mantissa + bias) >>> shift);
 }
 
 /**
@@ -139,6 +147,10 @@ export function packAtlasRgbToLuma3wF16(
   reuse?: Uint16Array,
 ): Uint16Array {
   const w3 = width * 3;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || atlasRgb.length !== w3 * height) {
+    throw new RangeError("Expected three atlas channels per pixel and positive integer dimensions");
+  }
   const needed = w3 * height * 4;
   const out = reuse && reuse.length === needed ? reuse : new Uint16Array(needed);
   const oneHalf = 0x3c00; // 1.0 in binary16
@@ -146,7 +158,9 @@ export function packAtlasRgbToLuma3wF16(
     for (let x = 0; x < width; x++) {
       const s = (y * width + x) * 3;
       for (let c = 0; c < 3; c++) {
-        const h = f32ToF16(atlasRgb[s + c]);
+        const sample = atlasRgb[s + c];
+        if (!Number.isFinite(sample)) throw new RangeError("Non-finite atlas sample");
+        const h = f32ToF16(sample);
         const d = (y * w3 + c * width + x) * 4;
         out[d] = h;
         out[d + 1] = h;
@@ -280,6 +294,7 @@ const PANEL_TINTS: [number, number, number][] = [
 
 // Minimal WebGPU type aliases so showcase compiles cleanly without @webgpu/types installed.
 interface GpuLikeDevice {
+  lost: Promise<{ reason: string }>;
   createShaderModule(desc: { code: string }): unknown;
   createBuffer(desc: { size: number; usage: number; mappedAtCreation?: boolean }): {
     getMappedRange(): ArrayBuffer;
@@ -312,12 +327,51 @@ interface GpuLikeDevice {
   destroy(): void;
 }
 
+type LabFrame = Pick<DecodedFrameResult, "atlasRgb" | "positions" | "weldedVertices"> & { viewBounds: BBox3 };
+
+/** Frame the current reference pose independently of the sequence-wide quantization box.
+ * A sphere around its bounds stays in view throughout an orbit, including in narrow cards. */
+export function garmentFraming(bounds: BBox3, aspect: number) {
+  const { min, max } = bounds;
+  const radius = 0.5 * Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+  const halfFov = Math.atan(Math.tan(Math.PI / 10) * Math.min(1, aspect));
+  return {
+    x: (max[0] + min[0]) / 2, y: (max[1] + min[1]) / 2, z: (max[2] + min[2]) / 2,
+    distance: Math.max(radius, 0.05) * 1.06 / Math.sin(halfFov),
+  };
+}
+
+/** A vertex may appear in several seam pairs. Give it one permanent, one-based slot.
+ * Only the frame's actual welds override the texture, so unsewn edges stay open. */
+export function createSeamUpload(atlas: Pick<PatternAtlas, "vertices" | "seamPairs">) {
+  const vertices = Int32Array.from(new Set(atlas.seamPairs));
+  const slots = new Uint32Array(atlas.vertices);
+  vertices.forEach((v, i) => { slots[v] = i + 1; });
+  // WebGPU requires a non-empty binding even on seamless panels.
+  const data = new Float32Array(Math.max(vertices.length, 1) * 4);
+  function pack({ positions, weldedVertices }: LabFrame) {
+    if (!weldedVertices || !vertices.length) return null;
+    if (weldedVertices.length !== atlas.vertices || positions.length !== atlas.vertices * 3) {
+      throw new RangeError("Seam corrections do not match the player mesh");
+    }
+    for (let i = 0; i < vertices.length; i++) {
+      const v = vertices[i];
+      data[4 * i] = positions[3 * v];
+      data[4 * i + 1] = positions[3 * v + 1];
+      data[4 * i + 2] = positions[3 * v + 2];
+      data[4 * i + 3] = weldedVertices[v];
+    }
+    return data;
+  }
+  return { slots, byteLength: data.byteLength, pack };
+}
+
 export interface WebGpuLuma3wPlayer {
   readonly backend: "webgpu";
   readonly videoWidth: number;
   readonly videoHeight: number;
   /** Upload a live normalized W×H RGB atlas as `3W×H` `rgba16float` luma & render one frame. */
-  uploadAtlasRgbAndRender(atlasRgb: Float32Array, yaw: number, pitch: number, zoom: number): number;
+  uploadAtlasRgbAndRender(frame: LabFrame, yaw: number, pitch: number, zoom: number): number;
   /** Zero-CPU-copy WebCodecs `VideoFrame` GPU upload via `copyExternalImageToTexture` + render. */
   uploadVideoFrameAndRender(frame: VideoFrame, yaw: number, pitch: number, zoom: number): number;
   /** Re-render current GPU luma texture with updated orbit camera angles. */
@@ -335,12 +389,16 @@ export async function createWebGpuLuma3wPlayer(
   atlas: PatternAtlas,
   mesh: GarmentMeshDescriptor,
   bbox: BBox3,
+  onDeviceLost?: () => void,
 ): Promise<WebGpuLuma3wPlayer | null> {
   const nav = navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ requestDevice(): Promise<GpuLikeDevice> } | null>; getPreferredCanvasFormat(): string } };
   if (!nav.gpu) return null;
   const adapter = await nav.gpu.requestAdapter();
   if (!adapter) return null;
   const device = await adapter.requestDevice();
+  if (onDeviceLost) {
+    void device.lost.then(info => { if (info.reason !== "destroyed") onDeviceLost(); });
+  }
   const ctx = canvas.getContext("webgpu") as { configure(desc: unknown): void; getCurrentTexture(): { createView(): unknown } } | null;
   if (!ctx) {
     device.destroy();
@@ -355,18 +413,26 @@ export async function createWebGpuLuma3wPlayer(
   const GPUBufferUsageVertex = 0x0020;
   const GPUBufferUsageIndex = 0x0010;
   const GPUBufferUsageUniform = 0x0040;
+  const GPUBufferUsageStorage = 0x0080;
   const GPUBufferUsageCopyDst = 0x0008;
   const GPUTextureUsageTextureBinding = 0x0004;
   const GPUTextureUsageCopyDst = 0x0002;
   const GPUTextureUsageRenderAttachment = 0x0010;
 
-  // Static per-vertex buffer uploaded ONCE (9 floats = 36 bytes per vertex).
-  const vertData = new Float32Array(atlas.vertices * 9);
+  const seamUpload = createSeamUpload(atlas);
+  const seamBuffer = device.createBuffer({
+    size: seamUpload.byteLength,
+    usage: GPUBufferUsageStorage | GPUBufferUsageCopyDst,
+  });
+  let useSeams = false;
+  // Nine floats and one u32 per vertex, uploaded once.
+  const vertData = new Float32Array(atlas.vertices * 10);
+  const words = new Uint32Array(vertData.buffer);
   for (let v = 0; v < atlas.vertices; v++) {
     const pi = atlas.vertPanel[v];
     const p = atlas.panels[pi];
     const [r, g, b] = PANEL_TINTS[pi % PANEL_TINTS.length];
-    const o = v * 9;
+    const o = v * 10;
     vertData[o] = atlas.vertU[v] - 0.5;
     vertData[o + 1] = atlas.vertV[v] - 0.5;
     vertData[o + 2] = p.x0;
@@ -376,6 +442,7 @@ export async function createWebGpuLuma3wPlayer(
     vertData[o + 6] = r;
     vertData[o + 7] = g;
     vertData[o + 8] = b;
+    words[o + 9] = seamUpload.slots[v];
   }
 
   const vertexBuffer = device.createBuffer({
@@ -383,7 +450,7 @@ export async function createWebGpuLuma3wPlayer(
     usage: GPUBufferUsageVertex | GPUBufferUsageCopyDst,
     mappedAtCreation: true,
   });
-  new Float32Array(vertexBuffer.getMappedRange()).set(vertData);
+  new Uint32Array(vertexBuffer.getMappedRange()).set(words);
   vertexBuffer.unmap();
 
   const indices = Uint32Array.from(mesh.triangles);
@@ -422,11 +489,12 @@ export async function createWebGpuLuma3wPlayer(
       entryPoint: "vs_main",
       buffers: [
         {
-          arrayStride: 36,
+          arrayStride: 40,
           attributes: [
             { shaderLocation: 0, offset: 0, format: "float32x2" },
             { shaderLocation: 1, offset: 8, format: "float32x4" },
             { shaderLocation: 2, offset: 24, format: "float32x3" },
+            { shaderLocation: 3, offset: 36, format: "uint32" },
           ],
         },
       ],
@@ -445,19 +513,19 @@ export async function createWebGpuLuma3wPlayer(
     entries: [
       { binding: 0, resource: { buffer: uniformBuffer } },
       { binding: 1, resource: lumaTexture.createView() },
+      { binding: 2, resource: { buffer: seamBuffer } },
     ],
   });
 
-  const cx = 0.5 * (bbox.min[0] + bbox.max[0]);
-  const cy = 0.5 * (bbox.min[1] + bbox.max[1]);
-  const cz = 0.5 * (bbox.min[2] + bbox.max[2]);
+  let viewBounds = bbox;
   const span = [bbox.max[0] - bbox.min[0], bbox.max[1] - bbox.min[1], bbox.max[2] - bbox.min[2]];
-  const radius = Math.max(span[0], span[1], span[2], 0.1);
   const uniformScratch = new Float32Array(28);
   const lumaF16Scratch = new Uint16Array(videoWidth * videoHeight * 4);
 
   const render = (yaw: number, pitch: number, zoom: number) => {
-    const dist = (radius * 1.85) / Math.max(0.3, zoom);
+    const aspect = depthWidth / depthHeight;
+    const { x: cx, y: cy, z: cz, distance } = garmentFraming(viewBounds, aspect);
+    const dist = distance / Math.max(0.3, zoom);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const eye: [number, number, number] = [
       cx + dist * cp * Math.sin(yaw),
@@ -465,12 +533,12 @@ export async function createWebGpuLuma3wPlayer(
       cz + dist * sp,
     ];
     const view = mat4LookAt(eye, [cx, cy, cz], [0, 0, 1]);
-    const proj = mat4Perspective((36 * Math.PI) / 180, canvas.width / Math.max(1, canvas.height), 0.01, 20);
+    const proj = mat4Perspective((36 * Math.PI) / 180, aspect, 0.01, Math.max(20, dist * 2));
     const mvp = mat4Mul(proj, view);
     uniformScratch.set(mvp, 0);
     uniformScratch[16] = bbox.min[0]; uniformScratch[17] = bbox.min[1]; uniformScratch[18] = bbox.min[2]; uniformScratch[19] = atlas.width;
     uniformScratch[20] = span[0]; uniformScratch[21] = span[1]; uniformScratch[22] = span[2]; uniformScratch[23] = atlas.height;
-    uniformScratch[24] = 0.55; uniformScratch[25] = -0.65; uniformScratch[26] = 0.52; uniformScratch[27] = 0;
+    uniformScratch[24] = 0.55; uniformScratch[25] = -0.65; uniformScratch[26] = 0.52; uniformScratch[27] = Number(useSeams);
     device.queue.writeBuffer(uniformBuffer, 0, uniformScratch);
 
     const enc = device.createCommandEncoder();
@@ -503,9 +571,13 @@ export async function createWebGpuLuma3wPlayer(
     backend: "webgpu",
     videoWidth,
     videoHeight,
-    uploadAtlasRgbAndRender(atlasRgb, yaw, pitch, zoom) {
+    uploadAtlasRgbAndRender(frame, yaw, pitch, zoom) {
       const t0 = performance.now();
-      const f16 = packAtlasRgbToLuma3wF16(atlasRgb, atlas.width, atlas.height, lumaF16Scratch);
+      const f16 = packAtlasRgbToLuma3wF16(frame.atlasRgb, atlas.width, atlas.height, lumaF16Scratch);
+      const seams = seamUpload.pack(frame);
+      if (seams) device.queue.writeBuffer(seamBuffer, 0, seams);
+      useSeams = seams !== null;
+      viewBounds = frame.viewBounds;
       device.queue.writeTexture(
         { texture: lumaTexture },
         f16,
@@ -522,6 +594,8 @@ export async function createWebGpuLuma3wPlayer(
         { texture: lumaTexture },
         [videoWidth, videoHeight],
       );
+      useSeams = false;
+      viewBounds = bbox;
       render(yaw, pitch, zoom);
       return performance.now() - t0;
     },
@@ -543,6 +617,7 @@ export async function createWebGpuLuma3wPlayer(
     },
     dispose() {
       vertexBuffer.destroy();
+      seamBuffer.destroy();
       indexBuffer.destroy();
       uniformBuffer.destroy();
       lumaTexture.destroy();

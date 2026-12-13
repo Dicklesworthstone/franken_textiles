@@ -163,7 +163,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
       looks={{ [shown.garment]: base }}
       look={shown.garment} cloths={cloths}
-      views={presets} view={view} mountAt={mount} headless opensFinished
+      views={presets} view={view} mountAt={mount} wardrobe headless opensFinished
       buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
       pairedToggles={outfit.id === "hussar-pelisse"}
       pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}

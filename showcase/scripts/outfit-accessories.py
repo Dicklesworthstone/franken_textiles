@@ -30,7 +30,7 @@ def zouave(m, f, size):
     w = f.waist_z
     # The older form wears a buttoned vest over one continuous shirt front.
     older = size == "child-5y"
-    it.frills(m, f, "#f3f0e8", shirt=True, collar=older, depth=.009, plain_collar=True, vest=older)
+    it.frills(m, f, "#f3f0e8", shirt=True, depth=.009, plain_collar=True, vest=older)
     if size == "child-5y":
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
@@ -44,7 +44,7 @@ def zouave(m, f, size):
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
-        it.closed_vest(m, f, "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.01, half_angle=0.5, lift=0.006)
+        it.closed_vest(m, f, "#2f5592")
         sash = it.sash(m, f, colour="#2e4fa6", centre=w - 0.005, width=0.06)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)

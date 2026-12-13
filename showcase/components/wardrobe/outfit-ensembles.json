@@ -12,7 +12,7 @@
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-9d750f017515.json",
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-c9bfb54a519f.json",
    "head": "smooth",
    "crown": 1.065,
    "cloths": {
@@ -34,18 +34,18 @@
    }
   },
   "child-5y": {
-   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-1b5552bbb16d",
+   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-7023d3a0b6db",
    "recording": {
-    "sourcePc2Sha256": "ffbb0a2967909f6b79105904da13235a0a90de4a1ee851fb0e7bc9b4627a958e",
-    "layoutIntegrity": "sha256-i2t+9dwt7g+IxGWMnC8QMEr0qJCKNLtiYgQr2CkY0eo=",
-    "geometryIntegrity": "sha256-3UDEoSxqBwiYGRsr4UHT/PTpRP3v/n+3ajhaHrFP5SI=",
-    "rise": "28 mm with arms at 35°"
+    "sourcePc2Sha256": "ad6c2081d2d290734818930a529db9b48c301abf6e383f68122a38a9fbfc30ae",
+    "layoutIntegrity": "sha256-aOHMDbnEzKHw/gC91rQekdBTFFcNJjX+z96pErycgG4=",
+    "geometryIntegrity": "sha256-wT6UVRlFBQo3VC+aoOqeq67l1eSdT/lf31lrUgdFlPQ=",
+    "rise": "26 mm with arms at 35°"
    },
    "garments": [
     "zouave_trousers",
     "zouave_bolero"
    ],
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-54327a58370d.json",
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-7d8f42606926.json",
    "head": "smooth",
    "crown": 1.068,
    "cloths": {
@@ -81,7 +81,7 @@
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-5233e5cce682.json",
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-862d5587a98d.json",
    "head": "smooth",
    "crown": 1.037,
    "cloths": {
@@ -464,7 +464,7 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-252b6669df08.json",
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-ca581958bf56.json",
    "head": "smooth",
    "crown": 1.172,
    "cloths": {

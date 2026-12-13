@@ -733,7 +733,7 @@ def waistband(mesh, fig, pid, material, colour, *, centre, width, lift, thicknes
 def sash(mesh, fig, *, colour, centre, width):
     """A long sash wound round the waist: three soft turns, a little proud of the cloth under it."""
     # The lower turn rides on bloused trousers, the top on a much narrower waist.
-    # Finish both edges back into the underlying clothing instead of leaving an open tube.
+    # Turn both edges under, keeping the return inside the sash's own relief.
     zs = np.linspace(centre - width/2, centre + width/2, 19)
     rings, turns = [], []
     for z, u in zip(zs, np.linspace(0, 1, len(zs))):
@@ -741,8 +741,8 @@ def sash(mesh, fig, *, colour, centre, width):
         fold = 0.003 * np.sin(3 * math.pi * u + 0.7 * np.sin(angles(len(r)))) ** 2
         turns.append(r + 0.0015 * math.sin(math.pi * u) + fold)
         rings.append(ring(fig.axis, turns[-1], z))
-    rings.insert(0, ring(fig.axis, turns[0]-.006, centre - width*.45))
-    rings.append(ring(fig.axis, turns[-1]-.006, centre + width*.43))
+    rings.insert(0, ring(fig.axis, turns[0]-.0015, centre - width*.45))
+    rings.append(ring(fig.axis, turns[-1]-.0015, centre + width*.43))
     v, f = loft(rings, closed=True)
     mesh.add("sash", "cloth", colour, v, f)
     return zs, turns
@@ -881,6 +881,31 @@ def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=
     out[:, 0] *= 1-turn
     if len(rear_turn):
         out[-9:] = [0., -1., 0.]
+    if pid == "cross_strap":
+        # Smoothing the centreline cuts across the shoulder and the raised
+        # fronts. Support the whole strap width on the underlying surfaces.
+        # The path runs from back to front over the shoulder in the yz plane.
+        outward = np.column_stack([np.zeros(len(t)), t[:, 2], -t[:, 1]])
+        outward /= np.linalg.norm(outward, axis=1, keepdims=True)
+        across_width = np.cross(outward, t)
+        shifts = np.zeros(len(pts))
+        for i in range(1, len(pts)-1):
+            delta = trunk - pts[i]
+            local = delta[(np.abs(delta @ outward[i]) < width) &
+                          (np.abs(delta @ t[i]) < .010) &
+                          (np.abs(delta @ across_width[i]) < width*.8)]
+            if len(local):
+                shifts[i] = max(0., (local @ outward[i]).max() + lift*.6)
+        for rows in (shifts, shifts[::-1]):
+            for i in range(1, len(rows)-1):
+                rows[i] = max(rows[i], rows[i-1] - .002)
+        # The last few sections curl round the belt rather than lying
+        # against the chest. Retain the twist into the two keepers.
+        blend = np.clip((pts[:, 2] - front[2])/width - 1, 0., 1.)[:, None]
+        pts += shifts[:, None]*outward*blend
+        t = np.gradient(pts, axis=0)
+        t /= np.linalg.norm(t, axis=1, keepdims=True)
+        out = outward*blend + out/np.linalg.norm(out, axis=1, keepdims=True)*(1-blend)
     w = np.cross(out, t)
     w /= np.linalg.norm(w, axis=1, keepdims=True)
     h = np.cross(t, w)*.001
@@ -1491,7 +1516,7 @@ def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False):
         if not np.isfinite(y).all():
             raise ValueError("shirt yoke extends beyond the chart form")
         # Allow both layers between the inset display form and the bolero.
-        rows.append(np.column_stack([x, y+(.0006 if vest else -.0016), z]))
+        rows.append(np.column_stack([x, y+(.0006 if stand is not None else -.0016), z]))
     if vest:
         # The hem rises above the sash at the sides too. Continue each
         # shirt row around the waist, joining the two front edges exactly.
@@ -1655,39 +1680,51 @@ def cotton_shirt(mesh, fig, pattern):
     mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], .0007, 5))
 
 
-def closed_vest(mesh, fig, colour, *, z_lo, z_hi, half_angle, lift, rows=12):
-    """The younger Zouave's vest wraps around the sides below the jacket."""
-    grid = []
-    for z in np.linspace(z_lo, z_hi, rows):
-        r = profile_body(fig, z)
-        spread = half_angle + 1.22 * max(0, 1 - (z-z_lo)/.13)
-        row = []
-        for a in np.linspace(-spread, spread, 13):
-            k = int(round(np.mod(a, TAU) / TAU * len(r))) % len(r)
-            d = direction(a)
-            row.append(np.array([fig.axis[0] + d[0] * (r[k] + lift), fig.axis[1] + d[1] * (r[k] + lift), z]))
-        grid.append(row)
-    g = np.array(grid).reshape(-1, 3)
-    f = []
-    for i in range(rows - 1):
-        for j in range(12):
-            a, b = i * 13 + j, (i + 1) * 13 + j
-            f += [(a, b + 1, b), (a, a + 1, b + 1)]
-    mesh.add("vest", "cloth", colour, g, f)
+def _body_section(drape, centre, z, angle, reach):
+    """Radius in the requested directions on a horizontal cut of the chart form."""
+    faces = drape.body_faces
+    h = drape.body[:, 2]
+    a, b = faces.ravel(), np.roll(faces, 1, axis=1).ravel()
+    cut = (h[a] < z) & (h[b] >= z)
+    p = drape.body[a[cut]]
+    delta = drape.body[b[cut]] - p
+    xy = p[:, :2] + delta[:, :2]*((z-p[:, 2])/delta[:, 2])[:, None] - centre
+    xy = xy[np.linalg.norm(xy, axis=1) < reach]
+    return np.interp(angle, np.arctan2(xy[:, 0], -xy[:, 1]), np.linalg.norm(xy, axis=1), period=TAU)
 
 
-def profile_body(fig, z):
-    from geometry import profile
-    b = fig.d.body
-    sel = b[np.abs(b[:, 2] - z) < 0.01]
-    off = np.abs(sel[:, 0] - fig.axis[0])
-    order = np.sort(off)
-    limit = order[-1]
-    for a, c in zip(order[:-1], order[1:]):
-        if c - a > 0.03:
-            limit = a
-            break
-    return profile(sel[off <= limit + 1e-9], fig.axis, z, 0.01, n=96)
+def closed_vest(mesh, fig, colour):
+    """Younger Zouave. The separate vest's front edge runs from -10 to
+    166.708 mm at centre front. Model its turn under the open jacket."""
+    z0 = fig.waist_z - .010
+    u = np.linspace(-1., 1., 81)
+    z1 = fig.waist_z + .166708 + .026*u*u
+    levels = np.linspace(z0, z1.max(), 61)
+    rows = []
+    for z in levels:
+        spread = .68 + 1.5 * max(0, 1 - (z-z0)/.13)
+        angle = spread*u
+        r = _body_section(fig.d, fig.axis, z, angle, .123)
+        rows.append([*fig.axis, z] + direction(angle)*(r+.0004)[:, None])
+    rows = np.array(rows)
+    # Trim the upper edge to the neck, leaving the shirt stand visible.
+    height = np.linspace(z0, z1, len(levels))
+    grid = np.empty_like(rows)
+    for i in range(len(u)):
+        for c in range(3):
+            grid[:, i, c] = np.interp(height[:, i], levels, rows[:, i, c])
+    mesh.add("vest", "cloth", colour, *loft(grid, closed=False))
+    # Two 4 mm soutache edges meet at the centre and turn along the neck.
+    def braid(path, toward):
+        delta = toward - path
+        outer = path + .004 * delta / np.linalg.norm(delta, axis=1, keepdims=True)
+        strip = np.stack([path, outer], axis=1) - [0, .0006, 0]
+        mesh.add("vest_braid", "cloth", "#c8322e", *loft(strip, closed=False))
+
+    mid = len(u)//2
+    for side in (-1, 1):
+        braid(grid[:-1, mid], grid[:-1, mid+side])
+    braid(grid[-1], grid[-3])
 
 
 def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar=True, flare=0.05, pile=0.02):
@@ -1960,7 +1997,7 @@ def prussian_facings(mesh, drape, pattern, colours):
 def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None, plain_collar=False, vest=False):
     """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves. `plain_collar`: the neck
     is a plain standing band (a shirt's collar), not a gathered frill."""
-    def ruffle(origin, axis, r, length, count, plain=False):
+    def ruffle(origin, axis, r, length, count, plain=False, turned=False):
         axis = axis / np.linalg.norm(axis)
         x = np.cross(axis, [0., 1., 0.])
         x /= np.linalg.norm(x)
@@ -1968,14 +2005,40 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
         t = angles(count * 8)
         rad = np.outer(np.cos(t), x) + np.outer(np.sin(t), y)
         rows = []
-        for u in [-.55, 0, .25, .55, .8, 1]:
+        if turned:
+            # The turned wrist edge meets a hand whose thumb can splay
+            # outside the circular cuff. Follow it only on that side.
+            rel = fig.d.body - origin
+            along = rel @ axis
+            edges = fig.d.body_faces.ravel()
+            ends = np.roll(fig.d.body_faces, 1, axis=1).ravel()
+        levels = [0, .25, .55, .8, 1] if turned else [-.55, 0, .25, .55, .8, 1]
+        if plain and shirt:
+            levels = np.linspace(-.55, 1., 12)
+        for u in levels:
             w = max(u, 0)
-            if plain:  # a smooth band standing almost upright, its top turned out a little
+            if plain and shirt:
+                # Fit the stand to actual neck sections. A circular collar
+                # sized to the widest axis pierces the doublet at the sides.
+                z = origin[2] + length*u
+                radius = _body_section(fig.d, origin[:2], z, np.arctan2(rad[:, 0], -rad[:, 1]), .125)
+                radius += .0006 * w * w
+                h = length * u + np.zeros_like(t)
+            elif plain:
                 radius = r + length * w * w * .12 + np.zeros_like(t)
                 h = length * u + np.zeros_like(t)
             else:
                 radius = r + length * w * (.56 + .24*np.sin(count*t + .6*w))
                 h = length * (u + w*w*.11*np.cos(count*t))
+                if turned:
+                    limit = h.max() + .002
+                    cut = (along[edges] < limit) & (along[ends] >= limit)
+                    p, q = edges[cut], ends[cut]
+                    section = rel[p] + (rel[q]-rel[p])*((limit-along[p])/(along[q]-along[p]))[:, None]
+                    near = np.vstack([section, rel[(along >= 0) & (along <= limit)]])
+                    near = near[np.linalg.norm(near, axis=1) < .065]
+                    if len(near):
+                        radius += np.maximum(0., (near@rad.T).max(0) + .001 - r - length*w*.32)
             rows.append(origin + rad * radius[:, None] + np.outer(h, axis))
         mesh.add("gathered_frill", "cloth", colour, *loft(rows))
         mesh.add("frill_edge", "cloth", colour, *tube(np.vstack([rows[-1], rows[-1][0]]), .0009, 4, cap=False))
@@ -1985,11 +2048,13 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
         neck = fig.d.body
         section = neck[(np.abs(neck[:, 2]-fig.neck_z) < .006) & (np.abs(neck[:, 0]-fig.axis[0]) < .075)]
         centre = (section.min(0) + section.max(0))/2
-        base = ruffle(centre - [0, 0, .018], np.array([0., 0., 1.]), np.ptp(section[:, :2], axis=0).max()/2+.004, depth, 16,
+        base = ruffle(centre - [0, 0, .014 if shirt and plain_collar else .018],
+                      np.array([0., 0., 1.]), np.ptp(section[:, :2], axis=0).max()/2+.004, depth, 16,
                       plain=plain_collar)
         if shirt:
             # From the wearer's right at -x around the front (-y) to +x.
-            shirt_front(mesh, fig, z_lo=fig.waist_z-.010 if vest else fig.neck_z-.062,
+            yoke = .080 if fig.stature == .87 else .062
+            shirt_front(mesh, fig, z_lo=fig.waist_z-.010 if vest else fig.neck_z-yoke,
                         half_width=.077 if vest else .052, stand=base[:len(base)//2+1], vest=vest)
     for side, suffix in ((-1, ".R"), (1, ".L")):
         idx = fig.d.piece("sleeve_lower"+suffix)
@@ -2013,39 +2078,50 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
         x /= np.linalg.norm(x)
         y = np.cross(axis, x)
         height, girth = (.024, .148) if fig.stature == 1.10 else (.019, .137)
-        # The sleeve can already reach the base of the thumb. Fit the entire
-        # band, including the intersections of long hand edges with either end.
+        # A cylinder large enough for the thumb cuts through the outer sleeve
+        # at the wrist. Bound each short section of the hand in the cuff plane.
         end = centre + axis*height*.42
         pts = fig.d.body-end
         h = pts@axis
-        within = (h >= -height) & (h <= 0)
-        samples = [pts[within]]
         a = fig.d.body_faces.ravel()
         b = np.roll(fig.d.body_faces, 1, axis=1).ravel()
-        for z in (-height, 0.):
+        levels = np.linspace(-height, 0., 9)
+        cuts = []
+        for z in levels:
             i = (h[a]<z) & (h[b]>=z)
             p, q = a[i], b[i]
-            samples.append(pts[p] + (pts[q]-pts[p])*((z-h[p])/(h[q]-h[p]))[:, None])
-        near = np.vstack(samples)
-        near = near[np.linalg.norm(near, axis=1) < .06]
-        if not len(near):
-            raise ValueError("no wrist under shirt band")
+            cuts.append(pts[p] + (pts[q]-pts[p])*((z-h[p])/(h[q]-h[p]))[:, None])
         plane = np.stack([x, y])
-        section = near@plane.T
-        offset = (section.min(0)+section.max(0))/2
-        end += offset@plane
-        radii = np.ptp(section, axis=0)/2
-        radii *= max(girth/(TAU*radii.mean()), np.linalg.norm((section-offset)/radii, axis=1).max())
-        radii += .001
         t = angles(40)
-        ring = end + np.outer(radii[0]*np.cos(t), x) + np.outer(radii[1]*np.sin(t), y)
-        rings = [ring-axis*height, ring]
+        rays = np.column_stack([np.cos(t), np.sin(t)])
+        support = np.full((len(levels), len(t)), -np.inf)
+        for i, (lo, hi) in enumerate(zip(levels, levels[1:])):
+            near = np.vstack([cuts[i], pts[(h >= lo) & (h <= hi)], cuts[i+1]])
+            near = near[np.linalg.norm(near, axis=1) < .06]
+            if not len(near):
+                raise ValueError("no wrist under shirt band")
+            # Both ends must enclose the entire slab, including long hand
+            # edges crossing it without an interior vertex.
+            bound = (near@plane.T@rays.T).max(0) + .0007
+            np.maximum(support[i:i+2], bound, out=support[i:i+2])
+        # Keep the visible lap at least as wide as the specified band. For
+        # equally spaced normals, perimeter = 2 tan(pi/n) sum(support).
+        target = girth/(2*len(t)*math.tan(math.pi/len(t)))
+        support[-3:] += np.maximum(0, target-support[-3:].mean(1, keepdims=True))
+        support[-1] += .0012  # clearance for the rolled edge at the thumb
+        # Intersect consecutive supporting lines at each level.
+        normals = np.stack([rays, np.roll(rays, -1, axis=0)], axis=1)
+        offsets = np.stack([support, np.roll(support, -1, axis=1)], axis=2)
+        profile = np.linalg.solve(normals, offsets[..., None])[..., 0]
+        rings = end + profile@plane + levels[:, None, None]*axis
         mesh.add("shirt_band", "cloth", colour, *loft(rings))
-        mesh.add("shirt_turn", "cloth", colour, *tube(np.vstack([rings[1], rings[1][0]]), .001, 5, cap=False))
+        mesh.add("shirt_turn", "cloth", colour, *tube(np.vstack([rings[-1], rings[-1][0]]), .001, 5, cap=False))
+        lap = rings[-3, [len(t)//4-1, len(t)//4]].mean(0)
         _place(mesh, "shirt_buttons", "enamel", "#e2d9bf", sphere(.005, 6, 12, squash=.4),
-               end-axis*height*.24 + y*(radii[1]+.0015), axis, x, y)
+               lap + y*.0025, axis, x, y)
         if wrist_frill:
-            ruffle(end, axis, radii.max(), wrist_frill, 14)
+            centre = rings[-1].mean(0)
+            ruffle(centre, axis, np.linalg.norm(rings[-1]-centre, axis=1).max(), wrist_frill, 14, turned=True)
 
 
 def dress_waist(mesh, fig, *, colour):

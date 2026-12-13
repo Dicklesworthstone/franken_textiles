@@ -27,7 +27,32 @@ function yarnTone(n: number) {
   return (s - Math.floor(s)) - 0.5;
 }
 
+interface Tile { size: number; colour: Uint8Array; normal: Uint8Array }
+
+// The two weave tiles and leather grain are deterministic. Cache only their
+// source bytes. Each material still owns its pixels, sampler state and disposal.
+const tiles: Partial<Record<WeaveKind | "leather", Tile>> = {};
+
+function maps({ size, colour, normal }: Tile, anisotropy: number) {
+  function texture(data: Uint8Array, colorSpace: THREE.ColorSpace) {
+    const map = new THREE.DataTexture(data.slice(), size, size, THREE.RGBAFormat);
+    map.colorSpace = colorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.generateMipmaps = true;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.anisotropy = anisotropy;
+    map.needsUpdate = true;
+    return map;
+  }
+  return { colour: texture(colour, THREE.SRGBColorSpace), normal: texture(normal, THREE.NoColorSpace) };
+}
+
 export function weaveMaps(kind: WeaveKind, anisotropy = 8) {
+  return maps(tiles[kind] ??= weaveTile(kind), anisotropy);
+}
+
+function weaveTile(kind: WeaveKind): Tile {
   const heights = new Float32Array(SIZE * SIZE);
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) heights[y * SIZE + x] = height(kind, x + 0.5, y + 0.5);
   const colour = new Uint8Array(SIZE * SIZE * 4), normal = new Uint8Array(SIZE * SIZE * 4);
@@ -45,18 +70,7 @@ export function weaveMaps(kind: WeaveKind, anisotropy = 8) {
     const inv = 1 / Math.hypot(dx, dy, 1);
     normal.set([Math.round(127.5 * (1 - dx * inv)), Math.round(127.5 * (1 - dy * inv)), Math.round(127.5 * (1 + inv)), 255], k);
   }
-  function texture(data: Uint8Array, colorSpace: THREE.ColorSpace) {
-    const map = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat);
-    map.colorSpace = colorSpace;
-    map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.generateMipmaps = true;
-    map.minFilter = THREE.LinearMipmapLinearFilter;
-    map.magFilter = THREE.LinearFilter;
-    map.anisotropy = anisotropy;
-    map.needsUpdate = true;
-    return map;
-  }
-  return { colour: texture(colour, THREE.SRGBColorSpace), normal: texture(normal, THREE.NoColorSpace) };
+  return { size: SIZE, colour, normal };
 }
 
 /** Texture repeats per metre of cloth for a given yarn pitch. */
@@ -98,6 +112,10 @@ export function sprigPrint() {
 
 /** Seamless pebbled grain maps for garment leather (organic cellular grain, not woven yarns). */
 export function leatherMaps(anisotropy = 8) {
+  return maps(tiles.leather ??= leatherTile(), anisotropy);
+}
+
+function leatherTile(): Tile {
   const N = 256;
   const cells = 18;
   // Deterministic periodic Voronoi pebble sites in [0, cells)^2.
@@ -133,18 +151,7 @@ export function leatherMaps(anisotropy = 8) {
     const inv = 1 / Math.hypot(dx, dy, 1);
     normal.set([Math.round(127.5 * (1 - dx * inv)), Math.round(127.5 * (1 - dy * inv)), Math.round(127.5 * (1 + inv)), 255], k);
   }
-  function texture(data: Uint8Array, colorSpace: THREE.ColorSpace) {
-    const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-    map.colorSpace = colorSpace;
-    map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.generateMipmaps = true;
-    map.minFilter = THREE.LinearMipmapLinearFilter;
-    map.magFilter = THREE.LinearFilter;
-    map.anisotropy = anisotropy;
-    map.needsUpdate = true;
-    return map;
-  }
-  return { colour: texture(colour, THREE.SRGBColorSpace), normal: texture(normal, THREE.NoColorSpace) };
+  return { size: N, colour, normal };
 }
 
 export interface Fabric {
