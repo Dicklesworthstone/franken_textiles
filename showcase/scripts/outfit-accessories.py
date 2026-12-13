@@ -44,7 +44,7 @@ def zouave(m, f, size):
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
-        it.closed_vest(m, f, "#2f5592")
+        it.closed_vest(m, f, "#22407c")
         sash = it.sash(m, f, colour="#2e4fa6", centre=w - 0.005, width=0.06)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)
@@ -72,7 +72,7 @@ def hussar_dolman(m, f, size):
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5)
         # photo: a brass-hilted sabre in a black scabbard, slung forward from the left hip across to the left knee
         it.sabre(m, f, waist=w, theta_hilt=-0.25, theta_tip=0.8, z_tip=f.knee_z - 0.03, length=0.6, drop=0.12)
-        fur = "#7a5a3c"
+        fur = "#6f5e4c"  # photo: a tawny grey-brown (#7a5a3c rendered orange)
     else:
         top = it.shako(m, f, felt="#0f6e72", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
         # photo: a steel-hilted sabre on the left hip, its scabbard angled out and back
@@ -152,11 +152,15 @@ def dress_tunic(m, f, size):
 
 
 def landsknecht(m, f, size):
-    # photo: black and yellow quarters, a yellow one at the front slashed over red, the black ones over yellow
-    top = it.tellerbarett(m, f, segments=["#e2b62c", "#151515"] * 4,
-                          puffs=["#d12a26", "#f3d36b"], ring_colour="#151515", band_colour="#151515",
-                          plumes=["#e9c33a", "#d8301f"], radius=.15, depth=.42)
-    it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
+    # photo: black, yellow and red segments (front yellow, red to its left, black to its right), the yellow slashed
+    # over red, the black and red over yellow
+    yellow, black, red = "#e2b62c", "#151515", "#c4271f"
+    segments = [yellow, red, black, yellow, red, black, yellow, black]
+    under = {yellow: "#d12a26", black: "#f3d36b", red: "#f3d36b"}
+    top = it.tellerbarett(m, f, segments=segments, puffs=[under[c] for c in segments],
+                          ring_colour="#151515", band_colour="#151515",
+                          plumes=["#e9c33a", "#d8301f"], radius=.16, depth=.38)
+    it.stockings(m, f, colours=["#1c3590", "#eab20a"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK, style="strap")
     # The shirt shows as a narrow standing edge inside the doublet.
@@ -168,9 +172,11 @@ def landsknecht(m, f, size):
 
 
 def renaissance(m, f, size):
-    top = it.beret(m, f, crown="#2f62c7", band_colour="#2e8a55", piping="#e98fb4", puffs="#e98fb4")
-    it.dress_waist(m, f, colour="#ec8fb9")
-    it.frills(m, f, "#f1a5c1", collar=False)
+    # photo: a big soft beret worn on the back of the head, the band framing the face, the crown fanned out behind
+    top = it.beret(m, f, crown="#22449e", band_colour="#1f6a3e", piping="#dc5a8e", puffs="#dc5a8e", tilt=0.96,
+                   radius=.17, height=.05)
+    it.dress_waist(m, f, colour="#e0609a")
+    it.frills(m, f, "#e0709f", collar=False)
     # photo: a side drum on a black strap from the right shoulder, at the left hip
     it.drum(m, f, side=1, z=f.waist_z - .099, radius=.083, depth=.107,
             shell=["#68311c", "#935533", "#582a1b", "#713c26"], hoop="#2a1d14")
@@ -183,7 +189,7 @@ def viking(m, f, size):
     if size == "child-5y":
         # photo: the helmet down to the brows, big horns; one shaggy fur cloak over both shoulders hanging to the
         # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
-        top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2", depth=0.47, horns=1.35)
+        top = it.viking_helmet(m, f, dome="#5d3f28", metal="#5f5a55", horn="#a8916a", depth=0.47, horns=1.35)
         # photo: the pelt hangs to the ankles behind and down the right front to the knee
         # photo: a dark brown pelt with grey-brown tips (#5b4330 rendered a ruddy blanket brown)
         it.fur_cloak(m, f, "cloak", "#3d3126", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.04, opening=0.5,
@@ -191,10 +197,12 @@ def viking(m, f, size):
         it.hand_tool(m, f, side=-1, kind="axe", haft=0.3, tilt=0.3)  # photo: the axe in the right hand
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
-        it.animal_head(m, f, f.neck_z - .135, -.62, "#3b3027")  # the pelt's own head, as dark as the cloak
+        # the pelt's own head, as dark as the cloak: in the photo it barely shows (light cheeks and muzzle read as a mouse)
+        it.animal_head(m, f, f.neck_z - .135, -.62, "#3b3027", tones=("#4a3c2f", "#55463a", "#45382b"))
     else:
         # The younger tunic has no belt to carry suspended accessories.
-        top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
+        # photo: a gunmetal dome with a copper-brown crest and band
+        top = it.viking_helmet(m, f, dome="#77736c", metal="#8a5a3a", horn="#a8916a", depth=0.45, horns=1.2)
         it.pelt(m, f, colour="#7d705d", head_colour="#6a5b47")  # photo: a grey-tan coyote (#918164 rendered near white)
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
         it.hand_tool(m, f, side=-1, kind="hammer", haft=0.17, wood="#8a5a33", iron="#5b5752")  # photo: in the right hand

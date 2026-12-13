@@ -511,9 +511,10 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0):
         out = direction(a)
         root = np.array([centre[0], centre[1], zh]) + out * (float(_egg_radius(axes, a)) * h_scale + gap - 0.004)
         # (photo: thick bone horns sweeping out, then up, the tips turning back in, darkening toward the point)
-        pts = np.array([root + out * (0.085 * horns * math.sin(math.pi * 0.62 * u)) + np.array([0, 0, 0.1 * horns * u ** 1.6])
-                        + direction(0.0) * 0.012 * horns * u for u in np.linspace(0.0, 1.0, 18)])
-        radii = np.linspace(0.021 * horns ** 0.5, 0.0025, 18)
+        # photo: short and stubby, about the dome's height, out a little and up, the tips curling back in
+        pts = np.array([root + out * (0.042 * horns * math.sin(math.pi * 0.85 * u)) + np.array([0, 0, 0.068 * horns * u ** 1.25])
+                        + direction(0.0) * 0.008 * horns * u for u in np.linspace(0.0, 1.0, 18)])
+        radii = 0.0025 + (0.024 * horns ** 0.5 - 0.0025) * (1 - np.linspace(0.0, 1.0, 18)) ** 0.8
         mesh.add("helmet_horns", "horn", horn, *tube(pts[:14], radii[:14], 12))
         mesh.add("helmet_horn_tips", "horn", "#4a3b2c", *tube(pts[13:], radii[13:], 12))
     return crown + 0.09 * horns
@@ -570,13 +571,22 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
                          for a in angles(96)])
     mesh.add("bonnet_band", "cloth", band_colour, *band(flat_ring(z0, 0.001), flat_ring(z0 + 0.028, 0.001), 0.004))
     big = radius
-    # photo: a soft velvet cushion, its top about 35 mm over the head, falling in one curve into a fat rolled edge
-    # that comes down to the brows and over the ears; each segment's own cloth runs round the roll and only the
-    # underside is dark (a thin dark brim all round read as a stiff bowler)
-    crown = centre[2] + axes[2] + 0.035 - z0
-    e_top, roll = .045, .022
-    tilt = 0.16  # radians, down to the wearer's left (+x), as in the photo
+    # photo: a big soft velvet beret, a pouf rather than a disc. Its front stands nearly upright from the black head
+    # band on the brow to a cushioned top about 50 mm over the head; it barely projects forward, billows out widest
+    # over the ears and falls there to the cheek, curving back in under itself (a flat disc with dropped sides read as
+    # a tricorn, flat side flaps as a bicorn). Each segment's own cloth runs round under the edge; only the head band
+    # is black. Per direction the profile is a quarter-plus of an ellipse about a centre over the band.
     up = np.array([0.0, 0.0, 1.0])
+    tilt = 0.08  # radians, down to the wearer's left (+x), as in the photo
+    az = .045
+    hc = centre[2] + axes[2] + 0.045 - az - z0  # the pouf's centre over the band
+    crown = hc + az
+
+    def spread(a):  # the pouf's half-width in direction a: little to the front, most to the sides
+        return big * (0.74 + 0.26 * math.sin(a) ** 2 + 0.1 * max(0.0, -math.cos(a)))
+
+    def fall(a):  # how far the pouf's lower half falls: none at the brow, most over the ears
+        return .032 * math.sin(a) ** 2 + .016 * max(0.0, -math.cos(a))
 
     def at(a, rho, h):
         d = direction(a)
@@ -584,38 +594,42 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
         p[2] += -math.sin(tilt) * (p[0] - centre[0])
         return p
 
-    def sag(a):  # the soft edge falls over the ears and the back of the head; it stays at the brows in front
-        return .045 * math.sin(a) ** 2 + .03 * max(0.0, -math.cos(a))
+    def profile(a, phi):  # phi 0 at the top, pi/2 the widest, toward pi under the pouf
+        w = math.sin(min(phi, math.pi / 2)) ** 2 + max(0.0, phi - math.pi / 2)  # how much of the fall applies
+        return spread(a) * math.sin(phi), hc + az * math.cos(phi) - fall(a) * w
 
-    def top_h(u, a):
-        return e_top + (crown - e_top) * (1 - u * u) - sag(a) * u * u
+    def phi_end(a):  # where the underside comes back in to the head
+        hr = head_r(a) + 0.008
+        for phi in np.linspace(math.pi / 2, math.pi, 200):
+            if profile(a, phi)[0] <= hr:
+                return float(phi)
+        return math.pi
+
+    phi_top = 0.56 * math.pi  # the slashed top runs just past the widest point
 
     def surface(u, a):
-        puff = .007*math.sin(math.pi*u)*(math.cos(8*a)+.4*math.sin(16*a+2*u))  # each segment bulges between seams
-        return at(a, big*u, top_h(u, a)+puff)
+        puff = .006*math.sin(math.pi*u)**2*(math.cos(8*a)+.4*math.sin(16*a+2*u))  # each segment bulges between seams
+        rho, h = profile(a, phi_top * u)
+        return at(a, rho + puff * math.sin(phi_top * u), h + puff * math.cos(phi_top * u))
 
-    # The roll continues the top's slope at the edge round to the underside.
-    t0 = math.atan(2 * (crown - e_top) / big)
-    cx, cz = big - roll * math.sin(t0), e_top - roll * math.cos(t0)
-
-    def rim(a):
-        return [(cx + roll * math.sin(t), cz - sag(a) + roll * math.cos(t)) for t in np.linspace(t0, math.pi, 8)]
-
-    def under(a):
+    def under(a):  # from the slashed top's edge round under the pouf, then the black band up to the head band
+        pe = phi_end(a)
+        lower = [profile(a, phi) for phi in np.linspace(phi_top, pe, 9)]
         hr = head_r(a) + 0.004
-        z_lo = cz - sag(a) - roll
-        return [(cx - (cx - hr) * v, z_lo * (1 - v) + 0.028 * v - 0.008 * math.sin(math.pi * v))
-                for v in np.linspace(0.0, 1.0, 7)]
+        x_lo, z_lo = lower[-1]
+        band_rows = [(x_lo + (hr - x_lo) * v, z_lo + (0.028 - z_lo) * v) for v in np.linspace(0.0, 1.0, 4)]
+        return lower, band_rows
 
     for k in range(8):
         a0, a1 = TAU * (k - 0.5) / 8, TAU * (k + 0.5) / 8  # segment 0 centred on the front
         sweep = np.linspace(a0, a1, 13)
-        # 30 and 52 mm openings on each of the eight 150 mm crown wedges.
-        _slashed_sector(mesh, f"bonnet_top_{k}", segments[k], puffs[k%2], surface, a0, a1,
-                        [(.33-.015/big, .33+.015/big, .006), (.62-.026/big, .62+.026/big, .009)])
-        rows = [[at(a, *rim(a)[i]) for a in sweep] for i in range(8)]
-        mesh.add(f"bonnet_roll_{k}", "cloth", segments[k], *loft(rows, closed=False))
-        rows = [[at(a, *under(a)[i]) for a in sweep] for i in range(7)]
+        # 30 and 52 mm openings on each of the eight crown wedges, over a contrasting puff.
+        _slashed_sector(mesh, f"bonnet_top_{k}", segments[k], puffs[k % len(puffs)], surface, a0, a1,
+                        [(.4-.015/big, .4+.015/big, .006), (.7-.026/big, .7+.026/big, .009)])
+        profiles = [under(a) for a in sweep]
+        rows = [[at(a, *pr[0][i]) for a, pr in zip(sweep, profiles)] for i in range(9)]
+        mesh.add(f"bonnet_under_{k}", "cloth", segments[k], *loft(rows, closed=False))
+        rows = [[at(a, *pr[1][i]) for a, pr in zip(sweep, profiles)] for i in range(4)]
         mesh.add("bonnet_ring", "cloth", ring_colour, *loft(rows, closed=False))
     # photo: big ostrich plumes tucked under the brim, the yellow drooping past the right ear to the shoulder, the
     # red sweeping out and up on the left
@@ -625,30 +639,59 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
             a = s_ * math.pi / 2 + da
             d = direction(a)
             root = surface(.9, a) + up * 0.004
+            # each arches a little out from the beret's side and falls to the shoulder (reaching out level, they
+            # stood off the hat like antennae)
             if s_ < 0:  # the yellow falls past the right ear to the shoulder
-                reach, rise, droop = d * 0.8 + back * 0.15 + up * 0.15, 0.18, 0.85 + 0.12 * j
-            else:  # the red sweeps up and out over the left side, then falls
-                reach, rise, droop = d * 0.8 + back * 0.25 + up * 0.35, 0.4, 0.45 + 0.12 * j
+                reach, rise, droop = d * 0.6 + back * 0.15 - up * 0.62, 0.5 - 0.08 * j, 0.0
+            else:  # the red rises over the left side first, then cascades down to the shoulder
+                reach, rise, droop = d * 0.62 + back * 0.2 - up * 0.5, 0.78 - 0.12 * j, 0.0
             _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, root, reach, length=(0.29 - 0.04 * j) * big / .15,
                      rise=rise, droop=droop, seed=5 + 3 * j + (s_ > 0), stations=44, barbs=4)
     return z0 + crown + 0.12
 
 
-def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36):
-    """A blue crown gathered into a green band piped in pink, slashed all round with pink puffs."""
-    c, base, z0 = _egg_band(fig, depth, 0.004)
-    v, f = band(_scaled_ring(c, base, z0, 1.0, 0.001), _scaled_ring(c, base, z0 + 0.02, 1.0, 0.001), 0.004)
-    mesh.add("beret_band", "cloth", band_colour, v, f)
-    pts = np.concatenate([ring(c, base + 0.006, z0 + 0.002), ring(c, base + 0.006, z0 + 0.002)[:1]])
-    v, f = tube(pts, 0.002, 6, cap=False)
-    mesh.add("beret_piping", "cloth", piping, v, f)
-    zc = z0 + .019
-    # The 290 mm disc has 145 mm from pole to band. Fit the swell of each
-    # meridian to that length, then use distance on the cut for the slashes.
-    # This constrains the modelled silhouette only. The folds are illustrative.
-    radius, height = .145, .078
+def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36, tilt=0.0, radius=.145, height=.078):
+    """A blue crown gathered into a green band piped in pink, slashed all round with pink puffs. With a tilt (radians)
+    the band lies in a plane through the egg tilted back that far from level, as a beret worn on the back of the head:
+    the band frames the face and the crown fans out behind it."""
+    if tilt:
+        centre, axes = stage_egg(fig)
+        nrm = np.array([0.0, math.sin(tilt), math.cos(tilt)])  # toward the crown: up and back
+        e_f = np.array([0.0, -math.cos(tilt), math.sin(tilt)])  # in the band's plane, toward the brow
+        e_x = np.array([1.0, 0.0, 0.0])
+        p0 = centre + nrm * (axes[2] * 0.08)
+
+        def u_of(a):
+            return math.sin(a) * e_x + math.cos(a) * e_f
+
+        def egg_t(a):  # how far from p0 along u(a) the band's plane meets the egg
+            u, d = u_of(a) / axes, (p0 - centre) / axes
+            qa, qb, qc = u @ u, 2 * (u @ d), d @ d - 1.0
+            return (-qb + math.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa)
+    else:
+        c, base, z0 = _egg_band(fig, depth, 0.004)
+        p0, nrm = np.array([c[0], c[1], z0]), np.array([0.0, 0.0, 1.0])
+
+        def u_of(a):
+            return direction(a)
+
+        def egg_t(a):
+            return float(np.interp(a, angles(len(base)), base, period=TAU)) - 0.004
     rays = angles(240)
-    rim = np.interp(rays, angles(len(base)), base, period=TAU)[:, None] + .004
+    base_r = np.array([egg_t(a) + 0.004 for a in rays])
+
+    def ring_at(lift, extra):
+        return np.array([p0 + nrm * lift + u_of(a) * (r + extra) for a, r in zip(rays, base_r)])
+    band_h = .03 if tilt else .02  # photo: worn back, the broad band frames the face
+    v, f = band(ring_at(0.0, 0.001), ring_at(band_h, 0.001), 0.004)
+    mesh.add("beret_band", "cloth", band_colour, v, f)
+    pts = ring_at(0.002, 0.006)
+    v, f = tube(np.concatenate([pts, pts[:1]]), 0.002, 6, cap=False)
+    mesh.add("beret_piping", "cloth", piping, v, f)
+    lift0 = band_h - .001
+    # The disc of the given radius from pole to band. Fit the swell of each meridian to that length, then use distance
+    # on the cut for the slashes. This constrains the modelled silhouette only. The folds are illustrative.
+    rim = base_r[:, None]
     t = np.linspace(0., 1., 97)
     fold = .008*np.cos(10*rays + .4*np.sin(3*rays)) + .003*np.cos(19*rays)
     z = height*(1-t*t) + fold[:, None]*6*t*t*(1-t)
@@ -658,7 +701,7 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36):
         r = rim*t*(2-t) + swell*4*t*(1-t)
         return r, np.hypot(np.diff(r), dz)
 
-    lo, hi = np.zeros_like(rim), np.full_like(rim, .08)
+    lo, hi = np.zeros_like(rim), np.full_like(rim, .1)
     if np.any(profile(lo)[1].sum(1) > radius) or np.any(profile(hi)[1].sum(1) < radius):
         raise ValueError("beret crown cannot reach the band at the cut radius")
     for _ in range(16):
@@ -674,12 +717,12 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36):
         def at(values):
             return ((1-w)*np.interp(u*radius, lengths[i], values[i])
                     + w*np.interp(u*radius, lengths[j], values[j]))
-        return [c[0], c[1], zc+at(z)] + direction(a)*at(r)
+        return p0 + nrm * (lift0 + at(z)) + u_of(a) * at(r)
 
     for k in range(10):
         _slashed_sector(mesh, "beret_crown", crown, puffs, surface, TAU*(k-.5)/10, TAU*(k+.5)/10,
-                        [(.096/radius, .136/radius, .010)])
-    return zc + height
+                        [((radius - .049)/radius, (radius - .009)/radius, .010)])
+    return float(max(surface(u, a)[2] for u in np.linspace(0, 1, 9) for a in angles(24)))
 
 
 # --- waist ---------------------------------------------------------------------------------------------------------
@@ -1362,12 +1405,23 @@ def aiguillette(mesh, fig, *, colour, side=-1):
             pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])*.25
         return pts
 
+    def plait(pid, pts, strand, pitch):
+        """Two strands wound round the cord's axis: a plaited cord (photo: thick plaits, not thin tubes)."""
+        run = np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+        along = np.linspace(0., run[-1], 1+math.ceil(run[-1]/(.0016*scale)))
+        axis = np.stack([np.interp(along, run, x) for x in pts.T], axis=1)
+        _, u, v = frame_along(axis)
+        phase = along[:, None]*TAU/(pitch*scale)
+        turn = strand*scale*(np.cos(phase)*u+np.sin(phase)*v)
+        for sign in (-1, 1):
+            mesh.add(pid, "bullion", colour, *tube(axis+sign*turn, strand*scale, 6))
+
     loops = []
     for i, sag, offset in ((1, .066, .018), (3, .09, .012)):
         end = row[i]+[side*.006*scale, -.0035, 0.]
-        line = _clear_cord(drape_to(end, sag, offset), tunic, .002*scale)
-        v, f = tube(line, .002*scale, 7)
-        mesh.add("aiguillette_loops", "bullion", colour, v, f)
+        line = _clear_cord(drape_to(end, sag, offset), tunic, .003*scale)
+        mesh.add("aiguillette_loops", "bullion", colour, *tube(line, .0026*scale, 7))  # the core, ending at the button
+        plait("aiguillette_loop_plait", line, .0021, .02)
         loops.append(np.linspace(line[:-1], line[1:], 6).reshape(-1, 3))
     # The plaits lie over the loops and fall beside them. Give the tips
     # room above the belt, including the full length of each metal cone.
@@ -1376,19 +1430,12 @@ def aiguillette(mesh, fig, *, colour, side=-1):
     pair = drape_to(end, .008, .003)
     # Fall from the inner edge of the field, clear of its outer fringe.
     pair[:, 0] = np.linspace(sh[0]-side*.010, end[0], len(pair))
-    for offset in (-.005, .005):
-        pts = _clear_cord(pair + [offset*scale, 0., 0.], tunic, .0031*scale, support)
+    for offset in (-.0065, .0065):
+        pts = _clear_cord(pair + [offset*scale, 0., 0.], tunic, .0042*scale, support)
         end = pts[-1]
         # Wind in the local normal plane. Offsetting in x puts the two
         # strands on top of one another where the loop turns horizontal.
-        run = np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
-        along = np.linspace(0., run[-1], 1+math.ceil(run[-1]/(.0016*scale)))
-        axis = np.stack([np.interp(along, run, x) for x in pts.T], axis=1)
-        _, u, v = frame_along(axis)
-        phase = along[:, None]*TAU/(.018*scale)
-        turn = .00155*scale*(np.cos(phase)*u+np.sin(phase)*v)
-        for sign in (-1, 1):
-            mesh.add("aiguillette", "bullion", colour, *tube(axis+sign*turn, .0015*scale, 6))
+        plait("aiguillette", pts, .0021, .018)
         v, f = cylinder(0.003, 0.03, 10, radius_top=0.0012)
         mesh.add("aiguillette_tips", "brass", "#d6b45a", v * np.array([1, 1, -1])*scale + end, f[:, ::-1])
         for z in (.001, .004, .023):
@@ -2116,8 +2163,10 @@ def pelt(mesh, fig, *, colour, head_colour):
     mesh.add("pelt_tail", "fur", head_colour, *tube(tail, width*(.06-.04*t)*2/math.pi, 10), pile=.014)
 
 
-def animal_head(mesh, fig, height, angle, head_colour):
-    """A soft mask with a long tapered snout hanging along the pile."""
+def animal_head(mesh, fig, height, angle, head_colour, tones=("#968061", "#b6a287", "#907655")):
+    """A soft mask with a long tapered snout hanging along the pile; tones are the cheeks', muzzle's and ear rims'
+    fur."""
+    cheek_c, muzzle_c, ear_c = tones
     p, out = fig.outer_point(height, angle, .043)
     up = np.array([0., 0., 1.])
     right = np.cross(up, out)
@@ -2144,15 +2193,15 @@ def animal_head(mesh, fig, height, angle, head_colour):
     mesh.add("pelt_head", "fur", head_colour, *loft(rings, cap_start=True, cap_end=True), pile=.012)
     tuft("pelt_bridge", "#504233", point(0, .045, -.029), [.015, .008, .046], .006)
     for sign in (-1, 1):
-        tuft("pelt_cheeks", "#968061", point(sign*.038, .021, -.022), [.021, .020, .036], .011)
-        tuft("pelt_muzzle", "#b6a287", point(sign*.011, .036, -.068), [.013, .018, .024], .005)
+        tuft("pelt_cheeks", cheek_c, point(sign*.038, .021, -.022), [.021, .020, .036], .011)
+        tuft("pelt_muzzle", muzzle_c, point(sign*.011, .036, -.068), [.013, .018, .024], .005)
         # The folded ear has a lined hollow and a rolled edge.
         rim = [point(sign*x, y, z) for x, y, z in
                [(.021,.034,.028), (.039,.040,.046), (.079,.024,.065),
                 (.070,.026,.035), (.054,.031,.016), (.037,.037,.013)]]
         centre = point(sign*.046, .019, .033)
         mesh.add("ear_lining", "cloth", "#49392b", rim+[centre], [(6, i, (i+1)%6) for i in range(6)])
-        mesh.add("ear_roll", "fur", "#907655", *tube(rim+rim[:1], .006*scale, 8, cap=False), pile=.006)
+        mesh.add("ear_roll", "fur", ear_c, *tube(rim+rim[:1], .006*scale, 8, cap=False), pile=.006)
         brow = [point(sign*x, y, z) for x, y, z in
                 [(.012,.050,-.021), (.020,.050,-.011), (.034,.043,-.004), (.048,.035,-.001)]]
         mesh.add("pelt_brow", "fur", "#45382a", *tube(brow, .004*scale, 7), pile=.004)
@@ -2618,11 +2667,13 @@ def slung_pelisse(mesh, fig, *, cloth, fur, braid, younger, side=1):
     mesh.add("slung_pelisse", "cloth", cloth, *_facing_out(*loft(g, closed=False), fig.axis))
 
     # The front facing rolls over the shoulder into the back collar.
+    # photo: a broad flat strip of fur (about 6 cm) lying down the front from the collar to past the hem (a round
+    # 34 mm roll read as a sausage)
     face = []
-    zs = np.linspace(z_top, z_bot+.012, 27)
+    zs = np.linspace(z_top, z_bot-.03, 27)
     theta = side*np.linspace(.66, .32, len(zs))
     # Keep the hanging end clear of the belt without wrapping around its lower edge.
-    front = np.array([fig.outer_point(z, th, .024)[0] for z, th in zip(zs, theta)])
+    front = np.array([fig.outer_point(z, th, .02)[0] for z, th in zip(zs, theta)])
     dz = zs[:, None]-zs
     depth = np.min(front[:, 1] + np.maximum(.34*dz, -.06*dz), axis=1)
     a = angles(12)
@@ -2631,15 +2682,15 @@ def slung_pelisse(mesh, fig, *, cloth, fur, braid, younger, side=1):
         d = direction(th)
         p = [fig.axis[0]+(sh[0]-fig.axis[0])*(.57-.24*t), depth[i], z]
         across = np.cross([0., 0., 1.], d)
-        face.append(p + (.017+.005*math.sin(t*math.pi)-.003*t**8)*np.sin(a)[:, None]*across
-                    + .010*np.cos(a)[:, None]*d)
+        face.append(p + (.028+.004*math.sin(t*math.pi)-.003*t**8)*np.sin(a)[:, None]*across
+                    + .0075*np.cos(a)[:, None]*d)
     trim = "slung_pelisse_fur"
     mesh.add(trim, "fur", fur, *loft(face[::-1], cap_start=True, cap_end=True), pile=.012)
     start, end = face[0].mean(0), g[0, -1]
     t = np.linspace(0., 1., 25)[:, None]
-    roll = (1-t)*start + t*end + 4*t*(1-t)*np.array([side*.036, 0., .028])
+    roll = (1-t)*start + t*end + 4*t*(1-t)*np.array([side*.03, 0., .012])
     roll[:, 1] = start[1] + (end[1]-start[1])*(t[:, 0]*(2-t[:, 0]))
-    mesh.add(trim, "fur", fur, *tube(np.vstack([roll[:-1], g[0, ::-1]]), .016, 10))
+    mesh.add(trim, "fur", fur, *tube(np.vstack([roll[:-1], g[0, ::-1]]), .012, 10))
     # The two chart pelisses have different hems and counts of frogging.
     if younger:
         mesh.add(trim, "fur", fur, *tube(g[-1], .011))
@@ -3525,13 +3576,15 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
     """A general's shoulder boards: plaited gold and silver cord over a red underlay, along the top of each shoulder from
     its tip toward the collar, following the dressed surface; silver stars on the plait and a small button at the
     collar end."""
-    length, width = 0.07 * scale, 0.026 * scale
+    # photo: wide flat boards of woven gold, plain to see from the front (26 mm boards on the shoulder's crest were
+    # nearly invisible on the stage): 34 mm wide, set a little forward of the crest
+    length, width = 0.075 * scale, 0.034 * scale
     up = np.array([0.0, 0.0, 1.0])
     for side in (-1, 1):
         sh = fig.shoulder(side)
         path = []
         for s in np.linspace(0.0, 1.0, 24):
-            q = np.array([sh[0] - side * length * s, sh[1], 0.0])
+            q = np.array([sh[0] - side * length * s, sh[1] - 0.006 * scale, 0.0])
             near = fig.dressed[(np.abs(fig.dressed[:, 0] - q[0]) < 0.008) & (np.abs(fig.dressed[:, 1] - q[1]) < 0.02)]
             q[2] = (near[:, 2].max() if len(near) else sh[2]) + 0.003
             path.append(q)
@@ -3549,7 +3602,7 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
                     + up * (0.0062 + 0.0022 * math.cos(TAU * turns * s + i * math.pi / 2))
                     for p, s in zip(path, np.linspace(0.0, 1.0, len(path)))]
             mesh.add("board_gold" if i % 2 == 0 else "board_silver", "bullion" if i % 2 == 0 else "silver",
-                     gold if i % 2 == 0 else silver, *tube(cord, 0.0031 * scale, 6))
+                     gold if i % 2 == 0 else silver, *tube(cord, 0.0039 * scale, 6))
         along = (path[-1] - path[0]) / np.linalg.norm(path[-1] - path[0])
         star = [(0.0, 0.0)] + [((0.0062 if k % 2 == 0 else 0.0026) * scale * math.cos(math.pi * k / 4),
                                 (0.0062 if k % 2 == 0 else 0.0026) * scale * math.sin(math.pi * k / 4)) for k in range(9)]
@@ -3629,16 +3682,20 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
             cres[1:-1] = (cres[:-2] + 2*cres[1:-1] + cres[2:])*.25
         mesh.add("epaulette_crescent", "bullion", metal, *tube(cres, .2*rad, 10))
         # the fringe: twisted bullion cords hanging from under the crescent, falling over the arm
-        for k, base_pt in enumerate(cres[1:-1:]):
-            length = 1.6*rad
+        # photo: a dense, heavy fringe hanging 6-7 cm straight down over the arm (23 short cords slanting out read as
+        # a sparse ruff): twice the cords, about 2 x the field's radius long
+        idx = np.linspace(1., len(cres)-2., 2*len(cres)-5)
+        dense = np.stack([np.interp(idx, np.arange(len(cres)), cres[:, i]) for i in range(3)], axis=1)
+        for k, base_pt in enumerate(dense):
+            length = 2.1*rad
             # A strand can ride outward over the raised arm, never turn
             # back up it. Project horizontally at its own height: nearest
             # vertex normals on the underside used to hook the tips back.
-            a = (k+1-12)*math.pi*.62/12
+            a = (idx[k]-12)*math.pi*.62/12
             normal = out*math.cos(a) + [0, math.sin(a), 0]
             tangent = np.cross(up, normal)
             t = np.linspace(0., 1., 13)
-            pts = base_pt - np.outer(.006*scale + length*t, up) + np.outer(.018*scale*t, out)
+            pts = base_pt - np.outer(.006*scale + length*t, up) + np.outer(.008*scale*t, out)
             lift = np.zeros(len(t))
             for j, q in enumerate(pts):
                 rel = solid[np.abs(solid[:, 2]-q[2]) < .006] - q
