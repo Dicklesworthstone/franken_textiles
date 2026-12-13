@@ -58,6 +58,10 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
   // Whole costumes set tintAmount to one. Replacing the final shaded colour
   // there would erase the yarn tones and all the darkening inside a fold.
   dye: "diffuseColor.rgb = mix(diffuseColor.rgb, pieceTint, tintAmount);",
+  // The look's sheen colour is one per garment mesh. Where the panels are dyed per piece (a whole costume: red trousers
+  // under a blue jacket) each panel's sheen follows its own dye instead; otherwise the jacket's blue sheen turns the
+  // trousers magenta and a red pelisse's sheen turns navy trousers plum.
+  sheen: "material.sheenColor = mix(material.sheenColor, clamp(diffuseColor.rgb * 1.6 + 0.03, 0., 1.), tintAmount);",
   colour: `
   // A sewn seam is a shallow ditch with a row of topstitching beside it.
   float seamWidth = max(fwidth(seamMetres), 0.00012);

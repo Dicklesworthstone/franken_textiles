@@ -195,6 +195,8 @@ export interface ClothShaderHook {
   vertexHead?: string; vertexBody?: string; fragmentHead?: string; colour?: string; key?: string;
   /** Set the dye before the weave, nap, creases and contact shading are applied. */
   dye?: string;
+  /** Adjust `material.sheenColor` after the physical material is set up (a dyed panel's sheen follows its dye). */
+  sheen?: string;
   /** Uniforms the hook's code declares; the same objects stay live, so a scene can change their values. */
   uniforms?: Record<string, { value: unknown }>;
 }
@@ -297,8 +299,11 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   vec2 wrinkleDelta = ${reverse ? "-" : ""}wrinkleLength / 6.2832 * wrinkleSlope * ripple.xy;
   diffuseColor.rgb *= 1. - .34 * wrinkleSlope * ripple.z;
   ${inject?.colour ?? ""}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-  normal = clothBump(-vViewPosition, normal, wrinkleDelta);`);
+  normal = clothBump(-vViewPosition, normal, wrinkleDelta);`).replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+  #ifdef USE_SHEEN
+  ${inject?.sheen ?? ""}
+  #endif`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-7-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-8-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }
