@@ -1525,7 +1525,8 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     if all_pass && !wearer_target_aligned {
         match chest_girth_residual_mm {
             Some(res) => text.push_str(&format!(
-                "\nNOTE: collider bands passed, but posed chest girth differs from input chest by {res:+.2} mm (max ±{:.1} mm); wearer tightness flags stay advisory",
+                "\nNOTE: collider bands passed, but posed chest girth differs from input chest by {} mm (max ±{:.1} mm); wearer tightness flags stay advisory",
+                ftx_drape::qualify::format_girth_residual_mm(res, 2),
                 ftx_drape::qualify::MAX_QUALIFIED_GIRTH_RESIDUAL_MM
             )),
             None => text.push_str(

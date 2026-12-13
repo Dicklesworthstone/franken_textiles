@@ -34,6 +34,19 @@ pub const DEFAULT_BAND_HEIGHT_MM: f64 = 60.0;
 /// tightness flag is demoted back to `advisory` on a wearer round (25 % of one 20 mm band step).
 pub const MAX_QUALIFIED_GIRTH_RESIDUAL_MM: f64 = 5.0;
 
+/// Show extra digits only when rounding would make a failed residual look admissible.
+#[must_use]
+pub fn format_girth_residual_mm(residual: f64, decimals: usize) -> String {
+    for digits in decimals..=f64::DIGITS as usize {
+        if residual.abs() <= MAX_QUALIFIED_GIRTH_RESIDUAL_MM
+            || round(residual.abs(), digits) > MAX_QUALIFIED_GIRTH_RESIDUAL_MM
+        {
+            return format!("{residual:+.digits$}");
+        }
+    }
+    format!("{residual:+}")
+}
+
 fn bad_input(m: impl Into<String>) -> Refusal {
     Refusal::new(RefusalCode::InvalidDocument, m)
 }
@@ -646,7 +659,8 @@ pub fn check_qualification(
     let residual = posed - target;
     if residual.abs() > MAX_QUALIFIED_GIRTH_RESIDUAL_MM {
         return QualificationStatus::collider_only(&format!(
-            "posed chest girth ({posed:.1} mm) differs from input chest ({target:.1} mm) by {residual:+.1} mm (max ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm)"
+            "posed chest girth ({posed:.1} mm) differs from input chest ({target:.1} mm) by {} mm (max ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm)",
+            format_girth_residual_mm(residual, 1)
         ));
     }
     if rec.get("wearer_target_aligned").is_some_and(|v| v != true) {
@@ -688,7 +702,8 @@ fn landmark_body_residual_issue(
         };
         if res.abs() > MAX_QUALIFIED_GIRTH_RESIDUAL_MM {
             return Some(format!(
-                "{body_key} body-fit residual ({res:+.1} mm) exceeds ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm"
+                "{body_key} body-fit residual ({} mm) exceeds ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm",
+                format_girth_residual_mm(res, 1)
             ));
         }
         return None;
@@ -706,7 +721,8 @@ fn landmark_body_residual_issue(
         };
         if res.abs() > MAX_QUALIFIED_GIRTH_RESIDUAL_MM {
             return Some(format!(
-                "{body_key} accepted-shape residual ({res:+.1} mm) exceeds ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm"
+                "{body_key} accepted-shape residual ({} mm) exceeds ±{MAX_QUALIFIED_GIRTH_RESIDUAL_MM:.1} mm",
+                format_girth_residual_mm(res, 1)
             ));
         }
         return None;
@@ -1127,7 +1143,12 @@ mod tests {
             let q = check_qualification(Some(Ok(&doc)), "q", "ws", "abc", Some(&fab), &basis);
             assert!(q.collider_pass);
             assert_eq!(q.pass, qualifies, "{q:?}");
+            if !qualifies {
+                assert!(q.why.contains("5.001 mm"), "{q:?}");
+            }
         }
+        assert_eq!(format_girth_residual_mm(5.0, 2), "+5.00");
+        assert_eq!(format_girth_residual_mm(-5.001, 2), "-5.001");
         let mut incomplete = aligned.clone();
         incomplete
             .as_object_mut()
