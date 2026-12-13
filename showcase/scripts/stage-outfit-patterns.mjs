@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import sharp from "sharp";
-import { CLOTH_COLOURS, clothSheet, recordedPieces, trimOf } from "./outfit-cloth.mjs";
+import { CLOTH_COLOURS, clothSheet, matchesDrape, recordedPieces, trimOf } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
 if (!root || (root !== "--accessories-only" && !existsSync(root))) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT | --accessories-only");
@@ -99,12 +99,6 @@ function pdfText(buf) {
   return out;
 }
 const mentionsPhoto = file => PHOTO.test(file.endsWith(".pdf") ? pdfText(readFileSync(file)) : readFileSync(file, "utf8"));
-/** What the cloth solver drapes: the simulated pieces' outlines and cuts. Notes, marks, seam allowances, a piece's
- *  cloth label (cut.material: the solver drapes the pattern's fabric) and the pieces it does not drape (trims, fur
- *  strips) can change without making a recorded drape stale. */
-const drapeKey = pattern => JSON.stringify(pattern.pieces.filter(p => p.sim !== false).map(p =>
-  ({ id: p.id, cut: p.cut && { ...p.cut, material: undefined }, vertices: p.vertices,
-    edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })) })));
 const TMP = mkdtempSync(path.join(tmpdir(), "ftx-stage-outfits-"));
 // package() of the site's hussar drape packer: checks contact on every recorded frame (ftx viewer --check-contact),
 // thins the replay and writes NAME.json / NAME.gz / NAME-summary.json / NAME-pattern.json; never overwrites.
@@ -319,20 +313,20 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       }
       // The stage shows the drape beside these downloads, so it must be of these very pieces: a drape of an earlier
       // cut (a round before a re-draft) is left out. A closed-front run differs only by its closure seam; a later round
-      // that only rewords notes, moves marks or changes allowances keeps the drape (drapeKey).
+      // that only rewords notes, moves decorative marks or changes allowances keeps the drape.
       const pattern = sim && (closed ? path.join(closedRoot, "pattern.json") : path.join(draped, "pattern.json"));
-      if (sim && drapeKey(json(pattern)) !== drapeKey(flatPattern)) {
-        gating = [`drape ${path.relative(root, sim)} is of other pieces than round ${path.basename(flat)}`];
+      const solved = pattern && json(pattern);
+      if (sim && !matchesDrape(flatPattern, solved)) {
+        gating = [`drape ${path.relative(root, sim)} differs in cut, sewing or fabric from round ${path.basename(flat)}`];
         sim = null;
       }
       if (sim) {
         // The cords and buttons on the stage are located from the pattern it is packed with: this round's pieces (the
-        // same outlines as the drape's, by drapeKey, carrying this round's braid, marks and notes) on the drape's own
+        // same outlines as the drape's, carrying this round's braid, marks and notes) on the drape's own
         // seams, so the figure wears what the sheet beside it shows. Packed under a name from the recording, that
         // pattern and the packer (which never overwrites a different drape): a new drape, a re-marked round or a
         // changed packer gets new files, and one already packed from all three is kept (packing re-runs the contact
         // check, about a minute).
-        const solved = json(pattern);
         const pieces = recordedPieces(flatPattern, solved);
         const packing = JSON.stringify(scrub({ ...solved, meta: flatPattern.meta, pieces }), null, 1) + "\n";
         const { name, source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
@@ -344,7 +338,7 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
     }
     // The whole outfit draped together in one contact system (ftx drape of an ftx-outfit-drape/1 request), from
     // WORKSPACE_ROOT/ensembles/<workspace>/<run>/ (request.json, drape/): the last admitted run in name order whose
-    // every garment is of the staged round's pieces (drapeKey). It is packed with those rounds' pieces, each named
+    // every garment matches the staged cut and fabric. It is packed with those rounds' pieces, each named
     // GARMENT::PIECE as the solver names them and carrying its own cloth, so the figure wears every piece in the cloth
     // its sheet shows (scripts/outfit-cloth.mjs colours); a garment the run leaves out (a hat, a belt) is not on it.
     const ensembleRoot = path.join(root, "ensembles", wsOf[wearer]);
@@ -357,8 +351,8 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       // trial can change the workspace request without changing the cut.
       const saved = path.join(sim, "outfit_request.json");
       const request = json(existsSync(saved) ? saved : path.join(ensembleRoot, run, "request.json"));
-      const stale = request.garments.filter(g => !flatOf[g.id] || drapeKey(g.pattern) !== drapeKey(flatOf[g.id]));
-      if (stale.length) { console.log(`${outfit} ${wearer} outfit ${run}: of other pieces than the staged ${stale.map(g => g.id).join(", ")}`); continue; }
+      const stale = request.garments.filter(g => !flatOf[g.id] || !matchesDrape(flatOf[g.id], g.pattern));
+      if (stale.length) { console.log(`${outfit} ${wearer} outfit ${run}: cut, sewing or fabric differs for ${stale.map(g => g.id).join(", ")}`); continue; }
       chosen = { run, sim, request };
     }
     if (chosen) {

@@ -137,25 +137,45 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "001",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 169/169 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
-     "seams": 14,
+     "seams": 18,
      "points": 7
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave/toddler-2y/shirt/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave/toddler-2y/shirt/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave/toddler-2y/shirt/pattern.svg",
+     "a4": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/pattern.svg",
      "fit": "/exhibits/outfits/zouave/toddler-2y/shirt/fit.json",
-     "preview": "/exhibits/outfits/zouave/toddler-2y/shirt/preview.svg"
+     "preview": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/preview.svg"
     },
-    "drape": null
+    "drape": {
+     "closed": false,
+     "source": "/exhibits/outfits/zouave/toddler-2y/shirt/drape-9d0b75f22d86",
+     "recording": {
+      "sourcePc2Sha256": "3e201cc27189b9b68f15530a803ab37f5e7925e929c7b1e10387bc3f67f075d5",
+      "layoutIntegrity": "sha256-wigE7rILdyN79t3uRSog7eqBL01DnccF2ip3g6iRM44=",
+      "geometryIntegrity": "sha256-5Y/BxHH6L5UO0TnI897vqQrEsIwQxC/MIYqLX1qxNCY=",
+      "rise": "29 mm with arms at 35°",
+      "balance": "front hangs 15 mm higher than the back"
+     },
+     "cloths": {
+      "colours": {
+       "white cotton": "#f3efe6"
+      },
+      "trims": {
+       "soutache": "#c8322e",
+       "embroidery": "#d9b45a"
+      }
+     },
+     "accessories": "/exhibits/outfits/zouave/toddler-2y/shirt/accessories-19a8d8469e2c.json"
+    }
    },
    "sash": {
     "program": null,
@@ -360,32 +380,33 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 188/188 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
-     "seams": 14,
+     "seams": 18,
      "points": 7
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave/child-5y/shirt/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave/child-5y/shirt/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave/child-5y/shirt/pattern.svg",
+     "a4": "/exhibits/outfits/zouave/child-5y/shirt/gathered/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/child-5y/shirt/gathered/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/child-5y/shirt/gathered/pattern.svg",
      "fit": "/exhibits/outfits/zouave/child-5y/shirt/fit.json",
-     "preview": "/exhibits/outfits/zouave/child-5y/shirt/preview.svg"
+     "preview": "/exhibits/outfits/zouave/child-5y/shirt/gathered/preview.svg"
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/child-5y/shirt/drape-b69db20f70c3",
+     "source": "/exhibits/outfits/zouave/child-5y/shirt/drape-02fa9179374f",
      "recording": {
-      "sourcePc2Sha256": "22df7da32e13c5e27478900ce5f24c130aaf66b9e1cf81a2691d8123a4026e30",
-      "layoutIntegrity": "sha256-E9+uBOiaz+2cXGhKb09PoCWThQO/JhhzuyCawkviibs=",
-      "geometryIntegrity": "sha256-FPXEBJAkr+o6yTabx+TN8tBgHwm9w8Cpjg54XfmUDaI=",
-      "balance": "front hangs 11 mm higher than the back"
+      "sourcePc2Sha256": "f79e6e8ab03ff12d167c5cd88b71bd40e7b17c1b801c7668489af8d30dab7bef",
+      "layoutIntegrity": "sha256-4ET6/CP+QIXGunS3GIZhGIlu7TMCVxS2tDlj85MIoss=",
+      "geometryIntegrity": "sha256-nl8vCn7GU3Dov5UhDMEDDSsz3+U0SMF0hdsYLX52QV8=",
+      "rise": "26 mm with arms at 35°",
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -396,7 +417,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/zouave/child-5y/shirt/accessories-4e1af1f3cbd1.json"
+     "accessories": "/exhibits/outfits/zouave/child-5y/shirt/accessories-5e0d20deb1ff.json"
     }
    },
    "sash": {
@@ -527,25 +548,44 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "001",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 147/147 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
-     "seams": 10,
+     "seams": 14,
      "points": 7
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/pattern.svg",
+     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/gathered/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/gathered/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/gathered/pattern.svg",
      "fit": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/fit.json",
-     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/preview.svg"
+     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/gathered/preview.svg"
     },
-    "drape": null
+    "drape": {
+     "closed": false,
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/drape-0bde1a4e02ad",
+     "recording": {
+      "sourcePc2Sha256": "0ed9c4ada82ba05a3e8a5748484bf4fab4effa44e3c1ab2b86118f219179064a",
+      "layoutIntegrity": "sha256-uyYfllmAbn51K/VmvHgcMlBKw7Nu7T/ZgyNwLEuBgKg=",
+      "geometryIntegrity": "sha256-8r9Qf8k7rlHMS+Mi7UMDBp49znMWX3KKOpafOdTf0iA=",
+      "rise": "27 mm with arms at 35°"
+     },
+     "cloths": {
+      "colours": {
+       "white cotton": "#f3efe6"
+      },
+      "trims": {
+       "soutache": "#c8322e",
+       "embroidery": "#d9b45a"
+      }
+     },
+     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/accessories-cb645e9fd039.json"
+    }
    },
    "trousers": {
     "program": "zouave_trousers",
@@ -1916,32 +1956,33 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "001",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 210/210 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
-     "seams": 14,
+     "seams": 18,
      "points": 7
     },
     "files": {
-     "a4": "/exhibits/outfits/landsknecht/child-5y/shirt/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/landsknecht/child-5y/shirt/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/landsknecht/child-5y/shirt/pattern.svg",
+     "a4": "/exhibits/outfits/landsknecht/child-5y/shirt/gathered/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/landsknecht/child-5y/shirt/gathered/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/landsknecht/child-5y/shirt/gathered/pattern.svg",
      "fit": "/exhibits/outfits/landsknecht/child-5y/shirt/fit.json",
-     "preview": "/exhibits/outfits/landsknecht/child-5y/shirt/preview.svg"
+     "preview": "/exhibits/outfits/landsknecht/child-5y/shirt/gathered/preview.svg"
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/shirt/drape-84263d53e88b",
+     "source": "/exhibits/outfits/landsknecht/child-5y/shirt/drape-ff3254058c01",
      "recording": {
-      "sourcePc2Sha256": "22df7da32e13c5e27478900ce5f24c130aaf66b9e1cf81a2691d8123a4026e30",
-      "layoutIntegrity": "sha256-Q4jIMw0FCG2mEI1uClry691WFraEeVQ29ePTfCfVD8Q=",
-      "geometryIntegrity": "sha256-FPXEBJAkr+o6yTabx+TN8tBgHwm9w8Cpjg54XfmUDaI=",
-      "balance": "front hangs 11 mm higher than the back"
+      "sourcePc2Sha256": "f79e6e8ab03ff12d167c5cd88b71bd40e7b17c1b801c7668489af8d30dab7bef",
+      "layoutIntegrity": "sha256-12KwtgFIuSZPNFZDqFqHonHCBSLJsnBT4OGSyQcI4yI=",
+      "geometryIntegrity": "sha256-nl8vCn7GU3Dov5UhDMEDDSsz3+U0SMF0hdsYLX52QV8=",
+      "rise": "26 mm with arms at 35°",
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1952,7 +1993,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/shirt/accessories-54c73a3c5152.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/shirt/accessories-faa98afc4d57.json"
     }
    },
    "pluderhose": {

@@ -14,7 +14,7 @@ import ts from "typescript";
 import { runInNewContext } from "node:vm";
 import * as THREE from "three";
 import { createHash } from "node:crypto";
-import { recordedPieces } from "./outfit-cloth.mjs";
+import { matchesDrape, recordedPieces } from "./outfit-cloth.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const showcaseRoot = join(here, "..");
@@ -1427,6 +1427,44 @@ test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN 
   const decShifted = codec.decodeStandaloneStream(meta, encShifted.bytes);
   assert.equal(decShifted.frames.length, 2);
   assert.ok(decShifted.packed.every((v) => Number.isFinite(v)));
+});
+
+test("a changed wrist band, notch or gather invalidates a costume recording", async () => {
+  const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
+  const { source } = data["zouave-turban"]["toddler-2y"].shirt.drape;
+  const solved = JSON.parse(await readFile(join(showcaseRoot, "public", source + "-pattern.json")));
+  const flat = structuredClone(solved);
+  const cuff = flat.pieces.find(p => p.id === "wrist_band");
+  cuff.cut.material = "white linen";
+  cuff.placement.y0 += 10;
+  cuff.note = "Fold to the marked line.";
+  flat.pieces.push({ id: "lace", sim: false });
+  flat.seams.push({ a: "lace/top", b: "wrist_band.L/bottom" });
+  assert.ok(matchesDrape(flat, solved));
+  const jacket = data["zouave-turban"]["toddler-2y"].jacket.drape;
+  const wool = JSON.parse(await readFile(join(showcaseRoot, "public", jacket.source + "-pattern.json")));
+  const frozen = { ...solved, fabric: wool.fabric };
+  assert.ok(!matchesDrape(flat, frozen));
+  assert.ok(matchesDrape({ ...flat, fabric: { areal_g_m2: 380 } }, frozen));
+  const heavier = structuredClone(frozen);
+  heavier.fabric.material.record.properties.areal_density.value *= 2;
+  assert.ok(!matchesDrape(heavier, frozen));
+  assert.ok(matchesDrape(structuredClone(frozen), frozen));
+  for (const update of [
+    p => { p.fabric.areal_g_m2 = 380; },
+    p => { p.fabric.bending_Nm = .00012; },
+    p => { p.pieces.find(q => q.id === "wrist_band").sim_scale[1] = 1; },
+    p => { p.pieces.find(q => q.id === "sleeve").notches[0].s += 0.01; },
+    p => { p.seams.find(s => s.id === "gather_R").ratio = 1; },
+    p => { p.seams.find(s => s.id === "gather_L").gather_compression = 0.1; },
+    p => { p.seams.find(s => s.id === "gather_R").gather_relief_mm = 0; },
+    p => { p.seams.find(s => s.id === "button_L").reverse = false; },
+    p => { p.seams = p.seams.filter(s => s.id !== "button_R"); },
+  ]) {
+    const changed = structuredClone(flat);
+    update(changed);
+    assert.ok(!matchesDrape(changed, solved), String(update));
+  }
 });
 
 test("costume replays keep the solved wrap with updated flat markings", async () => {

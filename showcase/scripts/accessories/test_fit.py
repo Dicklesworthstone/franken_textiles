@@ -220,6 +220,17 @@ class CostumeFit(unittest.TestCase):
                     retained = d.body_faces[body[:, :, 2].max(1) <= neck+.004]
                     form = (d.body-.0025*normal)[retained]
                     names = {"shirt_band", "shirt_turn", "shirt_buttons"}
+                    if entry is shirt and "wrist_band.R" in d.panels:
+                        # Folded bands are part of the solver mesh. Only the
+                        # buttons, binding, facing and frills are applied.
+                        self.assertNotIn("shirt_band", parts)
+                        names = {"shirt_buttons", "button_thread"}
+                        if name == "zouave-turban":
+                            names.update({"neck_binding", "back_slit", "back_facing"})
+                        else:
+                            names.update({"placket_buttons", "placket_thread", "buttonholes", "buttonhole_stitches"})
+                            if size == "child-5y":
+                                names.update({"collar_frill", "collar_turn"})
                     if name == "landsknecht":
                         names.update({"gathered_frill", "frill_edge"})
                     if entry is outfit:
@@ -309,6 +320,49 @@ class CostumeFit(unittest.TestCase):
                     self.assertFalse(crosses(triangles[name], triangles["shirt_back"]))
                 for layer in ("sash", "cross_strap", "strap_binding"):
                     self.assertFalse(crosses(triangles[name], triangles[layer]), layer)
+
+    def test_gathered_bands_are_sewn_into_the_recording(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for name, size, width, height in [("zouave-turban", "toddler-2y", 137, 19),
+                                          ("zouave", "toddler-2y", 137, 19),
+                                          ("zouave", "child-5y", 148, 24),
+                                          ("landsknecht", "child-5y", 148, 24)]:
+            with self.subTest(name=name, size=size):
+                entry = data[name][size]["shirt"]["drape"]
+                base = str(SITE / "public")+entry["source"]
+                d = Drape(base)
+                pat = json.loads(Path(base+"-pattern.json").read_text())
+                summary = json.loads(Path(base+"-summary.json").read_text())
+                self.assertTrue(summary["settled"] and summary["selfContact"])
+                self.assertEqual(summary["gating"], [])
+                self.assertEqual(summary["fabric"]["areal_kg_m2"], .12)
+                self.assertEqual({g["seam"] for g in summary["gatherRelief"]}, {"gather_R", "gather_L"})
+                band = next(p for p in pat["pieces"] if p["id"] == "wrist_band")
+                for side in ("R", "L"):
+                    panel = "wrist_band."+side
+                    board = _piece_to_board(d, band, panel)
+                    corners = board(list(band["vertices"].values()))
+                    np.testing.assert_allclose(np.ptp(corners, axis=0)*1000, [width, height], atol=.001)
+                    lo, hi = d.panels[panel]
+                    flat = d.flat[lo:hi]
+                    self.assertLess(np.linalg.norm(corners[:, None]-flat, axis=2).min(1).max(), 1e-6)
+                    top = np.flatnonzero(abs(flat[:, 1]-flat[:, 1].max()) < 1e-6)
+                    seam = d.cloth[lo+top[np.argsort(flat[top, 0])]]
+                    self.assertGreater(len(seam), 10)
+                    sleeve = d.cloth[d.piece("sleeve."+side)]
+                    self.assertLess(np.linalg.norm(seam[:, None]-sleeve, axis=2).min(1).max(), 1e-6)
+                    self.assertAlmostEqual(1000*np.linalg.norm(np.diff(seam, axis=0), axis=1).sum(), width, delta=2)
+                if size == "toddler-2y":
+                    m = Mesh()
+                    cotton_shirt(m, Figure(d, .87), pat)
+                    if name == "zouave-turban":
+                        self.assertEqual(len(m.parts["shirt_buttons"]["v"]), 3)
+                        self.assertEqual(len(m.parts["back_facing"]["v"]), 2)
+                    else:
+                        self.assertEqual(len(m.parts["placket_buttons"]["v"]), 5)
+                        self.assertNotIn("collar_frill", m.parts)
+                    packed = json.loads(Path(str(SITE / "public")+entry["accessories"]).read_text())
+                    self.assertEqual(packed["parts"], m.document())
 
     def test_separate_shirts_use_their_own_gathers_and_both_plackets(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())

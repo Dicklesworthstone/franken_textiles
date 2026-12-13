@@ -5,6 +5,47 @@
 // Used by scripts/stage-outfit-patterns.mjs; `node scripts/outfit-cloth.mjs SVG OUTFIT WEARER OUT.svg` draws one sheet.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+
+/** Rest geometry and seam sampling shared by solo and joint recordings.
+ * The recording supplies its own wrap and optional closures. Allow fresh
+ * printing, trim, allowances and cloth colours on the same sewn cut. */
+function drapeKey(pattern) {
+  const pieces = pattern.pieces.filter(p => p.sim !== false && p.placement);
+  const instances = new Set(pieces.flatMap(p => p.cut?.qty === 2 ? [p.id + ".R", p.id + ".L"] : [p.id]));
+  const sewn = ref => instances.has(ref?.split("/")[0]);
+  return {
+    pieces: pieces.map(p => ({
+      id: p.id, cut: p.cut && { ...p.cut, material: undefined }, vertices: p.vertices,
+      edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })),
+      scale: p.sim_scale ?? [1, 1],
+      notches: (p.notches ?? []).map(({ edge, s }) => [edge, s]),
+    })),
+    seams: (pattern.seams ?? []).filter(s => sewn(s.a) && sewn(s.b)).map(
+      ({ a, b, reverse = true, ratio = 1, gather_relief_mm, gather_compression }) =>
+        [a, b, reverse, ratio, gather_relief_mm, gather_compression]),
+  };
+}
+
+/** A legacy cut can be replayed with its frozen outfit material. Check
+ * each coefficient the cut specifies, leaving defaults to the solver.
+ * A cut specifying a record must retain that record in the replay. */
+export function matchesDrape(flat, solved) {
+  if (!isDeepStrictEqual(drapeKey(flat), drapeKey(solved))) return false;
+  const cut = flat.fabric ?? {}, run = solved.fabric ?? {};
+  if (cut.material || cut.material_id) {
+    return cut.material_id === run.material_id && isDeepStrictEqual(cut.material, run.material);
+  }
+  const { areal_g_m2, tensile_N_m, bending_Nm } = cut;
+  if (!run.material && !run.material_id) {
+    return areal_g_m2 === run.areal_g_m2 && tensile_N_m === run.tensile_N_m && bending_Nm === run.bending_Nm;
+  }
+  const props = run.material?.record?.properties;
+  const same = (name, unit, expected) => props?.[name]?.unit === unit && props[name].value === expected;
+  return (areal_g_m2 === undefined || same("areal_density", "kg/m2", areal_g_m2 / 1000))
+    && (tensile_N_m === undefined || (same("warp_stiffness", "N/m", tensile_N_m) && same("weft_stiffness", "N/m", tensile_N_m)))
+    && (bending_Nm === undefined || same("bending_rigidity", "N*m", bending_Nm));
+}
 
 /** Refresh the trim from the flat round, keeping the actual wrap of each
  * simulated panel. The caller checks that the cuts match before packing. */
@@ -12,9 +53,9 @@ export function recordedPieces(flat, solved) {
   const original = new Map(solved.pieces.map(p => [p.id, p]));
   return flat.pieces.map(p => {
     const cut = { ...p.cut, material: p.cut?.material ?? flat.fabric?.name ?? "cloth" };
-    if (p.sim === false) return { ...p, cut };
+    if (p.sim === false || !p.placement) return { ...p, cut };
     const panel = original.get(p.id);
-    if (!panel || panel.sim === false) throw new Error(`Missing recorded panel ${p.id}`);
+    if (!panel?.placement || panel.sim === false) throw new Error(`Missing recorded panel ${p.id}`);
     return { ...p, cut, placement: panel.placement };
   });
 }

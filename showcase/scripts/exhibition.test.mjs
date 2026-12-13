@@ -237,7 +237,23 @@ test("the turban Zouave keeps the hem warning and report with the jacket", async
     assert.match(url.pathname, /\/jacket\/drape-.*-summary\.json$/);
     const summary = await (await page.request.get(url.href)).json();
     assert.ok(summary.flags.some(flag => flag.includes(message)));
+    await select("Undershirt");
+    await stage.locator("canvas[data-frame]").waitFor();
+    assert.match(await note.innerText(), /27 mm with arms at 35°/);
+    assert.doesNotMatch(await note.innerText(), /front hangs/);
+    assert.match(await note.locator("a").getAttribute("href"), /\/shirt\/drape-.*-summary\.json$/);
+    await select("Back");
+    assert.match(await stage.locator(".ow-drape-tag").innerText(), /Undershirt .*trim modelled/);
+    await stage.locator(".mk-steps button").first().click();
+    const replay = stage.getByRole("slider", { name: "Sewing replay frame" });
+    assert.equal(await replay.inputValue(), "0");
+    await select("Cuff");
+    await page.waitForFunction(() => {
+      const slider = document.querySelector(".ow-drape input[type=range]");
+      return slider.value === slider.max;
+    });
     await select("Trousers");
+    assert.equal(await stage.getByRole("button", { name: "Cuff", exact: true }).count(), 0);
     assert.equal(await note.count(), 0);
     await select("Whole outfit");
     assert.ok(!(await stage.innerText()).includes(message));

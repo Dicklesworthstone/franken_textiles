@@ -654,8 +654,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (sleeve && dressed && garment) {
           const uv = garment.shell.geometry.getAttribute("cuffUv");
           const bounds = new T.Box3(), point = new T.Vector3();
-          for (let i = sleeve[0]; uv && i < sleeve[1]; i++) {
-            if (uv.getY(i) < .11) bounds.expandByPoint(point.fromArray(sewn, 3*i));
+          // Applied cuffs use the sleeve's wrist coordinates. A separate
+          // sewn band is already the complete viewing region.
+          for (let i = sleeve[0]; i < sleeve[1]; i++) {
+            if (!uv || uv.getY(i) < .11) bounds.expandByPoint(point.fromArray(sewn, 3*i));
           }
           if (!bounds.isEmpty()) {
             const centre = bounds.getCenter(point);

@@ -1728,21 +1728,32 @@ def placket_buttons(mesh, d, front, *, brass=False):
     centres = [(p.min(0)+p.max(0))/2 for p in circles]
     lo, hi = d.panels["front.R"]
     faces = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
-    buttons, normals = _map_flat(d, faces, _piece_to_board(d, front, "front.R")(centres))
+    board = _piece_to_board(d, front, "front.R")
+    buttons, normals = _map_flat(d, faces, board(centres))
     for p, n, circle in zip(buttons, normals, circles):
         radius = np.ptp(circle[:, 0])/2000
         x = np.cross(n, [0., 0., 1.])
         x /= np.linalg.norm(x)
         y = np.cross(n, x)
-        centre = p + .0024*n
         if brass:
+            centre = p + .0024*n
             _place(mesh, "placket_buttons", "brass", "#c9a24a", sphere(radius, 8, 20, squash=.42),
                    centre, x, y, n)
         else:
-            _place(mesh, "placket_buttons", "enamel", "#e6d9c0", sphere(radius, 8, 20, squash=.32),
+            # Keep a thin button beneath a lapping front. Where the
+            # placket curls, clear the cloth across the whole button.
+            rim = board(circle)
+            mid = (rim.min(0)+rim.max(0))/2
+            samples, _ = _map_flat(d, faces, np.vstack([rim, .5*(rim+mid)]))
+            delta = samples-p
+            height = delta@n
+            r2 = np.sum(delta*delta, axis=1)-height*height
+            underside = .18*np.sqrt(np.maximum(0., radius*radius-r2))
+            centre = p + (.00065 + max(.18*radius, (height+underside).max()))*n
+            _place(mesh, "placket_buttons", "enamel", "#e6d9c0", sphere(radius, 8, 20, squash=.18),
                    centre, x, y, n)
             mesh.add("placket_thread", "cloth", "#9b8b74", *tube(
-                [centre+.32*radius*n+h*y for h in (-.0014, .0014)], .00048, 6))
+                [centre+.18*radius*n+h*y for h in (-.0014, .0014)], .00048, 6))
 
 
 def doublet_loops(mesh, drape, pattern):
@@ -1776,19 +1787,168 @@ def doublet_loops(mesh, drape, pattern):
         mesh.add("doublet_loops", "cloth", "#d39c53", *tube(line, .00078, 6))
 
 
+def _pullover_trim(mesh, d, pieces):
+    """Bound neckline, back opening and buttons on the gathered cuffs.
+
+    The solver welds the bands closed and leaves the marked back slit
+    uncut. The facing and fastenings here depict that closed state.
+    """
+    ivory = "#f3f0e8"
+    normals = d.vertex_normals()
+
+    def faces(name):
+        lo, hi = d.panels[name]
+        return d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+
+    # Follow the actual boundary samples between the two shoulder points
+    # on each unfolded half. Both end pairs share a weld at the shoulder.
+    binding = []
+    for name in ("back", "front"):
+        f = faces(name)
+        edges = np.stack((f, np.roll(f, -1, axis=1)), axis=-1).reshape(-1, 2)
+        edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        boundary = np.unique(edges[counts == 1])
+        piece = pieces[name]
+        maps = _board_maps(d, piece, name)
+        shoulders = sorted(board([piece["vertices"]["snp"]])[0, 0] for board in maps)
+        # A curved back neck can dip below its centre mark. Keep the
+        # entire upper boundary between the two shoulder endpoints.
+        low = maps[0]([piece["vertices"]["ua"]])[0, 1]
+        x, y = d.flat[boundary].T
+        neck = boundary[(x >= shoulders[0]-1e-6) & (x <= shoulders[1]+1e-6) & (y >= low-1e-6)]
+        neck = neck[np.argsort(d.flat[neck, 0])]
+        if len(neck) < 3 or not np.allclose(d.flat[neck[[0, -1]], 0], shoulders, atol=1e-6):
+            raise ValueError(f"{name}: could not locate both ends of the neck binding")
+        binding.append(neck)
+    back_neck, front_neck = binding
+    if not np.allclose(d.cloth[back_neck[[0, -1]]], d.cloth[front_neck[[-1, 0]]], atol=1e-6):
+        raise ValueError("pullover neck has open shoulder seams")
+    rim = np.r_[back_neck[:-1], front_neck[:-1]]
+    outward = normals[rim].copy()
+    outward[[0, len(back_neck)-1]] += normals[[front_neck[-1], back_neck[-1]]]
+    outward /= np.linalg.norm(outward, axis=1, keepdims=True)
+    centre = d.cloth[rim] + .0015*outward
+    tangent = np.roll(centre, -1, axis=0) - np.roll(centre, 1, axis=0)
+    across = np.cross(outward, tangent)
+    across /= np.linalg.norm(across, axis=1, keepdims=True)
+    # Close both directions so the tube shares normals all the way round.
+    v, f = loft([centre + .00105*(math.cos(t)*outward + math.sin(t)*across)
+                 for t in np.linspace(0, TAU, 9)])
+    mesh.add("neck_binding", "cloth", ivory, v[:-len(rim)], f % (len(v)-len(rim)))
+
+    back = pieces["back"]
+    a, b = next(mark["pts"] for mark in back["internal"] if mark["kind"] == "cut")
+    opening = _board_maps(d, back, "back")[0]([a, b])
+    line = np.linspace(*opening, 41)
+    for offset, radius, colour in [(0, .00055, "#897d6b"), (-.0016, .0009, ivory), (.0016, .0009, ivory)]:
+        points, n = _map_flat(d, faces("back"), line + [offset, 0])
+        mesh.add("back_facing" if offset else "back_slit", "cloth", colour,
+                 *tube(points+.0013*n, radius, 6))
+    _sewn_cuffs(mesh, d, pieces, opening[0])
+
+
+def _sewn_cuffs(mesh, d, pieces, back_slit=None):
+    """Place the fastenings on the welded bands and any lawn trim on their free edge."""
+    def faces(name):
+        lo, hi = d.panels[name]
+        return d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+
+    def button(name, anchors, radius):
+        points, directions = _map_flat(d, faces(name), anchors)
+        if not np.allclose(points, points[0], atol=1e-6):
+            raise ValueError(f"{name}: wrist band is open at the button")
+        p, n = points[0], directions.sum(axis=0)
+        n /= np.linalg.norm(n)
+        x = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
+        x /= np.linalg.norm(x)
+        y = np.cross(n, x)
+        centre = p + (.001+.32*radius)*n
+        _place(mesh, "shirt_buttons", "enamel", "#e6d9c0", sphere(radius, 8, 16, squash=.32),
+               centre, x, y, n)
+        mesh.add("button_thread", "cloth", "#d4cbb9", *tube(
+            [centre+.32*radius*n+h*y for h in (-.0014, .0014)], .00048, 6))
+
+    band = pieces["wrist_band"]
+    mark = next(m for m in band["internal"] if m.get("label") == "button")
+    radius = np.ptp(np.asarray(mark["pts"])[:, 0])/2000
+    # The simulation has taken up the extension and folded the band.
+    # The button closes at the welded ends, halfway up the finished cuff.
+    for side in ("R", "L"):
+        name = "wrist_band." + side
+        corners = _piece_to_board(d, band, name)([band["vertices"][c] for c in ("bl", "tl", "br", "tr")])
+        button(name, corners.reshape(2, 2, 2).mean(axis=1), radius)
+        if "wrist_frill" in pieces:
+            # Start on the actual cuff curve. Continue along the wrist axis
+            # while the folded lawn flares over the hand.
+            cut = pieces["wrist_frill"]["vertices"]
+            length = (cut["tl"][1]-cut["bl"][1])/2000
+            waves = round((cut["br"][0]-cut["bl"][0])/(1000*length))
+            t = angles(waves*10)
+            base, normal = _map_flat(d, faces(name),
+                                     np.linspace(corners[0], corners[2], len(t), endpoint=False))
+            top, _ = _map_flat(d, faces(name), np.linspace(corners[1], corners[3], len(t), endpoint=False))
+            axis = (base-top).mean(0)
+            axis /= np.linalg.norm(axis)
+            radial = base-base.mean(0)
+            radial -= np.outer(radial@axis, axis)
+            radial /= np.linalg.norm(radial, axis=1, keepdims=True)
+            # A splayed thumb can reach outside the flare. Bound each
+            # strip by the hand sections at both ends and any vertices
+            # between them, including edges spanning the entire strip.
+            origin = base.mean(0)
+            rel = d.body-origin
+            h = rel@axis
+            a, b = d.body_faces.ravel(), np.roll(d.body_faces, 1, axis=1).ravel()
+            rows = []
+            for u in (0, .10, .25, .55, .8, 1):
+                row = base + .0007*normal + length*u*(
+                    (.36+.13*np.sin(waves*t+.5*u))[:, None]*radial +
+                    np.outer(1+.075*u*np.cos(waves*t), axis))
+                rows.append(row)
+            for first, second in pairwise(rows):
+                low, high = ((first-origin)@axis).min(), ((second-origin)@axis).max()
+                samples = [rel[(h >= low) & (h <= high)]]
+                for z in (low, high):
+                    cut = (h[a] < z) & (h[b] >= z)
+                    j, k = a[cut], b[cut]
+                    samples.append(rel[j]+(rel[k]-rel[j])*((z-h[j])/(h[k]-h[j]))[:, None])
+                hand = np.vstack(samples)
+                hand = hand[np.linalg.norm(hand, axis=1) < .065]
+                if len(hand):
+                    extent = (hand@radial.T).max(0) + .0012
+                    # The sewn edge stays on the cuff even where the
+                    # thumb requires the next row to flare sharply.
+                    for row in ((second,) if first is rows[0] else (first, second)):
+                        reach = ((row-origin)*radial).sum(1)
+                        row += np.maximum(0., extent-reach)[:, None]*radial
+            if np.cross(base[1]-base[0], axis)@normal[0] < 0:
+                rows = [row[::-1] for row in rows]
+            mesh.add("gathered_frill", "cloth", "#f3f0e8", *loft(rows))
+            mesh.add("frill_edge", "cloth", "#ede5d6", *tube(np.vstack([rows[-1], rows[-1][0]]), .0008, 5, cap=False))
+    if back_slit is not None:
+        button("back", [back_slit+[.006, -.008]], radius)
+
+
 def cotton_shirt(mesh, fig, pattern):
     """Finish the unfastened shirt on its own form. Keep each mark on its
     own panel even where one side of the placket laps over the other."""
     d = fig.d
     pieces = {p["id"]: p for p in pattern["pieces"]}
+    if pieces["front"]["cut"].get("on_fold"):
+        return _pullover_trim(mesh, d, pieces)
     ivory = "#f3f0e8"
     def folded(piece):
         return (piece["vertices"]["tl"][1]-piece["vertices"]["bl"][1]) / 2000
 
-    wrist = folded(pieces["wrist_frill"]) if "wrist_frill" in pieces else None
-    frills(mesh, fig, ivory, shirt=True, collar=False, wrist_frill=wrist)
+    if "wrist_band.R" in d.panels:
+        _sewn_cuffs(mesh, d, pieces)
+    else:
+        wrist = folded(pieces["wrist_frill"]) if "wrist_frill" in pieces else None
+        frills(mesh, fig, ivory, shirt=True, collar=False, wrist_frill=wrist)
     zouave_buttonholes(mesh, d, pattern, slit="#786f60", thread="#d8cdb9")
     placket_buttons(mesh, d, pieces["front"])
+    if "frill" not in pieces:
+        return  # The plain stand is itself a draped panel.
 
     # The open frill follows the folded collar's actual top edge from one
     # front end round the nape to the other. The cut supplies the gather ratio.
@@ -1806,7 +1966,7 @@ def cotton_shirt(mesh, fig, pattern):
     length = frill["vertices"]["br"][0] - frill["vertices"]["bl"][0]
     gathers = round(length/(2000*height))
     wave = np.sin(math.pi*gathers*t)
-    rows = [seam + outward*(.0007+height*u*(.32+.28*wave))[:, None]
+    rows = [seam + outward*(.0007+height*u*(.38+.28*wave))[:, None]
             + np.outer(height*u*(.92+.08*u*wave), [0., 0., 1.]) for u in (0, .3, .65, 1)]
     mesh.add("collar_frill", "cloth", ivory, *loft(rows, closed=False))
     mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], .0007, 5))
@@ -2777,20 +2937,19 @@ def overlay_polygon(mesh, drape, instance, poly, pid, material, colour, lift, st
 
 
 def _piece_to_board(drape, piece, instance):
-    """The map from a piece's own frame (mm) to the flat cut of one of its instances (m): a translation, after mirroring x
-    for a `.L` instance, found by matching the piece's corners to the instance's flat points."""
+    """Map cut mm to board metres after the solver's rest scaling and left reflection."""
     lo, hi = drape.panels[instance]
     flat = drape.flat[lo:hi]
-    corners = np.array(list(piece["vertices"].values()), dtype=np.float64) / 1000.0
-    mirror = instance.endswith(".L")
-    if mirror:
-        corners = corners * np.array([-1.0, 1.0])
+    scale = np.array(piece.get("sim_scale") or [1., 1.], dtype=np.float64)
+    if instance.endswith(".L"):
+        scale[0] *= -1
+    corners = np.array(list(piece["vertices"].values()), dtype=np.float64) / 1000.0 * scale
     offset = flat.min(0) - corners.min(0)
     for _ in range(3):
         moved = corners + offset
         near = flat[np.argmin(np.linalg.norm(moved[:, None, :] - flat[None, :, :], axis=2), axis=1)]
         offset = offset + np.median(near - moved, axis=0)
-    return lambda pts: (np.asarray(pts, dtype=np.float64) / 1000.0) * (np.array([-1.0, 1.0]) if mirror else 1.0) + offset
+    return lambda pts: np.asarray(pts, dtype=np.float64) / 1000.0 * scale + offset
 
 
 def dress_fastening(mesh, drape, pattern):
@@ -3154,11 +3313,12 @@ def _board_maps(drape, piece, instance):
     edge = next((e for e in piece["edges"] if e["id"] == fold), None)
     fold_x = (piece["vertices"][edge["from"]][0] + piece["vertices"][edge["to"]][0]) / 2 if edge else own[:, 0].min()
     middle = (flat[:, 0].min() + flat[:, 0].max()) / 2
-    dy = flat[:, 1].min() - own[:, 1].min() / 1000.0
+    sx, sy = piece.get("sim_scale") or [1., 1.]
+    dy = flat[:, 1].min() - own[:, 1].min() / 1000.0 * sy
 
     def mapper(sign):
-        return lambda pts: np.c_[middle + sign * (np.asarray(pts, dtype=np.float64)[:, 0] - fold_x) / 1000.0,
-                                 np.asarray(pts, dtype=np.float64)[:, 1] / 1000.0 + dy]
+        return lambda pts: np.c_[middle + sign * (np.asarray(pts, dtype=np.float64)[:, 0] - fold_x) / 1000.0 * sx,
+                                 np.asarray(pts, dtype=np.float64)[:, 1] / 1000.0 * sy + dy]
     return [mapper(1.0), mapper(-1.0)]
 
 
