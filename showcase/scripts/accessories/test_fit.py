@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh
-from items import boots, gaiters, lacing, pelt, _clip_strip
+from items import boots, gaiters, lacing, pelt, prussian_facings, _clip_strip
 from package import Drape
 
 
@@ -19,6 +19,29 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_prussian_flaps_and_pointed_straps_stay_on_their_own_side(self):
+        for size, entry in ENSEMBLES["prussian-tunic"].items():
+            base = str(SITE / "public") + entry["source"]
+            mesh = Mesh()
+            prussian_facings(mesh, Drape(base), json.loads(Path(base + "-pattern.json").read_text()), {})
+            for name, count in (("cuff_flap", 3), ("shoulder_strap", 1)):
+                with self.subTest(size=size, piece=name):
+                    piece = mesh.parts[name]
+                    buttons = mesh.parts[name + "_buttons"]["v"]
+                    self.assertEqual(len(buttons), count*2)
+                    self.assertEqual(len(mesh.parts[name + "_piping"]["v"]), 2)
+                    offset = 0
+                    for i, sign in enumerate((-1, 1)):
+                        v = piece["v"][i]
+                        self.assertTrue((sign*v[:, 0] > 0).all())
+                        # Mapping one half to the opposite back puts a long bridge across the neck.
+                        triangles = v[piece["f"][i] - offset]
+                        offset += len(v)
+                        edges = triangles - np.roll(triangles, 1, axis=1)
+                        self.assertLess(np.linalg.norm(edges, axis=2).max(), .012)
+                        for button in buttons[i*count:(i+1)*count]:
+                            self.assertLess(np.linalg.norm(v - button.mean(0), axis=1).min(), .004)
+
     def test_viking_slits_and_eyelets_follow_both_folds(self):
         for size, length in (("toddler-2y", .100), ("child-5y", .150)):
             with self.subTest(size=size):

@@ -206,13 +206,15 @@ def main():
     top = OUTFITS[outfit](mesh, fig, size)
     it.applied_fur(mesh, drape)
     under = SLASH_UNDERLAYS.get(outfit)
-    if under or outfit == "viking" or colours:
+    if under or outfit in ("viking", "prussian-tunic") or colours:
         try:
             pattern = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
     if outfit == "viking":
         it.lacing(mesh, drape, pattern)
+    if outfit == "prussian-tunic":
+        it.prussian_facings(mesh, drape, pattern, colours)
     if under:
         it.slashes(mesh, drape, pattern, under)
         if outfit == "renaissance-dress" and colours:

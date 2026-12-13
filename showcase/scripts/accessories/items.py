@@ -1045,6 +1045,89 @@ def lacing(mesh, drape, pattern):
             mesh.add("neck_tie", "leather", "#af8154", *tube(line, .0015, 6))
 
 
+def prussian_facings(mesh, drape, pattern, colours):
+    """Place the four unsimulated Waffenrock pieces on their sewn hosts."""
+    pieces = {p["id"].removeprefix("tunic::"): p for p in pattern["pieces"]}
+    flap, strap = pieces["cuff_flap"], pieces["shoulder_strap"]
+    sleeve, front, back = pieces["sleeve"], pieces["front"], pieces["back"]
+    colours = colours or {}
+    red = colours.get("__trims", {}).get("soutache", "#c8322e")
+
+    def panel(piece, suffix="", half=0):
+        key = piece["id"] + suffix
+        lo, hi = drape.panels[key]
+        host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
+        board = _board_maps(drape, piece, key)[half]
+        return lambda pts: _map_flat(drape, host, board(pts))
+
+    def finish(piece, rows, surface):
+        name = piece["id"].split("::")[-1]
+        green = colours.get(piece["cut"].get("material"), "#2f4636")
+        # Raise the cloth above the horizontal cuff piping. Follow the same
+        # curved surface for the outline braid and the centres of the buttons.
+        xyz, n = surface(np.vstack(rows))
+        lift = .0035 if piece is flap else .002
+        v, f = loft((xyz + lift*n).reshape(len(rows), -1, 3), closed=False)
+        # Join the perimeter to the sleeve or shoulder. Leave the braid and
+        # buttons on the outward surface even when the cut is mirrored.
+        grid = np.arange(len(v)).reshape(len(rows), -1)
+        edge = np.r_[grid[0, :-1], grid[:-1, -1], grid[-1, :0:-1], grid[:0:-1, 0]]
+        inside = np.arange(len(v), len(v) + len(edge))
+        wall = np.stack([inside, np.roll(inside, -1), np.roll(edge, -1), edge], axis=1)
+        v = np.vstack([v, xyz[edge]])
+        a, b, c = v[f].transpose(1, 0, 2)
+        reverse = (np.cross(b-a, c-a) * n[f[:, 0]]).sum() < 0
+        f = np.vstack([f, wall[:, :3], wall[:, [0, 2, 3]]])
+        if reverse:
+            f = f[:, ::-1]
+        mesh.add(name, "cloth", green, v, f)
+        for line in piece["decor"]:
+            xyz, n = surface(np.asarray(line["pts"]))
+            mesh.add(name + "_piping", "cloth", red, *tube(xyz + (lift+.001)*n, line["width_mm"]/2000, 6))
+        for mark in piece["internal"]:
+            circle = np.asarray(mark["pts"][:-1])
+            centre = circle.mean(0)
+            radius = np.linalg.norm(circle[0] - centre) / 1000
+            xyz, n = surface(centre[None, :])
+            up = n[0]
+            axis = np.cross([1, 0, 0] if abs(up[0]) < .9 else [0, 1, 0], up)
+            axis /= np.linalg.norm(axis)
+            _place(mesh, name + "_buttons", "brass", "#c9a24a", sphere(radius, 6, 12, squash=.55),
+                   xyz[0] + (lift+.0025)*up, axis, np.cross(up, axis), up)
+
+    # The sleeve's centre mark starts 4 mm up from the hem and ends at the flap top.
+    mark = next(m for m in sleeve["internal"] if "Brandenburg" in m.get("label", ""))
+    width, height = flap["vertices"]["tr"]
+    origin = np.asarray(mark["pts"][-1]) - [width/2, height]
+    rectangle = [np.linspace([0, y], [width, y], 11) for y in np.linspace(0, height, 23)]
+    length, middle = strap["vertices"]["tip"]
+    pointed = [np.linspace([0, y], [length-abs(y-middle), y], 23) for y in np.linspace(0, 2*middle, 11)]
+
+    def shoulder(piece, project):
+        tip = np.asarray(piece["vertices"]["tip"])
+        along = piece["vertices"]["snp"] - tip
+        along /= np.linalg.norm(along)
+        inward = np.array([along[1], -along[0]]) * np.sign(along[0])
+        return lambda pts: project(tip + pts[:, :1]*along + np.abs(pts[:, 1:]-middle)*inward)
+
+    for half, suffix in enumerate((".R", ".L")):
+        arm = panel(sleeve, suffix)
+        finish(flap, rectangle, lambda pts: arm(pts + origin))
+        # Span the welded shoulder seam. Each half follows its own cut on the
+        # board, from the sleeve tip towards the side neck point.
+        fore = shoulder(front, panel(front, suffix))
+        rear = shoulder(back, panel(back, half=half))
+
+        def across(points):
+            xyz, n = np.empty((2, len(points), 3))
+            for mask, project in ((points[:, 1] <= middle, fore), (points[:, 1] > middle, rear)):
+                if mask.any():
+                    xyz[mask], n[mask] = project(points[mask])
+            return xyz, n
+
+        finish(strap, pointed, across)
+
+
 def frills(mesh, fig, colour, *, collar=True, wrists=True):
     """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves."""
     def ruffle(origin, axis, r, length, count):
