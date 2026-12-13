@@ -112,9 +112,19 @@ fn check_iso_date(field: &str, date: &str) -> Result<(), Refusal> {
             "{field} must be an ISO-8601 calendar date YYYY-MM-DD (got '{date}')"
         )));
     }
+    let year: u32 = date[0..4].parse().unwrap_or(0);
     let month: u32 = date[5..7].parse().unwrap_or(0);
     let day: u32 = date[8..10].parse().unwrap_or(0);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let days = match month {
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => 0,
+    };
+    if !(1..=days).contains(&day) {
         return Err(invalid(format!(
             "{field} has invalid calendar date '{date}'"
         )));
@@ -1346,6 +1356,36 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
             "conditioning.lot_id and conditioning.supplier_id are required",
         ));
     }
+    if !input.synthetic_lab_only {
+        for (field, id) in [("lot_id", &cond.lot_id), ("supplier_id", &cond.supplier_id)] {
+            if [
+                LINEN_LOT_PENDING,
+                HIDE_LOT_PENDING,
+                KNIT_LOT_PENDING,
+                SUPPLIER_PENDING,
+            ]
+            .iter()
+            .any(|pending| id.trim().eq_ignore_ascii_case(pending))
+            {
+                return Err(invalid(format!(
+                    "replace the Plan 25 worksheet placeholder in conditioning.{field} with the actual specimen identifier"
+                )));
+            }
+        }
+        if input
+            .structure
+            .get("specimen_origin")
+            .is_some_and(|origin| {
+                origin
+                    .trim()
+                    .eq_ignore_ascii_case("synthetic_lab_test_only")
+            })
+        {
+            return Err(invalid(
+                "synthetic specimen_origin requires synthetic_lab_only=true",
+            ));
+        }
+    }
     check_iso_date("conditioning.test_date", &cond.test_date)?;
     if !cond.operator_uncertainty_rel.is_finite()
         || cond.operator_uncertainty_rel <= 0.0
@@ -1594,7 +1634,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     let mut fit_45 = Vec::new();
     let mut check_samples = Vec::new();
     for s in &input.bending.samples {
-        if !non_empty(&s.id) || !bend_ids.insert(&s.id) {
+        if !non_empty(&s.id) || !bend_ids.insert(s.id.trim()) {
             return Err(invalid(format!(
                 "bending sample '{}' has empty or duplicate ID",
                 s.id
@@ -1806,7 +1846,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     let mut check_pts = Vec::new();
 
     for strip in &input.membrane_strips.strips {
-        if !non_empty(&strip.id) || !strip_ids.insert(&strip.id) {
+        if !non_empty(&strip.id) || !strip_ids.insert(strip.id.trim()) {
             return Err(invalid(format!(
                 "membrane strip '{}' has empty or duplicate ID",
                 strip.id
@@ -1847,6 +1887,15 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
                     strip.id
                 )));
             }
+            let mid_width_m = st.mid_width_after.map(|wa| wa * strip_scale_to_m);
+            if let Some(wa_m) = mid_width_m
+                && (!wa_m.is_finite() || wa_m <= 0.0 || wa_m >= 1.5 * w_m)
+            {
+                return Err(out_of_range(format!(
+                    "membrane strip '{}' mid_width_after is out of range",
+                    strip.id
+                )));
+            }
             match strip.partition {
                 Partition::Fit => {
                     let rec = (eps, st.load_n / w_m, w_m, g_m, st.load_n);
@@ -1856,14 +1905,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
                         45 => fit_45_pts.push(rec),
                         _ => unreachable!(),
                     }
-                    if let Some(wa) = st.mid_width_after {
-                        let wa_m = wa * strip_scale_to_m;
-                        if !wa_m.is_finite() || wa_m <= 0.0 || wa_m >= 1.5 * w_m {
-                            return Err(out_of_range(format!(
-                                "membrane strip '{}' mid_width_after={wa} is out of range",
-                                strip.id
-                            )));
-                        }
+                    if let Some(wa_m) = mid_width_m {
                         let eps_t = (wa_m - w_m) / w_m;
                         let nu_obs = -eps_t / eps;
                         let sigma_nu = (sigma_l_m / w_m) / eps;
@@ -2103,7 +2145,12 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
         make_qty(
             g_eff,
             "N*m",
-            bend_ev,
+            // G = areal mass × gravity × bending length³ inherits both inputs.
+            match (mass_ev, bend_ev) {
+                (Evidence::Estimate, _) | (_, Evidence::Estimate) => Evidence::Estimate,
+                (Evidence::Published, _) | (_, Evidence::Published) => Evidence::Published,
+                _ => Evidence::Measured,
+            },
             format!(
                 "ASTM D1388 Peirce {:.1} deg cantilever overhang ({} FIT + {} CHECK samples; warp={:.3e}, weft={:.3e} N*m)",
                 input.bending.incline_angle_deg,
@@ -2274,6 +2321,17 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
         membrane: mem_diag,
     };
 
+    // Published observations can inform mechanics, but do not attest to a measured coupon.
+    let real_specimen_qualified = !input.synthetic_lab_only
+        && !allow_estimates
+        && material
+            .properties
+            .values()
+            .all(|q| q.evidence == Evidence::Measured)
+        && diagnostics
+            .unlike_friction
+            .iter()
+            .all(|d| d.evidence == Evidence::Measured);
     Ok(BenchIngestReport {
         schema: BENCH_INGEST_REPORT_SCHEMA.into(),
         input_sha256,
@@ -2284,7 +2342,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
         mechanics_ready,
         diagnostics,
         synthetic_lab_only: input.synthetic_lab_only,
-        real_specimen_qualified: !input.synthetic_lab_only && !allow_estimates,
+        real_specimen_qualified,
         fit_claim: false,
         empirical_validation_claim: false,
         hardware_execution_authorized: false,
@@ -2295,6 +2353,11 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
 pub const BENCH_TRIO_BINDER_SCHEMA: &str = "ftx-bench-trio-binder/1";
 /// Canonical preset identifier for the Plan §25.1 three-archetype characterization trio.
 pub const PLAN_25_TRIO_PRESET: &str = "plan-25-trio";
+
+const LINEN_LOT_PENDING: &str = "PLAN25-LINEN-LOT-PENDING";
+const HIDE_LOT_PENDING: &str = "PLAN25-LEATHER-LOT-PENDING";
+const KNIT_LOT_PENDING: &str = "PLAN25-KNIT-LOT-PENDING";
+const SUPPLIER_PENDING: &str = "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST";
 
 /// Construction-appropriate planning preset for one of the three Plan §25.1 textile archetypes.
 ///
@@ -2344,8 +2407,8 @@ pub fn plan_25_trio_specs() -> Vec<Plan25TrioSpec> {
                 material_id: "bench/plan25-woven-linen".into(),
                 name: "Plan 25 bench lot — plain-weave flax linen".into(),
                 form: Form::Woven,
-                lot_id: "PLAN25-LINEN-LOT-PENDING".into(),
-                supplier_id: "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST".into(),
+                lot_id: LINEN_LOT_PENDING.into(),
+                supplier_id: SUPPLIER_PENDING.into(),
                 test_date: default_date.into(),
                 composition: vec![Component {
                     fiber: "flax_linen".into(),
@@ -2381,8 +2444,8 @@ pub fn plan_25_trio_specs() -> Vec<Plan25TrioSpec> {
                 material_id: "bench/plan25-bovine-leather".into(),
                 name: "Plan 25 bench lot — garment-weight bovine hide".into(),
                 form: Form::Hide,
-                lot_id: "PLAN25-LEATHER-LOT-PENDING".into(),
-                supplier_id: "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST".into(),
+                lot_id: HIDE_LOT_PENDING.into(),
+                supplier_id: SUPPLIER_PENDING.into(),
                 test_date: default_date.into(),
                 composition: vec![Component {
                     fiber: "bovine_hide".into(),
@@ -2418,8 +2481,8 @@ pub fn plan_25_trio_specs() -> Vec<Plan25TrioSpec> {
                 material_id: "bench/plan25-performance-knit".into(),
                 name: "Plan 25 bench lot — performance stretch knit".into(),
                 form: Form::Knit,
-                lot_id: "PLAN25-KNIT-LOT-PENDING".into(),
-                supplier_id: "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST".into(),
+                lot_id: KNIT_LOT_PENDING.into(),
+                supplier_id: SUPPLIER_PENDING.into(),
                 test_date: default_date.into(),
                 composition: vec![
                     Component {
@@ -2752,6 +2815,101 @@ mod tests {
                 .abs()
                 < 1e-12
         );
+    }
+
+    #[test]
+    fn planning_ids_are_valid_only_for_design_or_synthetic_replay() {
+        for spec in plan_25_trio_specs() {
+            let template = generate_bench_kit(&spec.request)
+                .unwrap()
+                .observation_template;
+            let mut obs = sample_observations();
+            obs.conditioning.lot_id = format!(" {} ", template.conditioning.lot_id.to_lowercase());
+            obs.conditioning.supplier_id = template.conditioning.supplier_id;
+            let replay = ingest_bench_observations(&obs).unwrap();
+            assert!(replay.mechanics_ready && !replay.real_specimen_qualified);
+
+            obs.synthetic_lab_only = false;
+            obs.conditioning.supplier_id = sample_request().supplier_id;
+            let err = ingest_bench_observations(&obs).unwrap_err();
+            assert!(err.message.contains("conditioning.lot_id"));
+            obs.conditioning.lot_id = sample_request().lot_id;
+            obs.conditioning.supplier_id = spec.request.supplier_id;
+            let err = ingest_bench_observations(&obs).unwrap_err();
+            assert!(err.message.contains("conditioning.supplier_id"));
+        }
+    }
+
+    #[test]
+    fn qualified_channels_and_frozen_bending_follow_mass_provenance() {
+        // Exercise the caller's declarations using generated numbers only.
+        let mut obs = sample_observations();
+        obs.synthetic_lab_only = false;
+        let measured = ingest_bench_observations(&obs).unwrap();
+        assert!(measured.real_specimen_qualified && !measured.empirical_validation_claim);
+        for evidence in [Evidence::Published, Evidence::Estimate] {
+            obs.mass.evidence = evidence;
+            obs.allow_estimate_output = evidence == Evidence::Estimate;
+            let report = ingest_bench_observations(&obs).unwrap();
+            assert!(!report.real_specimen_qualified);
+            let frozen = report.selection.record.unwrap();
+            assert_eq!(frozen.properties["bending_rigidity"].evidence, evidence);
+            assert_eq!(
+                frozen.properties["warp_stiffness"].evidence,
+                Evidence::Measured
+            );
+            assert_ne!(report.material_sha256, measured.material_sha256);
+        }
+        obs.mass.evidence = Evidence::Measured;
+        obs.allow_estimate_output = false;
+        obs.unlike_friction.push(UnlikeFrictionSeries {
+            partner_material_id: "lining".into(),
+            series: InclinedPlaneSeries {
+                counterface: "lining".into(),
+                evidence: Evidence::Published,
+                ..obs.friction_skin.clone()
+            },
+        });
+        assert!(
+            !ingest_bench_observations(&obs)
+                .unwrap()
+                .real_specimen_qualified
+        );
+        obs.structure
+            .insert("specimen_origin".into(), "synthetic_lab_test_only".into());
+        assert!(ingest_bench_observations(&obs).is_err());
+    }
+
+    #[test]
+    fn held_out_coupons_need_distinct_ids_valid_widths_and_a_calendar_date() {
+        let mut obs = sample_observations();
+        obs.bending.samples[5].id = " w1 ".into();
+        assert!(
+            ingest_bench_observations(&obs)
+                .unwrap_err()
+                .message
+                .contains("duplicate ID")
+        );
+        let mut obs = sample_observations();
+        obs.membrane_strips.strips[3].id = "bias_fit ".into();
+        assert!(
+            ingest_bench_observations(&obs)
+                .unwrap_err()
+                .message
+                .contains("duplicate ID")
+        );
+        obs.membrane_strips.strips[3].id = "bias_check".into();
+        obs.membrane_strips.strips[3].stations[0].mid_width_after = Some(-1.0);
+        assert!(
+            ingest_bench_observations(&obs)
+                .unwrap_err()
+                .message
+                .contains("mid_width_after")
+        );
+        assert!(check_iso_date("test_date", "2000-02-29").is_ok());
+        for date in ["1900-02-29", "2026-02-29", "2026-04-31"] {
+            assert!(check_iso_date("test_date", date).is_err());
+        }
     }
 
     #[test]
