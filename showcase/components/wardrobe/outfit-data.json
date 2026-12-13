@@ -293,7 +293,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/zouave/child-5y/zouave_bolero/accessories-763334e54b51.json"
+     "accessories": "/exhibits/outfits/zouave/child-5y/zouave_bolero/accessories-2e9dabe89516.json"
     }
    },
    "vest": {
@@ -1550,7 +1550,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "016",
+     "round": "017",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1570,10 +1570,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-45ea6536de86",
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-83b9f3b9bb0b",
      "recording": {
       "sourcePc2Sha256": "72c2d19f0f2c08808d5333e6edbb151fa5ce25840209c5b3489ea1a9fba02ace",
-      "layoutIntegrity": "sha256-vBTgPFhnhPXYSohRywfB2Hz/TerJ3R/39oMy6tD4GCU=",
+      "layoutIntegrity": "sha256-ENG1T7gTrZ8neBzYK9fpP4Pak5Lfw9GqfGmfStg+ps8=",
       "geometryIntegrity": "sha256-GWGGKQmKXS4roI9fFZ+2IC93TZoJDzwoDowF5j74xlw=",
       "balance": "front hangs 12 mm higher than the back"
      },
@@ -1595,7 +1595,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-c40fb7135ac6.json"
+     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-9f4e0a9e1a44.json"
     }
    },
    "trousers": {
@@ -1637,7 +1637,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/accessories-e7089bfff973.json"
+     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/accessories-0aab9f564624.json"
     }
    }
   },
@@ -1645,7 +1645,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "016",
+     "round": "017",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1665,10 +1665,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-522ddeda8b4e",
+     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-bb40f4776d04",
      "recording": {
       "sourcePc2Sha256": "fe7e1f5e633edab4547d9bc0986c9dcf803f765886f69e51b62d675dd6da9f81",
-      "layoutIntegrity": "sha256-QeBk4ERNY0ZWddYZZbZccnzsLBEgLhXI8LduAM5Gskk=",
+      "layoutIntegrity": "sha256-+sK6KTWqa/k1zanjTH+JuHZ7c2W7Qv4vOXVhq5kLzpQ=",
       "geometryIntegrity": "sha256-HZhOWLb10faY/rVan3y3kF86vqqsNgXHTEZqQFcO4Ms="
      },
      "cloths": {
@@ -1689,7 +1689,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-fa5b3d16d08d.json"
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-ee3abababe7a.json"
     }
    },
    "trousers": {
@@ -1731,7 +1731,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/child-5y/trousers/accessories-32b5b6ae8954.json"
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/trousers/accessories-0355e236b345.json"
     }
    }
   }
@@ -1785,7 +1785,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/accessories-8a264151ffb1.json"
+     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/accessories-7da54e94936a.json"
     }
    },
    "trousers": {
@@ -1827,7 +1827,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/accessories-7ba9a5c202f3.json"
+     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/accessories-d43d03e9b5cb.json"
     }
    }
   },
@@ -1878,7 +1878,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-154299f64063.json"
+     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-f5683a6d7e5c.json"
     }
    },
    "trousers": {
@@ -1949,7 +1949,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-8f42c1006d42.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-81efccea97d6.json"
     }
    },
    "shirt": {
@@ -2034,7 +2034,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-feda34addfc8.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-8c86afa1aada.json"
     }
    },
    "stockings": {
@@ -2135,9 +2135,9 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-8f07faa6092b.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-beebca7fd487.json",
      "head": "smooth",
-     "crown": 1.047
+     "crown": 1.062
     }
    },
    "beret": {
