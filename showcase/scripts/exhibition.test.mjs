@@ -47,6 +47,30 @@ test("the costume viewer opens dressed at either size and can replay the cut", a
   } finally { await page.close(); }
 });
 
+test("the younger Viking opens with both layers and reports the rise for the selected recording", async () => {
+  const page = await browser.newPage({ ...opts, viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(90000);
+  try {
+    await page.goto(site + "/wardrobe/outfits/viking/");
+    const stage = page.locator(".ow-drape");
+    await stage.getByRole("button", { name: "Age 2" }).click();
+    await stage.locator("canvas[data-frame]").waitFor();
+    assert.match(await stage.locator(".ow-drape-tag").innerText(), /Whole outfit · Age 2/);
+    const note = stage.locator(".ow-rise");
+    assert.match(await note.innerText(), /29 mm with arms at 35°/);
+    const summary = await page.request.get(new URL(await note.locator("a").getAttribute("href"), site).href);
+    const report = await summary.json();
+    assert.deepEqual(report.gating, []);
+    assert.equal(report.settled, true);
+    assert.ok(report.flags.some(flag => flag.includes("29 mm with arms at 35°")));
+    assert.deepEqual([...new Set(report.scope.simulated_instances.map(id => id.split("::")[0]))], ["undertunic", "tunic"]);
+    await stage.getByRole("button", { name: "Under-tunic", exact: true }).click();
+    assert.match(await note.innerText(), /27 mm with arms at 35°/);
+    await stage.getByRole("button", { name: "Tunic", exact: true }).click();
+    assert.equal(await note.count(), 0);
+  } finally { await page.close(); }
+});
+
 test("every construction study pairs a full-size cut with its three film chapters",async()=>{
   const page=await browser.newPage({...opts,reducedMotion:"reduce",viewport:{width:390,height:844}});
   try{

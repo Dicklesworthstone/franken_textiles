@@ -164,11 +164,10 @@ def viking(m, f, size):
         it.bracer(m, f, colour="#928d81")
         it.animal_head(m, f, f.neck_z - .082, .85, "#75533d")
     else:
-        # photo: a round shield on the left arm and a hammer (here in the belt)
+        # The younger tunic has no belt to carry suspended accessories.
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
         it.pelt(m, f, colour="#8a7f70", head_colour="#7d7264")
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
-        it.belt_tool(m, f, theta=-0.75, waist=w, kind="hammer", haft=0.22, iron="#605d59")
     it.lacing(m, f)
     it.shoes(m, f, colour="#3a2617")
     return top

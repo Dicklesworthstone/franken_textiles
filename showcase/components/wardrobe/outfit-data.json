@@ -1167,7 +1167,8 @@
      "recording": {
       "sourcePc2Sha256": "5150471bbd7e2ca88e7b99b6c886f6b896bdfa6af003f9809a09b7dcf8092717",
       "layoutIntegrity": "sha256-0KY95zfBnfxMRdAI5+xDECUUOrS1GIodSqBvUnb2epc=",
-      "geometryIntegrity": "sha256-I/wZU/5p/jcRyZYnyqk1Wnbv04hKLdXH/c4ddEo7ct8="
+      "geometryIntegrity": "sha256-I/wZU/5p/jcRyZYnyqk1Wnbv04hKLdXH/c4ddEo7ct8=",
+      "rise": "32 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1911,7 +1912,8 @@
      "recording": {
       "sourcePc2Sha256": "398685a13b63a19da4466cf52a7426a8de81ab9d57101ddac5d4011c353ab2aa",
       "layoutIntegrity": "sha256-YwRvkkhdp4Kf90NtbmbZ7GXEC2XUJ01oix4H/MstNEs=",
-      "geometryIntegrity": "sha256-a+8U/VxQmKDTHpFyVEytjzdYnpQ9n1fo8OAd8RvgQVI="
+      "geometryIntegrity": "sha256-a+8U/VxQmKDTHpFyVEytjzdYnpQ9n1fo8OAd8RvgQVI=",
+      "rise": "37 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1994,10 +1996,7 @@
        "soutache": "#3a2a1e",
        "embroidery": "#3a2a1e"
       }
-     },
-     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-c38852ca71f7.json",
-     "head": "smooth",
-     "crown": 1.136
+     }
     }
    },
    "undertunic": {
@@ -2027,7 +2026,8 @@
      "recording": {
       "sourcePc2Sha256": "e9acafe0cce5d4b61797c4103deb41bf251978a4cccea80b578e0e1af2ac1005",
       "layoutIntegrity": "sha256-Hw1ECwMrKwDLMtgpBVT1lz6v79DBZkCAThKB8BXuUjo=",
-      "geometryIntegrity": "sha256-BfhRj+lfh8+RSIojMzhuDfQ87owaGT61kEvClM0tNjQ="
+      "geometryIntegrity": "sha256-BfhRj+lfh8+RSIojMzhuDfQ87owaGT61kEvClM0tNjQ=",
+      "rise": "27 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -2138,7 +2138,8 @@
      "recording": {
       "sourcePc2Sha256": "d4d219cb91eadc4b79d26b7818b7acf079660a147234a063300e8012da2adb35",
       "layoutIntegrity": "sha256-X0PAiOXqpm3nwFUoU/IshxKH+dnyHDUZPfUHOutSGP0=",
-      "geometryIntegrity": "sha256-XBT+yfV+ARyJRiD3w86DLCzYt+g+rNr1LTeKL0q6kto="
+      "geometryIntegrity": "sha256-XBT+yfV+ARyJRiD3w86DLCzYt+g+rNr1LTeKL0q6kto=",
+      "rise": "27 mm with arms at 35°"
      },
      "cloths": {
       "colours": {

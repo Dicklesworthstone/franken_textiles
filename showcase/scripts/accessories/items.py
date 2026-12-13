@@ -946,6 +946,31 @@ def pelt(mesh, fig, *, colour, head_colour):
     fur_strip(mesh, fig, "pelt", colour, from_side=1, to_theta=0.32, to_z=end_z, width=0.085, thickness=0.016, lift=0.006)
     animal_head(mesh, fig, end_z, .32, head_colour)
 
+    # Age-2 pelt cut, round 001. The first part of the hide lies across
+    # the shoulder. Hang the rest down the back, including both hind flaps.
+    length, width = .52 * fig.stature, .24 * fig.stature
+    stations = [.42, .62, .70, .76, .82, .95, 1.]
+    half_widths = [.37, .40, .58, .60, .36, .20, .05]
+    u = np.linspace(-1., 1., 25)
+    rows = []
+    rear = roll[len(roll)//2][1]
+    points = np.vstack((fig.d.body, fig.d.cloth))
+    for s in np.union1d(stations, np.linspace(.42, 1., 26)):
+        z = fig.neck_z - .052 - (s - .42) * length
+        x = u * width * np.interp(s, stations, half_widths)
+        # A free hanging panel clears the dressed back without following it
+        # inward again at the waist. Fold the loose edges around the sides.
+        band = points[(np.abs(points[:, 2]-z) < .012) & (np.abs(points[:, 0]-fig.axis[0]) < .13)]
+        rear = max(rear, band[:, 1].max() + .012)
+        y = rear - 1.7*x*x + .005*np.cos(85*x + s*3)
+        rows.append(np.column_stack((fig.axis[0]+x, y, np.full(len(x), z))))
+    mesh.add("pelt_back", "fur", colour, *loft(rows, closed=False), pile=.016)
+    # The two tail halves form a tapered tube. Seat its first ring under the fur.
+    t = np.linspace(0., 1., 21)
+    root = rows[-1][len(u)//2]
+    tail = root + np.column_stack((.018*np.sin(4*t), .012*t, -.45*length*t))
+    mesh.add("pelt_tail", "fur", head_colour, *tube(tail, width*(.06-.04*t)*2/math.pi, 10), pile=.014)
+
 
 def animal_head(mesh, fig, height, angle, head_colour):
     """Stuffed head on the chest or at the left shoulder of the faux fur cloak."""
@@ -1111,7 +1136,9 @@ def fur_strip(mesh, fig, pid, colour, *, from_side, to_theta, to_z, width=0.045,
             j = (i + 1) % 4
             faces += [(a + i, b + i, b + j), (a + i, b + j, a + j)]
     faces += [(0, 1, 2), (0, 2, 3), (4 * (n - 1), 4 * (n - 1) + 2, 4 * (n - 1) + 1), (4 * (n - 1), 4 * (n - 1) + 3, 4 * (n - 1) + 2)]
-    mesh.add(pid, "fur", colour, verts, faces)
+    # The path goes down the chest. Reverse the winding so the pile grows
+    # out of the exposed face instead of into the band.
+    mesh.add(pid, "fur", colour, verts, np.asarray(faces)[:, ::-1])
 
 
 def slung_pelisse(mesh, fig, *, cloth, fur, braid, side=1):

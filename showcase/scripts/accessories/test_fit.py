@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh
-from items import boots, gaiters, _clip_strip
+from items import boots, gaiters, pelt, _clip_strip
 from package import Drape
 
 
@@ -19,6 +19,35 @@ ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read
 
 
 class CostumeFit(unittest.TestCase):
+    def test_pelt_hangs_outside_both_tunics(self):
+        entry = ENSEMBLES["viking"]["toddler-2y"]
+        d = Drape(str(SITE / "public") + entry["source"])
+        fig = Figure(d, .87)
+        mesh = Mesh()
+        pelt(mesh, fig, colour="#888", head_colour="#777")
+        # The fur shader grows hairs along the normals. Check the exposed
+        # strip faces against the direction from the lining to the pile.
+        strip = mesh.parts["pelt"]
+        v = strip["v"][-1]
+        triangles = strip["f"][-1] - (strip["n"] - len(v))
+        a, b, c = v[triangles[4:-4:8]].transpose(1, 0, 2)
+        self.assertTrue(((np.cross(b-a, c-a) * (v[2:-4:4]-v[1:-4:4])).sum(axis=1) > 0).all())
+
+        rows = mesh.parts["pelt_back"]["v"][0].reshape(-1, 25, 3)
+        points = np.vstack((d.cloth, d.body))
+        tested = 0
+        for high, low in zip(rows, rows[1:]):
+            top, bottom = high[0, 2], low[0, 2]
+            for x, y, z in points[(points[:, 2] <= top) & (points[:, 2] > bottom)]:
+                row = high + (low-high) * ((top-z)/(top-bottom))
+                if row[0, 0] <= x <= row[-1, 0]:
+                    self.assertGreater(np.interp(x, row[:, 0], row[:, 1]), y)
+                    tested += 1
+        self.assertGreater(tested, 1000)
+        tail = mesh.parts["pelt_tail"]["v"][0]
+        np.testing.assert_allclose(tail[:10].mean(0), rows[-1, 12], atol=1e-9)
+        self.assertTrue(fig.floor < tail[:, 2].min() < fig.knee_z)
+
     def test_lower_leg_and_tucked_cuff_stay_inside_footwear(self):
         for costume in ("hussar-dolman", "zouave-turban", "prussian-tunic"):
             for size, entry in ENSEMBLES[costume].items():

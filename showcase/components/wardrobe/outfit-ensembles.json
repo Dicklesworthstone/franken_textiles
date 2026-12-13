@@ -5,7 +5,8 @@
    "recording": {
     "sourcePc2Sha256": "3ebb34244bf702f3471155425ac7cb8640c10779da7256cac583850f0d800fb5",
     "layoutIntegrity": "sha256-VOVlLDngplPWg/Wr2D9yhuFtuyZkmBAE7tgxiHlv4zo=",
-    "geometryIntegrity": "sha256-5DlogWcHNS9S9EImIPBLxhKlpyzKbCibFwb9urVZbPo="
+    "geometryIntegrity": "sha256-5DlogWcHNS9S9EImIPBLxhKlpyzKbCibFwb9urVZbPo=",
+    "rise": "28 mm with arms at 35°"
    },
    "garments": [
     "zouave_trousers",
@@ -31,7 +32,8 @@
    "recording": {
     "sourcePc2Sha256": "ffbb0a2967909f6b79105904da13235a0a90de4a1ee851fb0e7bc9b4627a958e",
     "layoutIntegrity": "sha256-i2t+9dwt7g+IxGWMnC8QMEr0qJCKNLtiYgQr2CkY0eo=",
-    "geometryIntegrity": "sha256-3UDEoSxqBwiYGRsr4UHT/PTpRP3v/n+3ajhaHrFP5SI="
+    "geometryIntegrity": "sha256-3UDEoSxqBwiYGRsr4UHT/PTpRP3v/n+3ajhaHrFP5SI=",
+    "rise": "28 mm with arms at 35°"
    },
    "garments": [
     "zouave_trousers",
@@ -60,7 +62,8 @@
    "recording": {
     "sourcePc2Sha256": "7af14bde948ebca33644bfee1b267c2f1a4a6fd7f06d41a3683f80dd833258d3",
     "layoutIntegrity": "sha256-JOEcDstWv3JcmIGjn67k2hL+8dT3PLj0h46EZsOpu10=",
-    "geometryIntegrity": "sha256-7YMH84TmVBl3ugSzr3OFt4Y7REZqriOiahpbuSYBf6w="
+    "geometryIntegrity": "sha256-7YMH84TmVBl3ugSzr3OFt4Y7REZqriOiahpbuSYBf6w=",
+    "rise": "35 mm with arms at 35°"
    },
    "garments": [
     "trousers",
@@ -169,7 +172,8 @@
    "recording": {
     "sourcePc2Sha256": "35bf91f0467ce3211d80e60fc7727ca7e9aa4063846ceaf089fb2424dd238055",
     "layoutIntegrity": "sha256-Ee4uFlBaeTZsV2kb5Keg9/tB08mg1F1jY4QeB4DCHC0=",
-    "geometryIntegrity": "sha256-AvN4bm5jInR/zcgvup8WonhttQoJAUzemWYflgxpBms="
+    "geometryIntegrity": "sha256-AvN4bm5jInR/zcgvup8WonhttQoJAUzemWYflgxpBms=",
+    "rise": "26 mm with arms at 35°"
    },
    "garments": [
     "trousers",
@@ -196,7 +200,8 @@
    "recording": {
     "sourcePc2Sha256": "3d6b72a90b795dfa10edeeb0983bbc20bd6c0c729cb23fc302e319b6e49e70c2",
     "layoutIntegrity": "sha256-Bbyf9EkdATLXmAhYmfEUa6ozivOWKsu40Hdx4qCWd6Q=",
-    "geometryIntegrity": "sha256-/Xo+B76SRYX5d2g9kypExnq4yz28ukxbI4nz0DRKirU="
+    "geometryIntegrity": "sha256-/Xo+B76SRYX5d2g9kypExnq4yz28ukxbI4nz0DRKirU=",
+    "rise": "26 mm with arms at 35°"
    },
    "garments": [
     "trousers",
@@ -358,7 +363,8 @@
    "recording": {
     "sourcePc2Sha256": "7fb2e944f2ffb2c5f0216dfa533e740cacc565cd40855d2ed0f5260bee3b1cfd",
     "layoutIntegrity": "sha256-8oJKDrZPd42ok0vIQ3eltsSriHiD6KknF5bFYloYvlk=",
-    "geometryIntegrity": "sha256-EoqRICxmp6H+65gE7TO+bQZGatMT+3PcZIirBsUzs5E="
+    "geometryIntegrity": "sha256-EoqRICxmp6H+65gE7TO+bQZGatMT+3PcZIirBsUzs5E=",
+    "rise": "31 mm with arms at 35°"
    },
    "garments": [
     "pluderhose",
@@ -384,12 +390,39 @@
  },
  "renaissance-dress": {},
  "viking": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/viking/toddler-2y/outfit/drape-9f53aefda1ee",
+   "recording": {
+    "sourcePc2Sha256": "bee39964f3e11fa2fdb7e978595a4ef75f44c6e11e10e1d3796849dfc364967e",
+    "layoutIntegrity": "sha256-A3jhpzGgN+P1xCpQMmftYh8frGPbGTAdErMrOXWtZBo=",
+    "geometryIntegrity": "sha256-sIBdgGujCuF2pVMKXs9eBppReeNiB8bkeND2CImYiE0=",
+    "rise": "29 mm with arms at 35°"
+   },
+   "garments": [
+    "undertunic",
+    "tunic"
+   ],
+   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-b0ac02622564.json",
+   "head": "smooth",
+   "crown": 1.136,
+   "cloths": {
+    "colours": {
+     "dark brown wool": "#4a3628",
+     "tan leather": "#a8835a"
+    },
+    "trims": {
+     "soutache": "#3a2a1e",
+     "embroidery": "#3a2a1e"
+    }
+   }
+  },
   "child-5y": {
    "source": "/exhibits/outfits/viking/child-5y/outfit/drape-dc10ec825918",
    "recording": {
     "sourcePc2Sha256": "43642bcf706347fd6b0f05ed4e1132b2e47f198c5ce5d73974d2997d37b08ed1",
     "layoutIntegrity": "sha256-fFFpmQfJWHHHPDlZLJli6LRKGOw3iqTEuf38iaZD85k=",
-    "geometryIntegrity": "sha256-NHzQqQRcPM9xya+KbBhRG8SAhxWRxKJp2TTm375HgdM="
+    "geometryIntegrity": "sha256-NHzQqQRcPM9xya+KbBhRG8SAhxWRxKJp2TTm375HgdM=",
+    "rise": "29 mm with arms at 35°"
    },
    "garments": [
     "undertunic",

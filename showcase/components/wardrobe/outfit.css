@@ -20,6 +20,8 @@
 .ow-drape-controls button{font:500 13px var(--sans);padding:8px 14px;min-height:36px;border:0;background:#fffdf8;color:var(--ink);cursor:pointer}
 .ow-drape-controls button+button{border-left:1px solid #cfc6b4}
 .ow-drape-controls button[aria-pressed=true]{background:var(--ink);color:#fffdf8}
+.ow-rise{margin:16px 0 0;padding-left:12px;border-left:3px solid var(--rust);color:#3f4b50;font:15px/1.55 var(--sans)}
+.ow-rise a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 
 .ow-garment{margin-top:clamp(18px,2.4vw,30px);padding-top:clamp(14px,1.6vw,20px);border-top:1px solid #e3dccd}
 .ow-garment>header h3{margin:0;font:400 28px/1.1 var(--serif)}
