@@ -351,6 +351,50 @@ test("a satin panel keeps its own finish through refinement and the cut rim carr
   }
 });
 
+test("cut-on-fold braid follows both halves of the Hussar back and collar on their own triangles", async () => {
+  const { unfoldCords } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": {}, "./weave": {} });
+  const outfits = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
+  for (const entry of Object.values(outfits["hussar-dolman"])) {
+    const base = join(showcaseRoot, "public", entry.source);
+    const pack = JSON.parse(await readFile(base + ".json"));
+    const raw = gunzipSync(await readFile(base + ".gz"));
+    const at = 16 + 12*raw.readUInt32LE(0) + 4*raw.readUInt32LE(4);
+    const flat = new Float32Array(raw.buffer, raw.byteOffset + at, 2*pack.vertices);
+    const cords = unfoldCords(pack, flat, entry.cloths.foldNormals);
+    const xy = (line, i) => {
+      const face = 3*line[i], a = line[i+1], b = line[i+2];
+      return [0, 1].map(j => a*flat[2*pack.triangles[face]+j] + b*flat[2*pack.triangles[face+1]+j]
+        + (1-a-b)*flat[2*pack.triangles[face+2]+j]);
+    };
+    for (const panel of ["dolman::back", "dolman::collar"]) {
+      const [lo, hi] = pack.panels[panel];
+      const xs = flat.slice(lo*2, hi*2).filter((_, i) => i%2 === 0);
+      const span = Math.min(...xs) + Math.max(...xs);
+      const lines = cords.filter(c => c.instance === panel);
+      const n = pack.cords.filter(c => c.instance === panel).length;
+      assert.ok(n > 0);
+      assert.equal(lines.length, 2*n);
+      for (let k = 0; k < n; k++) {
+        const a = lines[k].anchors, b = lines[k+n].anchors;
+        assert.equal(a.length, b.length);
+        for (let i = 0; i < a.length; i += 3) {
+          const [x, y] = xy(a, i), [u, v] = xy(b, i);
+          assert.ok(Math.hypot(x+u-span, y-v) < 1e-6);
+          const vertex = pack.triangles[b[i]*3];
+          assert.ok(vertex >= lo && vertex < hi);
+        }
+      }
+    }
+  }
+  // The diagonal of this square is the fold. A cord on it is already complete.
+  const pack = { panels: { bib: [0,4] }, triangles: [0,1,2, 0,2,3], cords: [
+    { instance: "bib", anchors: [0,1,0, 0,0,0] }, { instance: "bib", anchors: [0,1,0, 0,0,1] },
+  ] };
+  const cords = unfoldCords(pack, new Float32Array([0,0, 1,0, 1,1, 0,1]), { bib: [Math.SQRT1_2, -Math.SQRT1_2] });
+  assert.equal(cords.length, 3);
+  assert.equal(cords[2].anchors[3], 1);
+});
+
 test("the woven shell closes cut edges and keeps both sides welded through a fold", async () => {
   const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });

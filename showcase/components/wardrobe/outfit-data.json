@@ -37,6 +37,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -77,6 +83,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -252,6 +264,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -485,6 +503,16 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ],
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -651,13 +679,13 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "013",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 235/235 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -671,11 +699,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-32ea65825d15",
+     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-63e3114bd83a",
      "recording": {
-      "sourcePc2Sha256": "ee53cb062f7104a1706ab0121bf5bc0b3c5750d0bd7b0cd6f2675a08832d27c7",
-      "layoutIntegrity": "sha256-MW0BED/mz1Biv14dwvp6fD3k8TTQzUDdt4dE+ivL5Pg=",
-      "geometryIntegrity": "sha256-+4xoYP98of8B1RnQI6MS/OtadwQCHp1eIpLdloZfZmI="
+      "sourcePc2Sha256": "c1ee4fb0a38167818ea83aa6383270b37abbec9ccd12231a65e443c5eade5924",
+      "layoutIntegrity": "sha256-s4ts0sdmY/zRBfjIb4mcOjP2xc+92TsQ3PC4EHjTxOs=",
+      "geometryIntegrity": "sha256-QaL+ISnbKrK8L/pTGtfhrqPf96/vEsemjrveUVYGNzM=",
+      "rise": "26 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -685,6 +714,16 @@
       "trims": {
        "soutache": "#d8dcd8",
        "embroidery": "#d8dcd8"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ],
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -726,6 +765,12 @@
       "trims": {
        "soutache": "#d8dcd8",
        "embroidery": "#d8dcd8"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -831,6 +876,16 @@
       "trims": {
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ],
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -872,6 +927,12 @@
       "trims": {
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1003,6 +1064,12 @@
       "trims": {
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1087,6 +1154,12 @@
       "trims": {
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "back": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1195,6 +1268,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1325,6 +1404,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1458,6 +1543,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1544,6 +1635,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1631,6 +1728,12 @@
       "trims": {
        "soutache": "#2f4636",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1716,6 +1819,12 @@
       "trims": {
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "collar": [
+        1,
+        0
+       ]
       }
      }
     }
@@ -1962,6 +2071,12 @@
       "trims": {
        "soutache": "#e58fb0",
        "embroidery": "#d9b45a"
+      },
+      "foldNormals": {
+       "stomacher": [
+        -1,
+        0
+       ]
       }
      },
      "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-53e90e192bc0.json",

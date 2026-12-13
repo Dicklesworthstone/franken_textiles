@@ -11,7 +11,7 @@ import numpy as np
 from figure import Figure
 from geometry import Mesh
 from items import (boots, bow, bullion_epaulettes, gaiters, lacing, medal, pelt,
-                   prussian_facings, sash, shirt_front, waistband, zouave_buttonholes,
+                   prussian_facings, sash, shirt_front, slung_pelisse, waistband, zouave_buttonholes,
                    _clip_strip, _map_flat, _piece_to_board)
 from package import Drape
 
@@ -188,6 +188,30 @@ class CostumeFit(unittest.TestCase):
         self.assertLess(np.linalg.norm(leg[:, None] - v, axis=2).min(), .016)
         for toe in mesh.parts["pelt_paw"]["v"]:
             self.assertLess(np.linalg.norm(toe.mean(0)-leg[-1]), .016)
+
+    def test_slung_coat_hangs_behind_the_arm_with_the_empty_sleeve_outside(self):
+        for size, entry in ENSEMBLES["hussar-dolman"].items():
+            with self.subTest(size=size):
+                d = Drape(str(SITE / "public") + entry["source"])
+                mesh = Mesh()
+                slung_pelisse(mesh, Figure(d, 1.1 if size == "child-5y" else .87),
+                              cloth="#111", fur="#222", braid="#333", younger=size == "toddler-2y")
+                self.assertEqual(len(mesh.parts["pelisse_studs"]["v"]), 3*(13 if size == "toddler-2y" else 14))
+                rows = mesh.parts["slung_pelisse"]["v"][0].reshape(-1, 33, 3)
+                # At the armpit the old radial section made an 84–99 mm shelf.
+                step = np.diff(rows, axis=0)
+                self.assertTrue((np.linalg.norm(step[:, :, :2], axis=2) < -step[:, :, 2]).all())
+                sleeve = mesh.parts["pelisse_sleeve"]["v"][0]
+                for points, sign in ((np.vstack((d.body, d.cloth)), -1), (sleeve, 1)):
+                    gaps = []
+                    for high, low in zip(rows, rows[1:]):
+                        top, bottom = high[0, 2], low[0, 2]
+                        for x, y, z in points[(points[:, 2] <= top) & (points[:, 2] > bottom)]:
+                            row = high + (low-high)*((top-z)/(top-bottom))
+                            if row[0, 0] <= x <= row[-1, 0]:
+                                gaps.append(sign*(y-np.interp(x, row[:, 0], row[:, 1])))
+                    self.assertGreater(len(gaps), 80)
+                    self.assertGreater(min(gaps), .001)
 
     def test_lower_leg_and_tucked_cuff_stay_inside_footwear(self):
         for costume in ("hussar-dolman", "zouave-turban", "prussian-tunic"):

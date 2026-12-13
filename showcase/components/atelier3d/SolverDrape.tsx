@@ -7,7 +7,7 @@ import { fullControls } from "./viewControls";
 import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
 import {cuttingTable,sampleIndex} from "../construction/replay";
-import { dressCloth } from "./garment";
+import { dressCloth, unfoldCords } from "./garment";
 import type { Fabric } from "./weave";
 import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
 import "./solver-drape.css";
@@ -66,7 +66,8 @@ export interface SolverDrapeProps {
   /** Each piece in its own cloth once sewn, as on its pattern sheet: the colour of each cloth the package names (a
    *  piece's `cloth`, and the applied pieces drawn on a draped one, its `patches`; "A / B" is cut A on the wearer's
    *  right and B on the left), and the colour of each kind of braid (soutache, embroidery). A look, not a fabric. */
-  cloths?: { colours: Record<string, string>; trims?: Record<string, string>; finishes?: Record<string, Fabric> };
+  cloths?: { colours: Record<string, string>; trims?: Record<string, string>; finishes?: Record<string, Fabric>;
+    foldNormals?: Record<string, number[]> };
   /** Captions laid over the stage. */
   children?: ReactNode;
   onFailure?: () => void;
@@ -641,7 +642,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const trim = new T.Group(); scene.add(trim);
       // The braid lies flat against its own panel. Use its recorded anchor samples
       // directly, retaining the topology and buffers through every seek and replay.
-      const cords = pack.cords.filter(cord => !(pipedFront && cord.kind === "soutache" &&
+      const cords = unfoldCords(pack, flat, cloths?.foldNormals).filter(cord => !(pipedFront && cord.kind === "soutache" &&
         cord.instance?.split("::").at(-1) === (pipedFront === "L" ? "front.R" : "front.L"))).map(cord => {
         const count = cord.anchors.length / 3;
         const width = (worn && cord.kind === "soutache" ? Math.max(2.6, cord.width_mm) : cord.width_mm) / 1000;

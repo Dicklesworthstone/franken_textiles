@@ -1491,47 +1491,96 @@ def fur_strip(mesh, fig, pid, colour, *, from_side, to_theta, to_z, width=0.045,
     return max(verts[station+2:station+4], key=lambda p: p[0])
 
 
-def slung_pelisse(mesh, fig, *, cloth, fur, braid, side=1):
+def slung_pelisse(mesh, fig, *, cloth, fur, braid, younger, side=1):
     """A hussar's pelisse worn slung over one shoulder (side +1 the wearer's left): its body hanging over that shoulder
-    and down the back to the hip, fur along its front edge and round its collar, a few rows of braid showing."""
-    z_top = fig.neck_z - 0.025
-    z_bot = fig.waist_z - 0.08
-    # (photos: from the front only the fur front edge shows, falling from the collar down the chest; the body of the
-    # pelisse lies over the shoulder and hangs down the back, so the dolman's braid shows either side of the fur)
+    and down the back to the hip. Its exposed front faces backwards."""
+    sh = fig.shoulder(side)
+    z_top, z_bot = sh[2] - .006, fig.waist_z - .08
+    # The arm passes in front. A radial section jumps from arm to waist at
+    # the armpit, dragging the coat sideways by nearly 100 mm in one row.
+    # Bound the back depth with a slope-limited envelope of both surfaces.
+    pts = np.vstack((fig.d.body, fig.d.cloth))
+    px, py, pz = pts[(pts[:, 1] > fig.axis[1]) & (pts[:, 2] > z_bot-.04) &
+                     (pts[:, 2] < z_top+.02)].T
     rows = []
-    zs = np.linspace(z_top, z_bot, 16)
-    for i, z in enumerate(zs):
-        r = fig.outer(z, n=96)
-        lift = 0.022 + 0.02 * (i / (len(zs) - 1))
-        near = 0.5 + (1.55 - 0.5) * min(1.0, i / 3)  # over the shoulder at the top, behind the arm below it
-        lo, hi = (near, 2.7) if side > 0 else (TAU - 2.7, TAU - near)
-        row = []
-        for a in np.linspace(lo, hi, 33):
-            k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
-            d = direction(a)
-            row.append(np.array([fig.axis[0] + d[0] * (r[k] + lift), fig.axis[1] + d[1] * (r[k] + lift), z]))
-        rows.append(row)
-    g = np.array(rows)
-    v = g.reshape(-1, 3)
-    f = []
-    for i in range(len(zs) - 1):
-        for j in range(32):
-            a, b = i * 33 + j, (i + 1) * 33 + j
-            f += [(a, b + 1, b), (a, a + 1, b + 1)]
-    mesh.add("slung_pelisse", "cloth", cloth, v, f)
-    # the fur front edge: a broad flat band from the collar down the chest to the hip
-    fur_band(mesh, fig, fur, theta=side * 0.5, z_top=fig.neck_z - 0.02, z_bot=z_bot + 0.01, width=0.05,
-             thickness=0.014, lift=0.026, pile=0.016)
-    collar = g[0]
-    cv, cf = tube(collar, 0.016, 10)
-    mesh.add("slung_pelisse_fur", "fur", fur, cv, cf)
-    hem = g[-1]
-    hv, hf = tube(hem, 0.012, 8)
-    mesh.add("slung_pelisse_fur", "fur", fur, hv, hf)
-    for i in range(4, 13, 2):  # rows of braid on the hanging back panel
-        row = g[i, 1:9] if side > 0 else g[i, -9:-1]
-        bv, bf = tube(row, 0.003, 5)
-        mesh.add("slung_pelisse_braid", "bullion", braid, bv, bf)
+    u = np.linspace(0., 1., 33)
+    for t in np.linspace(0., 1., 33):
+        z = z_top + t*(z_bot-z_top)
+        near = fig.axis[0] + side*(.032-.046*t)
+        far = sh[0] + side*(.024+.021*t)
+        x = near + (far-near)*u
+        y = (py - .38*abs(px-x[:, None]) - .26*abs(pz-z)).max(axis=1)
+        # Leave room for the turned hem and collar rolls at either end.
+        y += .017 + .011*t**6 + .005*(1-t)**6 + (.003+.005*t)*np.sin(5*math.pi*u + 1.2*t)
+        rows.append(np.column_stack([x, y, np.full_like(x, z)]))
+    g = np.asarray(rows)
+    mesh.add("slung_pelisse", "cloth", cloth, *_facing_out(*loft(g, closed=False), fig.axis))
+
+    # The front facing rolls over the shoulder into the back collar.
+    face = []
+    zs = np.linspace(z_top, z_bot+.012, 27)
+    theta = side*np.linspace(.66, .32, len(zs))
+    # Keep the hanging end clear of the belt without wrapping around its lower edge.
+    front = np.array([fig.outer_point(z, th, .024)[0] for z, th in zip(zs, theta)])
+    dz = zs[:, None]-zs
+    depth = np.min(front[:, 1] + np.maximum(.34*dz, -.06*dz), axis=1)
+    a = angles(12)
+    for i, (z, th) in enumerate(zip(zs, theta)):
+        t = i/(len(zs)-1)
+        d = direction(th)
+        p = [fig.axis[0]+(sh[0]-fig.axis[0])*(.57-.24*t), depth[i], z]
+        across = np.cross([0., 0., 1.], d)
+        face.append(p + (.017+.005*math.sin(t*math.pi)-.003*t**8)*np.sin(a)[:, None]*across
+                    + .010*np.cos(a)[:, None]*d)
+    trim = "slung_pelisse_fur"
+    mesh.add(trim, "fur", fur, *loft(face[::-1], cap_start=True, cap_end=True), pile=.012)
+    start, end = face[0].mean(0), g[0, -1]
+    t = np.linspace(0., 1., 25)[:, None]
+    roll = (1-t)*start + t*end + 4*t*(1-t)*np.array([side*.036, 0., .028])
+    roll[:, 1] = start[1] + (end[1]-start[1])*(t[:, 0]*(2-t[:, 0]))
+    mesh.add(trim, "fur", fur, *tube(np.vstack([roll[:-1], g[0, ::-1]]), .016, 10))
+    # The two chart pelisses have different hems and counts of frogging.
+    if younger:
+        mesh.add(trim, "fur", fur, *tube(g[-1], .011))
+    else:
+        mesh.add("slung_pelisse_braid", "bullion", braid, *tube(g[-1], .0025))
+    mesh.add("slung_pelisse_braid", "bullion", braid, *tube(g[-4] + [0., .002, 0.], .0025))
+    mesh.add(trim, "fur", fur, *tube(g[:, 0], .008))
+
+    # An empty flattened sleeve, caught under the collar and hanging free
+    # beside the back. Keep its inside edge on the coat as the folds fan out.
+    sleeve = []
+    a = angles(16)
+    for i, edge in enumerate(g[:-2, -1]):
+        t = i / (len(g)-3)
+        cap = math.sqrt(1-max(0., 1-i/5)**2)
+        width = .006 + (.022-.009*t)*cap
+        section = edge + [side*(width-.013), 0., 0.] + np.stack([
+            width*np.cos(a), (.006+(.009-.006*t)*cap)*np.sin(a), -.006*side*np.cos(a)], 1)
+        # The tilted ring spans the two neighbouring rows. Support it on the
+        # raised folds, including the extra depth of its own fur cuff.
+        behind = max(np.max(np.interp(side*section[:, 0], side*row[:, 0], row[:, 1])-section[:, 1])
+                     for row in g[max(0, i-1):i+2])
+        section[:, 1] += behind + .002 + .009*t**8
+        sleeve.append(section)
+    mesh.add("pelisse_sleeve", "cloth", cloth, *loft(sleeve[::-1], cap_start=True, cap_end=True))
+    for i in (-1, -4, -5):
+        loop = np.vstack([sleeve[i], sleeve[i][0]])
+        if i == -1:
+            mesh.add(trim, "fur", fur, *tube(loop, .007))
+        else:
+            mesh.add("slung_pelisse_braid", "bullion", braid, *tube(loop, .0018, 6))
+    # Interpolate the loops on the same folded surface as the straight run.
+    for i in range(4 if younger else 2, 29, 2):
+        row = g[i, 2:20] + [0., .002, 0.]
+        angle = np.linspace(0., TAU, 17)[1:]
+        x = row[-1, 0] + side*.006*(1-np.cos(angle))
+        y = np.interp(side*x, side*g[i, :, 0], g[i, :, 1]) + .002
+        loop = np.column_stack([x, y, row[-1, 2]+.006*np.sin(angle)])
+        mesh.add("slung_pelisse_braid", "bullion", braid, *tube(np.vstack([row, loop]), .002, 6))
+        v, f = sphere(.0036, rings=5, sides=8)
+        for button in row[[2, 9, 16]]:
+            mesh.add("pelisse_studs", "bullion", braid, v+button+[0., .002, 0.], f)
 
 
 FUR_COLOURS = {"brown fur": "#6e4f35", "black fur": "#1c1917", "dark brown fur": "#3f2b1f", "grey fur": "#8d8579"}

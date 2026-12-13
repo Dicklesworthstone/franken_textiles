@@ -7,6 +7,62 @@ export interface GarmentTopology extends ClothTopology {
   panels?: Record<string, [number, number]>;
 }
 
+/** Reflect the drawn half of cut-on-fold trim on the cutting table, once.
+ * The two halves need not have matching triangles or a symmetric sewn pose. */
+export function unfoldCords<C extends { instance?: string; anchors: number[] }>(
+  pack: { cords: C[]; triangles: number[]; panels: Record<string, [number, number]> },
+  flat: Float32Array, foldNormals?: Record<string, number[]>,
+) {
+  if (!foldNormals) return pack.cords;
+  const cords = pack.cords.slice();
+  const point = (i: number) => new THREE.Vector3(flat[2*i], flat[2*i+1], 0);
+  for (const [id, [nx, ny]] of Object.entries(foldNormals)) {
+    const [lo, hi] = pack.panels[id];
+    // The unfolded outline is symmetric about the fold. The board may
+    // translate it, so recover the midpoint in the fold's normal direction.
+    let min = Infinity, max = -Infinity;
+    for (let i = lo; i < hi; i++) {
+      const d = nx*flat[2*i] + ny*flat[2*i+1];
+      min = Math.min(min, d); max = Math.max(max, d);
+    }
+    const faces = new Map<number, THREE.Triangle>();
+    const indices = pack.triangles;
+    for (let k = 0; k < indices.length; k += 3) {
+      if (indices[k] < lo || indices[k] >= hi) continue;
+      faces.set(k/3, new THREE.Triangle(point(indices[k]), point(indices[k+1]), point(indices[k+2])));
+    }
+    const p = new THREE.Vector3(), near = new THREE.Vector3(), weights = new THREE.Vector3();
+    for (const cord of pack.cords) {
+      if (cord.instance !== id) continue;
+      const mirrored: number[] = [];
+      let onFold = true;
+      for (let k = 0; k < cord.anchors.length; k += 3) {
+        const face = faces.get(cord.anchors[k])!;
+        const a = cord.anchors[k+1], b = cord.anchors[k+2];
+        p.copy(face.a).multiplyScalar(a).addScaledVector(face.b, b).addScaledVector(face.c, 1-a-b);
+        const shift = min+max-2*(nx*p.x+ny*p.y);
+        if (Math.abs(shift) > 1e-6) onFold = false;
+        p.x += shift*nx; p.y += shift*ny;
+        let best = Infinity, index = -1;
+        for (const [i, target] of faces) {
+          // No triangle farther than the permitted 1 mm can carry the sample.
+          const { a, b, c } = target;
+          if (p.x < Math.min(a.x,b.x,c.x)-.001 || p.x > Math.max(a.x,b.x,c.x)+.001 ||
+              p.y < Math.min(a.y,b.y,c.y)-.001 || p.y > Math.max(a.y,b.y,c.y)+.001) continue;
+          const gap = target.closestPointToPoint(p, near).distanceToSquared(p);
+          if (gap >= best || !target.getBarycoord(near, weights)) continue;
+          best = gap; index = i;
+          if (gap < 1e-16) break;
+        }
+        if (index < 0 || best > 1e-6) throw Error(`Reflected trim misses ${id} by more than 1 mm`);
+        mirrored.push(index, weights.x, weights.y);
+      }
+      if (!onFold) cords.push({ ...cord, anchors: mirrored });
+    }
+  }
+  return cords;
+}
+
 export interface DressOptions {
   /** A pose with the seams closed, in any axes. */
   sewn?: ArrayLike<number>;

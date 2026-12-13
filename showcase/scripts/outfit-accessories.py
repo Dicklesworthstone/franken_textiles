@@ -73,7 +73,7 @@ def hussar_dolman(m, f, size):
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
     # the pelisse worn slung over the left shoulder
     it.slung_pelisse(m, f, cloth="#141414" if size == "child-5y" else "#0f6e72", fur=fur,
-                     braid=GOLD if size == "child-5y" else SILVER, side=1)
+                     braid=GOLD if size == "child-5y" else SILVER, younger=size == "toddler-2y", side=1)
     return top
 
 

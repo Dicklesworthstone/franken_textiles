@@ -24,6 +24,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "jacket::back": [
+      1,
+      0
+     ]
     }
    }
   },
@@ -52,6 +58,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "jacket::back": [
+      1,
+      0
+     ]
     }
    }
   }
@@ -82,24 +94,34 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "jacket::back": [
+      1,
+      0
+     ],
+     "jacket::collar": [
+      1,
+      0
+     ]
     }
    }
   }
  },
  "hussar-dolman": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-65b19bf6482f",
+   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-de3ad6e3902a",
    "recording": {
-    "sourcePc2Sha256": "0f26980f792384fe72847de02bc8ba413bfb7b30606f691302f6d08a8cd3db1d",
-    "layoutIntegrity": "sha256-tzmKXlLE+UGezOpEOJKcGJSZrT3l6KFPnx0ANm2g6B0=",
-    "geometryIntegrity": "sha256-W1Q0ANZSTGctnKo45orkL6L3I7Wy0XOe/oFs/N1JwRQ="
+    "sourcePc2Sha256": "83fdcd8a63e94419421bc2dcb4d939f301d68e358eb7d44e1a6ed1de79d44e87",
+    "layoutIntegrity": "sha256-v5RRMGswh5QozK/R+p6Q6G9U2f86ZK3oADV+AG80xYc=",
+    "geometryIntegrity": "sha256-LTVCdyyeIugg2uea9dAUIQFykTV0wL1FYR4J0VIDA5o="
    },
    "garments": [
     "breeches",
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-cf2ea8496b9b.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-e22084569713.json",
    "head": "smooth",
    "crown": 1.132,
    "cloths": {
@@ -111,6 +133,16 @@
     "trims": {
      "soutache": "#d8dcd8",
      "embroidery": "#d8dcd8"
+    },
+    "foldNormals": {
+     "dolman::back": [
+      1,
+      0
+     ],
+     "dolman::collar": [
+      1,
+      0
+     ]
     }
    }
   },
@@ -126,7 +158,7 @@
     "dolman"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-12f4b95bc261.json",
+   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-b086498aade7.json",
    "head": "smooth",
    "crown": 1.211,
    "cloths": {
@@ -137,6 +169,16 @@
     "trims": {
      "soutache": "#d9b45a",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "dolman::back": [
+      1,
+      0
+     ],
+     "dolman::collar": [
+      1,
+      0
+     ]
     }
    }
   }
@@ -165,6 +207,12 @@
     "trims": {
      "soutache": "#d9b45a",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "pelisse::back": [
+      1,
+      0
+     ]
     }
    }
   },
@@ -191,6 +239,12 @@
     "trims": {
      "soutache": "#d9b45a",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "pelisse::back": [
+      1,
+      0
+     ]
     }
    }
   }
@@ -220,6 +274,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "tunic::collar": [
+      1,
+      0
+     ]
     }
    }
   },
@@ -248,6 +308,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "tunic::collar": [
+      1,
+      0
+     ]
     }
    }
   }
@@ -275,6 +341,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "tunic::collar": [
+      1,
+      0
+     ]
     }
    }
   },
@@ -301,6 +373,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "tunic::collar": [
+      1,
+      0
+     ]
     }
    }
   }
@@ -330,6 +408,12 @@
     "trims": {
      "soutache": "#2f4636",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "tunic::collar": [
+      1,
+      0
+     ]
     }
    }
   },
@@ -355,6 +439,12 @@
     "trims": {
      "soutache": "#c8322e",
      "embroidery": "#d9b45a"
+    },
+    "foldNormals": {
+     "tunic::collar": [
+      1,
+      0
+     ]
     }
    }
   }

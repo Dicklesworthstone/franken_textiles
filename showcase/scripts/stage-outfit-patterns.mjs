@@ -163,7 +163,20 @@ function clothsOf(packageJson, outfit, wearer) {
     .flatMap(c => c.split(" / ")));
   const missing = [...labels].filter(c => !(c in CLOTH_COLOURS));
   if (missing.length) throw new Error(`${outfit} ${wearer}: no colour for cloth ${missing.join(", ")} (scripts/outfit-cloth.mjs)`);
-  return { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer) };
+  // A folded cut is one unfolded instance on the board. The packer's
+  // anchors describe only the drawn half. Preserve the actual fold direction.
+  const foldNormals = {};
+  const pattern = json(packageJson.slice(0, -5) + "-pattern.json");
+  for (const p of pattern.pieces) {
+    if (!p.cut?.on_fold || !layout.cords.some(c => c.instance === p.id)) continue;
+    const edge = p.edges.find(e => e.id === p.cut.on_fold);
+    const [x, y] = p.vertices[edge.from], [u, v] = p.vertices[edge.to];
+    const length = Math.hypot(u-x, v-y);
+    if (!(length > 0)) throw new Error(`${packageJson}: degenerate fold on ${p.id}`);
+    foldNormals[p.id] = [(y-v)/length, (u-x)/length];
+  }
+  return { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer),
+    ...(Object.keys(foldNormals).length ? { foldNormals } : {}) };
 }
 /** An admitted native drape: settled with no gating flag. */
 const admitted = dir => {
