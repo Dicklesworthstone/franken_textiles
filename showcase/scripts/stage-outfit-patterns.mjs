@@ -139,14 +139,16 @@ function packDrape(sim, packing, out, publicDir, label) {
 }
 /** The modelled pieces worn with a packed outfit (scripts/outfit-accessories.py: hats, belts, boots, ornaments, fur),
  *  under a name from their own content so a changed piece is never served stale; null for an outfit with none. */
-function accessoriesOf(outfit, wearer, packageBase, out, publicDir, cloths) {
-  const scratch = path.join(TMP, `${outfit}-${wearer}-accessories.json`);
+function accessoriesOf(outfit, wearer, packageBase, out, publicDir, cloths, garment) {
+  const key = `${outfit}-${wearer}-${garment ?? "outfit"}`;
+  const scratch = path.join(TMP, `${key}-accessories.json`);
   // the stage's cloth colours, so each applied piece is laid on its host as a smooth-edged layer of its own cloth
-  const colours = path.join(TMP, `${outfit}-${wearer}-colours.json`);
+  const colours = path.join(TMP, `${key}-colours.json`);
   writeFileSync(colours, JSON.stringify({ ...(cloths?.colours ?? {}), __trims: cloths?.trims ?? {} }));
-  const run = spawnSync("python3", ["-I", path.join(SITE, "scripts/outfit-accessories.py"), outfit, wearer, packageBase, scratch, colours],
+  const run = spawnSync("python3", ["-I", path.join(SITE, "scripts/outfit-accessories.py"), outfit, wearer, packageBase, scratch, colours,
+    ...(garment ? [garment] : [])],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  if (run.status !== 0) throw new Error(`${outfit} ${wearer}: the accessories failed`);
+  if (run.status !== 0) throw new Error(`${key}: the accessories failed`);
   const summary = JSON.parse(run.stdout);
   if (!summary.parts) return null;
   const bytes = readFileSync(scratch);
@@ -186,17 +188,27 @@ const admitted = dir => {
   return (report.gating ?? []).length === 0 && report.numerical?.settled === true;
 };
 
-function finishRecording(entry, outfit, wearer) {
+function finishRecording(entry, outfit, wearer, garment) {
   if (!entry) return;
   const base = path.join(SITE, "public", entry.source);
   const integrity = data => "sha256-" + createHash("sha256").update(data).digest("base64");
   if (integrity(readFileSync(base + ".json")) !== entry.recording.layoutIntegrity ||
       integrity(readFileSync(base + ".gz")) !== entry.recording.geometryIntegrity)
     throw new Error(`Mismatched recording for ${outfit} ${wearer}`);
-  const worn = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(entry.source), entry.cloths);
-  if (!worn) throw new Error(`Missing accessories for ${outfit} ${wearer}`);
-  Object.assign(entry, { head: undefined, crown: undefined }, worn);
-  console.log(outfit, wearer, path.basename(worn.accessories));
+  const worn = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(entry.source), entry.cloths, garment);
+  if (!worn && (!garment || garment === "shirt")) throw new Error(`Missing accessories for ${outfit} ${wearer}`);
+  Object.assign(entry, { head: undefined, crown: undefined, accessories: undefined }, worn);
+  if (worn) console.log(outfit, wearer, garment ?? "outfit", path.basename(worn.accessories));
+}
+
+// Only a whole outfit (or its principal garment when there is no joint
+// recording) wears the gear. Each other piece gets its own applied trim.
+function finishSize(outfit, wearer, pieces, joint) {
+  const principal = Object.keys(OUTFITS[outfit].garments)[0];
+  for (const [garment, piece] of Object.entries(pieces)) {
+    finishRecording(piece.drape, outfit, wearer, !joint && garment === principal ? undefined : garment);
+  }
+  finishRecording(joint, outfit, wearer);
 }
 
 if (root === "--accessories-only") {
@@ -207,10 +219,7 @@ if (root === "--accessories-only") {
   for (const [outfit, sizes] of Object.entries(garments)) {
     if (selected.size && !selected.has(outfit)) continue;
     for (const [wearer, pieces] of Object.entries(sizes)) {
-      finishRecording(pieces.shirt?.drape, "shirt", wearer);
-      const principal = Object.keys(OUTFITS[outfit].garments)[0];
-      const entry = staged[outfit]?.[wearer] ?? pieces[principal]?.drape;
-      finishRecording(entry, outfit, wearer);
+      finishSize(outfit, wearer, pieces, staged[outfit]?.[wearer]);
     }
   }
   writeFileSync(file("data"), JSON.stringify(garments, null, 1) + "\n");
@@ -335,7 +344,6 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         const { name, source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
           `${outfit}-${wearer}-${garment}`);
         entry.drape = { closed, source, recording, cloths: clothsOf(path.join(out, `${name}.json`), outfit, wearer) };
-        if (garment === "shirt") finishRecording(entry.drape, "shirt", wearer);
       }
       data[outfit][wearer][garment] = entry;
       console.log(`${outfit} ${wearer} ${garment}: flat ${entry.flat.status} (${entry.flat.round}); drape ${entry.drape ? (entry.drape.closed ? "packed (fastened)" : "packed") : gating.length ? `refused: ${gating.join("; ").slice(0, 90)}` : "none"}`);
@@ -370,21 +378,11 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       // `closed`: a garment of the run is buttoned or hooked shut by its own closures (ftx spec 04 §2.8), as worn
       const closed = chosen.request.garments.some(g => (g.pattern.closures ?? []).length > 0);
       const cloths = clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer);
-      const worn = accessoriesOf(outfit, wearer, path.join(out, packed.name), out, `/exhibits/outfits/${outfit}/${wearer}/outfit`, cloths);
       ensembles[outfit][wearer] = { source: packed.source, recording: packed.recording,
-        garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}), ...(worn ?? {}), cloths };
+        garments: ids.map(id => dirToGarment[id]), ...(closed ? { closed } : {}), cloths };
       console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})${closed ? ", front closed" : ""}`);
-    } else {
-      // Only the principal garment anchors a solo look. If the tunic failed
-      // admission, the trousers alone cannot position its belt and headgear.
-      const garment = Object.keys(garments)[0];
-      const e = data[outfit][wearer][garment];
-      if (e?.drape) {
-        const worn = accessoriesOf(outfit, wearer, path.join(SITE, "public", e.drape.source), path.join(PUBLIC, outfit, wearer, garment),
-          `/exhibits/outfits/${outfit}/${wearer}/${garment}`, e.drape.cloths);
-        if (worn) Object.assign(e.drape, worn);
-      }
     }
+    finishSize(outfit, wearer, data[outfit][wearer], ensembles[outfit][wearer]);
   }
 }
 // The card picture of an outfit for the wardrobe section (/media/cards/costume-ID.webp). A draped outfit's card is its

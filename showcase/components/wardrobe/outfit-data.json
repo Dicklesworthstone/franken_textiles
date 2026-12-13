@@ -271,7 +271,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/zouave/child-5y/zouave_bolero/accessories-763334e54b51.json"
     }
    },
    "vest": {
@@ -311,7 +312,8 @@
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/zouave/child-5y/vest/accessories-317d3e7d40ae.json"
     }
    },
    "zouave_trousers": {
@@ -515,7 +517,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/accessories-a72d72a83f71.json"
     }
    },
    "shirt": {
@@ -726,7 +729,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/accessories-685b40d61107.json"
     }
    },
    "pelisse": {
@@ -773,7 +777,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/accessories-ae768e53a501.json"
     }
    },
    "breeches": {
@@ -935,7 +940,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/accessories-7df3f72d1831.json"
     }
    },
    "breeches": {
@@ -1072,7 +1078,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/accessories-ac1d4223c124.json"
     }
    },
    "trousers": {
@@ -1113,7 +1120,8 @@
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/trousers/accessories-88dd38e628b8.json"
     }
    }
   },
@@ -1162,7 +1170,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/accessories-5012bc6770be.json"
     }
    },
    "trousers": {
@@ -1276,7 +1285,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-a0f696bb210f.json"
     }
    },
    "trousers": {
@@ -1395,7 +1405,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-146a4053533c.json"
     }
    },
    "trousers": {
@@ -1534,7 +1545,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-d7ad90972da4.json"
     }
    },
    "trousers": {
@@ -1575,7 +1587,8 @@
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/accessories-e7089bfff973.json"
     }
    }
   },
@@ -1626,7 +1639,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-42a516a70b39.json"
     }
    },
    "trousers": {
@@ -1667,7 +1681,8 @@
        "soutache": "#c8322e",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/trousers/accessories-32b5b6ae8954.json"
     }
    }
   }
@@ -1719,7 +1734,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/accessories-8a264151ffb1.json"
     }
    },
    "trousers": {
@@ -1760,7 +1776,8 @@
        "soutache": "#2f4636",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/accessories-7ba9a5c202f3.json"
     }
    }
   },
@@ -1810,7 +1827,8 @@
         0
        ]
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-154299f64063.json"
     }
    },
    "trousers": {
@@ -1880,7 +1898,8 @@
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-8f42c1006d42.json"
     }
    },
    "shirt": {
@@ -1963,7 +1982,8 @@
        "soutache": "#d9b45a",
        "embroidery": "#d9b45a"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-feda34addfc8.json"
     }
    },
    "stockings": {
@@ -2064,7 +2084,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-b7c5562f9c5e.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-8f07faa6092b.json",
      "head": "smooth",
      "crown": 1.047
     }
@@ -2133,7 +2153,8 @@
        "soutache": "#3a2a1e",
        "embroidery": "#3a2a1e"
       }
-     }
+     },
+     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-782d7ec21024.json"
     }
    },
    "undertunic": {

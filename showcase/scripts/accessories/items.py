@@ -910,7 +910,7 @@ def parade_belt(mesh, fig, *, silver):
     label = "silver lace" if silver else "gold lace"
     corners = []
     for patch in fig.d.patches:
-        if patch["cloth"] != label or "::front." not in patch["instance"]:
+        if patch["cloth"] != label or not patch["instance"].split("::")[-1].startswith("front."):
             continue
         poly = np.array(patch["outline"]).reshape(-1, 2)
         if np.ptp(poly[:, 0]) < .45:
@@ -1016,7 +1016,8 @@ def _vamp(mesh, sections, colour, style):
     # A straight transverse cut through the upper continues right down to
     # the welt. Equal steps in ring index would bunch the stitches at the toe.
     v, f = loft(rings[1:12])
-    y = v[:, 1].min()+.22*np.ptp(v[:, 1])
+    low = style == "low"
+    y = v[:, 1].min()+(.11 if low else .22)*np.ptp(v[:, 1])
     a, b = v[f].reshape(-1, 3), v[np.roll(f, 1, axis=1)].reshape(-1, 3)
     crosses = (a[:, 1] <= y) & (b[:, 1] > y)
     a, b = a[crosses], b[crosses]
@@ -1053,11 +1054,11 @@ def _vamp(mesh, sections, colour, style):
         mesh.add("shoe_buckle", "brass", "#bc914b", *tube([upper(s, 9.5, .0037) for s in np.linspace(-1.45, .54, 8)], .001, 6))
         return
     # Two quarters over a tongue, with paired eyelets and crossed waxed cord.
-    levels = (8., 9.9, 11.8, 13.7)
+    levels = (6.6, 10.1, 13.7) if low else (8., 9.9, 11.8, 13.7)
     lace = "#553420" if style == "hide" else "#292425"
     for hand in (-1, 1):
         panel = [[upper(hand*s, t, .0013) for s in (.6, 1., 1.5, 2., 2.5, 3., 3.5)]
-                 for t in np.linspace(7.4, 14.4, 15)]
+                 for t in np.linspace(levels[0]-.6, 14.4, 15)]
         mesh.add("shoe_quarters", "leather", colour, *loft([row[::hand] for row in panel], closed=False))
         edge = [row[0] for row in panel] + panel[-1][1:]
         mesh.add("quarter_binding", "leather", "#49372c", *tube(edge, .00085, 5))
@@ -1079,12 +1080,12 @@ def _vamp(mesh, sections, colour, style):
                 mesh.add("shoe_lacing", "cloth", lace, *tube(line, .00105, 6))
     mesh.add("shoe_lacing", "cloth", lace, *tube([upper(s, levels[0], .0026) for s in np.linspace(-1.26, 1.26, 9)], .00105, 6))
     for hand in (-1, 1):
-        knot = [upper(hand*1.26*(1-u), 13.7-.35*u, .0023+.004*u) for u in np.linspace(0., 1., 7)]
-        loop = [upper(hand*2.3*math.sin(t), 13.35+.85*math.sin(2*t), .0063+.002*math.sin(t))
+        knot = [upper(hand*1.26*(1-u), 13.7-.35*u, .0023+.0057*u) for u in np.linspace(0., 1., 7)]
+        loop = [upper(hand*2.3*math.sin(t), 13.35+.85*math.sin(2*t), .008+.002*math.sin(t))
                 for t in np.linspace(0., math.pi, 19)]
-        end = [upper(hand*2.8*u, 13.35-3.6*u*u, .0063-.003*u) for u in np.linspace(0., 1., 10)]
+        end = [upper(hand*2.8*u, 13.35-3.6*u*u, .008-.004*u) for u in np.linspace(0., 1., 10)]
         mesh.add("shoe_ties", "cloth", lace, *tube(knot+loop[1:]+end[1:], .0011, 6))
-    mesh.add("shoe_ties", "cloth", lace, *_placed_sphere(upper(0., 13.35, .0063), .0026))
+    mesh.add("shoe_ties", "cloth", lace, *_placed_sphere(upper(0., 13.35, .008), .0026))
 
 
 def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0, style="boot"):
@@ -1093,6 +1094,10 @@ def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0, styl
         above = 3 if pid == "shoes" else math.ceil((z_hi - fig.ankle_z) / .012)
         zs = np.r_[np.linspace(fig.floor, fig.ankle_z, 14, endpoint=False),
                    np.linspace(fig.ankle_z, z_hi, 1 + above)]
+        if style == "low":
+            # Keep the sole and toe. The quarters of an oxford end
+            # below the low trouser hem, leaving the ankle to the hose.
+            zs[6:] = np.linspace(zs[5], z_hi, len(zs)-5)[1:]
         sec = [ring(c, r + extra * max(0, min(1, (fig.ankle_z - z) / 0.025)), z)
                for c, r, z in fig.leg_sections(side, zs, lift, tuck=pid == "boots")]
         # A level welt and sole give the toe a footprint even where only a heel touches the floor.
@@ -1119,6 +1124,12 @@ def foot_shells(mesh, fig, pid, material, colour, *, z_hi, lift, extra=0.0, styl
             cuff = [row + .002*outward for row in sec[-3:]]
             mesh.add("boot_top", material, colour, *loft([sec[-3], *cuff, sec[-1]]))
         rim = sec[-1]
+        if style == "low":
+            # Turn the open edge back to the actual ankle section, rather
+            # than leaving a through-gap where the instep slopes away.
+            c, r, z = next(fig.leg_sections(side, [z_hi], .0015))
+            inside = ring(c, r, z)
+            mesh.add("shoe_lining", "leather", colour, *loft([rim, inside]))
         mesh.add(pid + "_binding", "leather", "#38291f", *tube(np.vstack([rim, rim[0]]), 0.0022, 6, cap=False))
 
 
@@ -1129,7 +1140,7 @@ def boots(mesh, fig, *, colour, top_z):
 
 
 def _hose(fig, side, top, lift):
-    # Match the shoe's last two slabs exactly. A coarse slab containing
+    # Match the shoe's last three ring heights. A coarse slab containing
     # part of the instep otherwise pushes the knitting through the leather.
     a = fig.ankle_z
     zs = np.r_[a+.004, a+.008, a+.012, np.linspace(a+.016, top, 24)]
@@ -1193,16 +1204,74 @@ def gaiters(mesh, fig, *, colour, buttons="#947e61"):
 
 
 def shoes(mesh, fig, *, colour, style="lace", hose=None):
-    foot_shells(mesh, fig, "shoes", "leather", colour, z_hi=fig.ankle_z + 0.012, lift=0.004, extra=0.002, style=style)
+    opening = fig.ankle_z + .012
+    hem = fig.d.cloth[:, 2].min()
+    if hose and style == "lace" and hem < opening:
+        style = "low"
+        opening = hem-.004
+        if opening <= fig.floor + .5*(fig.ankle_z-fig.floor):
+            raise ValueError("trouser hem too low to clear the instep")
+    foot_shells(mesh, fig, "shoes", "leather", colour, z_hi=opening, lift=.004, extra=.002, style=style)
     if hose:
-        # Close the exposed ankle between the opening and a raised hem.
-        # Stop a little way inside the clothing, below the calf.
-        top = min(fig.knee_z-.025, fig.d.cloth[:, 2].min()+.042)
+        # The solver already keeps the trousers outside the chart skin.
+        # Use that exact surface for close hose (the display form is inset),
+        # so a convex shin section cannot cut through the low turn-up.
+        top = min(fig.knee_z-.025, hem+.042)
+        body, faces = fig.d.body, fig.d.body_faces
+        z = body[faces, 2]
         for side in (-1, 1):
-            mesh.add("hose", "cloth", hose, *loft(_hose(fig, side, top, .0015)))
+            leg = ((body[faces, 0]-fig.axis[0])*side > 0).all(1)
+            inside = leg & (z.max(1) >= opening-.004) & (z.min(1) <= top)
+            vertices, indices = np.unique(faces[inside].ravel(), return_inverse=True)
+            mesh.add("hose", "cloth", hose, body[vertices], indices.reshape(-1, 3))
 
 
 # --- chest and shoulders -------------------------------------------------------------------------------------------
+def _clear_cord(path, cloth, radius, under=None):
+    """Take sections from above the shoulder round to the front of the chest.
+    Probe the centre and rim of the cord against triangle interiors. Bridge
+    small dips without smoothing the high points back into the tunic."""
+    lift = []
+    axes = []
+    rim = np.linspace(0., TAU, 12, endpoint=False)
+    x = np.r_[0., radius*np.cos(rim)]
+    y = np.r_[0., radius*np.sin(rim)]
+    gap = np.r_[radius, np.zeros(len(rim))] + .001
+    # The normal changes from +z to -y along the first shoulder arc.
+    for i, q in enumerate(path):
+        angle = .5*math.pi*min(1., i/14)
+        up = np.array([0., -math.sin(angle), math.cos(angle)])
+        axes.append(up)
+        local = cloth - q
+        u = local[:, :, 0]
+        v = local @ [0., up[2], -up[1]]
+        near = ((u.min(1) <= radius) & (u.max(1) >= -radius) &
+                (v.min(1) <= radius) & (v.max(1) >= -radius))
+        a, b, c = u[near].T
+        d, e, f = v[near].T
+        h, j, k = (local[near] @ up).T
+        det = (b-a)*(f-d) - (c-a)*(e-d)
+        det = np.where(np.abs(det) < 1e-14, np.nan, det)
+        s = ((x[:, None]-a)*(f-d) - (y[:, None]-d)*(c-a))/det
+        t = ((y[:, None]-d)*(b-a) - (x[:, None]-a)*(e-d))/det
+        depth = h+s*(j-h)+t*(k-h)+gap[:, None]
+        height = np.max(depth, where=(s>=0) & (t>=0) & (s+t<=1), initial=0.)
+        if under is not None:
+            # The plait crosses the thinner cords. Keep a centreline
+            # clearance even where the two are nearly tangent.
+            rel = under-q
+            along = rel @ up
+            across = np.linalg.norm(rel-along[:, None]*up, axis=1)
+            close = across < .008
+            if close.any():
+                height = max(height, np.max(along[close]+np.sqrt(.008**2-across[close]**2)))
+        lift.append(height)
+    height = np.array(lift)
+    for _ in range(10):
+        height[1:-1] = np.maximum(height[1:-1], (height[:-2]+height[2:])*.5)
+    return path + np.array(axes)*height[:, None]
+
+
 def aiguillette(mesh, fig, *, colour, side=-1):
     """Gold aiguillette cords from under the right shoulder strap, looping across the chest to the front, ending in
     metal tips."""
@@ -1213,12 +1282,14 @@ def aiguillette(mesh, fig, *, colour, side=-1):
     # barycentric marks as SolverDrape, even on a nearly centred row.
     buttons = []
     for button in fig.d.buttons:
-        if button["instance"] == "tunic::front.L":
+        if button["instance"] in ("tunic::front.L", "front.L"):
             t, u, v = button["anchor"]
             buttons.append([u, v, 1-u-v] @ fig.d.cloth[fig.d.faces[t]])
     if len(buttons) != 12:
         raise ValueError("expected two six-button rows on the outer tunic front")
     row = sorted(sorted(buttons, key=lambda p: side*p[0], reverse=True)[:6], key=lambda p: -p[2])
+    tunic = fig.d.cloth[fig.d.faces]
+    tunic = tunic[tunic[:, :, 2].max(1) >= sh[2]-.25]
 
     def drape_to(end, sag, offset):
         start = sh + np.array([-side*offset, 0., .004])
@@ -1235,17 +1306,22 @@ def aiguillette(mesh, fig, *, colour, side=-1):
             pts[1:-1] = (pts[:-2]+2*pts[1:-1]+pts[2:])*.25
         return pts
 
+    loops = []
     for i, sag, offset in ((1, .066, .018), (3, .09, .012)):
         end = row[i]+[side*.006*scale, -.0035, 0.]
-        mesh.add("aiguillette_loops", "bullion", colour, *tube(drape_to(end, sag, offset), .002*scale, 7))
-    end, _ = fig.outer_point(sh[2]-.20*scale, side*.79, .015)
+        line = _clear_cord(drape_to(end, sag, offset), tunic, .002*scale)
+        v, f = tube(line, .002*scale, 7)
+        mesh.add("aiguillette_loops", "bullion", colour, v, f)
+        loops.append(np.linspace(line[:-1], line[1:], 6).reshape(-1, 3))
+    # The plaits lie over the loops and fall beside them. Give the tips
+    # room above the belt, including the full length of each metal cone.
+    support = np.concatenate(loops)
+    end, _ = fig.outer_point(sh[2]-.162*scale, side*.76, .015)
     pair = drape_to(end, .008, .003)
-    # A common fall keeps the two tips apart as the chest turns.
-    transverse = np.stack([fig.axis[1]-pair[:, 1], pair[:, 0]-fig.axis[0], np.zeros(len(pair))], axis=1)
-    transverse[:10] = np.linspace([1., 0., 0.], transverse[10], 10)
-    transverse /= np.linalg.norm(transverse, axis=1, keepdims=True)
-    for offset in (-.006, .006):
-        pts = pair + offset*scale*transverse
+    # Fall from the inner edge of the field, clear of its outer fringe.
+    pair[:, 0] = np.linspace(sh[0]-side*.010, end[0], len(pair))
+    for offset in (-.005, .005):
+        pts = _clear_cord(pair + [offset*scale, 0., 0.], tunic, .0031*scale, support)
         end = pts[-1]
         # Wind in the local normal plane. Offsetting in x puts the two
         # strands on top of one another where the loop turns horizontal.
@@ -1258,7 +1334,7 @@ def aiguillette(mesh, fig, *, colour, side=-1):
         for sign in (-1, 1):
             mesh.add("aiguillette", "bullion", colour, *tube(axis+sign*turn, .0015*scale, 6))
         v, f = cylinder(0.003, 0.03, 10, radius_top=0.0012)
-        mesh.add("aiguillette_tips", "brass", "#d6b45a", v * np.array([1, 1, -1])*scale + end, f)
+        mesh.add("aiguillette_tips", "brass", "#d6b45a", v * np.array([1, 1, -1])*scale + end, f[:, ::-1])
         for z in (.001, .004, .023):
             rim = end+scale*((.003-.06*z)*direction(np.linspace(0., TAU, 13))-[0., 0., z])
             mesh.add("tip_rings", "bullion", colour, *tube(rim, .0007*scale, 5, cap=False))
@@ -1387,7 +1463,7 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
 
 
 # --- inner layers and fur ------------------------------------------------------------------------------------------
-def shirt_front(mesh, fig, *, z_lo, half_width, stand=None):
+def shirt_front(mesh, fig, *, z_lo, half_width, stand=None, vest=False):
     """A bound crew neck under the open jacket. Fit its yoke to the chart
     form in x,z so the neckline follows the hollows beside the neck."""
     u = np.linspace(-1., 1., 33 if stand is None else len(stand))
@@ -1403,14 +1479,57 @@ def shirt_front(mesh, fig, *, z_lo, half_width, stand=None):
     rows = []
     for t in np.linspace(0., 1., 1+math.ceil((top.max()-z_lo)/.005)):
         z = z_lo + t*(top-z_lo)
-        x = fig.axis[0] + half_width*u
+        # Widen the tuck below the chest while keeping the yoke under the stand.
+        width = half_width
+        if vest:
+            width -= .025*np.clip((z - (fig.neck_z - .120))/.075, 0, 1)
+        x = fig.axis[0] + width*u
         dx, dz = x[:, None]-a[:, 0], z[:, None]-a[:, 2]
         v = (dx*ac[:, 2] - dz*ac[:, 0]) / det
         w = (dz*ab[:, 0] - dx*ab[:, 2]) / det
         y = np.where((v>=0) & (w>=0) & (v+w<=1), a[:, 1]+v*ab[:, 1]+w*ac[:, 1], np.inf).min(1)
         if not np.isfinite(y).all():
             raise ValueError("shirt yoke extends beyond the chart form")
-        rows.append(np.column_stack([x, y-.0016, z]))
+        # Allow both layers between the inset display form and the bolero.
+        rows.append(np.column_stack([x, y+(.0006 if vest else -.0016), z]))
+    if vest:
+        # The hem rises above the sash at the sides too. Continue each
+        # shirt row around the waist, joining the two front edges exactly.
+        back = []
+        edges = fig.d.body[fig.d.body_faces]
+        p, q = edges.reshape(-1, 3), np.roll(edges, -1, axis=1).reshape(-1, 3)
+        for row in rows:
+            z = row[0, 2]
+            if z > fig.waist_z + .090:
+                break
+            cut = (p[:, 2]<z) & (q[:, 2]>=z)
+            start, delta = p[cut], q[cut]-p[cut]
+            xy = start[:, :2] + delta[:, :2]*((z-start[:, 2])/delta[:, 2])[:, None] - fig.axis
+            # The posed arms lie outside this chart form's torso.
+            xy = xy[np.abs(xy[:, 0]) < .13]
+            theta = np.arctan2(xy[:, 0], -xy[:, 1])
+            ends = row[[-1, 0], :2]-fig.axis
+            left, right = np.arctan2(ends[:, 0], -ends[:, 1])
+            arc = np.linspace(left, TAU+right, 81)[1:-1]
+            r = np.interp(arc, theta, np.linalg.norm(xy, axis=1), period=TAU)
+            side = [*fig.axis, z] + direction(arc)*(r-.0005)[:, None]
+            back.append(np.vstack([row[-1], side, row[0]]))
+        mesh.add("shirt_back", "cloth", "#eeeade", *loft(back, closed=False))
+        # Reuse shirt vertices on the wearer's right. Independently sampled
+        # rings can cut through the shirt or the jacket at the turned edge.
+        edge = int(np.argmin(np.abs(u + .1875)))
+        front = np.array(rows[:-2])[:, :edge+1] - [0, .0012, 0]
+        mesh.add("vest_front", "cloth", "#1b2442", *loft(front, closed=False))
+        turn = np.vstack([front[:, -1], front[-1, -2::-1]])
+        mesh.add("vest_turn", "cloth", "#243154", *tube(turn - [0, .00025, 0], .00065, 6))
+        button = sphere(.004, 6, 12, squash=.55)
+        for row in np.linspace(9, len(front)-2, 5, dtype=int):
+            across = front[row, -3] - front[row, -5]
+            across /= np.linalg.norm(across)
+            normal = np.cross(across, front[row+1, -4]-front[row-1, -4])
+            normal /= np.linalg.norm(normal)
+            _place(mesh, "vest_buttons", "brass", "#c9a24a", button, front[row, -4]+.002*normal,
+                   across, np.cross(normal, across), normal)
     if stand is None:
         mesh.add("neck_binding", "cloth", "#f6f2e7", *tube(rows[-1], .0022, 7))
     else:
@@ -1445,6 +1564,61 @@ def zouave_buttonholes(mesh, drape, pattern, *, slit="#080c19", thread="#243253"
         mesh.add("buttonhole_stitches", "cloth", thread, *tube(xyz+.0019*n, .0006, 6, cap=False))
 
 
+def placket_buttons(mesh, d, front, *, brass=False):
+    """Read the marked diameters and centres on the right front of an
+    individual garment. The opposite panel carries the worked holes."""
+    circles = [np.array(m["pts"]) for m in front["internal"] if m["kind"] == "draw" and m.get("closed")]
+    centres = [(p.min(0)+p.max(0))/2 for p in circles]
+    lo, hi = d.panels["front.R"]
+    faces = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+    buttons, normals = _map_flat(d, faces, _piece_to_board(d, front, "front.R")(centres))
+    for p, n, circle in zip(buttons, normals, circles):
+        radius = np.ptp(circle[:, 0])/2000
+        x = np.cross(n, [0., 0., 1.])
+        x /= np.linalg.norm(x)
+        y = np.cross(n, x)
+        centre = p + .0024*n
+        if brass:
+            _place(mesh, "placket_buttons", "brass", "#c9a24a", sphere(radius, 8, 20, squash=.42),
+                   centre, x, y, n)
+        else:
+            _place(mesh, "placket_buttons", "enamel", "#e6d9c0", sphere(radius, 8, 20, squash=.32),
+                   centre, x, y, n)
+            mesh.add("placket_thread", "cloth", "#9b8b74", *tube(
+                [centre+.32*radius*n+h*y for h in (-.0014, .0014)], .00048, 6))
+
+
+def doublet_loops(mesh, drape, pattern):
+    """The buttons are drawn once on the shared front cut. At those same
+    heights work thread eyes into the opposite edge, even when worn open."""
+    front = next(p for p in pattern["pieces"] if p["id"].split("::")[-1] == "front")
+    marks = front["internal"]
+    first = next(i for i, m in enumerate(marks) if "thread loops" in m.get("label", ""))
+    instance = front["id"] + ".R"
+    lo, hi = drape.panels[instance]
+    host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
+    board = _piece_to_board(drape, front, instance)
+    edge = front["vertices"]["cfn"][0]
+    for mark in marks[first:]:
+        if not mark.get("closed"):
+            continue
+        circle = np.asarray(mark["pts"])
+        x, y = .5*(circle.min(0)+circle.max(0))
+        radius = np.ptp(circle[:, 0])/2000
+        (a, b, inside), normals = _map_flat(drape, host, board([[edge, y+2], [edge, y-2], [x, y]]))
+        normal = normals[:2].mean(0)
+        up = (a-b)/np.linalg.norm(a-b)
+        out = (a+b)*.5-inside
+        out /= np.linalg.norm(out)
+        # The loop goes round the shank when the fronts meet. When open
+        # it hangs freely from the same two stitches on the right front.
+        t = np.linspace(0., math.pi, 19)[:, None]
+        centre = (a+b)*.5 + (edge-x)*.001*out
+        arc = centre+radius*(.78*np.sin(t)*out+.55*np.cos(t)*up)
+        line = np.vstack([a, arc, b])+.0016*normal
+        mesh.add("doublet_loops", "cloth", "#d39c53", *tube(line, .00078, 6))
+
+
 def cotton_shirt(mesh, fig, pattern):
     """Finish the unfastened shirt on its own form. Keep each mark on its
     own panel even where one side of the placket laps over the other."""
@@ -1457,22 +1631,7 @@ def cotton_shirt(mesh, fig, pattern):
     wrist = folded(pieces["wrist_frill"]) if "wrist_frill" in pieces else None
     frills(mesh, fig, ivory, shirt=True, collar=False, wrist_frill=wrist)
     zouave_buttonholes(mesh, d, pattern, slit="#786f60", thread="#d8cdb9")
-    front = pieces["front"]
-    circles = [np.array(m["pts"]) for m in front["internal"] if m["kind"] == "draw" and m.get("closed")]
-    centres = [(p.min(0)+p.max(0))/2 for p in circles]
-    lo, hi = d.panels["front.R"]
-    faces = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
-    buttons, normals = _map_flat(d, faces, _piece_to_board(d, front, "front.R")(centres))
-    for p, n, circle in zip(buttons, normals, circles):
-        radius = np.ptp(circle[:, 0])/2000
-        x = np.cross(n, [0., 0., 1.])
-        x /= np.linalg.norm(x)
-        y = np.cross(n, x)
-        centre = p + .0024*n
-        _place(mesh, "placket_buttons", "enamel", "#e6d9c0", sphere(radius, 8, 20, squash=.32),
-               centre, x, y, n)
-        mesh.add("placket_thread", "cloth", "#9b8b74", *tube(
-            [centre+.32*radius*n+h*y for h in (-.0014, .0014)], .00048, 6))
+    placket_buttons(mesh, d, pieces["front"])
 
     # The open frill follows the folded collar's actual top edge from one
     # front end round the nape to the other. The cut supplies the gather ratio.
@@ -1496,19 +1655,14 @@ def cotton_shirt(mesh, fig, pattern):
     mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], .0007, 5))
 
 
-def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lift, rows=12, buttoned=False,
-                centre=0.0, button_col=6):
-    """A layer seen in a jacket's opening (a shirt front, a vest): a patch of the dressed surface's shape just inside
-    the jacket, from z_lo to z_hi and half_angle either side of `centre` (radians from the front); `buttoned` puts
-    five brass buttons down column `button_col` of the 13 across (6 the middle, 12 the edge toward +angle)."""
+def closed_vest(mesh, fig, colour, *, z_lo, z_hi, half_angle, lift, rows=12):
+    """The younger Zouave's vest wraps around the sides below the jacket."""
     grid = []
     for z in np.linspace(z_lo, z_hi, rows):
         r = profile_body(fig, z)
-        spread = half_angle
-        if pid == "vest":
-            spread += 1.22 * max(0, 1 - (z-z_lo)/.13)
+        spread = half_angle + 1.22 * max(0, 1 - (z-z_lo)/.13)
         row = []
-        for a in np.linspace(centre - spread, centre + spread, 13):
+        for a in np.linspace(-spread, spread, 13):
             k = int(round(np.mod(a, TAU) / TAU * len(r))) % len(r)
             d = direction(a)
             row.append(np.array([fig.axis[0] + d[0] * (r[k] + lift), fig.axis[1] + d[1] * (r[k] + lift), z]))
@@ -1519,11 +1673,7 @@ def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lif
         for j in range(12):
             a, b = i * 13 + j, (i + 1) * 13 + j
             f += [(a, b + 1, b), (a, a + 1, b + 1)]
-    mesh.add(pid, material, colour, g, f)
-    if buttoned:
-        for i in np.linspace(2, rows-2, 5, dtype=int):
-            v, faces = sphere(.004, 6, 10)
-            mesh.add("vest_buttons", "brass", "#c9a24a", v + grid[i][button_col] + [0, -.003, 0], faces)
+    mesh.add("vest", "cloth", colour, g, f)
 
 
 def profile_body(fig, z):
@@ -1807,7 +1957,7 @@ def prussian_facings(mesh, drape, pattern, colours):
         finish(strap, pointed, across)
 
 
-def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None, plain_collar=False):
+def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None, plain_collar=False, vest=False):
     """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves. `plain_collar`: the neck
     is a plain standing band (a shirt's collar), not a gathered frill."""
     def ruffle(origin, axis, r, length, count, plain=False):
@@ -1839,7 +1989,8 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
                       plain=plain_collar)
         if shirt:
             # From the wearer's right at -x around the front (-y) to +x.
-            shirt_front(mesh, fig, z_lo=fig.neck_z-.062, half_width=.052, stand=base[:len(base)//2+1])
+            shirt_front(mesh, fig, z_lo=fig.waist_z-.010 if vest else fig.neck_z-.062,
+                        half_width=.077 if vest else .052, stand=base[:len(base)//2+1], vest=vest)
     for side, suffix in ((-1, ".R"), (1, ".L")):
         idx = fig.d.piece("sleeve_lower"+suffix)
         if not len(idx):
@@ -2146,7 +2297,7 @@ def _inside(points, poly):
     return res
 
 
-def applied_fur(mesh, drape, lift=0.0025, *, covered=()):
+def applied_fur(mesh, drape, lift=0.0025, *, covered=(), pattern=None):
     """Every applied fur strip (a fur collar, front edges, cuffs, a hem band) as fur over exactly the host cloth it
     covers: the host's settled triangles inside the strip's outline, lifted along their normals."""
     faces = drape.faces
@@ -2156,6 +2307,7 @@ def applied_fur(mesh, drape, lift=0.0025, *, covered=()):
     for k in range(3):
         np.add.at(normals, faces[:, k], n)
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    folded = {p["id"] for p in pattern["pieces"] if p.get("cut", {}).get("on_fold")} if pattern else set()
     count = 0
     for index, patch in enumerate(drape.patches):
         cloth = patch.get("cloth", "")
@@ -2165,7 +2317,16 @@ def applied_fur(mesh, drape, lift=0.0025, *, covered=()):
         poly = np.asarray(patch["outline"], dtype=np.float64).reshape(-1, 2)
         host = faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]
         centroids = drape.flat[host].mean(axis=1)
-        keep = host[_inside(centroids, poly)]
+        inside = _inside(centroids, poly)
+        # The collar and back hem bands are cut to their full lengths.
+        # Their placement is marked on just the drawn half of a centre-
+        # back fold. Reflect in the flat cut before lifting either side.
+        if patch["instance"] in folded and (patch.get("piece") or "").split("::")[-1] in ("fur_collar", "fur_hem"):
+            x = drape.flat[lo:hi, 0]
+            opposite = centroids.copy()
+            opposite[:, 0] = x.min()+x.max()-centroids[:, 0]
+            inside |= _inside(opposite, poly)
+        keep = host[inside]
         if not len(keep):
             continue
         used, local = np.unique(keep, return_inverse=True)
@@ -2189,7 +2350,6 @@ def _kind_of(cloth):
 def _map_flat(drape, host, points):
     """Each 2D board point to the settled cloth: barycentric in the host triangle containing it (or the nearest),
     with the interpolated vertex normal."""
-    from geometry import TAU as _unused  # noqa: F401
     tri2 = drape.flat[host]                       # (T, 3, 2)
     a, b, c = tri2[:, 0], tri2[:, 1], tri2[:, 2]
     v0, v1 = b - a, c - a
@@ -2213,13 +2373,15 @@ def _map_flat(drape, host, points):
     return np.array(out_p), np.array(out_n)
 
 
-def _resample(poly, step):
+def _resample(poly, step, *, closed=True):
     pts = []
-    for i in range(len(poly)):
+    for i in range(len(poly) if closed else len(poly)-1):
         p, q = poly[i], poly[(i + 1) % len(poly)]
         n = max(1, int(np.ceil(np.linalg.norm(q - p) / step)))
         for t in range(n):
             pts.append(p + (q - p) * t / n)
+    if not closed:
+        pts.append(poly[-1])
     return np.array(pts)
 
 
@@ -2286,7 +2448,9 @@ def applied_overlays(mesh, drape, colours, lift=0.0026, step=0.003, grid=0.004):
         if patch.get("piece") == "sash" and "dress_sash" in mesh.parts:
             covered.append(n_patch)
             continue
-        if patch.get("piece", "").startswith("tunic::epaulette_") and "epaulette_field" in mesh.parts:
+        piece = (patch.get("piece") or "").split("::")[-1]
+        if ((piece.startswith("epaulette_") and "epaulette_field" in mesh.parts)
+                or (piece == "shoulder_board" and "board_underlay" in mesh.parts)):
             covered.append(n_patch)
             continue
         if "fur" in cloth or patch["instance"] not in drape.panels:
@@ -2533,7 +2697,9 @@ def applied_decor(mesh, drape, pattern, trims, lift=0.0042):
                     if len(pts) < 2 or line.get("kind") == "embroidery":  # embroidery(): satin-filled leaves, cords
                         continue
                     colour = trims.get(line.get("kind", "soutache"), "#d4b25c")
-                    board = _resample(to_board(pts), 0.002)[:-1] if line.get("closed") else to_board(pts)
+                    if line.get("closed") and not np.allclose(pts[0], pts[-1]):
+                        pts = np.vstack([pts, pts[:1]])
+                    board = _resample(to_board(pts), .004, closed=False)
                     if len(board) < 2:
                         continue
                     p3, n3 = _map_flat(drape, tris, board)
@@ -2815,7 +2981,9 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                                                step=0.0012, grid=0.0016, puff=0.0012):
                                 count += 1
                         else:
-                            board = to_board(pts)
+                            # Even a straight two-point line on the pattern
+                            # can wrap almost all the way round a sewn cuff.
+                            board = _resample(to_board(pts), .004, closed=False)
                             p3, n3 = _map_flat(drape, tris, board)
                             width = max(float(d.get("width_mm", 1.0)), min_width) / 1000.0
                             mesh.add(pid, "bullion", colour, *tube(p3 + n3 * (lift + width * 0.3), width / 2, 6))
@@ -3072,7 +3240,7 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
                 rel = solid[np.abs(solid[:, 2]-q[2]) < .006] - q
                 near = rel[(np.abs(rel @ tangent) < .009) & (np.linalg.norm(rel, axis=1) < .075)]
                 if len(near):
-                    lift[j] = max(0., (near @ normal).max() + .005*scale)
+                    lift[j] = max(0., (near @ normal).max() + .006*scale)
             # Bridge the narrow gaps between rows of sleeve vertices.
             for seq in (lift, lift[::-1]):
                 for j in range(1, len(seq)):

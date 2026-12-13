@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (aiguillette, belt, beret, boots, bow, bullion_epaulettes, cotton_shirt, dress_fastening, dress_waist, drum,
+from items import (aiguillette, applied_fur, belt, beret, boots, bow, bullion_epaulettes, cotton_shirt, dress_fastening, dress_waist, drum,
                    frills, gaiters, lacing, medal, pelt,
                    prussian_facings, sash, shirt_front, shoes, slung_pelisse, waistband, zouave_buttonholes,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
@@ -22,7 +22,41 @@ SITE = Path(__file__).resolve().parents[2]
 ENSEMBLES = json.loads((SITE / "components/wardrobe/outfit-ensembles.json").read_text())
 
 
+def crosses(a, b):
+    """Transverse triangle crossings only. Test both sets of edges against
+    the opposite faces, independently of the generator's section probes."""
+    def pierces(edges, faces):
+        p, q, r = faces.transpose(1, 0, 2)
+        direction = np.roll(edges, -1, axis=1)-edges
+        along = edges-p[:, None]
+        u, v = (q-p)[:, None], (r-p)[:, None]
+        h, k = np.cross(direction, v), np.cross(along, u)
+        det = (u*h).sum(2)
+        det = np.where(np.abs(det) > 1e-18, det, np.nan)
+        x, y = (along*h).sum(2)/det, (direction*k).sum(2)/det
+        t = (v*k).sum(2)/det
+        return ((x>=0) & (y>=0) & (x+y<=1) & (t>0) & (t<1)).any()
+
+    lo, hi = b.min(1), b.max(1)
+    keep = ((lo <= a.max((0, 1))) & (hi >= a.min((0, 1)))).all(1)
+    b, lo, hi = b[keep], lo[keep], hi[keep]
+    for start in range(0, len(a), 128):
+        part = a[start:start+128]
+        i, j = np.where(((part.min(1)[:, None]<=hi) & (part.max(1)[:, None]>=lo)).all(2))
+        if len(i) and (pierces(part[i], b[j]) or pierces(b[j], part[i])):
+            return True
+    return False
+
+
 class CostumeFit(unittest.TestCase):
+    def test_local_triangle_cannot_address_another_strip(self):
+        mesh = Mesh()
+        vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        mesh.add("stripe", "cloth", "#fff", vertices, [[0, 1, 2]])
+        for index in (-1, .75, 3):
+            with self.assertRaisesRegex(ValueError, "invalid local face"):
+                mesh.add("stripe", "cloth", "#fff", vertices, [[0, 1, index]])
+
     def test_packed_trim_keeps_the_smallest_triangle_but_rejects_a_lost_part(self):
         mesh = Mesh()
         mesh.add("fold", "cloth", "#fff", [[0, 0, 0], [.0001, 0, 0], [0, .0001, 0], [0, .00004, 0]],
@@ -155,6 +189,35 @@ class CostumeFit(unittest.TestCase):
                         sides = np.cross(normal, np.roll(lo, -1, axis=0)-lo)
                         self.assertGreater(np.einsum("ijk,jk->ij", near[:, None]-lo, sides).min(), 0)
 
+    def test_zouave_shirt_is_one_front_from_the_sash_to_the_stand(self):
+        entry = ENSEMBLES["zouave"]["child-5y"]
+        d = Drape(str(SITE/"public")+entry["source"])
+        m, fig = Mesh(), Figure(d, 1.1)
+        frills(m, fig, "#f3f0e8", shirt=True, depth=.009, plain_collar=True, vest=True)
+        front, = m.parts["shirt"]["v"]
+        rows = front.reshape(-1, 65, 3)
+        self.assertTrue(np.all(rows[0, :, 2] < fig.waist_z))
+        np.testing.assert_allclose(rows[-1], m.parts["gathered_frill"]["v"][0][:65])
+        back = m.parts["shirt_back"]["v"][0].reshape(-1, 81, 3)
+        np.testing.assert_allclose(back[:, [0, -1]], rows[:len(back), [-1, 0]])
+        self.assertEqual(len(m.parts["vest_buttons"]["v"]), 5)
+        packed = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())
+        parts = {p["id"]: p for p in packed["parts"]}
+        triangles = {}
+        for part in m.document():
+            name = part["id"]
+            self.assertEqual(part, parts[name])
+            triangles[name] = np.array(part["positions"]).reshape(-1, 3)[np.array(part["indices"]).reshape(-1, 3)]
+        # Exact coordinates on the packed 0.1 mm grid avoid treating shared
+        # seam endpoints as transverse crossings through the other panel.
+        shirt, back = (np.rint(triangles[k]*10000).astype(np.int64) for k in ("shirt", "shirt_back"))
+        self.assertFalse(crosses(shirt, back))
+        for name in ("shirt", "shirt_back", "vest_front", "vest_turn", "vest_buttons"):
+            with self.subTest(part=name):
+                self.assertFalse(crosses(triangles[name], d.cloth[d.faces]))
+                if name.startswith("vest"):
+                    self.assertFalse(crosses(triangles[name], triangles["shirt"]))
+
     def test_separate_shirts_use_their_own_gathers_and_both_plackets(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
         for name in ("zouave", "landsknecht"):
@@ -174,6 +237,51 @@ class CostumeFit(unittest.TestCase):
                 self.assertTrue(np.all(collar[-1, :, 2] > collar[0, :, 2]+.006))
                 packed = json.loads((SITE / "public" / entry["accessories"].lstrip("/")).read_text())
                 self.assertEqual(packed["parts"], m.document())
+
+    def test_separate_garments_use_their_own_trim_without_outfit_gear(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for name, size, garment, expected in [
+            ("zouave", "child-5y", "vest", {"buttonholes", "placket_buttons"}),
+            ("zouave", "child-5y", "zouave_bolero", {"applied_red_wool"}),
+            ("zouave-turban", "toddler-2y", "jacket", {"buttonholes"}),
+            ("viking", "toddler-2y", "tunic", {"eyelets", "neck_tie", "dags"}),
+            ("landsknecht", "child-5y", "doublet", {"doublet_loops", "slashes_e2bd45", "slashes_efe7d2"}),
+            ("prussian-tunic", "child-5y", "tunic", {"cuff_flap_buttons", "shoulder_strap"}),
+            ("dress-tunic", "child-5y", "tunic", {"epaulette_field", "epaulette_fringe", "parade_belt"}),
+            ("generals-tunic", "toddler-2y", "tunic", {"board_underlay", "aiguillette_tips", "parade_belt"}),
+        ]:
+            with self.subTest(outfit=name, garment=garment):
+                e = data[name][size][garment]["drape"]
+                self.assertEqual(Path(e["source"]).parent, Path(e["accessories"]).parent)
+                packed = json.loads(Path(str(SITE/"public")+e["accessories"]).read_text())
+                parts = {p["id"]: p for p in packed["parts"]}
+                self.assertTrue(expected <= parts.keys())
+                self.assertFalse({"sole", "shoes", "boots", "medal", "pelt"} & parts.keys())
+                if garment == "vest":
+                    buttons = np.array(parts["placket_buttons"]["positions"]).reshape(5, -1, 3)
+                    centres = buttons.mean(1)
+                    self.assertTrue(np.all(np.diff(centres[:, 2]) < -.035))
+                    np.testing.assert_allclose(np.linalg.norm(buttons-centres[:, None], axis=2).max(1), .0065, atol=.0001)
+                    self.assertEqual(len(parts["buttonholes"]["positions"]), 5*(7*6+2)*3)
+
+    def test_fur_continues_across_both_halves_of_the_folded_collar_and_hem(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for outfit in ("hussar-dolman", "hussar-pelisse"):
+            for size, pieces in data[outfit].items():
+                entry = pieces["pelisse"]["drape"]
+                base = str(SITE/"public")+entry["source"]
+                d, mesh = Drape(base), Mesh()
+                pattern = json.loads(Path(base+"-pattern.json").read_text())
+                applied_fur(mesh, d, pattern=pattern)
+                packed = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())
+                self.assertEqual(packed["parts"], mesh.document())
+                fur = next(iter(mesh.parts.values()))
+                for i, patch in enumerate(d.patches):
+                    if patch["instance"] not in ("collar", "back"):
+                        continue
+                    xyz = fur["v"][i]
+                    self.assertLess(xyz[:, 0].min(), -.035, (outfit, size))
+                    self.assertGreater(xyz[:, 0].max(), .035, (outfit, size))
 
     def test_forearm_slashes_taper_to_the_lips_and_the_stomacher_unfolds_once(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
@@ -489,16 +597,65 @@ class CostumeFit(unittest.TestCase):
                     self.assertGreater(np.einsum("ijk,jk->ij", gap, inward).min(), .0005)
 
     def test_fastened_shoes_at_both_scales(self):
-        for size, entry in ENSEMBLES["generals-tunic"].items():
-            fig = Figure(Drape(str(SITE/"public")+entry["source"]), 1.1 if size=="child-5y" else .87)
-            m = Mesh()
-            shoes(m, fig, colour="#111", hose="#222")
-            for part, count in (("vamp_seam", 2), ("shoe_eyelets", 16), ("shoe_lacing", 14), ("hose", 2)):
-                self.assertEqual(len(m.parts[part]["v"]), count)
-            for part in m.document():
-                points = np.array(part["positions"]).reshape(-1, 3)
-                a, b, c = points[np.array(part["indices"]).reshape(-1, 3)].transpose(1, 0, 2)
-                self.assertGreater(np.linalg.norm(np.cross(b-a, c-a), axis=1).min(), 1e-13, part["id"])
+        for outfit in ("generals-tunic", "zouave"):
+            for size, entry in ENSEMBLES[outfit].items():
+                with self.subTest(outfit=outfit, size=size):
+                    self.check_fastened_shoes(size, entry, low=outfit=="generals-tunic" and size=="toddler-2y")
+
+    def check_fastened_shoes(self, size, entry, low):
+        fig = Figure(Drape(str(SITE/"public")+entry["source"]), 1.1 if size=="child-5y" else .87)
+        m = Mesh()
+        shoes(m, fig, colour="#111", hose="#222")
+        # The low quarter has room for three pairs of eyelets per foot.
+        pairs = 3 if low else 4
+        self.assertEqual("shoe_lining" in m.parts, low)
+        for part, count in (("vamp_seam", 2), ("shoe_eyelets", 4*pairs), ("shoe_lacing", 4*pairs-2), ("hose", 2)):
+            self.assertEqual(len(m.parts[part]["v"]), count)
+        centres = np.array([v.mean(0) for v in m.parts["shoe_eyelets"]["v"]]).reshape(4, pairs, 3)
+        self.assertGreater(np.linalg.norm(np.diff(centres, axis=1), axis=2).min(), .0057)
+        for part in m.document():
+            points = np.array(part["positions"]).reshape(-1, 3)
+            a, b, c = points[np.array(part["indices"]).reshape(-1, 3)].transpose(1, 0, 2)
+            self.assertGreater(np.linalg.norm(np.cross(b-a, c-a), axis=1).min(), 1e-13, part["id"])
+
+    def test_single_tunic_uses_its_own_shoulders_for_the_decoration(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for outfit in ("dress-tunic", "generals-tunic"):
+            for size, items in data[outfit].items():
+                e = items["tunic"]["drape"]
+                d = Drape(str(SITE/"public")+e["source"])
+                parts = json.loads(Path(str(SITE/"public")+e["accessories"]).read_text())["parts"]
+                tri = {p["id"]: np.array(p["positions"]).reshape(-1, 3)[np.array(p["indices"]).reshape(-1, 3)]
+                       for p in parts}
+                shoulder = "epaulette_fringe" if outfit == "dress-tunic" else "board_underlay"
+                for part in (shoulder, "aiguillette", "aiguillette_loops", "aiguillette_tips", "tip_rings",
+                             "embroidery_d9b45a"):
+                    with self.subTest(outfit=outfit, size=size, part=part):
+                        self.assertFalse(crosses(tri[part], d.cloth[d.faces]))
+
+    def test_packed_cords_and_shoes_clear_the_recorded_cloth(self):
+        for outfit in ("dress-tunic", "generals-tunic", "hussar-pelisse", "zouave", "prussian-tunic"):
+            for size, entry in ENSEMBLES[outfit].items():
+                if outfit == "prussian-tunic" and size == "child-5y":
+                    continue  # tall boots with tucked cuffs
+                d = Drape(str(SITE/"public")+entry["source"])
+                parts = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]
+                triangles = {p["id"]: np.array(p["positions"]).reshape(-1, 3)[np.array(p["indices"]).reshape(-1, 3)]
+                             for p in parts}
+                names = ["hose", "shoes", "shoes_binding", "shoe_ties", "shoe_lacing", "shoe_quarters"]
+                if "shoe_lining" in triangles:
+                    names.append("shoe_lining")
+                    self.assertFalse(crosses(triangles["shoe_lining"], triangles["hose"]))
+                if outfit in ("dress-tunic", "generals-tunic"):
+                    names.extend(["aiguillette", "aiguillette_loops", "aiguillette_tips", "tip_rings",
+                                  "embroidery_d9b45a"])
+                    self.assertFalse(crosses(triangles["aiguillette"], triangles["aiguillette_loops"]))
+                    self.assertGreater(triangles["aiguillette_tips"][:, :, 2].min(), triangles["parade_belt"][:, :, 2].max())
+                if outfit == "dress-tunic":
+                    names.append("epaulette_fringe")
+                for name in names:
+                    with self.subTest(outfit=outfit, size=size, part=name):
+                        self.assertFalse(crosses(triangles[name], d.cloth[d.faces]))
 
     def test_lower_leg_and_tucked_cuff_stay_inside_footwear(self):
         for costume in ("hussar-dolman", "zouave-turban", "prussian-tunic"):

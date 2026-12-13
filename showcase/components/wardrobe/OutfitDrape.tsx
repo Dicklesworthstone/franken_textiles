@@ -140,13 +140,17 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     : outfit.id === "viking" && shown.garment === WHOLE ? LOOKS.viking.undertunic : look;
   const size = WEARERS.find(w => w.id === wearer)!;
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
-  const mount = shown.jacket ? 0.5 * shown.stature : undefined;
+  // A pack of buttonholes or applied braid belongs on the garment mount.
+  // Only the principal look carries the rest of the outfit on a full form.
+  const dressed = !!shown.accessories && (shown.garment === WHOLE ||
+    (!ensembles[wearer] && shown.garment === outfit.garments[0].id));
+  const mount = shown.jacket && !dressed ? 0.5 * shown.stature : undefined;
   const presets = views(shown.stature, mount !== undefined, shown.crown, outfit.id.startsWith("hussar-"));
-  if (shown.crown && shown.accessories) {
+  if (shown.crown && dressed) {
     const elevation = outfit.id === "landsknecht" ? .50 : outfit.id === "renaissance-dress" ? .24 : .12;
     presets.Headwear = { ...presets.Front, yaw: -.27, headwear: true, elevation };
   }
-  if (shown.accessories && (shown.garment === WHOLE || shown.garment === "dress")) {
+  if (dressed) {
     presets.Footwear = { ...presets.Front, yaw: -.43, footwear: true, elevation: .34 };
   }
   const view = presets[framing.preset] ? framing : { preset: "Front" };
@@ -165,13 +169,13 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
       buttonFront={outfit.id === "zouave-turban" ? "R" :
         ["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht"].includes(outfit.id) ? "L" : undefined}
-      head={shown.accessories && shown.garment !== "shirt" ? "smooth" : shown.head}
+      head={dressed ? "smooth" : shown.head}
       accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}
         {shown.closed && (outfit.id === "renaissance-dress" ? " · back fastened" : " · front closed")}
         {!ensembles[wearer] && garments.length > 1 ? " · garments draped separately" : ""}
-        {shown.accessories ? " · accessories and trims modelled" : ""}</p>
+        {dressed ? " · accessories and trims modelled" : shown.accessories ? " · trim modelled" : ""}</p>
     </SolverDrape>
     <div className="ow-drape-controls">
       {sizes.length > 1 && <div role="group" aria-label="Size">{sizes.map(w =>

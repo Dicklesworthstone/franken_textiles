@@ -54,13 +54,24 @@ test("the costume viewer opens dressed at either size and can replay the cut", a
       const { data, info } = await sharp(await stage.locator(".mk-canvas canvas").screenshot())
         .greyscale().raw().toBuffer({ resolveWithObject: true });
       for (const half of [0, 1]) {
-        let dark = 0;
+        let dark = 0, lit = 0;
         for (let y = Math.floor(info.height / 2); y < info.height; ++y)
-          for (let x = Math.floor(info.width * half / 2); x < info.width * (half + 1) / 2; ++x)
-            if (data[y * info.width + x] < 40) ++dark;
+          for (let x = Math.floor(info.width * half / 2); x < Math.floor(info.width * (half + 1) / 2); ++x) {
+            const level = data[y * info.width + x];
+            if (level < 40) ++dark;
+            if (level > 60) ++lit;
+          }
         assert.ok(dark > info.width * info.height * .01, "no dark shoe on side " + half);
+        assert.ok(lit > info.width * info.height * .01, "no lit surface on side " + half);
       }
       assert.deepEqual(errors, []);
+      await stage.locator(".mk-steps button").first().click();
+      assert.equal(await bar.inputValue(), "0");
+      await feet.click();
+      await page.waitForFunction(() => {
+        const slider = document.querySelector(".ow-drape input[type=range]");
+        return slider.value === slider.max;
+      });
       await stage.locator(".mk-steps button").first().click();
       await stage.locator(".mk-steps button").last().click();
       assert.equal(await bar.inputValue(), await bar.getAttribute("max"));

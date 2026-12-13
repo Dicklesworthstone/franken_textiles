@@ -404,17 +404,20 @@ export default function SolverDrape(props: SolverDrapeProps) {
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
   const latest = useRef({ ...props, frame, tinted }), began = useRef(0), offered = useRef(false);
-  useEffect(() => { latest.current = { ...props, frame, tinted }; apply.current?.(); });
   const fail = useRef(() => { setFailed(true); play(false); latest.current.onFailure?.(); });
 
   // Hats and footwear exist only on the dressed frame. Selecting either during a
-  // replay should take the visitor there, even on a second click.
+  // replay should take the visitor there, even on a second click. Apply
+  // the frame and camera together to avoid drawing the old cut in between.
   useEffect(() => {
-    const view = latest.current.views[props.view.preset];
-    if (!info || !(view?.headwear || view?.footwear)) return;
-    play(false);
-    setFrame(info.frames - 1);
-  }, [props.view, info]);
+    const selected = props.view !== latest.current.view;
+    const view = props.views[props.view.preset];
+    const finish = info && selected && (view?.headwear || view?.footwear);
+    const index = finish ? info.frames - 1 : frame;
+    latest.current = { ...props, frame: index, tinted };
+    if (finish) { play(false); setFrame(index); }
+    apply.current?.();
+  });
 
   // Play the making once, the first time most of the stage is on screen. A visitor who prefers no motion
   // starts on the finished garment and can play or scrub. (The opening frame itself is set when the drape loads.)
@@ -501,9 +504,13 @@ export default function SolverDrape(props: SolverDrapeProps) {
       orienting = true;
       try { orbit.update(); } finally { orienting = false; }
     }
+    let width = 0, height = 0;
     const resize = () => {
-      const w = surface.clientWidth, h = surface.clientHeight; if (!w || !h) return;
-      aspect = w / h; renderer.setSize(w, h, false); project(); draw();
+      const w = surface.clientWidth, h = surface.clientHeight;
+      if (!w || !h || (width === w && height === h)) return;
+      width = w; height = h;
+      aspect = w / h; renderer.setSize(w, h, false); project();
+      if (apply.current) draw();
     };
     const keydown = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -915,8 +922,14 @@ export default function SolverDrape(props: SolverDrapeProps) {
           (x, i) => x - FORM_INSET * body.getAttribute("normal").array[i]),
         triangles: body.getIndex()!.array,
       } : undefined;
+      let shownTint: boolean | undefined;
       function change() {
         const next = latest.current, look = next.looks[next.look];
+        const index = Math.max(0, Math.min(frameCount - 1, Math.round(next.frame < 0 ? frameCount - 1 : next.frame)));
+        // Loading the sheet and updating playback controls do not alter the
+        // 3D scene. A new view object still resets a manually steered camera.
+        if (index === shownFrame && next.look === shownLook && next.view === shownView && next.tinted === shownTint) return;
+        shownTint = next.tinted;
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, panelFabrics, edge: look.edge ?? "hem",
@@ -926,7 +939,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           buttonMaterial.color.set(look.button ?? "#a98a43");
           shownLook = next.look; shownFrame = -1;
         }
-        const index = Math.max(0, Math.min(frameCount - 1, Math.round(next.frame < 0 ? frameCount - 1 : next.frame))), stage = stageOf(drape, index);
+        const stage = stageOf(drape, index);
         const sourceIndex=sampleIndex(pack.frames,pack.phases,pack.frames[index]);
         const onBoard=pack.frames[sourceIndex]<pack.phases.fold;
         if (index !== shownFrame) {

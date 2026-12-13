@@ -63,9 +63,15 @@ class Mesh:
 
     def add(self, pid, material, colour, vertices, faces, **extra):
         vertices = np.asarray(vertices, dtype=np.float64).reshape(-1, 3)
-        faces = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+        faces = np.asarray(faces).reshape(-1, 3)
         if not np.isfinite(vertices).all():
             raise ValueError(f"{pid}: non-finite vertex")
+        # Check before applying the part offset. A negative local index
+        # would silently attach a new strip to the previous strip's end.
+        if faces.size and (not np.issubdtype(faces.dtype, np.integer)
+                           or faces.min() < 0 or faces.max() >= len(vertices)):
+            raise ValueError(f"{pid}: invalid local face index")
+        faces = faces.astype(np.int64, copy=False)
         part = self.parts.setdefault(pid, {"material": material, "colour": colour, "v": [], "f": [], "n": 0, **extra})
         if part["material"] != material or part["colour"] != colour:
             raise ValueError(f"{pid}: one material and colour per part")

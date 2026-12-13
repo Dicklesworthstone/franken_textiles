@@ -2,7 +2,8 @@
 stockings, braid ornaments, medals, fur, a shirt or vest seen in an open jacket. They are solid shapes placed on the
 settled drape of the outfit (its body and its cloth), not cloth draped by the solver; the site says so.
 
-usage: python3 -I scripts/outfit-accessories.py OUTFIT SIZE PACKAGE_BASE OUT.json [COLOURS.json]
+usage: python3 -I scripts/outfit-accessories.py OUTFIT SIZE PACKAGE_BASE OUT.json [COLOURS.json [GARMENT]]
+GARMENT selects trim only, on a recording of a single piece of the outfit.
 PACKAGE_BASE is a packed drape without its extension (public/exhibits/.../drape-<hash>). COLOURS.json maps each cloth
 label to its colour (the stage's); with it, every applied piece is laid on its host as a smooth-edged layer. Prints a JSON summary
 ({"parts", "crown", "head"}) for the staging script: `crown` is the top of the tallest piece above the floor as a
@@ -27,14 +28,11 @@ BROWN, TAN, BLACK = "#4a2e1c", "#a8835a", "#141414"
 
 def zouave(m, f, size):
     w = f.waist_z
-    # photo: the shirt shows a plain round neck in the open jacket, no frill
-    it.frills(m, f, "#f3f0e8", shirt=True, collar=size == "child-5y", depth=.009, plain_collar=True)
+    # The older form wears a buttoned vest over one continuous shirt front.
+    older = size == "child-5y"
+    it.frills(m, f, "#f3f0e8", shirt=True, collar=older, depth=.009, plain_collar=True, vest=older)
     if size == "child-5y":
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
-        # photo: the vest hangs open over the white shirt, its right front's edge showing a row of brass buttons
-        it.shirt_front(m, f, z_lo=w - 0.01, half_width=.05)
-        it.front_panel(m, f, "vest_front", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.24,
-                       lift=0.004, buttoned=True, centre=-0.42, button_col=10)
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), belt_edge=edge)
@@ -46,7 +44,7 @@ def zouave(m, f, size):
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
-        it.front_panel(m, f, "vest", "cloth", "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.01, half_angle=0.5, lift=0.006)
+        it.closed_vest(m, f, "#2e4fa6", z_lo=w - 0.01, z_hi=f.neck_z - 0.01, half_angle=0.5, lift=0.006)
         sash = it.sash(m, f, colour="#2e4fa6", centre=w - 0.005, width=0.06)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)
@@ -123,13 +121,22 @@ def prussian(m, f, size):
     return top
 
 
-def generals(m, f, size):
-    it.parade_belt(m, f, silver=True)
+def parade_trim(m, f, size, *, general):
+    """The belt, shoulder pieces and cords have their own cuts on the tunic sheet."""
     s = 1.0 if size == "child-5y" else 0.8
+    it.parade_belt(m, f, silver=general)
+    if general:
+        it.aiguillette(m, f, colour=GOLD, side=-1)
+        it.general_boards(m, f, gold=GOLD, silver=SILVER, underlay="#b3171d", scale=s)
+    else:
+        it.bullion_epaulettes(m, f, field="#b3171d" if size == "child-5y" else "#2f5c35", metal=GOLD, fringe=GOLD, scale=s)
+        it.aiguillette(m, f, colour=GOLD, side=-1)
+    return s
+
+
+def generals(m, f, size):
+    s = parade_trim(m, f, size, general=True)
     chest = f.neck_z - .078 * s
-    it.aiguillette(m, f, colour=GOLD, side=-1)
-    # photo: plaited gold and silver boards with silver stars over a red underlay
-    it.general_boards(m, f, gold=GOLD, silver=SILVER, underlay="#b3171d", scale=s)
     it.medal(m, f, "cross", "cross", [GOLD, "#b32424"], z=f.neck_z - .042*s, theta=0., size=.020*s)
     it.medal(m, f, "pour_le_merite", "cross", ["#254589", GOLD], z=chest-.012*s, theta=0., size=.022*s)
     it.medal(m, f, "ribbon_bar", "ribbons", ["#1a1a1a", "#f2f2f2", "#3a62b8", "#c8323a", "#e3b23c", "#f2f2f2"], z=chest, theta=.87, size=.067*s)
@@ -140,11 +147,7 @@ def generals(m, f, size):
 
 
 def dress_tunic(m, f, size):
-    it.parade_belt(m, f, silver=False)
-    s = 1.0 if size == "child-5y" else 0.8
-    # photo: padded fields with a bullion crescent and a heavy fringe hanging over the upper arm
-    it.bullion_epaulettes(m, f, field="#b3171d" if size == "child-5y" else "#2f5c35", metal=GOLD, fringe=GOLD, scale=s)
-    it.aiguillette(m, f, colour=GOLD, side=-1)
+    s = parade_trim(m, f, size, general=False)
     it.medal(m, f, "medal", "medal", [GOLD, "#d6262b"], z=f.neck_z - 0.1 * s, theta=.77, size=0.024 * s)
     it.shoes(m, f, colour=BLACK, hose="#212022")
     return None
@@ -217,11 +220,12 @@ OUTFITS = {"zouave": zouave, "zouave-turban": zouave_turban, "hussar-dolman": hu
 
 
 def main():
-    if len(sys.argv) not in (5, 6):
+    if len(sys.argv) not in (5, 6, 7):
         raise SystemExit(__doc__)
     outfit, size, base, out = sys.argv[1:5]
     colours = {}
-    if len(sys.argv) == 6:
+    garment = sys.argv[6] if len(sys.argv) == 7 else None
+    if len(sys.argv) >= 6:
         try:
             colours = json.loads(Path(sys.argv[5]).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
@@ -231,34 +235,44 @@ def main():
     drape = Drape(base)
     fig = Figure(drape, STATURE[size])
     mesh = Mesh()
-    top = None if outfit == "shirt" else OUTFITS[outfit](mesh, fig, size)
+    top = None if garment or outfit == "shirt" else OUTFITS[outfit](mesh, fig, size)
     # The closed pelisse has one exposed facing over the braid. The two
     # flat allowances underneath would cover the entire row of fasteners.
     covered = []
-    if outfit == "hussar-pelisse" and size == "child-5y":
+    if not garment and outfit == "hussar-pelisse" and size == "child-5y":
         covered = [i for i, p in enumerate(drape.patches)
                    if "fur" in p["cloth"] and "::front." in p["instance"]]
-    it.applied_fur(mesh, drape, covered=covered)
-    under = SLASH_UNDERLAYS.get(outfit)
-    if under or outfit in ("viking", "prussian-tunic", "zouave-turban", "shirt") or colours:
+    under = SLASH_UNDERLAYS.get(outfit) if garment in (None, "doublet", "dress") else None
+    pattern = None
+    if garment or under or outfit in ("viking", "prussian-tunic", "zouave-turban", "shirt", "hussar-pelisse") or colours:
         try:
             pattern = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
-    if outfit == "shirt":
+    it.applied_fur(mesh, drape, covered=covered, pattern=pattern)
+    if garment == "tunic" and outfit in ("dress-tunic", "generals-tunic"):
+        parade_trim(mesh, fig, size, general=outfit == "generals-tunic")
+    if outfit == "shirt" or garment == "shirt":
         it.cotton_shirt(mesh, fig, pattern)
-    if outfit == "viking":
+    if outfit == "zouave" and garment == "vest" and size == "child-5y":
+        it.zouave_buttonholes(mesh, drape, pattern)
+        front = next(p for p in pattern["pieces"] if p["id"] == "front")
+        it.placket_buttons(mesh, drape, front, brass=True)
+    if outfit == "viking" and garment in (None, "tunic"):
         it.lacing(mesh, drape, pattern)
         # photo: the leather tunic's hem cut ragged into irregular points over the long undertunic
-        it.dagged_hem(mesh, drape, ["tunic::front", "tunic::back"], "#6a4e36",
+        panels = ["front", "back"] if garment else ["tunic::front", "tunic::back"]
+        it.dagged_hem(mesh, drape, panels, "#6a4e36",
                       depth=(0.04, 0.1) if size == "child-5y" else (0.03, 0.065),
                       width=(0.03, 0.055) if size == "child-5y" else (0.025, 0.045))
-    if outfit == "zouave-turban":
+    if outfit == "zouave-turban" and garment in (None, "jacket"):
         it.zouave_buttonholes(mesh, drape, pattern)
-    if outfit == "prussian-tunic":
+    if outfit == "prussian-tunic" and garment in (None, "tunic"):
         it.prussian_facings(mesh, drape, pattern, colours)
     if under:
         it.slashes(mesh, drape, pattern, under)
+        if outfit == "landsknecht":
+            it.doublet_loops(mesh, drape, pattern)
         if outfit == "renaissance-dress":
             it.dress_fastening(mesh, drape, pattern)
             if colours:

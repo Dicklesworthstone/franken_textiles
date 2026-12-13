@@ -22,8 +22,12 @@ export function costumeShadows(renderer: THREE.WebGLRenderer) {
   const gl = renderer.getContext();
   if (!(gl instanceof WebGL2RenderingContext) || !gl.getExtension("EXT_color_buffer_float")) return;
   // Keep the canvas's antialiasing at the silhouette and around fine threads.
-  const samples = (gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) as Int32Array)
-    .find(n => n === 4 || n === 2);
+  // Both attachments must support the same count. Three uses a 24-bit
+  // depth renderbuffer for the unsigned-int depth texture below.
+  const supported = (format: number): Int32Array | null =>
+    gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES);
+  const colourSamples = supported(gl.RGBA16F), depthSamples = supported(gl.DEPTH_COMPONENT24);
+  const samples = [4, 2].find(n => colourSamples?.includes(n) && depthSamples?.includes(n));
   if (!samples) return;
   const depth = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   const target = new THREE.WebGLRenderTarget(1, 1, { depthTexture: depth, samples, type: THREE.HalfFloatType,
@@ -86,7 +90,10 @@ export function costumeShadows(renderer: THREE.WebGLRenderer) {
     draw(scene: THREE.Scene, camera: THREE.OrthographicCamera) {
       renderer.getDrawingBufferSize(size);
       // Avoid allocating a large floating-point multisample target for a print capture.
-      if (!size.x || !size.y || size.x * size.y > 2_500_000) return renderer.render(scene, camera);
+      if (!size.x || !size.y || size.x * size.y > 2_500_000) {
+        if (target.width > 1 || target.height > 1) target.setSize(1, 1);
+        return renderer.render(scene, camera);
+      }
       target.setSize(size.x, size.y);
       scale.set((camera.top - camera.bottom) / (camera.zoom * size.y), camera.far - camera.near);
       renderer.setRenderTarget(target);
