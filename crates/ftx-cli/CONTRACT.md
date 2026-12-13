@@ -430,10 +430,11 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   that the saved garment coordinates round to the final PC2 frame. Strain views also require the
   same positions and faces as the plain garment. A successful JSON check reports `endpoint_view`
   when this endpoint check ran.
-- `ftx viewer SIMDIR --export-gv FILE.ftxgv [--export-y4m FILE.y4m] [--diagnose-wrinkles [JSON]] [--json]`
-  encodes saved simulation geometry into the `.ftxgv` v2 spectral geometry-video container (and
-  optional 10-bit 4:4:4 `.y4m` side-channel for external H.265/AV1 archival) and optionally computes
-  2D DCT-II band-energy wrinkle diagnostics (`crates/ftx-export/CONTRACT.md`).
+- `ftx viewer SIMDIR` accepts one geometry video mode per invocation. Each supports `--json`.
+  `--export-gv FILE.ftxgv` encodes saved simulation geometry into a v2 archive and reports the
+  final input frame’s wrinkle spectrum. `--diagnose-wrinkles` reports the same spectrum alone
+  at the same atlas size (`crates/ftx-export/CONTRACT.md`). `--export-y4m FILE.y4m` writes a
+  10-bit grayscale stream with X, Y and Z side by side and a JSON sidecar for external encoding.
   For `--export-gv`, the DCT step defaults to `2 / (2^bits − 1)` with 12 bits unless
   `--gv-bits` is given. An explicit `--gv-qstep` takes precedence. Archives with more than
   4,096 vertices default to a 128×128 atlas. Use `--gv-size 64x64 --gv-qstep 0.008` for

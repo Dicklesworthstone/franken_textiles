@@ -320,8 +320,13 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   vec2 lean = clothPress.xy / max(difference, 1e-6);
   vec4 axes = max(vec4(lean.x, lean.y, -lean.x, -lean.y), 0.);
   vec4 share = mix(vec4(.25), axes * axes, min(1., difference / max(pressed, 1e-6)));
-  vec3 ripple = share.x * clothWrinkle(clothMetres, vec2(1., 0.)) + share.y * clothWrinkle(clothMetres, vec2(.7071, .7071))
-    + share.z * clothWrinkle(clothMetres, vec2(0., 1.)) + share.w * clothWrinkle(clothMetres, vec2(-.7071, .7071));
+  // The decoded-cloth inspection view disables synthetic relief. Branch
+  // on the uniform only: clothWrinkle uses derivatives across pixels.
+  vec3 ripple = vec3(0.);
+  if (wrinkleGain != 0.) {
+    ripple = share.x * clothWrinkle(clothMetres, vec2(1., 0.)) + share.y * clothWrinkle(clothMetres, vec2(.7071, .7071))
+      + share.z * clothWrinkle(clothMetres, vec2(0., 1.)) + share.w * clothWrinkle(clothMetres, vec2(-.7071, .7071));
+  }
   // Use a reference sinusoid of slope 2√e for the amplitude scale only.
   // Fade in as its amplitude approaches half a drawn yarn pitch. A fixed
   // 2% strain cutoff erased nearly all the shortening in the sewn bolero.

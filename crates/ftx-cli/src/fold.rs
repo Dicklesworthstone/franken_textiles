@@ -856,17 +856,21 @@ fn run_viewer_geometry_video(
     let atlas = build_pattern_atlas(&mesh_in, &flat_uv, atlas_w, atlas_h, last_frame)
         .map_err(|e| bad_input(e.to_string()))?;
 
-    let last_idx = frames.len() - 1;
-    let prev_idx = last_idx.checked_sub(1);
-    let wrinkles = analyze_wrinkle_spectrum(
-        &atlas,
-        &mesh_in,
-        &frames[last_idx],
-        prev_idx.map(|i| frames[i].as_slice()),
-        last_idx,
-        prev_idx,
-    )
-    .map_err(|e| bad_input(e.to_string()))?;
+    // Only the archive and standalone diagnostic report a spectrum. Luma
+    // export rasterizes the recording directly and needs no DCT passes.
+    let spectrum = || {
+        let last_idx = frames.len() - 1;
+        let prev_idx = last_idx.checked_sub(1);
+        analyze_wrinkle_spectrum(
+            &atlas,
+            &mesh_in,
+            &frames[last_idx],
+            prev_idx.map(|i| frames[i].as_slice()),
+            last_idx,
+            prev_idx,
+        )
+        .map_err(|e| bad_input(e.to_string()))
+    };
 
     if let Some(gv_path) = export_gv {
         let bits: u8 = match args.options.get("gv-bits") {
@@ -898,6 +902,7 @@ fn run_viewer_geometry_video(
             embed_flat_uv: true,
             dct_quant_step,
         };
+        let wrinkles = spectrum()?;
         let (deflated, gv_report) = encode_and_verify_sequence(&atlas, &mesh_in, &frames, opts)
             .map_err(|e| bad_input(e.to_string()))?;
         crate::write_regular_atomic(gv_path, &deflated)?;
@@ -966,6 +971,7 @@ fn run_viewer_geometry_video(
         ));
     }
 
+    let wrinkles = spectrum()?;
     let text = format!(
         "wrinkle spectrum (frame {}, {} panels): max HF={:.1}%, max temporal flicker={:.1}%, flag={}",
         wrinkles.frame_index,
@@ -1500,6 +1506,8 @@ mod tests {
         assert_eq!(code3, 0);
         assert_eq!(diag_val["wrinkles"]["diagnostic_only"], true);
         assert_eq!(diag_val["wrinkles"]["panels"].as_array().unwrap().len(), 2);
+        assert_eq!(diag_val["wrinkles"], gv_val["wrinkles"]);
+        assert!(y4m_val.get("wrinkles").is_none());
 
         // 4. Refuse mismatched or invalid GV flag combinations rather than silently ignoring/clamping.
         let bad_fps_mode: Vec<String> = [

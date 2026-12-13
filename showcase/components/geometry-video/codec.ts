@@ -78,6 +78,8 @@ export interface PatternAtlas {
   height: number;
   vertices: number;
   panels: PanelRect[];
+  /** Square-grid pitch in metres per panel, unavailable on decode-only tiles. */
+  meshPitchM: Float64Array;
   /** Original flat 2D pattern coordinates [u0, v0, u1, v1, ...] in metres. */
   flatUv: Float32Array;
   /** Per-vertex continuous atlas coordinate strictly inside its panel tile's texel centers. */
@@ -442,6 +444,8 @@ export function buildPatternAtlasFromUv(
   const texelMask = new Uint8Array(total);
   const texelTri = new Int32Array(total).fill(-1);
   const texelBary = new Float32Array(total * 3);
+  const doubleArea = new Float64Array(panels.length);
+  const faceCount = new Uint32Array(panels.length);
 
   const tris = mesh.triangles;
   for (let t = 0; t < tris.length; t += 3) {
@@ -454,6 +458,11 @@ export function buildPatternAtlasFromUv(
     const cx = vertU[c], cy = vertV[c];
     const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
     if (Math.abs(det) < 1e-10) continue;
+    // A regular grid of pitch h has two triangles of area h²/2 per cell.
+    // Measure on the pattern so repacking the same mesh preserves the pitch.
+    const u = flatUv[2*a] - flatUv[2*c], v = flatUv[2*a+1] - flatUv[2*c+1];
+    doubleArea[pi] += Math.abs(u*(flatUv[2*b+1]-flatUv[2*c+1]) - v*(flatUv[2*b]-flatUv[2*c]));
+    faceCount[pi]++;
     const invDet = 1 / det;
     const minX = Math.max(p.x0, Math.floor(Math.min(ax, bx, cx)) - 1);
     const maxX = Math.min(p.x0 + p.w - 1, Math.ceil(Math.max(ax, bx, cx)) + 1);
@@ -577,6 +586,7 @@ export function buildPatternAtlasFromUv(
     height,
     vertices: n,
     panels,
+    meshPitchM: doubleArea.map((area, i) => faceCount[i] ? Math.sqrt(area / faceCount[i]) : 0),
     flatUv: flatCopy,
     vertU,
     vertV,
@@ -1136,6 +1146,23 @@ function panelResiduals(atlas: PatternAtlas, frame: ArrayLike<number>, previous:
   return { cur, prev };
 }
 
+/** One-frame ±16 mm diagnostic impulse in material coordinates, independent of atlas packing. */
+export function injectCheckerboard(atlas: PatternAtlas, frame: Float32Array): Float32Array {
+  if (frame.length !== 3*atlas.vertices) throw Error("Checkerboard frame vertex count mismatch");
+  const noisy = new Float32Array(frame);
+  const { flatUv, meshPitchM } = atlas;
+  for (const [i, p] of atlas.panels.entries()) {
+    const h = meshPitchM[i];
+    if (!Number.isFinite(h) || h <= 0) throw Error(`No mesh samples for panel ${p.name}`);
+    for (let j = p.lo; j < p.hi; j++) {
+      const u = Math.round((flatUv[2*j] - p.uMin) / h);
+      const v = Math.round((flatUv[2*j+1] - p.vMin) / h);
+      noisy[3*j+1] += ((u + v) & 1) === 0 ? 0.016 : -0.016;
+    }
+  }
+  return noisy;
+}
+
 /** Frequency-domain drape, wrinkle wavelength, pattern-axis anisotropy, and numerical ringing diagnostics. */
 export function analyzeWrinkleSpectrum(
   atlas: PatternAtlas,
@@ -1153,13 +1180,16 @@ export function analyzeWrinkleSpectrum(
   let sumHf = 0, maxHf = 0, maxFlicker = 0;
   let anyFlag = false;
 
-  for (const p of atlas.panels) {
+  for (const [i, p] of atlas.panels.entries()) {
     const blockLen = p.w * p.h;
-    const denomU = Math.max(1, p.w - 1);
-    const denomV = Math.max(1, p.h - 1);
     // DCT-II reflects half a sample outside each end of the grid.
     const spanUMm = p.w / p.scaleX * 1000;
     const spanVMm = p.h / p.scaleY * 1000;
+    // k / (2 span) relative to the lower of mesh and raster Nyquist limits.
+    const pitchMm = atlas.meshPitchM[i] * 1000;
+    if (!Number.isFinite(pitchMm) || pitchMm <= 0) throw Error(`No mesh samples for panel ${p.name}`);
+    const denomU = Math.min(p.w, spanUMm / pitchMm);
+    const denomV = Math.min(p.h, spanVMm / pitchMm);
 
     let eLow = 0, eMid = 0, eHigh = 0;
     let dtTotal = 0, dtHigh = 0;
@@ -1495,6 +1525,7 @@ function buildPatternAtlasWithExplicitTiles(
     height,
     vertices: n,
     panels,
+    meshPitchM: new Float64Array(panels.length),
     flatUv,
     vertU,
     vertV,

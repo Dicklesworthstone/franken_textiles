@@ -17,6 +17,7 @@ import {
   createPreviewDecoder,
   encodeSequenceStream,
   extractFlatUvFromFrame0,
+  injectCheckerboard,
   type BBox3,
   type DecodedFrameResult,
   type GarmentMeshDescriptor,
@@ -643,15 +644,7 @@ export default function GeometryVideoLab() {
     if (!exhibit) return null;
     const base = exhibit.frames[frameIdx];
     if (!base) return null;
-    if (!injectRinging) return base;
-    const noisy = new Float32Array(base);
-    const { vertU, vertV, vertices } = exhibit.atlas;
-    for (let v = 0; v < vertices; v++) {
-      // High-frequency spatial checkerboard oscillation (modeling unstable neural/explicit ringing).
-      const parity = ((Math.round(vertU[v]) + Math.round(vertV[v])) & 1) === 0 ? 1 : -1;
-      noisy[v * 3 + 1] += parity * 0.016;
-    }
-    return noisy;
+    return injectRinging ? injectCheckerboard(exhibit.atlas, base) : base;
   }, [exhibit, frameIdx, injectRinging]);
 
   const preview = useMemo(() => exhibit && createPreviewDecoder(
@@ -1217,7 +1210,8 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --gv-size ${atlasSide}x${atlasSide
               {inspectDecoded ? "The decoder uses the current settings for every frame. " : "These values describe the cloth before compression. "}
               Each panel’s spectrum shows departures from its best flat placement. λ is the strongest
               wavelength along the pattern. The u/v ratio compares energy along the flat pattern axes,
-              which can differ from the grain. High frequencies can come from folds or numerical artifacts.
+              which can differ from the grain. Frequency bands use the estimated spacing of the cloth mesh.
+              Coarse atlases can miss fine folds. High frequencies can come from folds or numerical artifacts.
             </p>
             {wrinkles && (
               <table className="gv-bench-table" aria-label="Per-panel frequency-domain wrinkle diagnostics">

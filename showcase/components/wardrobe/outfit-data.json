@@ -74,7 +74,8 @@
      "recording": {
       "sourcePc2Sha256": "b47117757b962613a11bf544b678be5158cc8c766ede325f31abc12acbc816ed",
       "layoutIntegrity": "sha256-BZ6+Y1P6JThuX22cngSkXHqhDNVHiovr4tCBYoSe++w=",
-      "geometryIntegrity": "sha256-oO88uoZp9ru+qA3ojkBrgqlhR57GjWIbjdkdSUq6ZYM="
+      "geometryIntegrity": "sha256-oO88uoZp9ru+qA3ojkBrgqlhR57GjWIbjdkdSUq6ZYM=",
+      "balance": "front hangs 11 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -383,7 +384,8 @@
      "recording": {
       "sourcePc2Sha256": "22df7da32e13c5e27478900ce5f24c130aaf66b9e1cf81a2691d8123a4026e30",
       "layoutIntegrity": "sha256-E9+uBOiaz+2cXGhKb09PoCWThQO/JhhzuyCawkviibs=",
-      "geometryIntegrity": "sha256-FPXEBJAkr+o6yTabx+TN8tBgHwm9w8Cpjg54XfmUDaI="
+      "geometryIntegrity": "sha256-FPXEBJAkr+o6yTabx+TN8tBgHwm9w8Cpjg54XfmUDaI=",
+      "balance": "front hangs 11 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -485,19 +487,20 @@
      "points": 7
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/pattern.svg",
+     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/sleeves/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/sleeves/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/sleeves/pattern.svg",
      "fit": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/fit.json",
-     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/open/preview.svg"
+     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/sleeves/preview.svg"
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-976432a9de11",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-87f969ba4fb6",
      "recording": {
-      "sourcePc2Sha256": "1ae0a979aa15a405ebe80b8c607af7e1abff2e2eea7ee2b5727bf42e2059290b",
-      "layoutIntegrity": "sha256-alJtzPbf5snwy1pfP/aRBo9nZBAKshewsnYrjKlg0i8=",
-      "geometryIntegrity": "sha256-WCrStDpcK+lMiPo8f89crLpacvjDyV6vodipT4pMoy8="
+      "sourcePc2Sha256": "b1c4c24a36208bb35d08d010597881c84be82f84f70a4fa9750628b4988de119",
+      "layoutIntegrity": "sha256-vesv7hpaE9VQKam9Co/2irqpF4E1K+jyfB17lKuCQHk=",
+      "geometryIntegrity": "sha256-0eqgBgstvK5pMW0w4tGFqk3HJjjZ7+AXrFuc1alwc2o=",
+      "balance": "front hangs 16 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -518,7 +521,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/accessories-2a8a0e685b1a.json"
+     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/accessories-90c7d24ee4d4.json"
     }
    },
    "shirt": {
@@ -708,7 +711,8 @@
       "sourcePc2Sha256": "c1ee4fb0a38167818ea83aa6383270b37abbec9ccd12231a65e443c5eade5924",
       "layoutIntegrity": "sha256-s4ts0sdmY/zRBfjIb4mcOjP2xc+92TsQ3PC4EHjTxOs=",
       "geometryIntegrity": "sha256-QaL+ISnbKrK8L/pTGtfhrqPf96/vEsemjrveUVYGNzM=",
-      "rise": "26 mm with arms at 35°"
+      "rise": "26 mm with arms at 35°",
+      "balance": "front hangs 10 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -760,7 +764,8 @@
      "recording": {
       "sourcePc2Sha256": "4b7bdcd2c536e97ea20a5f7f01c3695942a52c07250f366f25b142fa5935d8d3",
       "layoutIntegrity": "sha256-caN9Four6DQyioK1eb7VQEKeSg5+8ARyDaUNTKtagcg=",
-      "geometryIntegrity": "sha256-QJmbcTO4Sy6VJLdmOMbbFkfHLjBWicLfa1iqvSVYqws="
+      "geometryIntegrity": "sha256-QJmbcTO4Sy6VJLdmOMbbFkfHLjBWicLfa1iqvSVYqws=",
+      "balance": "front hangs 20 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -923,7 +928,8 @@
      "recording": {
       "sourcePc2Sha256": "679e59a06d9072652f8d96dc6c8e59e90ee672f640e3eadac932fe5258a3f98e",
       "layoutIntegrity": "sha256-62O/1kGMRDr3IcEAbjDrlthghko0w38SPULA2Hle53w=",
-      "geometryIntegrity": "sha256-kcfiqtttZUJ78YKqDMYUsPay8GxC7I0xtpNmZCc+r7k="
+      "geometryIntegrity": "sha256-kcfiqtttZUJ78YKqDMYUsPay8GxC7I0xtpNmZCc+r7k=",
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1061,7 +1067,8 @@
      "recording": {
       "sourcePc2Sha256": "ff6891a2ca725b3d950c5b06d0abf729fa86cfaee86af49331ac9cabfd73c954",
       "layoutIntegrity": "sha256-rJATJ1URldD9EobQFunh6A3PYVTyIL7BFIdijnUz9aM=",
-      "geometryIntegrity": "sha256-UFom7aDiSMT8rtLHSBtX9y0Ygb0q7jFdmlfZstlQYTU="
+      "geometryIntegrity": "sha256-UFom7aDiSMT8rtLHSBtX9y0Ygb0q7jFdmlfZstlQYTU=",
+      "balance": "front hangs 13 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1153,7 +1160,8 @@
      "recording": {
       "sourcePc2Sha256": "53a169b924b796981923720bf81754a8e2bd1125aa2898380755aa39a261682d",
       "layoutIntegrity": "sha256-qzzDbOmi2Pwg7sr1QP2a4lQBPV9CSeRRXOcED8xPLMk=",
-      "geometryIntegrity": "sha256-1QYCuelqLBzvNHkhKFLlrGs0CCf+0RDi+MCYojmn8Oo="
+      "geometryIntegrity": "sha256-1QYCuelqLBzvNHkhKFLlrGs0CCf+0RDi+MCYojmn8Oo=",
+      "balance": "front hangs 11 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1269,7 +1277,8 @@
       "sourcePc2Sha256": "5fd1b4257fdf18569eb35e9cc33c3687bfd5ac10aed5c425e1c5b15d62ba9584",
       "layoutIntegrity": "sha256-WxRoH3nCejNlX9bP0uUza+FcBViSLF9xZM6ownLujx0=",
       "geometryIntegrity": "sha256-JHQHzKy+4puzLm8rrv9YTCFH+BjVIBa4boazbJOnzD4=",
-      "rise": "28 mm with arms at 35°"
+      "rise": "28 mm with arms at 35°",
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1526,7 +1535,8 @@
      "recording": {
       "sourcePc2Sha256": "72c2d19f0f2c08808d5333e6edbb151fa5ce25840209c5b3489ea1a9fba02ace",
       "layoutIntegrity": "sha256-vBTgPFhnhPXYSohRywfB2Hz/TerJ3R/39oMy6tD4GCU=",
-      "geometryIntegrity": "sha256-GWGGKQmKXS4roI9fFZ+2IC93TZoJDzwoDowF5j74xlw="
+      "geometryIntegrity": "sha256-GWGGKQmKXS4roI9fFZ+2IC93TZoJDzwoDowF5j74xlw=",
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1716,7 +1726,8 @@
      "recording": {
       "sourcePc2Sha256": "84fa11ae93ec56336937bcdcc267da3ff933b2764add88b34b21ee968be1e4a1",
       "layoutIntegrity": "sha256-v/lbnNh4gyYRLLhLqwJ5UOftp21KkUhbAoVLMmsF9Ns=",
-      "geometryIntegrity": "sha256-szxLAiKfamMniMoA/iuWvkeqi6EXk40DB+p1vIWgCwk="
+      "geometryIntegrity": "sha256-szxLAiKfamMniMoA/iuWvkeqi6EXk40DB+p1vIWgCwk=",
+      "balance": "front hangs 17 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1929,7 +1940,8 @@
      "recording": {
       "sourcePc2Sha256": "22df7da32e13c5e27478900ce5f24c130aaf66b9e1cf81a2691d8123a4026e30",
       "layoutIntegrity": "sha256-Q4jIMw0FCG2mEI1uClry691WFraEeVQ29ePTfCfVD8Q=",
-      "geometryIntegrity": "sha256-FPXEBJAkr+o6yTabx+TN8tBgHwm9w8Cpjg54XfmUDaI="
+      "geometryIntegrity": "sha256-FPXEBJAkr+o6yTabx+TN8tBgHwm9w8Cpjg54XfmUDaI=",
+      "balance": "front hangs 11 mm higher than the back"
      },
      "cloths": {
       "colours": {

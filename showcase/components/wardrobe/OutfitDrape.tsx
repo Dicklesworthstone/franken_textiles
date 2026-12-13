@@ -13,7 +13,7 @@ const SolverDrape = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: fal
 // and each garment draped on its own. Garments draped separately are never shown together. Packaged by
 // scripts/stage-outfit-patterns.mjs from the native drapes (prepare-hussar-drape.py's package()).
 
-export type DrapeRecording = { sourcePc2Sha256: string; layoutIntegrity: string; geometryIntegrity: string; rise?: string };
+export type DrapeRecording = { sourcePc2Sha256: string; layoutIntegrity: string; geometryIntegrity: string; rise?: string; balance?: string };
 export type OutfitDrapeEntry = { garment: string; name: string; wearer: Wearer; source: string; recording: DrapeRecording;
   stature: number; jacket: boolean; closed: boolean;
   /** For the whole outfit: each piece's cloth, and the garment whose look (weave, sheen, buttons) the cloth takes: the
@@ -175,7 +175,9 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       <p className="ow-drape-tag">{shown.name} · {size.label}
         {shown.closed && (outfit.id === "renaissance-dress" ? " · back fastened" : " · front closed")}
         {!ensembles[wearer] && garments.length > 1 ? " · garments draped separately" : ""}
-        {dressed ? " · accessories and trims modelled" : shown.accessories ? " · trim modelled" : ""}</p>
+        {dressed && outfit.id === "zouave-turban"
+          ? " · jacket and trousers draped together · shirt front, cuffs and accessories added at rest"
+          : dressed ? " · accessories and trims modelled" : shown.accessories ? " · trim modelled" : ""}</p>
     </SolverDrape>
     <div className="ow-drape-controls">
       {sizes.length > 1 && <div role="group" aria-label="Size">{sizes.map(w =>
@@ -190,8 +192,9 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>
         <button key={v} type="button" aria-pressed={view.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
-    {shown.recording.rise && <p className="ow-rise" role="status">
-      The garment rides up {shown.recording.rise} on the chart form. Check underarm room before cutting.{" "}
+    {(shown.recording.rise || shown.recording.balance) && <p className="ow-rise" role="status">
+      {shown.recording.rise && <>The garment rides up {shown.recording.rise} on the chart form. Check underarm room before cutting.{" "}</>}
+      {shown.recording.balance && <>At the hem, the {shown.recording.balance} in this drape.{" "}</>}
       <a href={shown.source + "-summary.json"}>Drape report (JSON)</a>
     </p>}
   </div>;

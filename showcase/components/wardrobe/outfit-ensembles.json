@@ -70,18 +70,17 @@
  },
  "zouave-turban": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-d2a20f00555a",
+   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-5b4df9c84513",
    "recording": {
-    "sourcePc2Sha256": "51f93efcb7209d08ded463c8836175307a2eddb52d1bee693c7b424ec66e146e",
-    "layoutIntegrity": "sha256-NCesd6VSxMSvKuMWrdQ5fK9rAakoxFfPvlTYRO18w2U=",
-    "geometryIntegrity": "sha256-JeYIGODFoJrJ9SktPJHRHHW7Pfb5AkvcsMQm5az9gNQ=",
-    "rise": "36 mm with arms at 35°"
+    "sourcePc2Sha256": "e8123f0a2f571b13add9d6ef04c2e4683b449dd4ae348e62e8d6039e0c25fb4f",
+    "layoutIntegrity": "sha256-dS5RJMj7CFCkA3SG1JsEWVTZ2ddOtXiecGYjf4Dt40U=",
+    "geometryIntegrity": "sha256-+JiKdtS8UTOkqTrFawGzbHu9JX5tqC75koSeSaYiWxo="
    },
    "garments": [
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-80fef9212b17.json",
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-26675faf0e79.json",
    "head": "smooth",
    "crown": 1.037,
    "cloths": {

@@ -126,6 +126,85 @@ function distanceTo(edges: number[], flat: ArrayLike<number>, topology: GarmentT
   return result;
 }
 
+// Three vertices on a seam need not bound a sewn triangle. Interpolating
+// their three zero distances paints the entire corner as a ditch. Sample
+// the actual contours instead, once on the cutting table, before playback.
+// RG are distances to cut and sewn edges, BA the corresponding thread runs.
+// Allow for the antialiasing footprint beyond the last hem and seam rows.
+const cutReach = .018, seamReach = .012;
+function patternBorders(topology: GarmentTopology, flat: ArrayLike<number>, cut: number[], seam: number[]) {
+  const ranges = topology.panels ? Object.values(topology.panels) : [[0, topology.vertices]];
+  const panels = ranges.filter(([lo, hi]) => hi > lo).map(([lo, hi]) => {
+    let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+    for (let v = lo; v < hi; v++) {
+      const x = flat[2*v], y = flat[2*v+1];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError("Non-finite cloth pattern coordinate");
+      left = Math.min(left, x); bottom = Math.min(bottom, y);
+      right = Math.max(right, x); top = Math.max(top, y);
+    }
+    return { lo, hi, left, bottom, w: right-left, h: top-bottom, x: 0, y: 0 };
+  }).sort((a, b) => b.h - a.h);
+  // Independent tiles even when two pieces have identical local UVs.
+  // Two guard texels on each side keep bilinear taps on their own piece.
+  let width = 1, height = 1, scale = 1200;
+  for (;;) {
+    let x = 0, y = 0, row = 0;
+    width = height = 1;
+    for (const panel of panels) {
+      const w = Math.ceil(panel.w * scale) + 5, h = Math.ceil(panel.h * scale) + 5;
+      if (x + w > 2048) { y += row; x = row = 0; }
+      panel.x = x + 2; panel.y = y + 2;
+      x += w; row = Math.max(row, h);
+      width = Math.max(width, x); height = Math.max(height, y + row);
+    }
+    if (width <= 2048 && height <= 2048) break;
+    scale *= .8;
+    if (scale < 1) throw new RangeError("Invalid or oversized flat cloth layout");
+  }
+  const uv = new Float32Array(2 * topology.vertices);
+  const data = new Uint8Array(4 * width * height).fill(255);
+  for (const p of panels) {
+    for (let i = p.lo; i < p.hi; i++) {
+      uv[2*i] = ((flat[2*i]-p.left)*scale + p.x + .5) / width;
+      uv[2*i+1] = ((flat[2*i+1]-p.bottom)*scale + p.y + .5) / height;
+    }
+    for (const [channel, edges] of [cut, seam].entries()) {
+      const reach = (channel ? seamReach : cutReach) * scale;
+      const toByte = 255 / reach;
+      for (let i = 0; i < edges.length; i += 2) {
+        const a = edges[i], b = edges[i+1];
+        if (a < p.lo || a >= p.hi || b < p.lo || b >= p.hi) continue;
+        const ax = p.x + (flat[2*a]-p.left)*scale, ay = p.y + (flat[2*a+1]-p.bottom)*scale;
+        const dx = (flat[2*b]-flat[2*a])*scale, dy = (flat[2*b+1]-flat[2*a+1])*scale;
+        const length2 = dx*dx + dy*dy;
+        if (length2 === 0) continue;
+        // Whole stitches per segment make the punctures agree at joins,
+        // including segments traversed in reverse. Display detail only.
+        const stitches = Math.max(1, Math.round(Math.sqrt(length2) / (.0035 * scale)));
+        const x0 = Math.max(p.x-2, Math.ceil(ax+Math.min(dx,0)-reach));
+        const y0 = Math.max(p.y-2, Math.ceil(ay+Math.min(dy,0)-reach));
+        const x1 = Math.min(p.x+Math.ceil(p.w*scale)+2, Math.floor(ax+Math.max(dx,0)+reach));
+        const y1 = Math.min(p.y+Math.ceil(p.h*scale)+2, Math.floor(ay+Math.max(dy,0)+reach));
+        const inverse = 1 / length2;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const u = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy) * inverse));
+          const rx = x-ax-u*dx, ry = y-ay-u*dy;
+          const offset = 4*(width*y+x) + channel;
+          const d = Math.round(Math.sqrt(rx*rx + ry*ry) * toByte);
+          if (d >= data[offset]) continue;
+          const phase = u * stitches;
+          data[offset] = d;
+          data[offset+2] = Math.min(255, Math.round(1250 * Math.abs(phase - Math.round(phase))));
+        }
+      }
+    }
+  }
+  const map = new THREE.DataTexture(data, width, height);
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return { uv, map };
+}
+
 function cuffUniforms(cuff: CuffFinish) {
   const tex = new THREE.DataTexture(cuff.heights, cuff.heights.length, 1, THREE.RedFormat, THREE.FloatType);
   tex.needsUpdate = true;
@@ -133,18 +212,19 @@ function cuffUniforms(cuff: CuffFinish) {
     cuffCord: { value: new THREE.Color(cuff.cord) } };
 }
 
-const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: number, fleck: boolean,
+const hook = (edge: DressOptions["edge"], borders: THREE.DataTexture, tintAmount: { value: number }, nap: number, fleck: boolean,
   cuff?: ReturnType<typeof cuffUniforms>, bound = false) => ({
   key: "garment-" + edge + (fleck ? "-nap" : "") + (cuff ? "-cuff" : "") + (bound ? "-bound" : ""),
-  uniforms: { tintAmount, panelNap: { value: nap }, ...cuff },
-  vertexHead: "attribute float cutDistance; attribute float seamDistance; attribute vec3 tint; varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint;\n"
+  uniforms: { patternBorder: { value: borders }, tintAmount, panelNap: { value: nap }, ...cuff },
+  vertexHead: "attribute vec2 borderUv; attribute vec3 tint; centroid out vec2 cutUv; varying vec3 pieceTint;\n"
     + (cuff ? "attribute vec2 cuffUv; varying vec2 wrist;\n" : "")
     + (bound ? "attribute float openingDistance; varying float openingMetres;\n" : ""),
-  vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n" + (cuff ? "wrist = cuffUv;\n" : "")
+  vertexBody: "cutUv = borderUv; pieceTint = tint;\n" + (cuff ? "wrist = cuffUv;\n" : "")
     + (bound ? "openingMetres = openingDistance;\n" : ""),
   fragmentHead: `${cuff ? "varying vec2 wrist; uniform sampler2D cuffHeight; uniform vec3 cuffDye; uniform vec3 cuffCord;" : ""}
   ${bound ? "varying float openingMetres;" : ""}
-  varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount; uniform float panelNap;
+  centroid in vec2 cutUv; uniform sampler2D patternBorder;
+  varying vec3 pieceTint; uniform float tintAmount; uniform float panelNap;
   // Slope of 1 - smoothstep(lo, hi, d) at a fixed filter width.
   // Differentiate the distance alone, never the screen-space filter.
   vec2 reliefSlope(float lo, float hi, float d) {
@@ -188,6 +268,11 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
   diffuseColor.rgb *= 1. + .34 * visibleNap * tuft;
   wrinkleDelta += .000055 * visibleNap * vec2(dFdx(tuft), dFdy(tuft));` : ""}
   // A sewn seam is a shallow ditch with a row of topstitching beside it.
+  vec4 stitch = textureLod(patternBorder, cutUv, 0.);
+  float edgeMetres = stitch.r * ${cutReach};
+  float seamMetres = stitch.g * ${seamReach};
+  // Distance gradients alone miss foreshortening along the stitch line.
+  float threadDetail = 1. - smoothstep(.0006, .0018, length(fwidth(clothMetres)));
   float seamWidth = max(fwidth(seamMetres), 0.00012);
   float ditch = 1. - smoothstep(0., .0012 + seamWidth, seamMetres);
   float seamResolved = 1. - smoothstep(.001, .004, seamWidth);
@@ -196,7 +281,9 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
   // space and fades below a pixel without moving the contact surface.
   wrinkleDelta -= .00028 * reliefSlope(0., .0012 + seamWidth, seamMetres) * seamResolved;
   float topstitch = 1. - smoothstep(.0004, .0004 + seamWidth, abs(seamMetres - .0052));
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.28 + .015, topstitch * .5 * seamResolved);
+  float seamThread = mix(.5, stitch.a, threadDetail);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.28 + .015, topstitch * seamThread * seamResolved);
+  wrinkleDelta += .00015 * threadDetail * seamThread * reliefSlope(.0004, .0004 + seamWidth, abs(seamMetres - .0052));
   // Keep the two distance fields separate until after interpolation. At
   // a front corner all three vertices can lie on one border or the other.
   float border = ${bound ? "min(edgeMetres, openingMetres)" : "edgeMetres"};
@@ -210,7 +297,7 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
   float cordDistance = min(abs(border - .0016), abs(border - .0046));
   // Centre the filter on the cord edge. Expanding it only outwards
   // joins the four strands into a solid stripe at jacket distance.
-  float cordStart = .0007 ${bound ? "- .5 * edgeWidth" : ""};
+  float cordStart = .0007 - .5 * edgeWidth;
   float cord = 1. - smoothstep(cordStart, cordStart + edgeWidth, cordDistance);
   wrinkleDelta += .00045 * reliefSlope(cordStart, cordStart + edgeWidth, cordDistance) * edgeResolved * trimWeight;
   diffuseColor.rgb = mix(diffuseColor.rgb, ${bound ? "cuffCord" : "vec3(.62, .40, .16)"}, cord * .95 * edgeResolved * trimWeight);` : `
@@ -220,7 +307,7 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
   float hemStitch = 1. - smoothstep(.0004, .0004 + edgeWidth, abs(edgeMetres - .0105));
   wrinkleDelta += (.00023 * reliefSlope(.0118 - edgeWidth, .0118 + edgeWidth, edgeMetres)
     - .00012 * reliefSlope(.0004, .0004 + edgeWidth, abs(edgeMetres - .0105))) * edgeResolved;
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + .015, hemStitch * .5 * edgeResolved);`}`,
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.3 + .015, hemStitch * mix(.5, stitch.b, threadDetail) * edgeResolved);`}`,
 });
 
 /**
@@ -276,8 +363,8 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     }
   }
   for (const [e, uses] of count) if (uses === 1 && !sewn.has(e)) cutEdges.push(Math.floor(e / n), e % n);
-  shell.attribute("seamDistance", distanceTo(seamEdges, flat, topology), 1);
-  shell.attribute("cutDistance", distanceTo(cutEdges, flat, topology), 1);
+  const borders = patternBorders(topology, flat, cutEdges, seamEdges);
+  shell.attribute("borderUv", borders.uv, 2);
   const tintAmount = { value: 0 };
   const cuff = options.cuffs && cuffUniforms(options.cuffs);
   if (options.cuffs) shell.attribute("cuffUv", options.cuffs.uv, 2);
@@ -290,7 +377,7 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     shell.attribute("openingDistance", distanceTo(paths, flat, topology), 1);
   }
   const finish = (swatch: Fabric, back: boolean) => clothMaterial(swatch, back,
-    hook(options.edge ?? "hem", tintAmount, back ? .2 : swatch.nap ?? .6,
+    hook(options.edge ?? "hem", borders.map, tintAmount, back ? .2 : swatch.nap ?? .6,
       !!options.panelFabrics && !back && (swatch.finish ?? "woven") === "woven" && swatch.weave === "twill",
       back ? undefined : cuff, !back && !!opening));
   const face = finish(fabric, false);
@@ -355,6 +442,6 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     wrinkleGain: face.uniforms.wrinkleGain,
     /** Move the garment to the solver's vertex positions (y up). */
     update: (points: ArrayLike<number>) => shell.update(points, options.form?.()),
-    dispose() { shell.dispose(); for (const surface of surfaces) surface.dispose(); cuff?.cuffHeight.value.dispose(); rim.dispose(); },
+    dispose() { shell.dispose(); borders.map.dispose(); for (const surface of surfaces) surface.dispose(); cuff?.cuffHeight.value.dispose(); rim.dispose(); },
   };
 }

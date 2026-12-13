@@ -22,6 +22,14 @@ test("wrinkle diagnostics distinguish the decoded cuffs from the unchanged input
   const page = await browser.newPage(opts);
   try {
     await page.goto(site + "/experiments/geometry-video/");
+    await page.getByText("No high-frequency flag", { exact: true }).waitFor();
+    await page.getByText("Inject synthetic ringing", { exact: true }).click();
+    for (const side of [96, 128, 64, 96]) {
+      await page.getByRole("button", { name: `${side}×${side}`, exact: true }).click();
+      await page.getByText("Ringing / HF Jitter Flagged", { exact: true }).waitFor();
+    }
+    await page.getByText("Inject synthetic ringing", { exact: true }).click();
+    await page.getByText("No high-frequency flag", { exact: true }).waitFor();
     await page.getByRole("button", { name: /Toddler trousers/ }).click();
     const panel = page.getByRole("table", { name: /Per-panel frequency/ });
     const cuff = panel.getByRole("row").filter({ hasText: "cuff.L" });
@@ -210,6 +218,29 @@ test("the younger Viking opens with both layers and reports the rise for the sel
     assert.match(await note.innerText(), /27 mm with arms at 35°/);
     await stage.getByRole("button", { name: "Tunic", exact: true }).click();
     assert.equal(await note.count(), 0);
+  } finally { await page.close(); }
+});
+
+test("the turban Zouave keeps the hem warning and report with the jacket", async () => {
+  const page = await browser.newPage({ ...opts, viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(site + "/wardrobe/outfits/zouave-turban/");
+    const stage = page.locator(".ow-drape");
+    const select = name => stage.getByRole("button", { name, exact: true }).click();
+    await stage.locator("canvas[data-frame]").waitFor();
+    assert.match(await stage.locator(".ow-drape-tag").innerText(), /shirt front, cuffs and accessories added at rest/);
+    await select("Jacket");
+    const note = stage.locator(".ow-rise");
+    const message = "front hangs 16 mm higher than the back";
+    assert.ok((await note.innerText()).includes(message));
+    const url = new URL(await note.locator("a").getAttribute("href"), site);
+    assert.match(url.pathname, /\/jacket\/drape-.*-summary\.json$/);
+    const summary = await (await page.request.get(url.href)).json();
+    assert.ok(summary.flags.some(flag => flag.includes(message)));
+    await select("Trousers");
+    assert.equal(await note.count(), 0);
+    await select("Whole outfit");
+    assert.ok(!(await stage.innerText()).includes(message));
   } finally { await page.close(); }
 });
 

@@ -133,9 +133,12 @@ function packDrape(sim, packing, out, publicDir, label) {
   if (summary.sourcePc2Sha256 !== recorded) throw new Error(`${packed}: packed from another recording`);
   // Keep the measured rise and actual arm pose together, including asymmetric poses.
   const rise = summary.flags?.find(flag => flag.startsWith("the body rides up "))?.split(" (")[0].slice("the body rides up ".length);
+  // Keep the measured direction and magnitude without guessing what caused it.
+  const balance = summary.flags?.find(flag => flag.startsWith("hem out of balance: the "))
+    ?.split(" (")[0].slice("hem out of balance: the ".length);
   return { name, source: `${publicDir}/${name}`,
     recording: { sourcePc2Sha256: summary.sourcePc2Sha256, layoutIntegrity: summary.layoutIntegrity,
-      geometryIntegrity: summary.geometryIntegrity, ...(rise ? { rise } : {}) } };
+      geometryIntegrity: summary.geometryIntegrity, ...(rise ? { rise } : {}), ...(balance ? { balance } : {}) } };
 }
 /** The modelled pieces worn with a packed outfit (scripts/outfit-accessories.py: hats, belts, boots, ornaments, fur),
  *  under a name from their own content so a changed piece is never served stale; null for an outfit with none. */

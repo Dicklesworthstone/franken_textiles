@@ -277,27 +277,31 @@ test("a flat patch and a 24 mm wave keep their spectra under rotation and transl
   }
 });
 
-test("frequency-domain wrinkle diagnostics separate clean draped cloth from numerical ringing and HF jitter", async () => {
+test("cloth ringing and the injected impulse survive changes of atlas resolution", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
-  const { meta, frames } = await loadExhibit("bolero");
-  const atlas = codec.buildPatternAtlas(meta, frames[0], 64, 64, frames[frames.length - 1]);
-  const lastIdx = frames.length - 1;
-
-  const clean = codec.analyzeWrinkleSpectrum(atlas, meta, frames[lastIdx], frames[lastIdx - 1], lastIdx, lastIdx - 1);
-  assert.equal(clean.diagnosticOnly, true);
-  assert.equal(clean.anyRingingOrJitterFlag, false, `clean bolero should not flag: maxHF=${clean.maxHighBandFrac}, flicker=${clean.maxTemporalHfFlicker}`);
-  assert.ok(clean.panels.every(p => p.dominantWavelengthMm > 15 && p.dominantWavelengthMm < 600));
-
-  // Inject synthetic ±16 mm checkerboard ringing (modeling unstable neural/explicit oscillations).
-  const noisy = new Float32Array(frames[lastIdx]);
-  for (let v = 0; v < meta.vertices; v++) {
-    const parity = ((Math.round(atlas.vertU[v]) + Math.round(atlas.vertV[v])) & 1) === 0 ? 1 : -1;
-    noisy[v * 3 + 1] += parity * 0.016;
+  for (const name of ["bolero", "trousers"]) {
+    const { meta, frames } = await loadExhibit(name);
+    const last = frames.length - 1, reference = frames[last].slice();
+    let impulse;
+    for (const side of [64, 96, 128, 192]) {
+      const atlas = codec.buildPatternAtlas(meta, frames[0], side, side, reference);
+      const diagnose = frame => codec.analyzeWrinkleSpectrum(atlas, meta, frame, frames[last-1], last, last-1);
+      const clean = diagnose(reference);
+      assert.equal(clean.diagnosticOnly, true);
+      assert.equal(clean.anyRingingOrJitterFlag, false, `clean ${name} at ${side}`);
+      if (name === "bolero") {
+        assert.ok(clean.panels.every(p => p.dominantWavelengthMm > 15 && p.dominantWavelengthMm < 600));
+      }
+      const noisy = codec.injectCheckerboard(atlas, frames[last]);
+      impulse ??= noisy;
+      assert.deepEqual(noisy, impulse);
+      assert.deepEqual(frames[last], reference);
+      const flagged = diagnose(noisy);
+      assert.equal(flagged.anyRingingOrJitterFlag, true, `noisy ${name} at ${side}`);
+      assert.ok(flagged.maxHighBandFrac > clean.maxHighBandFrac * 2.5);
+      assert.ok(flagged.maxTemporalHfFlicker > 0.35);
+    }
   }
-  const flagged = codec.analyzeWrinkleSpectrum(atlas, meta, noisy, frames[lastIdx - 1], lastIdx, lastIdx - 1);
-  assert.equal(flagged.anyRingingOrJitterFlag, true, "checkerboard ringing must trigger diagnostic flag");
-  assert.ok(flagged.maxHighBandFrac > clean.maxHighBandFrac * 2.5);
-  assert.ok(flagged.maxTemporalHfFlicker > 0.35);
 });
 
 test("10-bit 3W×H luma shader math & live 4-neighbor finite-difference normals match analytical cloth surface", async () => {
@@ -528,6 +532,50 @@ test("material changes retain independent yarn and leather pixels, repeat and sa
   assert.equal(hashes.size, 3);
 });
 
+function borderMap(material) {
+  const { vertexShader, fragmentShader } = THREE.ShaderLib.physical;
+  const shader = { vertexShader, fragmentShader, uniforms: {} };
+  material.onBeforeCompile(shader);
+  return shader.uniforms.patternBorder.value;
+}
+
+function borderAt(map, u, v) {
+  const { data, width, height } = map.image;
+  const k = 4 * (Math.floor(u * width) + width * Math.floor(v * height));
+  return [data[k] * .018 / 255, data[k+1] * .012 / 255, data[k+2], data[k+3]];
+}
+
+test("stitching turns the corner without filling a triangle or leaking onto a coincident cut piece", async () => {
+  const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
+  const { dressCloth } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": cloth, "./weave": weave });
+  const mesh = { vertices: 6, triangles: [0,1,2,3,4,5], panels: { first: [0,3], second: [3,6] },
+    seams: [{ side_a: [0,1,2], side_b: [] }] };
+  const tri = [0,.03, 0,0, .03,0];
+  const flat = [...tri, ...tri];
+  assert.throws(() => dressCloth(mesh, flat.slice(1), weave.fabrics.greenWool), /pattern coordinate/);
+  for (const roundOutline of [false, true]) {
+    const garment = dressCloth(mesh, flat, weave.fabrics.greenWool, { roundOutline });
+    const map = borderMap(garment.materials[0]);
+    assert.equal(borderMap(garment.materials[1]), map);
+    const uv = garment.shell.geometry.attributes.borderUv;
+    const sample = (base, x, y) => borderAt(map,
+      uv.getX(base+1) + x * (uv.getX(base+2) - uv.getX(base+1)),
+      uv.getY(base+1) + y * (uv.getY(base) - uv.getY(base+1)));
+    const [cut, seam] = sample(0, 1/3, 1/3);
+    assert.ok(Math.abs(seam - .01) < .0004 && Math.abs(cut - .01 / Math.SQRT2) < .0004);
+    assert.equal(sample(0, .5, 0)[1], 0);
+    assert.equal(sample(3, .5, 0)[0], 0);
+    assert.equal(sample(3, .5, 0)[1], .012);
+    const stitches = Array.from({ length: 30 }, (_, i) => sample(0, i/40, .17)[3]);
+    assert.ok(Math.min(...stitches) < 64 && Math.max(...stitches) === 255);
+    let disposed = 0;
+    map.addEventListener("dispose", () => ++disposed);
+    garment.dispose();
+    assert.equal(disposed, 1);
+  }
+});
+
 test("a satin panel keeps its own finish through refinement and the cut rim carries the panel dye", async () => {
   const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
@@ -735,10 +783,13 @@ test("both turned cuffs match the printable point and meet across the mirrored s
   const opening = pack.seams.dolman_front_closure;
   const jacket = dressCloth({ vertices: pack.vertices, triangles: pack.triangles, seams: Object.values(pack.seams),
     panels: pack.panels }, board, weave.fabrics.dolmanBlue, { cuffs: yellow, boundOpening: opening, roundOutline: true });
-  const { openingDistance, cutDistance } = jacket.mesh.geometry.attributes;
+  const { openingDistance, borderUv } = jacket.mesh.geometry.attributes;
+  const borders = borderMap(jacket.materials[0]);
   for (const side of [opening.side_a, opening.side_b]) {
     for (const i of side) assert.ok(openingDistance.getX(i) < 1e-6);
-    assert.ok(cutDistance.getX(side[Math.floor(side.length / 2)]) > .01);
+    const middle = side[Math.floor(side.length / 2)];
+    const [cutDistance, seamDistance] = borderAt(borders, borderUv.getX(middle), borderUv.getY(middle));
+    assert.ok(cutDistance > .01 && seamDistance < .0005);
   }
   for (const [id,[lo,hi]] of Object.entries(pack.panels)) if (!id.startsWith("dolman_front.")) {
     for (let i = lo; i < hi; i++) assert.ok(openingDistance.getX(i) > .07);
@@ -1399,11 +1450,10 @@ test("costume replays keep the solved wrap with updated flat markings", async ()
   assert.throws(() => recordedPieces(flat, { pieces: [] }), /Missing recorded panel/);
 });
 
-test("TS 2D-DCT satisfies Parseval energy conservation and all 10 showcase costumes carry PDFs + settled drapes", async () => {
-  const { readdir } = await import("node:fs/promises");
+test("TS 2D-DCT satisfies Parseval energy conservation on non-square tiles", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
 
-  // 1. Parseval energy conservation on non-square tiles: sum(x^2) == sum(X^2) within f32 precision.
+  // sum(x^2) == sum(X^2) within f32 precision.
   for (const [w, h] of [[8, 12], [16, 24], [24, 16], [19, 13]]) {
     const src = new Float32Array(w * h);
     let spatialEnergy = 0;
@@ -1420,8 +1470,12 @@ test("TS 2D-DCT satisfies Parseval energy conservation and all 10 showcase costu
     const relErr = Math.abs(spectralEnergy - spatialEnergy) / spatialEnergy;
     assert.ok(relErr < 1e-5, `Parseval failed on ${w}x${h}: relErr=${relErr}`);
   }
+});
 
-  // 2. All 10 published showcase costumes carry both print PDFs and settled gunzippable .gz drapes.
+test("the wardrobe links to both print sizes and settled recordings of the displayed cuts", async () => {
+  // Older cuts remain on disk, so a directory scan can pass with a broken stage.
+  const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
+  const ensembles = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
   const expectedCostumes = [
     "dress-tunic",
     "generals-tunic",
@@ -1434,24 +1488,32 @@ test("TS 2D-DCT satisfies Parseval energy conservation and all 10 showcase costu
     "zouave",
     "zouave-turban",
   ];
-  const outfitsRoot = join(showcaseRoot, "public/exhibits/outfits");
-  async function walk(dir) {
-    const out = [];
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) out.push(...(await walk(full)));
-      else out.push(full);
-    }
-    return out;
-  }
+  const asset = path => readFile(join(showcaseRoot, "public", path));
+  const integrity = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
   for (const costume of expectedCostumes) {
-    const files = await walk(join(outfitsRoot, costume));
-    const pdfs = files.filter((f) => f.endsWith(".pdf"));
-    const drapes = files.filter((f) => f.endsWith(".gz"));
-    assert.ok(pdfs.length >= 4, `${costume}: expected >= 4 PDFs, found ${pdfs.length}`);
-    assert.ok(drapes.length >= 1, `${costume}: expected >= 1 settled .gz drape, found ${drapes.length}`);
-    // Verify at least one settled .gz drape inflates cleanly to non-empty geometry bytes.
-    const raw = gunzipSync(await readFile(drapes[0]));
-    assert.ok(raw.byteLength > 1024, `${costume}: inflated drape too small (${raw.byteLength} B)`);
+    assert.ok(Object.keys(data[costume]).length, costume);
+    for (const [size, pieces] of Object.entries(data[costume])) {
+      const parts = Object.values(pieces);
+      for (const { files } of parts) {
+        assert.notEqual(files.a4, files.letter);
+        for (const path of [files.a4, files.letter]) {
+          assert.equal((await asset(path)).toString("ascii", 0, 5), "%PDF-", path);
+        }
+      }
+      const shown = [ensembles[costume]?.[size], ...parts.map(p => p.drape)].filter(Boolean);
+      assert.ok(shown.length, `${costume} ${size}`);
+      for (const { source, recording } of shown) {
+        const summary = JSON.parse(await asset(source + "-summary.json"));
+        assert.equal(summary.settled, true, source);
+        assert.deepEqual(summary.gating, [], source);
+        const warning = summary.flags.find(s => s.startsWith("hem out of balance:"));
+        assert.equal(recording.balance, warning?.match(/the ((?:front|back) hangs .*?) \(/)?.[1], source);
+        assert.equal(summary.sourcePc2Sha256, recording.sourcePc2Sha256, source);
+        const gzip = await asset(source + ".gz");
+        assert.equal(integrity(gzip), recording.geometryIntegrity, source);
+        assert.equal(integrity(await asset(source + ".json")), recording.layoutIntegrity, source);
+        assert.equal(gunzipSync(gzip).readUInt32LE(8), summary.vertices, source);
+      }
+    }
   }
 });

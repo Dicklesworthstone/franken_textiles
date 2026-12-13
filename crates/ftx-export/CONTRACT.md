@@ -1452,6 +1452,11 @@ orthonormal 2D-DCT + temporal-DPCM `.ftxgv` v2 streams (`encode_sequence`, `deco
 YUV4MPEG2 hardware-video streams (`export_luma3w_y4m_10bit`), and computes per-panel spatial/temporal
 wrinkle and ringing diagnostics (`analyze_wrinkle_spectrum`).
 
+- Wrinkle bands use the lower of the raster and estimated mesh sampling limits on each axis.
+  The equivalent grid pitch is the square root of twice the mean flat triangle area per panel.
+  This estimate assumes roughly isotropic sampling. Narrow panels, coarse tiles and nonuniform
+  meshes can still alias. The diagnostic requires a rasterized mesh atlas. The stream and
+  compression cutoff continue to use the video grid.
 - **Wire format (`.ftxgv` v2):** RFC 1950 ZLIB (`miniz_oxide::*_zlib`) wrapping a fixed 48-byte
   little-endian header (`magic = "FTGV"`, `version = 2`, flags mask `KNOWN_FLAGS_MASK = 0x01 | 0x02 | 0x04 | 0x08`:
   `FLAG_HARMONIC_GUTTER`, `FLAG_WELD_SEAMS`, `FLAG_SIMULATE_420`, `FLAG_EMBED_FLAT_UV`, atlas `(W, H)`,

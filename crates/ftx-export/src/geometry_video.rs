@@ -103,6 +103,8 @@ pub struct PatternAtlas {
     pub vertices: usize,
     /// Disjoint packed panel tiles.
     pub panels: Vec<PanelTile>,
+    /// Equivalent square-grid spacing in metres per panel. Empty for decode-only atlases.
+    pub mesh_pitch_m: Vec<f64>,
     /// Original flat 2D pattern coordinates `(u, v)` in metres per vertex.
     pub flat_uv: Vec<[f64; 2]>,
     /// Per-vertex continuous atlas u coordinate (strictly inside owning panel texel centers).
@@ -635,6 +637,8 @@ pub fn build_pattern_atlas(
     let mut texel_mask = vec![false; total];
     let mut texel_tri = vec![-1_isize; total];
     let mut texel_bary = vec![[0.0_f64; 3]; total];
+    let mut double_area = vec![0.0; panels.len()];
+    let mut face_count = vec![0_usize; panels.len()];
 
     for (ti, &[a, b, c]) in mesh.triangles.iter().enumerate() {
         if a >= n || b >= n || c >= n {
@@ -654,6 +658,13 @@ pub fn build_pattern_atlas(
         if det_v.abs() < 1e-10 {
             continue;
         }
+        // Two triangles of area h²/2 per square of side h. Measure in the
+        // original pattern so repacking a panel preserves its sampling scale.
+        let [u, v] = flat_uv[c];
+        let area =
+            (flat_uv[a][0] - u) * (flat_uv[b][1] - v) - (flat_uv[a][1] - v) * (flat_uv[b][0] - u);
+        double_area[pi as usize] += area.abs();
+        face_count[pi as usize] += 1;
         let inv_det = 1.0 / det_v;
         let min_x = (ax.min(bx).min(cx).floor() as isize - 1).max(p.x0 as isize) as usize;
         let max_x = (ax.max(bx).max(cx).ceil() as usize + 1).min(p.x0 + p.w - 1);
@@ -816,6 +827,11 @@ pub fn build_pattern_atlas(
         height,
         vertices: n,
         panels,
+        mesh_pitch_m: double_area
+            .into_iter()
+            .zip(face_count)
+            .map(|(area, count)| (area / count.max(1) as f64).sqrt())
+            .collect(),
         flat_uv: flat_uv.to_vec(),
         vert_u,
         vert_v,
@@ -1409,6 +1425,7 @@ fn build_pattern_atlas_with_explicit_tiles(
         height,
         vertices: n,
         panels,
+        mesh_pitch_m: Vec::new(),
         flat_uv: flat_uv.to_vec(),
         vert_u,
         vert_v,
@@ -2102,13 +2119,22 @@ pub fn analyze_wrinkle_spectrum(
     let mut max_flicker = 0.0_f64;
     let mut any_flag = false;
 
-    for p in &atlas.panels {
+    for (i, p) in atlas.panels.iter().enumerate() {
         let block_len = p.w * p.h;
-        let denom_u = (p.w.saturating_sub(1)).max(1) as f64;
-        let denom_v = (p.h.saturating_sub(1)).max(1) as f64;
         // DCT-II reflects half a sample outside each end of the grid.
         let panel_span_u_mm = p.w as f64 / p.scale_x * 1000.0;
         let panel_span_v_mm = p.h as f64 / p.scale_y * 1000.0;
+        // Compare k / (2 span) with the lower of the estimated cloth and
+        // raster Nyquist limits. Extra interpolated texels add no cloth samples.
+        let pitch_mm = atlas.mesh_pitch_m.get(i).copied().unwrap_or_default() * 1000.0;
+        if !pitch_mm.is_finite() || pitch_mm <= 0.0 {
+            return Err(GeometryVideoError::InvalidDimensions(format!(
+                "no mesh samples for panel {}",
+                p.name
+            )));
+        }
+        let denom_u = (panel_span_u_mm / pitch_mm).min(p.w as f64);
+        let denom_v = (panel_span_v_mm / pitch_mm).min(p.h as f64);
 
         let mut e_low = 0.0_f64;
         let mut e_mid = 0.0_f64;
@@ -2620,6 +2646,18 @@ mod tests {
         );
         assert!(noisy_diag.max_high_band_frac > smooth_diag.max_high_band_frac * 3.0);
         assert!(noisy_diag.max_temporal_hf_flicker > 0.35);
+
+        // A denser raster interpolates the same vertices, including the impulse.
+        let fine = build_pattern_atlas(&mesh, &flat_uv, 128, 96, frames.last().map(Vec::as_slice))
+            .unwrap();
+        assert_eq!(fine.mesh_pitch_m, atlas.mesh_pitch_m);
+        for (frame, expected) in [(&frames[23], false), (&noisy, true)] {
+            let report =
+                analyze_wrinkle_spectrum(&fine, &mesh, frame, Some(&frames[22]), 23, Some(22))
+                    .unwrap();
+            assert_eq!(report.any_ringing_or_jitter_flag, expected);
+            assert_eq!(report.max_temporal_hf_flicker > 0.35, expected);
+        }
     }
 
     #[test]
