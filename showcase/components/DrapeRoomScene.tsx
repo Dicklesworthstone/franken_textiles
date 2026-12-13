@@ -81,7 +81,8 @@ async function readRun({run, strain, timeline, layoutIntegrity}: Props, signal: 
   body.setIndex([...torso,...arms]);
   body.addGroup(0,torso.length,0);body.addGroup(torso.length,arms.length,1);
   body.computeBoundingBox();
-  return {body,garment,neck,halfWidth:Math.max(.50,turnRadius*1.12),frames:layout.sourceFrames,dispose(){body.dispose();garment.dispose();}};
+  const firstBody = layout.phases.fold + layout.phases.zip - 1;
+  return {body,garment,neck,firstBody,halfWidth:Math.max(.50,turnRadius*1.12),frames:layout.sourceFrames,dispose(){body.dispose();garment.dispose();}};
 }
 
 export default function DrapeRoomScene(props: Props) {
@@ -134,10 +135,12 @@ export default function DrapeRoomScene(props: Props) {
     let current: Awaited<ReturnType<typeof readRun>> | undefined;
     let request: AbortController | undefined;
     let loaded="", reset=latest.current.reset;
-    let w=1,h=1;
+    let w=1,h=1,displayed=-1;
+    let surface: StudioMode | undefined;
+    const aim = new T.Vector3(0,.135,.065);
     function home(){
       // Centred on the headless form, from its base (y −0.114) to the neck cap (about 0.33).
-      camera.zoom=1;controls.target.set(0,.135,.065);
+      camera.zoom=1;controls.target.copy(aim);
       camera.position.set(.55,.378,1.8);camera.updateProjectionMatrix();controls.update();
     }
     function render(){
@@ -146,16 +149,27 @@ export default function DrapeRoomScene(props: Props) {
     }
     function update(){
       const {mode,frame,reset:nextReset,run}=latest.current;
-      if(!current||loaded!==run)return;
-      if(reset!==nextReset){reset=nextReset;home();}
+      if(!current||loaded!==run||!w||!h)return;
+      if(reset!==nextReset){reset=nextReset;displayed=-1;home();}
       const t=mode==="strain"||mode==="contact"?1:frame/(current.frames-1);
-      const opened=Math.max(0,1-t*2.2);
-      const half=Math.max(.36,(current.halfWidth+opened*.23)/(w/h))+opened*.045;
-      camera.top=half;camera.bottom=-half;camera.left=-half*w/h;camera.right=-camera.left;camera.updateProjectionMatrix();
-      current.garment.pose(mode,t,false,w/h);
-      form.visible=pedestal.visible=ground.visible=cap.visible=current.garment.sampledFrame>=87;
-      canvas.dataset.nativeFrame=String(current.garment.sampledFrame);
-      canvas.dataset.frame=String(Math.round(t*(current.frames-1)));canvas.dataset.mode=mode;
+      const {garment} = current, aspect = w/h;
+      garment.pose(mode,t,false,aspect);
+      // The timeline keeps ticking while the last wrapped sample holds.
+      // Camera controls repaint directly, even when the cloth is stationary.
+      canvas.dataset.frame=String(Math.round(t*(current.frames-1)));
+      if (displayed === garment.sampledFrame && surface === mode) return;
+      displayed = garment.sampledFrame;
+      surface = mode;
+      const onForm = garment.sampledFrame >= current.firstBody;
+      // Move only the cutting diagram. Preserve the visitor's orbit and
+      // pan, and restore the native coordinates at the first sewn sample.
+      if (onForm) garment.group.position.setScalar(0);
+      else garment.group.position.subVectors(aim,garment.table.center);
+      const half=onForm ? Math.max(.36,current.halfWidth/aspect)
+        : garment.table.radius*1.16/Math.min(1,aspect);
+      camera.top=half;camera.bottom=-half;camera.left=-half*aspect;camera.right=-camera.left;camera.updateProjectionMatrix();
+      form.visible=pedestal.visible=ground.visible=cap.visible=onForm;
+      canvas.dataset.nativeFrame=String(displayed);canvas.dataset.mode=mode;
       canvas.dataset.run=loaded;render();
     }
     draw.current=update;
@@ -166,7 +180,7 @@ export default function DrapeRoomScene(props: Props) {
       readRun(latest.current,controller.signal).then(result=>{
         if(controller.signal.aborted){result.dispose();return;}
         if(current){scene.remove(current.garment.group);current.dispose();}
-        current=result;loaded=run;form.geometry=result.body;
+        current=result;loaded=run;displayed=-1;form.geometry=result.body;
         cap.scale.set(result.neck.size.x/2*1.05,1,result.neck.size.z/2*1.05);
         cap.position.set(result.neck.centre.x,result.neck.y+.0045,result.neck.centre.z);
         studio.frame(new T.Vector3(0,.2,.06),.42);
@@ -174,7 +188,7 @@ export default function DrapeRoomScene(props: Props) {
         latest.current.onReady(run);
       }).catch(()=>{if(!controller.signal.aborted)latest.current.onError(run);});
     };
-    function resize(){w=el.clientWidth;h=el.clientHeight;if(w&&h){renderer.setSize(w,h,false);update();}}
+    function resize(){w=el.clientWidth;h=el.clientHeight;if(w&&h){renderer.setSize(w,h,false);displayed=-1;update();}}
     const observer=new ResizeObserver(resize);observer.observe(el);
     const capture=(yaw:number,y:number,half=Math.max(.36,(current?.halfWidth??.50)*h/w),z=.067)=>{
       camera.zoom=1;controls.target.set(0,y,z);

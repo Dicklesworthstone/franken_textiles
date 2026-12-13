@@ -382,11 +382,37 @@ test("the drape room pairs each body and pose with its native cloth and endpoint
       await page.locator(`canvas[data-mode="contact"][data-frame="${run.sourceFrames-1}"]`).waitFor();
       assert.equal(await page.locator(".dr-readings strong").last().textContent(),run.peakBodyForceN.toFixed(2)+" N");
     }
+    await page.getByRole("button",{name:"52 centimetre chest"}).click();
+    await page.getByRole("button",{name:"35 degree arm pose"}).click();
+    await page.locator('canvas[data-run="520-35"]').waitFor();
     await page.getByRole("button",{name:"Lay the five cut pieces flat"}).click();
     await page.locator('canvas[data-mode="construction"][data-frame="0"]').waitFor();
     const timeline=page.getByRole("slider",{name:"Sewing replay frame"});
+    // The wrapped panels are a two-row cutting table. The view must hold
+    // with the recording until the first welded sample, even on a wide stage.
+    const framing = await page.addStyleTag({content: `
+      .dr-stage { width: 540px; height: 360px; min-height: 0; flex: none; background: white; border-radius: 0 }
+      .dr-stage-head, .dr-stage-foot, .dr-flat, .dr-canvas > :not(canvas) { visibility: hidden }
+    `});
+    const canvas = page.locator(".dr-stage canvas");
+    await timeline.fill("69");
+    await page.locator('canvas[data-frame="69"][data-native-frame="69"]').waitFor();
+    const wrapped = await canvas.screenshot();
     await timeline.fill("86");
     await page.locator('canvas[data-frame="86"][data-native-frame="69"]').waitFor();
+    const held = await canvas.screenshot();
+    const {data,info} = await sharp(held).greyscale().raw().toBuffer({resolveWithObject:true});
+    // Inset past the rounded stage corners and fractional CSS pixel border.
+    const row = y => data.subarray(y*info.width + 12, (y+1)*info.width - 12);
+    assert.ok(row(Math.floor(info.height/2)).some(v => v < 180), "missing wrapped panels");
+    for (const y of [10,info.height-11]) {
+      assert.ok(row(y).every(v => v > 245), "cutting table clipped at the top or bottom");
+    }
+    // Chromium can dither an unchanged backdrop by one 8-bit level.
+    const reference = await sharp(wrapped).greyscale().raw().toBuffer();
+    assert.equal(data.length,reference.length);
+    assert.ok(data.every((v,i) => Math.abs(v-reference[i]) <= 1), "camera moved while the panels were held");
+    await framing.evaluate(node => node.remove());
     await timeline.fill("87");
     await page.locator('canvas[data-frame="87"][data-native-frame="87"]').waitFor();
     await timeline.fill("88");
