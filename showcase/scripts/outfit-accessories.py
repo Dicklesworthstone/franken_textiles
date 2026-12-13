@@ -31,7 +31,6 @@ def zouave(m, f, size):
         top = it.fez(m, f, colour="#b3201c", height=0.135, taper=0.86, tassel="#9a1915")
         it.front_panel(m, f, "vest", "cloth", "#1b2442", z_lo=w - 0.01, z_hi=f.neck_z - 0.05, half_angle=0.55, lift=0.004, buttoned=True)
         it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=f.neck_z - .057, z_hi=f.neck_z - .02, half_angle=.54, lift=.003)
-        it.frills(m, f, "#f1eee6", wrists=False)
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.11, 0.035, 0.075), belt_edge=edge)
@@ -52,8 +51,8 @@ def zouave(m, f, size):
 
 def zouave_turban(m, f, size):
     w = f.waist_z
-    top = it.turban_fez(m, f, fez_colour="#8f3b22", turban="#3a5fae", spray="#e1bf3a")
-    it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=w - 0.01, z_hi=f.neck_z - 0.03, half_angle=0.3, lift=0.006)
+    top = it.turban_fez(m, f, fez_colour="#7a4234", turban="#1f2a52", spray="#e1bf3a")  # photo: brown cap, navy wrap
+    it.front_panel(m, f, "shirt", "cloth", "#f1eee6", z_lo=w - 0.01, z_hi=f.neck_z - 0.03, half_angle=0.3, lift=0.001)
     sash = it.sash(m, f, colour="#3a5fae", centre=w - 0.005, width=0.06)
     it.belt(m, f, colour="#b48c5e", centre=w, width=0.034, buckle="ring", under=sash)
     it.gaiters(m, f, colour="#ece8df")
@@ -85,6 +84,12 @@ def hussar_pelisse(m, f, size):
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
         # photo: a gold cord from the left shoulder across the chest to the right hip
         it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.1, to_z=w + 0.03)
+        # photo: a brown fur collar rising to the ears and a broad fur band down the left front edge to the hem
+        it.fur_collar(m, f, "#6e4f35", height=0.06)
+        it.fur_band(m, f, "#6e4f35", theta=0.3, z_top=f.neck_z - 0.04, z_bot=w - 0.09, width=0.045)
+    else:
+        # photo: a dark fur collar; the fronts are edged in dark fur (the pattern's applied fur carries the edges)
+        it.fur_collar(m, f, "#3f2b1f", height=0.045, opening=0.4)
     it.shoes(m, f, colour=BLACK)
     return None
 
@@ -106,15 +111,15 @@ def prussian(m, f, size):
 def generals(m, f, size):
     it.parade_belt(m, f, silver=True)
     s = 1.0 if size == "child-5y" else 0.8
-    chest = f.neck_z - 0.11 * s
+    chest = f.neck_z - .078 * s
     it.aiguillette(m, f, colour=GOLD, side=-1)
     # photo: plaited gold and silver boards with silver stars over a red underlay
     it.general_boards(m, f, gold=GOLD, silver=SILVER, underlay="#b3171d", scale=s)
-    it.medal(m, f, "pour_le_merite", "cross", ["#3c6fc4"], z=f.neck_z - 0.045 * s, theta=0.0, size=0.022 * s)
-    it.medal(m, f, "ribbon_bar", "ribbons", ["#1a1a1a", "#f2f2f2", "#3a62b8", "#c8323a", "#e3b23c", "#f2f2f2"], z=chest, theta=0.42, size=0.07 * s)
-    it.medal(m, f, "cross", "cross", [GOLD], z=chest + 0.02 * s, theta=0.12, size=0.02 * s)
-    it.medal(m, f, "breast_star", "star", [SILVER, "#7a1f2b"], z=chest - 0.07 * s, theta=0.55, size=0.028 * s)
-    it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest - 0.12 * s, theta=0.5, size=0.02 * s)
+    it.medal(m, f, "cross", "cross", [GOLD, "#b32424"], z=f.neck_z - .042*s, theta=0., size=.020*s)
+    it.medal(m, f, "pour_le_merite", "cross", ["#254589", GOLD], z=chest-.012*s, theta=0., size=.022*s)
+    it.medal(m, f, "ribbon_bar", "ribbons", ["#1a1a1a", "#f2f2f2", "#3a62b8", "#c8323a", "#e3b23c", "#f2f2f2"], z=chest, theta=.87, size=.067*s)
+    it.medal(m, f, "breast_star", "star", [SILVER, "#7a1f2b"], z=chest-.064*s, theta=.95, size=.029*s)
+    it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest-.119*s, theta=.87, size=.020*s)
     it.shoes(m, f, colour=BLACK)
     return None
 
@@ -122,9 +127,10 @@ def generals(m, f, size):
 def dress_tunic(m, f, size):
     it.parade_belt(m, f, silver=False)
     s = 1.0 if size == "child-5y" else 0.8
-    it.epaulettes(m, f, field="#b3171d" if size == "child-5y" else "#2f5c35", metal=GOLD, fringe=GOLD)
+    # photo: padded fields with a bullion crescent and a heavy fringe hanging over the upper arm
+    it.bullion_epaulettes(m, f, field="#b3171d" if size == "child-5y" else "#2f5c35", metal=GOLD, fringe=GOLD, scale=s)
     it.aiguillette(m, f, colour=GOLD, side=-1)
-    it.medal(m, f, "medal", "medal", [GOLD, "#d6262b"], z=f.neck_z - 0.1 * s, theta=0.45, size=0.024 * s)
+    it.medal(m, f, "medal", "medal", [GOLD, "#d6262b"], z=f.neck_z - 0.1 * s, theta=.77, size=0.024 * s)
     it.shoes(m, f, colour=BLACK)
     return None
 
@@ -136,8 +142,11 @@ def landsknecht(m, f, size):
     it.stockings(m, f, colours=["#2b49a8", "#e6c234"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK)
-    it.frills(m, f, "#f3f0e8")
+    # The shirt shows as a narrow standing edge inside the doublet.
+    it.frills(m, f, "#f3f0e8", collar=True, wrists=False, depth=.009)
     it.halberd(m, f, side=-1)  # photo: held upright in the right hand
+    # photo: the yellow lining puffs out between the hose's panes
+    it.pane_puffs(m, f.d, "#e8c050", prefix="hose::")
     return top
 
 
@@ -158,15 +167,16 @@ def viking(m, f, size):
         # photo: the helmet down to the brows, big horns; one shaggy fur cloak over both shoulders hanging to the
         # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
         top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2", depth=0.47, horns=1.35)
-        it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.2, back_lo=f.knee_z - 0.09, pile=0.04, opening=0.5)
+        it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.2, back_lo=f.knee_z - 0.09, pile=0.04, opening=0.5,
+                    front_drop=(-1, w - 0.04))  # photo: the pelt hangs down the right front to the hip
         it.belt_tool(m, f, theta=-0.75, waist=w, kind="axe", haft=0.3)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81")
-        it.animal_head(m, f, f.neck_z - .082, .85, "#75533d")
+        it.animal_head(m, f, f.neck_z - .135, -.62, "#58432d")
     else:
         # The younger tunic has no belt to carry suspended accessories.
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
-        it.pelt(m, f, colour="#8a7f70", head_colour="#7d7264")
+        it.pelt(m, f, colour="#918164", head_colour="#75654e")
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
     it.shoes(m, f, colour="#3a2617")
     return top
@@ -225,6 +235,7 @@ def main():
         covered = it.applied_overlays(mesh, drape, colours)
         it.applied_decor(mesh, drape, pattern, trims)
         it.embroidery(mesh, drape, pattern, trims.get("embroidery", "#d9b45a"))
+        # SolverDrape carries the raised soutache tubes on the actual faces throughout the replay.
     parts = mesh.document()
     doc = {"schema": "ftx-outfit-accessories/1", "units": "m",
            "frame": "the packed drape's (z up, the wearer facing -y)",
