@@ -383,16 +383,19 @@ pub fn placements(
         let flutes = match num("flutes")? {
             None => None,
             Some(n)
-                if part == "torso" && !plane && (4.0..=32.0).contains(&n) && n.fract() == 0.0 =>
+                if matches!(part, "torso" | "arm")
+                    && !plane
+                    && (4.0..=32.0).contains(&n)
+                    && n.fract() == 0.0 =>
             {
                 Some(n as u8)
             }
             Some(_) => {
                 return Err(Refusal::new(
                     RefusalCode::OutOfRange,
-                    format!("{id}: flutes requires a torso wrap and an integer count from 4 to 32"),
+                    format!("{id}: flutes requires a torso or arm wrap and an integer count from 4 to 32"),
                 )
-                .repair("Omit flutes for a cylinder, a limb or a level panel."));
+                .repair("Omit flutes for a plain cylinder, a leg or a level panel."));
             }
         };
         // A level piece is no wrapped torso panel: it never laps a mirror.
@@ -5113,7 +5116,9 @@ mod grain_tests {
             (33., false, "torso"),
             (6.5, false, "torso"),
             (6., true, "torso"),
-            (6., false, "arm"),
+            (6., false, "leg"),
+            (6., true, "arm"),
+            (6.5, false, "arm"),
         ] {
             assert!(placements(&skirt(n, plane, part), &mesh, &DummyFrames).is_err());
         }
@@ -5137,6 +5142,43 @@ mod grain_tests {
                 }
                 if k > 0.99 {
                     assert!((path[0] - wrapped[0]).norm() < 1e-6);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fluted_sleeves_follow_the_arm_and_mirror_through_roll() {
+        let mut sleeve = physical_panel("sleeve", "arm", None);
+        sleeve["cut"]["qty"] = json!(2);
+        sleeve["placement"]["flutes"] = json!(6);
+        let pattern = Pattern::new(json!({"schema":"fabric-pattern/1","units":"mm",
+            "pieces":[sleeve],"seams":[]}));
+        let mesh = build_garment(&pattern, 10.).unwrap();
+        let places = placements(&pattern, &mesh, &AsymmetricFrames).unwrap();
+        let right = places.iter().find(|p| !p.mirrored).unwrap();
+        let left = places.iter().find(|p| p.mirrored).unwrap();
+        assert_eq!(right.flutes, Some(6));
+        let cut = [
+            Vec2::new(13., -2.),
+            Vec2::new(13., 28.),
+            Vec2::new(37., -2.),
+        ];
+        let reflected = cut.map(|q| Vec2::new(-q.x, q.y));
+        let wrapped = wrap_points(&cut, right);
+        let plain = WrapPlacement {
+            flutes: None,
+            ..*right
+        };
+        assert!((wrapped[0] - wrap_points(&cut, &plain)[0]).norm() > MM);
+        for k in [0., 0.5, 0.999999, 1.] {
+            let r = roll_points(&cut, right, k);
+            let l = roll_points(&reflected, left, k);
+            assert!((r[1] - r[0] - right.frame.up * (30. * MM)).norm() < 1e-9);
+            for (i, v) in r.iter().enumerate() {
+                assert!((l[i] - Vec3::new(-v.x, v.y, v.z)).norm() < 1e-9);
+                if k > 0.99 {
+                    assert!((*v - wrapped[i]).norm() < 1e-6);
                 }
             }
         }

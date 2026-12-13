@@ -55,7 +55,17 @@ pub(crate) struct QueryBvh {
 
 impl QueryBvh {
     pub(crate) fn build(boxes: &[Aabb]) -> Self {
-        let bvh = Bvh::build(boxes);
+        Self::with_leaf_size(boxes, LEAF_SIZE)
+    }
+
+    /// For searches that charge every returned feature against a work limit.
+    /// A singleton leaf's bounds are exactly the primitive's closed box.
+    pub(crate) fn exact(boxes: &[Aabb]) -> Self {
+        Self::with_leaf_size(boxes, 1)
+    }
+
+    fn with_leaf_size(boxes: &[Aabb], leaf_size: usize) -> Self {
+        let bvh = Bvh::with_leaf_size(boxes, leaf_size);
         Self {
             order: bvh.order,
             nodes: bvh.nodes,
@@ -163,8 +173,12 @@ impl<'a> Bvh<'a> {
     /// Builds the hierarchy by median splits on the widest axis of each node's bounds (ties broken by
     /// index, so the permutation is a pure function of the boxes).
     pub(crate) fn build(boxes: &'a [Aabb]) -> Self {
+        Self::with_leaf_size(boxes, LEAF_SIZE)
+    }
+
+    fn with_leaf_size(boxes: &'a [Aabb], leaf_size: usize) -> Self {
         let mut order: Vec<usize> = (0..boxes.len()).collect();
-        let mut nodes = Vec::with_capacity(boxes.len() / LEAF_SIZE * 2 + 1);
+        let mut nodes = Vec::with_capacity(boxes.len() / leaf_size * 2 + 1);
         let centres: Vec<[f64; 3]> = boxes
             .iter()
             .map(|(lo, hi)| {
@@ -176,7 +190,7 @@ impl<'a> Bvh<'a> {
             })
             .collect();
         if !order.is_empty() {
-            build_node(boxes, &centres, &mut order, 0, &mut nodes);
+            build_node(boxes, &centres, &mut order, 0, &mut nodes, leaf_size);
         }
         Self {
             boxes,
@@ -288,6 +302,7 @@ fn build_node(
     order: &mut [usize],
     base: usize,
     nodes: &mut Vec<Node>,
+    leaf_size: usize,
 ) -> usize {
     let bounds = order[1..]
         .iter()
@@ -300,7 +315,7 @@ fn build_node(
             len: order.len(),
         },
     });
-    if order.len() <= LEAF_SIZE {
+    if order.len() <= leaf_size {
         return id;
     }
     let k = widest_axis(bounds);
@@ -311,8 +326,8 @@ fn build_node(
             .then_with(|| a.cmp(&b))
     });
     let (lo, hi) = order.split_at_mut(mid);
-    let left = build_node(boxes, centres, lo, base, nodes);
-    let right = build_node(boxes, centres, hi, base + mid, nodes);
+    let left = build_node(boxes, centres, lo, base, nodes, leaf_size);
+    let right = build_node(boxes, centres, hi, base + mid, nodes, leaf_size);
     nodes[id].kind = Kind::Internal { left, right };
     id
 }
@@ -380,6 +395,7 @@ mod tests {
         let mut boxes = scatter(900, 7);
         boxes.push(boxes[3]);
         let bvh = QueryBvh::build(&boxes);
+        let exact = QueryBvh::exact(&boxes);
         let mut queries = scatter(100, 9);
         queries.push((boxes[0].0, boxes[0].0)); // exact boundary contact
         queries.push((Vec3::new(-1.0, -1.0, -1.0), Vec3::new(4.0, 4.0, 4.0)));
@@ -396,6 +412,8 @@ mod tests {
                 .filter(|&i| overlaps(boxes[i], q))
                 .collect();
             assert_eq!(filtered, expected);
+            exact.query(q, &mut actual);
+            assert_eq!(actual, expected);
         }
         bvh.query((Vec3::new(1.0, 1.0, 1.0), Vec3::ZERO), &mut actual);
         assert!(actual.is_empty());

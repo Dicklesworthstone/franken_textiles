@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import sharp from "sharp";
-import { CLOTH_COLOURS, clothSheet, matchesDrape, recordedPieces, trimOf } from "./outfit-cloth.mjs";
+import { CLOTH_COLOURS, admittedDrape, clothSheet, matchesDrape, recordedPieces, selectDrape, trimOf } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
 if (!root || (root !== "--accessories-only" && !existsSync(root))) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT | --accessories-only");
@@ -177,13 +177,25 @@ function clothsOf(packageJson, outfit, wearer) {
   return { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer),
     ...(Object.keys(foldNormals).length ? { foldNormals } : {}) };
 }
-/** An admitted native drape: settled with no gating flag. */
-const admitted = dir => {
-  const reportPath = path.join(dir, "sim_report.json");
-  if (!existsSync(reportPath)) return false;
-  const report = json(reportPath);
-  return (report.gating ?? []).length === 0 && report.numerical?.settled === true;
-};
+const readIfPresent = file => existsSync(file) ? json(file) : null;
+
+function* soloRecordings(closedRoot, rounds) {
+  if (existsSync(closedRoot)) {
+    for (const run of readdirSync(closedRoot).filter(d => d.startsWith("drape")).sort().reverse()) {
+      const sim = path.join(closedRoot, run);
+      const report = readIfPresent(path.join(sim, "sim_report.json"));
+      if (!report) continue;
+      const solved = readIfPresent(path.join(sim, "pattern.json")) ?? readIfPresent(path.join(closedRoot, "pattern.json"));
+      yield { sim, closed: true, report, solved };
+    }
+  }
+  for (const dir of rounds.toReversed()) {
+    const sim = path.join(dir, "sim");
+    if (!existsSync(sim) || !existsSync(path.join(dir, "round.json"))) continue;
+    yield { sim, closed: false, round: json(path.join(dir, "round.json")),
+      report: readIfPresent(path.join(sim, "sim_report.json")), solved: readIfPresent(path.join(dir, "pattern.json")) };
+  }
+}
 
 function finishRecording(entry, outfit, wearer, garment) {
   if (!entry) return;
@@ -295,31 +307,7 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       // other options sits beside the first, and the last admitted one in name order wins) when there is one, else
       // the newest round's own. Only an admitted run (no gating flag, settled) is packed for the 3D stage.
       const closedRoot = path.join(root, "drapes", `${wsOf[wearer]}-${dir}`);
-      // (a round still being draped has its sim directory but no round.json yet: skip it)
-      const draped = rounds.filter(r => existsSync(path.join(r, "sim")) && existsSync(path.join(r, "round.json"))).at(-1);
-      let sim = null, closed = false, gating = [];
-      const runs = existsSync(closedRoot) ? readdirSync(closedRoot).filter(d => d.startsWith("drape")).sort() : [];
-      for (const run of runs) {
-        const reportPath = path.join(closedRoot, run, "sim_report.json");
-        if (!existsSync(reportPath)) continue;
-        const report = json(reportPath);
-        if ((report.gating ?? []).length === 0 && report.numerical?.settled) { sim = path.join(closedRoot, run); closed = true; gating = []; }
-        else if (!sim) gating = report.gating ?? [];
-      }
-      if (!sim && draped) {
-        const r = json(path.join(draped, "round.json"));
-        gating = r.sim?.gating ?? [];
-        if (gating.length === 0 && r.basis?.sim === "no gating flags") sim = path.join(draped, "sim");
-      }
-      // The stage shows the drape beside these downloads, so it must be of these very pieces: a drape of an earlier
-      // cut (a round before a re-draft) is left out. A closed-front run differs only by its closure seam; a later round
-      // that only rewords notes, moves decorative marks or changes allowances keeps the drape.
-      const pattern = sim && (closed ? path.join(closedRoot, "pattern.json") : path.join(draped, "pattern.json"));
-      const solved = pattern && json(pattern);
-      if (sim && !matchesDrape(flatPattern, solved)) {
-        gating = [`drape ${path.relative(root, sim)} differs in cut, sewing or fabric from round ${path.basename(flat)}`];
-        sim = null;
-      }
+      const { sim, closed, solved, gating } = selectDrape(flatPattern, soloRecordings(closedRoot, rounds));
       if (sim) {
         // The cords and buttons on the stage are located from the pattern it is packed with: this round's pieces (the
         // same outlines as the drape's, carrying this round's braid, marks and notes) on the drape's own
@@ -346,12 +334,12 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
     let chosen = null;
     for (const run of existsSync(ensembleRoot) ? readdirSync(ensembleRoot).sort() : []) {
       const sim = path.join(ensembleRoot, run, "drape");
-      if (!admitted(sim)) continue;
+      if (!admittedDrape(readIfPresent(path.join(sim, "sim_report.json")))) continue;
       // Prefer the input frozen alongside the trajectory. A later placement
       // trial can change the workspace request without changing the cut.
       const saved = path.join(sim, "outfit_request.json");
       const request = json(existsSync(saved) ? saved : path.join(ensembleRoot, run, "request.json"));
-      const stale = request.garments.filter(g => !flatOf[g.id] || !matchesDrape(flatOf[g.id], g.pattern));
+      const stale = request.garments.filter(g => !flatOf[g.id] || !matchesDrape(flatOf[g.id], g.pattern, true));
       if (stale.length) { console.log(`${outfit} ${wearer} outfit ${run}: cut, sewing or fabric differs for ${stale.map(g => g.id).join(", ")}`); continue; }
       chosen = { run, sim, request };
     }

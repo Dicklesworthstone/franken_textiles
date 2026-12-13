@@ -1968,8 +1968,22 @@ def cotton_shirt(mesh, fig, pattern):
     wave = np.sin(math.pi*gathers*t)
     rows = [seam + outward*(.0007+height*u*(.38+.28*wave))[:, None]
             + np.outer(height*u*(.92+.08*u*wave), [0., 0., 1.]) for u in (0, .3, .65, 1)]
+    # The neck can widen into the rolled edge. Allow for the
+    # tube radius as well as the same stand-off as at the seam. Only the
+    # free edge moves, and the turned cord follows that exact edge.
+    radius = .0007
+    centre = seam[:, :2].mean(0)
+    radial = rows[-1][:, :2] - centre
+    distance = np.linalg.norm(radial, axis=1)
+    if not np.all(np.isfinite(distance) & (distance > 1e-9)):
+        raise ValueError("Collar edge needs a defined direction from the neck centre")
+    angle = np.arctan2(radial[:, 0], -radial[:, 1])
+    neck = np.array([_body_section(d, centre, z, a, .123)
+                     for z, a in zip(rows[-1][:, 2], angle)])
+    lift = np.maximum(0., neck + radius + .0007 - distance)
+    rows[-1][:, :2] += radial * (lift / distance)[:, None]
     mesh.add("collar_frill", "cloth", ivory, *loft(rows, closed=False))
-    mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], .0007, 5))
+    mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], radius, 5))
 
 
 def _body_section(drape, centre, z, angle, reach):

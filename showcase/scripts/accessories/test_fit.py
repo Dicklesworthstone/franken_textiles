@@ -381,6 +381,12 @@ class CostumeFit(unittest.TestCase):
                 collar = m.parts["collar_frill"]["v"][0].reshape(4, -1, 3)
                 self.assertGreater(np.ptp(collar[0, :, 1]), .09)
                 self.assertTrue(np.all(collar[-1, :, 2] > collar[0, :, 2]+.006))
+                for part in m.document():
+                    if part["id"] in ("collar_turn", "collar_frill"):
+                        faces = np.asarray(part["indices"]).reshape(-1, 3)
+                        trim = np.asarray(part["positions"]).reshape(-1, 3)[faces]
+                        self.assertFalse(crosses(trim, d.body[d.body_faces]), part["id"])
+                        self.assertFalse(crosses(trim, d.cloth[d.faces]), part["id"])
                 packed = json.loads((SITE / "public" / entry["accessories"].lstrip("/")).read_text())
                 self.assertEqual(packed["parts"], m.document())
 

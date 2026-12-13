@@ -8,13 +8,55 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { test } from "node:test";
-import { parseRig, forwardKinematics, skin, fromRows } from "../public/live/engine/rig.mjs";
+import { parseRig, forwardKinematics, skin, fromRows, rayCrossing } from "../public/live/engine/rig.mjs";
 import { Poser } from "../public/live/engine/ik.mjs";
+import { vertexNormals } from "../public/live/engine/body-gpu.mjs";
 
 const FORM = new URL("../public/live/bolero/form.json", import.meta.url);
 const skip = !existsSync(FORM) && "rigged form not baked (scripts/bake-live-garment.mjs)";
 const load = () => parseRig(JSON.parse(readFileSync(FORM, "utf8")),
   new Uint8Array(gunzipSync(readFileSync(new URL("../public/live/bolero/form.bin.gz", import.meta.url)))));
+
+function winding(body, tris, p) {
+  let sum = 0;
+  for (let t = 0; t < tris.length / 3; t++) sum += rayCrossing(body, tris, t, p);
+  return sum;
+}
+
+test("a ray through a shared diagonal counts each surface once in either orientation", () => {
+  const cube = [0,0,0, 1,0,0, 1,1,0, 0,1,0, 0,0,1, 1,0,1, 1,1,1, 0,1,1];
+  const tris = [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 3,7,6, 3,6,2, 0,4,7, 0,7,3, 1,2,6, 1,6,5];
+  for (const [x, expected] of [[-.1, 0], [.7, 1], [2, 0]]) {
+    for (const z of [.1, .5, .9]) {
+      assert.equal(winding(cube, tris, [x, .5, z]), expected);
+      assert.equal(winding(cube, tris.toReversed(), [x, .5, z]), expected ? -1 : 0);
+    }
+  }
+});
+
+test("the cotton wave stays on the outside of the sharp wrist corner", { skip }, () => {
+  const rig = load(), poser = new Poser(rig, { maxSpeed: 1 });
+  // Frame 20 of 30. Cloth sample 642 is closest to the shared corner of
+  // three faces. Solid-angle winding there is zero, despite the old negative gap.
+  for (let f = 0; f <= 20; f++) {
+    const name = f < 5 ? "rest" : f < 15 ? "arms up" : "wave";
+    poser.approach(poser.preset(name), 5 * (1 / 300));
+  }
+  const col = rig.surfaces.collision;
+  const { transforms } = forwardKinematics(rig, poser.deltas());
+  const body = skin(col, transforms);
+  const sample = [-.282005250453949, -.06088859215378761, .04630620777606964];
+  // Match the shader's transport of rest normals without translating them.
+  const normal = skin({ ...col, rest: vertexNormals(col.rest, col.tris) },
+    transforms.map(({ m }) => ({ m, t: [0, 0, 0] })));
+  const offset = sample.map((x, k) => x - body[3 * 2416 + k]);
+  assert.ok(Math.abs(Math.hypot(...offset) - .01525936) < 1e-7);
+  assert.ok(offset.reduce((s, x, k) => s + x * normal[3 * 2416 + k], 0) > .007);
+  assert.equal(winding(body, col.tris, sample), 0);
+  const near = d => sample.map((_, k) => body[3 * 2416 + k] + d * normal[3 * 2416 + k]);
+  assert.equal(winding(body, col.tris, near(-.0001)), 1);
+  assert.equal(winding(body, col.tris, near(.0001)), 0);
+});
 
 test("FK + LBS reproduce the baked base surfaces and an arm sample", { skip }, () => {
   const rig = load();

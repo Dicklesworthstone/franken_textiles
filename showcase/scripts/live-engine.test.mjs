@@ -2,7 +2,7 @@
 // drape settled on the live contact model as the page does, held still (it must stay put: a drape that creeps or
 // wobbles on a still form is the "jello" this guards against), then the form posed through a scripted sequence (arms up,
 // wave, back), the garment solved every frame, then an independent CPU audit of the final state: every cloth vertex
-// against the CPU-skinned collision surface (closest point over all triangles, sign from the smooth normal), and of the
+// against the CPU-skinned collision surface (closest point over all triangles, sign from closed-surface winding), and of the
 // cloth against itself (every cloth edge through every cloth triangle that shares no vertex with it). Logs telemetry
 // with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
@@ -171,7 +171,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
   const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame, ipcFrame, ipcStart }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
-    const { skin, forwardKinematics, packTransforms } = await import("/live/engine/rig.mjs");
+    const { skin, forwardKinematics, packTransforms, rayCrossing } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const dir = `/live/${garment}/`;
     const manifest = await (await fetch(dir + "manifest.json")).json();
@@ -306,7 +306,6 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       const col = engine.rig.surfaces.collision;
       const body = skin(col, forwardKinematics(engine.rig, engine.poser.deltas()).transforms);
       const T = col.tris.length / 3;
-      const nrm = new Float32Array(body.length);
       // Each posed triangle has the same bounds for every query vertex.
       const boxes = new Float64Array(6 * T);
       for (let t = 0; t < T; t++) {
@@ -315,9 +314,6 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
           boxes[6 * t + k] = Math.min(body[3 * a + k], body[3 * b + k], body[3 * c + k]);
           boxes[6 * t + 3 + k] = Math.max(body[3 * a + k], body[3 * b + k], body[3 * c + k]);
         }
-        const u = [0, 1, 2].map(k => body[3 * b + k] - body[3 * a + k]), v = [0, 1, 2].map(k => body[3 * c + k] - body[3 * a + k]);
-        const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-        for (const p of [a, b, c]) for (let k = 0; k < 3; k++) nrm[3 * p + k] += n[k];
       }
       const closest = (p, A, B, C) => {
         const ab = B.map((v, k) => v - A[k]), ac = C.map((v, k) => v - A[k]), ap = p.map((v, k) => v - A[k]);
@@ -337,15 +333,17 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         const den = 1 / (va + vb + vc);
         return [1 - (vb + vc) * den, vb * den, vc * den];
       };
-      let inside = 0, minSigned = Infinity, closestPair = null;
+      let inside = 0, minSigned = Infinity, closestPair = null, firstInside;
       for (let i = 0; i < engine.model.n; i++) {
         const p = [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
-        let best = Infinity, bestT = -1, bestW = null;
+        let best = Infinity, bestT = -1, bestW = null, winding = 0;
         for (let t = 0; t < T; t++) {
           const j = 6 * t;
           const dx = Math.max(boxes[j] - p[0], 0, p[0] - boxes[j + 3]);
           const dy = Math.max(boxes[j + 1] - p[1], 0, p[1] - boxes[j + 4]);
           const dz = Math.max(boxes[j + 2] - p[2], 0, p[2] - boxes[j + 5]);
+          // Even a distant triangle may cross the ray. Count before distance pruning.
+          if (dy === 0 && dz === 0 && boxes[j + 3] > p[0]) winding += rayCrossing(body, col.tris, t, p);
           if (dx * dx + dy * dy + dz * dz >= best) continue;
           const [a, b, c] = [col.tris[3 * t], col.tris[3 * t + 1], col.tris[3 * t + 2]];
           const A = [body[3 * a], body[3 * a + 1], body[3 * a + 2]], B = [body[3 * b], body[3 * b + 1], body[3 * b + 2]], C = [body[3 * c], body[3 * c + 1], body[3 * c + 2]];
@@ -355,12 +353,12 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
           if (d2 < best) { best = d2; bestT = t; bestW = { w, q }; }
         }
         if (bestT < 0) throw Error(`No body reference for cloth vertex ${i}`);
-        const [a, b, c] = [col.tris[3 * bestT], col.tris[3 * bestT + 1], col.tris[3 * bestT + 2]];
-        const n = [0, 1, 2].map(k => bestW.w[0] * nrm[3 * a + k] + bestW.w[1] * nrm[3 * b + k] + bestW.w[2] * nrm[3 * c + k]);
-        const s = Math.sign((p[0] - bestW.q[0]) * n[0] + (p[1] - bestW.q[1]) * n[1] + (p[2] - bestW.q[2]) * n[2]) || 1;
-        const signed = s * Math.sqrt(best);
+        const signed = (winding === 0 ? 1 : -1) * Math.sqrt(best);
         if (signed < minSigned) { minSigned = signed; closestPair = [i, bestT]; }
-        if (signed < -5e-4) inside++;
+        if (signed < -5e-4) {
+          firstInside ??= { vertex: i, point: p, triangle: bestT, nearest: bestW.q, barycentric: bestW.w };
+          inside++;
+        }
       }
       // Edges through nonincident triangles (Möller–Trumbore).
       const tris = engine.model.tris, edges = engine.sim.edges, Tc = tris.length / 3;
@@ -393,7 +391,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
           if (r > 0 && r < 1) { selfCrossings++; firstCrossing ??= [a, b, t]; }
         }
       }
-      return { inside, minSignedMm: minSigned * 1000, closestPair, selfCrossings, firstCrossing };
+      return { inside, minSignedMm: minSigned * 1000, closestPair, firstInside, selfCrossings, firstCrossing };
     }
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
     ipcStart: process.env.LIVE_IPC_START === "1",

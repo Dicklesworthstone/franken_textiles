@@ -148,8 +148,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   } } }
 }`;
 
-// Per cloth vertex, at the start of a substep: closest point on the body at the substep's end, sign from the smoothN
-// normal, plane and the body's motion over the substep. Keeps a penetrating vertex's previous plane (moved with the
+// Per cloth vertex, at the start of a substep: closest point on the body at the substep's end, sign from the posed
+// face or the blended corner normals at its boundary. Keeps a penetrating vertex's previous plane (moved with the
 // body) when its cell has no candidate, so a vertex that ends up deep inside is still pushed out.
 const CONTACT = GRID_COMMON + /* wgsl */ `
 struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
@@ -233,17 +233,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
   let va = tris[3u * bestTri]; let vb = tris[3u * bestTri + 1u]; let vc = tris[3u * bestTri + 2u];
-  let q1 = bestBary.x * bodyAt(va, S.alpha1) + bestBary.y * bodyAt(vb, S.alpha1) + bestBary.z * bodyAt(vc, S.alpha1);
+  let a1 = bodyAt(va, S.alpha1); let b1 = bodyAt(vb, S.alpha1); let c1 = bodyAt(vc, S.alpha1);
+  let q1 = bestBary.x * a1 + bestBary.y * b1 + bestBary.z * c1;
   let q0 = bestBary.x * bodyAt(va, S.alpha0) + bestBary.y * bodyAt(vb, S.alpha0) + bestBary.z * bodyAt(vc, S.alpha0);
-  let snRaw = bestBary.x * nrmAt(va, S.alpha1) + bestBary.y * nrmAt(vb, S.alpha1) + bestBary.z * nrmAt(vc, S.alpha1);
-  let snLen = length(snRaw);
-  let smoothN = select(vec3f(0.0, 0.0, 1.0), snRaw / snLen, snLen > 1e-12);
+  var outward = cross(b1 - a1, c1 - a1);
+  if (any(bestBary <= vec3f(0.0)) || dot(outward, outward) <= 1e-24) {
+    outward = bestBary.x * nrmAt(va, S.alpha1) + bestBary.y * nrmAt(vb, S.alpha1) + bestBary.z * nrmAt(vc, S.alpha1);
+  }
+  let len = length(outward);
   let rel = p - q1;
   let dist = length(rel);
-  var nrm = smoothN;
-  var signedD = dot(rel, smoothN);
+  var nrm = select(vec3f(0.0, 0.0, 1.0), outward / len, len > 1e-12);
+  var signedD = dot(rel, nrm);
   if (dist > 1e-6) {
-    let s = select(-1.0, 1.0, dot(rel, smoothN) >= 0.0);
+    let s = select(-1.0, 1.0, signedD >= 0.0);
     nrm = s * rel / dist;
     signedD = s * dist;
   }
@@ -257,7 +260,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   contact[3u * i + 2u] = vec4f(q1 - q0, 0.0);
 }`;
 
-/** Rest vertex normals (area-weighted) of a triangle mesh. */
+/** Corner-angle weighted contact normals. A long thin neighbour can dominate an
+ * area-weighted normal and reverse the sign of the gap at a convex corner. */
 export function vertexNormals(pos, tris) {
   const n = pos.length / 3, out = new Float32Array(3 * n);
   for (let t = 0; t < tris.length; t += 3) {
@@ -265,7 +269,18 @@ export function vertexNormals(pos, tris) {
     const ux = pos[3 * b] - pos[3 * a], uy = pos[3 * b + 1] - pos[3 * a + 1], uz = pos[3 * b + 2] - pos[3 * a + 2];
     const vx = pos[3 * c] - pos[3 * a], vy = pos[3 * c + 1] - pos[3 * a + 1], vz = pos[3 * c + 2] - pos[3 * a + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    for (const v of [a, b, c]) { out[3 * v] += nx; out[3 * v + 1] += ny; out[3 * v + 2] += nz; }
+    const area2 = Math.hypot(nx, ny, nz);
+    if (area2 === 0) continue;
+    const uv = ux * vx + uy * vy + uz * vz;
+    const add = (i, dot) => {
+      const weight = Math.atan2(area2, dot) / area2;
+      out[3 * i] += nx * weight;
+      out[3 * i + 1] += ny * weight;
+      out[3 * i + 2] += nz * weight;
+    };
+    add(a, uv);
+    add(b, ux * ux + uy * uy + uz * uz - uv);
+    add(c, vx * vx + vy * vy + vz * vz - uv);
   }
   for (let i = 0; i < n; i++) {
     const l = Math.hypot(out[3 * i], out[3 * i + 1], out[3 * i + 2]) || 1;

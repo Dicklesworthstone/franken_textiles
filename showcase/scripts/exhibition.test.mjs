@@ -239,7 +239,7 @@ test("the turban Zouave keeps the hem warning and report with the jacket", async
     assert.ok(summary.flags.some(flag => flag.includes(message)));
     await select("Undershirt");
     await stage.locator("canvas[data-frame]").waitFor();
-    assert.match(await note.innerText(), /27 mm with arms at 35°/);
+    assert.match(await note.innerText(), /28 mm with arms at 35°/);
     assert.doesNotMatch(await note.innerText(), /front hangs/);
     assert.match(await note.locator("a").getAttribute("href"), /\/shirt\/drape-.*-summary\.json$/);
     await select("Back");

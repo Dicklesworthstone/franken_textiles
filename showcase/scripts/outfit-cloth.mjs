@@ -18,20 +18,24 @@ function drapeKey(pattern) {
     pieces: pieces.map(p => ({
       id: p.id, cut: p.cut && { ...p.cut, material: undefined }, vertices: p.vertices,
       edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })),
-      scale: p.sim_scale ?? [1, 1],
+      scale: p.sim_scale ?? [1, 1], grain: p.grain,
+      creases: (p.internal ?? []).filter(m => m.crease_angle_deg != null && m.crease_angle_deg !== 0)
+        .map(m => [m.pts, !!m.closed, m.crease_angle_deg]),
       notches: (p.notches ?? []).map(({ edge, s }) => [edge, s]),
     })),
     seams: (pattern.seams ?? []).filter(s => sewn(s.a) && sewn(s.b)).map(
-      ({ a, b, reverse = true, ratio = 1, gather_relief_mm, gather_compression }) =>
-        [a, b, reverse, ratio, gather_relief_mm, gather_compression]),
+      ({ a, b, reverse = true, ratio = 1, gather_relief_mm, gather_compression, crease_angle_deg, presew }) =>
+        [a, b, reverse, ratio, gather_relief_mm, gather_compression, crease_angle_deg ?? 0, presew]),
   };
 }
 
 /** A legacy cut can be replayed with its frozen outfit material. Check
  * each coefficient the cut specifies, leaving defaults to the solver.
  * A cut specifying a record must retain that record in the replay. */
-export function matchesDrape(flat, solved) {
+export function matchesDrape(flat, solved, allowFastening = false) {
   if (!isDeepStrictEqual(drapeKey(flat), drapeKey(solved))) return false;
+  if ((!allowFastening || flat.closures?.length) &&
+      !isDeepStrictEqual(flat.closures ?? [], solved.closures ?? [])) return false;
   const cut = flat.fabric ?? {}, run = solved.fabric ?? {};
   if (cut.material || cut.material_id) {
     return cut.material_id === run.material_id && isDeepStrictEqual(cut.material, run.material);
@@ -45,6 +49,27 @@ export function matchesDrape(flat, solved) {
   return (areal_g_m2 === undefined || same("areal_density", "kg/m2", areal_g_m2 / 1000))
     && (tensile_N_m === undefined || (same("warp_stiffness", "N/m", tensile_N_m) && same("weft_stiffness", "N/m", tensile_N_m)))
     && (bending_Nm === undefined || same("bending_rigidity", "N*m", bending_Nm));
+}
+
+export function admittedDrape(report) {
+  return Array.isArray(report?.gating) && !report.gating.length && report.numerical?.settled === true;
+}
+
+/** Candidates arrive in preference order. A stale fastening run or a failed retry
+ * must not hide an earlier compatible recording. Keep the first refusal if none pass. */
+export function selectDrape(flat, candidates) {
+  let refusal;
+  for (const candidate of candidates) {
+    const { closed, round, report, solved } = candidate;
+    if (!admittedDrape(report) || (!closed && (round?.basis?.sim !== "no gating flags" || round.sim?.gating?.length))) {
+      refusal ??= report?.gating?.length ? report.gating : ["unsettled or incomplete drape"];
+    } else if (!solved || !matchesDrape(flat, solved, closed)) {
+      refusal ??= ["drape differs in cut, sewing or fabric from the exported round"];
+    } else {
+      return { ...candidate, gating: [] };
+    }
+  }
+  return { gating: refusal ?? [] };
 }
 
 /** Refresh the trim from the flat round, keeping the actual wrap of each

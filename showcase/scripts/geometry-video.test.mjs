@@ -14,7 +14,7 @@ import ts from "typescript";
 import { runInNewContext } from "node:vm";
 import * as THREE from "three";
 import { createHash } from "node:crypto";
-import { matchesDrape, recordedPieces } from "./outfit-cloth.mjs";
+import { matchesDrape, recordedPieces, selectDrape } from "./outfit-cloth.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const showcaseRoot = join(here, "..");
@@ -1437,6 +1437,7 @@ test("a changed wrist band, notch or gather invalidates a costume recording", as
   const cuff = flat.pieces.find(p => p.id === "wrist_band");
   cuff.cut.material = "white linen";
   cuff.placement.y0 += 10;
+  cuff.internal.push({ kind: "draw", pts: [[0, 1], [2, 1]], crease_angle_deg: 0 });
   cuff.note = "Fold to the marked line.";
   flat.pieces.push({ id: "lace", sim: false });
   flat.seams.push({ a: "lace/top", b: "wrist_band.L/bottom" });
@@ -1454,6 +1455,10 @@ test("a changed wrist band, notch or gather invalidates a costume recording", as
     p => { p.fabric.areal_g_m2 = 380; },
     p => { p.fabric.bending_Nm = .00012; },
     p => { p.pieces.find(q => q.id === "wrist_band").sim_scale[1] = 1; },
+    p => { p.pieces.find(q => q.id === "wrist_band").internal[0].crease_angle_deg = 60; },
+    p => { p.pieces.find(q => q.id === "sleeve").grain = [[0, 0], [1, 0]]; },
+    p => { p.seams.find(s => s.id === "gather_R").presew = "b"; },
+    p => { p.seams.find(s => s.id === "gather_L").crease_angle_deg = 30; },
     p => { p.pieces.find(q => q.id === "sleeve").notches[0].s += 0.01; },
     p => { p.seams.find(s => s.id === "gather_R").ratio = 1; },
     p => { p.seams.find(s => s.id === "gather_L").gather_compression = 0.1; },
@@ -1465,6 +1470,30 @@ test("a changed wrist band, notch or gather invalidates a costume recording", as
     update(changed);
     assert.ok(!matchesDrape(changed, solved), String(update));
   }
+});
+
+test("a stale fastening or failed retry cannot suppress the newest compatible shirt", async () => {
+  const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
+  const { source } = data["zouave-turban"]["toddler-2y"].shirt.drape;
+  const flat = JSON.parse(await readFile(join(showcaseRoot, "public", source + "-pattern.json")));
+  const report = { numerical: { settled: true }, gating: [] };
+  const round = { basis: { sim: "no gating flags" }, sim: { gating: [] } };
+  const solo = { sim: "solo", closed: false, solved: flat, report, round };
+  const closures = [{ id: "loop", a: "front.R", b: "front.L", points: [[[1, 1], [1, 1]]] }];
+  const fastened = { sim: "fastened", closed: true, solved: { ...flat, closures }, report };
+  const stale = structuredClone(fastened);
+  stale.solved.seams.find(s => s.id === "gather_R").ratio = 1;
+  const failed = [
+    stale, { ...solo, report: null }, { ...solo, report: { numerical: report.numerical } },
+    { ...solo, report: { ...report, gating: ["contact"] } },
+    { ...solo, report: { gating: [], numerical: { settled: false } } },
+    { ...solo, round: { ...round, sim: { gating: ["strain"] } } },
+    { ...solo, solved: fastened.solved },
+  ];
+  assert.equal(selectDrape(flat, failed).sim, undefined);
+  assert.equal(selectDrape(flat, [...failed, solo, { ...solo, sim: "older" }]).sim, "solo");
+  assert.equal(selectDrape(flat, [stale, fastened, solo]).sim, "fastened");
+  assert.equal(selectDrape(fastened.solved, [solo]).sim, undefined);
 });
 
 test("costume replays keep the solved wrap with updated flat markings", async () => {

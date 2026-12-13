@@ -274,7 +274,9 @@ from JSON reports and `DrapeOptions` / `FoldSettings` when at its legacy default
   `start_state_with_repulsion` / `relax_with_repulsion` with deterministic VT/EE separation
   impulses preserved through backtrack checkpoint replay. Existing BVH queries stream candidates
   in fixed order without materializing a quadratic edge-pair list or an oversized-edge Cartesian
-  product. `max_candidate_checks` bounds the complete call (default 32 million, supported range
+  product. Start queries use one primitive per leaf, so the allowance covers overlapping
+  closed boxes without charging unrelated neighbours in the same leaf. Larger trees cost
+  extra linear storage. `max_candidate_checks` bounds the complete call (default 32 million, supported range
   1–128 million, omitted from JSON at its default); primary relaxation and every body, self-contact
   and displayed-body recovery checkpoint in a scene share one allowance. Standalone public
   relaxation calls retain independent allowances. Exhaustion returns
@@ -869,6 +871,10 @@ reference's own functions run in float64 with an exact nearest-point query to 1e
 same relaxation blocks. Blender's float32 BVH (the reference as shipped) breaks crease ties its own way
 (2 of 128 bolero groups, 5 of 295 trouser groups); there the start differs by up to 19 mm and the bolero
 relaxes for two blocks instead of one.
+
+An opt-in fluted start (§3.3.1) uses equal-length arcs around the torso or arm.
+It changes the initial placement and roll only. Gather targets, rest lengths,
+contact and admission rules remain unchanged.
 
 **Physical limb placement** (native extension to spec 04 §3.4). Explicit `placement.side: R|L`
 on a quantity-one, non-folded arm/leg panel selects that side's frame, landmarks and section radii.

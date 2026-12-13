@@ -201,7 +201,7 @@ pub struct WrapPlacement {
     /// point (`x0`, this y) on the part's axis, +x toward the wearer's right and +y to the front turned
     /// `theta_deg` about the axis; `radius` is unused. `None`: the cylinder wrap.
     pub plane_y0: Option<f64>,
-    /// Optional loose folds around the entire torso circumference, before relaxation.
+    /// Optional loose folds around the torso or arm circumference, before relaxation.
     pub flutes: Option<u8>,
 }
 
@@ -1175,7 +1175,7 @@ fn apply_self_repulsion(
         .iter()
         .map(|t| crate::contact::aabb(&t.map(|v| p[v])))
         .collect();
-    let triangle_query = QueryBvh::build(&triangle_boxes);
+    let triangle_query = QueryBvh::exact(&triangle_boxes);
     let mut candidates = Vec::new();
 
     let mut acc = vec![Vec3::ZERO; topo.n_weld];
@@ -1302,7 +1302,7 @@ fn apply_self_repulsion(
         .iter()
         .map(|e| crate::contact::aabb(&e.map(|v| p[v])))
         .collect();
-    let edge_query = QueryBvh::build(&edge_boxes);
+    let edge_query = QueryBvh::exact(&edge_boxes);
     for (ea, &(lo, hi)) in edge_boxes.iter().enumerate() {
         edge_query.query((lo - pad, hi + pad), &mut candidates);
         work.spend(candidates.len())?;
@@ -1545,8 +1545,8 @@ impl BodyRepulsion {
             .collect();
         Ok(Self {
             edges,
-            triangle_query: QueryBvh::build(&triangle_boxes),
-            edge_query: QueryBvh::build(&edge_boxes),
+            triangle_query: QueryBvh::exact(&triangle_boxes),
+            edge_query: QueryBvh::exact(&edge_boxes),
         })
     }
 }

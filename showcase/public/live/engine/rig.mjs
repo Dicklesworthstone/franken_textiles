@@ -108,6 +108,22 @@ export function packTransforms(transforms) {
   return out;
 }
 
+/** Directed crossing of the +X ray from p with one posed triangle. Sum over a
+ * closed, oriented collision surface to get its winding at p. Half-open projected
+ * edges count a shared diagonal once and cancel paired hits at a silhouette. */
+export function rayCrossing(body, tris, t, p) {
+  const a = 3 * tris[3 * t], b = 3 * tris[3 * t + 1], c = 3 * tris[3 * t + 2];
+  const ay = body[a + 1] - p[1], az = body[a + 2] - p[2];
+  const by = body[b + 1] - p[1], bz = body[b + 2] - p[2];
+  const cy = body[c + 1] - p[1], cz = body[c + 2] - p[2];
+  const u = by * cz - bz * cy, v = cy * az - cz * ay, w = ay * bz - az * by;
+  const sign = Math.sign(u + v + w);
+  const owns = (d, y, z) => d !== 0 ? sign * d > 0 : sign * (z || y) > 0;
+  if (!sign || !owns(u, cy - by, cz - bz) || !owns(v, ay - cy, az - cz) || !owns(w, by - ay, bz - az)) return 0;
+  const x = u * (body[a] - p[0]) + v * (body[b] - p[0]) + w * (body[c] - p[0]);
+  return sign * x > 0 ? sign : 0;
+}
+
 /** CPU skinning of a surface (positions of its `vertices`, f32 xyz). */
 export function skin(surface, transforms) {
   const { rows, k, rest, bones, weights } = surface;

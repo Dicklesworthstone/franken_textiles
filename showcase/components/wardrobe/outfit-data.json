@@ -157,13 +157,13 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/shirt/drape-9d0b75f22d86",
+     "source": "/exhibits/outfits/zouave/toddler-2y/shirt/drape-ef89bce64731",
      "recording": {
-      "sourcePc2Sha256": "3e201cc27189b9b68f15530a803ab37f5e7925e929c7b1e10387bc3f67f075d5",
-      "layoutIntegrity": "sha256-wigE7rILdyN79t3uRSog7eqBL01DnccF2ip3g6iRM44=",
-      "geometryIntegrity": "sha256-5Y/BxHH6L5UO0TnI897vqQrEsIwQxC/MIYqLX1qxNCY=",
+      "sourcePc2Sha256": "70ff7eff7833a54eaaa3418292caa0bf6e8a0d6e19590c75512c735522e74f40",
+      "layoutIntegrity": "sha256-5NSXisVhFRwCVcjgAFedftHCljxg15G/prRkrl+6lzE=",
+      "geometryIntegrity": "sha256-7F2CnzAdl/hiWdu1Zw3OtYczCK7cvjhdjmBgxWO6Lhk=",
       "rise": "29 mm with arms at 35°",
-      "balance": "front hangs 15 mm higher than the back"
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -174,7 +174,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/zouave/toddler-2y/shirt/accessories-19a8d8469e2c.json"
+     "accessories": "/exhibits/outfits/zouave/toddler-2y/shirt/accessories-e2e956b80944.json"
     }
    },
    "sash": {
@@ -400,13 +400,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/child-5y/shirt/drape-02fa9179374f",
+     "source": "/exhibits/outfits/zouave/child-5y/shirt/drape-94c1111ee8cf",
      "recording": {
-      "sourcePc2Sha256": "f79e6e8ab03ff12d167c5cd88b71bd40e7b17c1b801c7668489af8d30dab7bef",
-      "layoutIntegrity": "sha256-4ET6/CP+QIXGunS3GIZhGIlu7TMCVxS2tDlj85MIoss=",
-      "geometryIntegrity": "sha256-nl8vCn7GU3Dov5UhDMEDDSsz3+U0SMF0hdsYLX52QV8=",
-      "rise": "26 mm with arms at 35°",
-      "balance": "front hangs 12 mm higher than the back"
+      "sourcePc2Sha256": "ebc220ff13419877eb6a8ca66f51bf3b5fcb2bd26387f32d0bea4357e2f6956c",
+      "layoutIntegrity": "sha256-lPvrbzGbBj5egkbnhdulC5Ugulv7DUoPPpzKrm8EXnU=",
+      "geometryIntegrity": "sha256-bz/bIEnjnOVkkHZraCw5Ba1OkWkx26wCcNIqyPfud4s=",
+      "rise": "26 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -417,7 +416,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/zouave/child-5y/shirt/accessories-5e0d20deb1ff.json"
+     "accessories": "/exhibits/outfits/zouave/child-5y/shirt/accessories-5b9f53f4cb59.json"
     }
    },
    "sash": {
@@ -568,12 +567,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/drape-0bde1a4e02ad",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/drape-c4a6d12955b0",
      "recording": {
-      "sourcePc2Sha256": "0ed9c4ada82ba05a3e8a5748484bf4fab4effa44e3c1ab2b86118f219179064a",
-      "layoutIntegrity": "sha256-uyYfllmAbn51K/VmvHgcMlBKw7Nu7T/ZgyNwLEuBgKg=",
-      "geometryIntegrity": "sha256-8r9Qf8k7rlHMS+Mi7UMDBp49znMWX3KKOpafOdTf0iA=",
-      "rise": "27 mm with arms at 35°"
+      "sourcePc2Sha256": "5ab3fc353f1a2720d7ac3c5067178d84a46534c68a8c73dc6d07b198085c9e14",
+      "layoutIntegrity": "sha256-c6pWlMX91Y2tYhd31HUxFKYM+PR5y7YgwJrLCxeswtU=",
+      "geometryIntegrity": "sha256-s4pZ+gFr5EBvqUcyvsJrxizHjz5CPSDWtrQZvxd901I=",
+      "rise": "28 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -584,7 +583,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/accessories-cb645e9fd039.json"
+     "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/accessories-cd6b97011bbb.json"
     }
    },
    "trousers": {
@@ -1976,13 +1975,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/shirt/drape-ff3254058c01",
+     "source": "/exhibits/outfits/landsknecht/child-5y/shirt/drape-1e8f508e8523",
      "recording": {
-      "sourcePc2Sha256": "f79e6e8ab03ff12d167c5cd88b71bd40e7b17c1b801c7668489af8d30dab7bef",
-      "layoutIntegrity": "sha256-12KwtgFIuSZPNFZDqFqHonHCBSLJsnBT4OGSyQcI4yI=",
-      "geometryIntegrity": "sha256-nl8vCn7GU3Dov5UhDMEDDSsz3+U0SMF0hdsYLX52QV8=",
-      "rise": "26 mm with arms at 35°",
-      "balance": "front hangs 12 mm higher than the back"
+      "sourcePc2Sha256": "ebc220ff13419877eb6a8ca66f51bf3b5fcb2bd26387f32d0bea4357e2f6956c",
+      "layoutIntegrity": "sha256-uzOJ5v626PwvrflcBzTHniPqdiFU3HNQDl2CZNZx4EM=",
+      "geometryIntegrity": "sha256-bz/bIEnjnOVkkHZraCw5Ba1OkWkx26wCcNIqyPfud4s=",
+      "rise": "26 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1993,7 +1991,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/shirt/accessories-faa98afc4d57.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/shirt/accessories-bfc90172a572.json"
     }
    },
    "pluderhose": {
