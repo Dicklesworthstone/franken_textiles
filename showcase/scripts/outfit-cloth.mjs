@@ -11,6 +11,7 @@ export const CLOTH_COLOURS = {
   // blues
   "dark blue wool": "#1d2747", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#2f5592", "blue wool": "#22408f",
   "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78", "black velvet": "#141214",
+  "navy black wool": "#121730",
   // reds
   "madder red wool": "#761618", "red wool": "#b0262a", "scarlet wool": "#c02a2a", "crimson wool": "#5e1420",
   "red felt": "#9c1f1c", "rust felt": "#8a3b22",

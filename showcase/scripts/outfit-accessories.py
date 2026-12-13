@@ -186,7 +186,7 @@ def viking(m, f, size):
         # photo: the pelt hangs to the ankles behind and down the right front to the knee
         it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.04, opening=0.5,
                     front_drop=(-1, f.knee_z + 0.03))
-        it.belt_tool(m, f, theta=-0.75, waist=w, kind="axe", haft=0.3)
+        it.hand_tool(m, f, side=-1, kind="axe", haft=0.3, tilt=0.3)  # photo: the axe in the right hand
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
         it.animal_head(m, f, f.neck_z - .135, -.62, "#58432d")
