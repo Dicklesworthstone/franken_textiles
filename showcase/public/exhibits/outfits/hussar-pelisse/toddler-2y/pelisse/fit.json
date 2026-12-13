@@ -98,11 +98,11 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist (pelisse 55 mm below the waist)",
+      "label": "Back length vs nape-to-waist (pelisse 85 mm below the waist)",
       "target_mm": [
-        45.0,
-        55.0,
-        75.0
+        75.0,
+        85.0,
+        105.0
       ],
       "to": "cb_hem"
     }
