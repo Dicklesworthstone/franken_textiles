@@ -627,19 +627,43 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36):
     v, f = tube(pts, 0.002, 6, cap=False)
     mesh.add("beret_piping", "cloth", piping, v, f)
     zc = z0 + .019
-    # Gather the 290 mm disc into the band. Radial distance on the cut
-    # increases from the centre to the band, bending under at the swell.
+    # The 290 mm disc has 145 mm from pole to band. Fit the swell of each
+    # meridian to that length, then use distance on the cut for the slashes.
+    # This constrains the modelled silhouette only. The folds are illustrative.
+    radius, height = .145, .078
+    rays = angles(240)
+    rim = np.interp(rays, angles(len(base)), base, period=TAU)[:, None] + .004
+    t = np.linspace(0., 1., 97)
+    fold = .008*np.cos(10*rays + .4*np.sin(3*rays)) + .003*np.cos(19*rays)
+    z = height*(1-t*t) + fold[:, None]*6*t*t*(1-t)
+    dz = np.diff(z)
+
+    def profile(swell):
+        r = rim*t*(2-t) + swell*4*t*(1-t)
+        return r, np.hypot(np.diff(r), dz)
+
+    lo, hi = np.zeros_like(rim), np.full_like(rim, .08)
+    if np.any(profile(lo)[1].sum(1) > radius) or np.any(profile(hi)[1].sum(1) < radius):
+        raise ValueError("beret crown cannot reach the band at the cut radius")
+    for _ in range(16):
+        mid = (lo+hi)/2
+        short = profile(mid)[1].sum(1, keepdims=True) < radius
+        lo, hi = np.where(short, mid, lo), np.where(short, hi, mid)
+    r, ds = profile((lo+hi)/2)
+    lengths = np.column_stack((np.zeros(len(rays)), np.cumsum(ds, axis=1)))
+
     def surface(u, a):
-        band_r = np.interp(a, angles(len(base)), base, period=TAU) + .004
-        pleat = (.006*math.cos(10*a)+.003*math.cos(20*a+4*u))*math.sin(math.pi*u)**2
-        r = band_r*u + .063*math.sin(math.pi*u) - pleat
-        z = zc + .085*math.cos(math.pi*u/2) - pleat*.65
-        return [c[0], c[1]+.015*(1-u), z] + direction(a)*r
+        k, w = divmod(a*len(rays)/TAU, 1.)
+        i, j = int(k) % len(rays), int(k+1) % len(rays)
+        def at(values):
+            return ((1-w)*np.interp(u*radius, lengths[i], values[i])
+                    + w*np.interp(u*radius, lengths[j], values[j]))
+        return [c[0], c[1], zc+at(z)] + direction(a)*at(r)
 
     for k in range(10):
         _slashed_sector(mesh, "beret_crown", crown, puffs, surface, TAU*(k-.5)/10, TAU*(k+.5)/10,
-                        [(.8-.020/.145, .8+.020/.145, .010)])
-    return zc + .085
+                        [(.096/radius, .136/radius, .010)])
+    return zc + height
 
 
 # --- waist ---------------------------------------------------------------------------------------------------------

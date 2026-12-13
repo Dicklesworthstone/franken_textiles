@@ -107,6 +107,13 @@ class CostumeFit(unittest.TestCase):
                         edge = panel.reshape(-1, 7, 3)[:, side]
                         gaps = np.linalg.norm(cloth[:, None]-edge, axis=2).min(0)
                         self.assertLess(gaps.max(), 1e-9)
+                        if not older:
+                            # Use the uninterrupted meridian at the same stations.
+                            # The opened lips themselves take a longer path.
+                            ray = shell[half].reshape(-1, 7, 3)[:, 0 if lip == -1 else -1]
+                            distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(ray, axis=0), axis=1))]
+                            tips = np.linalg.norm(cloth[:, None]-edge[[0, -1]], axis=2).argmin(0)
+                            np.testing.assert_allclose(distance[[*tips, -1]], [.096, .136, .145], atol=.00025)
                 for part in (m.parts[name], m.parts[name+"_lining"]):
                     tri = np.vstack(part["v"])[np.vstack(part["f"])]
                     probes = np.concatenate([tri, (tri+np.roll(tri, 1, axis=1))/2, tri.mean(1, keepdims=True)], axis=1)
