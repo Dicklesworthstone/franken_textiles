@@ -16,6 +16,9 @@ export interface DressOptions {
   thickness?: number;
   /** Add display midpoints where the solver surface leaves room for a rounded outline. */
   roundOutline?: boolean;
+  /** Optical overrides on the public face of individual panels. The cloth
+   *  still shares a single shell, seam graph and solver recording. */
+  panelFabrics?: Map<string, Fabric>;
   /** The displayed form in the same pose as the cloth, including its visual inset. */
   form?: () => FormSurface | undefined;
 }
@@ -42,12 +45,12 @@ function distanceTo(edges: number[], flat: ArrayLike<number>, topology: GarmentT
   return result;
 }
 
-const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
-  key: "garment-" + edge,
-  uniforms: { tintAmount },
+const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: number, fleck: boolean) => ({
+  key: "garment-" + edge + (fleck ? "-nap" : ""),
+  uniforms: { tintAmount, panelNap: { value: nap } },
   vertexHead: "attribute float cutDistance; attribute float seamDistance; attribute vec3 tint; varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint;\n",
   vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n",
-  fragmentHead: `varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount;
+  fragmentHead: `varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount; uniform float panelNap;
   // Slope of 1 - smoothstep(lo, hi, d) at a fixed filter width.
   // Differentiate the distance alone, never the screen-space filter.
   vec2 reliefSlope(float lo, float hi, float d) {
@@ -61,8 +64,15 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
   // The look's sheen colour is one per garment mesh. Where the panels are dyed per piece (a whole costume: red trousers
   // under a blue jacket) each panel's sheen follows its own dye instead; otherwise the jacket's blue sheen turns the
   // trousers magenta and a red pelisse's sheen turns navy trousers plum.
-  sheen: "material.sheenColor = mix(material.sheenColor, clamp(diffuseColor.rgb * 1.6 + 0.03, 0., 1.), tintAmount);",
-  colour: `
+  sheen: "material.sheenColor = mix(material.sheenColor, panelNap * clamp(diffuseColor.rgb * 1.6 + 0.03, 0., 1.), tintAmount);",
+  colour: `${fleck ? `
+  // Flecks in the nap stay with the cut, fading as their footprint drops
+  // below a pixel. Break up the uninterrupted sheen across dark broadcloth.
+  vec2 fibre = mat2(.8, .6, -.6, .8) * clothMetres * vec2(590., 370.);
+  float tuft = clothNoise(fibre) - .5;
+  float visibleNap = 1. - smoothstep(.42, 1.1, length(fwidth(fibre)));
+  diffuseColor.rgb *= 1. + .34 * visibleNap * tuft;
+  wrinkleDelta += .000055 * visibleNap * vec2(dFdx(tuft), dFdy(tuft));` : ""}
   // A sewn seam is a shallow ditch with a row of topstitching beside it.
   float seamWidth = max(fwidth(seamMetres), 0.00012);
   float ditch = 1. - smoothstep(0., .0012 + seamWidth, seamMetres);
@@ -135,15 +145,44 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
   shell.attribute("seamDistance", distanceTo(seamEdges, flat, topology), 1);
   shell.attribute("cutDistance", distanceTo(cutEdges, flat, topology), 1);
   const tintAmount = { value: 0 };
-  const face = clothMaterial(fabric, false, hook(options.edge ?? "hem", tintAmount));
+  const finish = (swatch: Fabric, back: boolean) => clothMaterial(swatch, back,
+    hook(options.edge ?? "hem", tintAmount, back ? .2 : swatch.nap ?? .6,
+      !!options.panelFabrics && !back && (swatch.finish ?? "woven") === "woven" && swatch.weave === "twill"));
+  const face = finish(fabric, false);
   // The reverse carries the same seams, hems and piece colours: a piece seen from behind is still that piece.
-  const reverse = clothMaterial(fabric, true, hook(options.edge ?? "hem", tintAmount));
-  // Lines drawn on the cloth must not fight with it for depth.
-  for (const { material } of [face, reverse]) { material.polygonOffset = true; material.polygonOffsetFactor = 1; material.polygonOffsetUnits = 1; }
+  const reverse = finish(fabric, true);
+  const surfaces = [face, reverse];
   // Across a cut edge the front and back UVs coincide. A tangent-space
   // normal map or silk highlight there has no well-defined tangent frame.
-  const rim = new THREE.MeshStandardMaterial({ color: fabric.colour, roughness: 1 });
+  const rim = new THREE.MeshStandardMaterial({ color: options.panelFabrics ? "#ffffff" : fabric.colour,
+    vertexColors: !!options.panelFabrics, roughness: 1 });
   const materials: THREE.Material[] = [face.material, reverse.material, rim];
+  if (options.panelFabrics?.size && topology.panels) {
+    const byFabric = new Map<Fabric, number>(), byVertex = new Uint32Array(n);
+    for (const [panel, swatch] of options.panelFabrics) {
+      const [lo, hi] = topology.panels[panel];
+      if (!byFabric.has(swatch)) {
+        const surface = finish(swatch, false);
+        surfaces.push(surface);
+        byFabric.set(swatch, materials.push(surface.material) - 1);
+      }
+      byVertex.fill(byFabric.get(swatch)!, lo, hi);
+    }
+    // Refinement leaves the children of every coarse triangle consecutive.
+    // Only split the public face at a material change, once at load time.
+    const [front, back, edge] = shell.geometry.groups;
+    const stride = front.count / triangles.length;
+    shell.geometry.clearGroups();
+    for (let start = 0, end; start < triangles.length; start = end) {
+      const slot = byVertex[triangles[start]];
+      end = start + 3;
+      while (end < triangles.length && byVertex[triangles[end]] === slot) end += 3;
+      shell.geometry.addGroup(start * stride, (end - start) * stride, slot);
+    }
+    for (const g of [back, edge]) shell.geometry.addGroup(g.start, g.count, g.materialIndex);
+  }
+  // Lines drawn on the cloth must not fight with it for depth.
+  for (const { material } of surfaces) { material.polygonOffset = true; material.polygonOffsetFactor = 1; material.polygonOffsetUnits = 1; }
   const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>(shell.geometry, materials);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;   // the cloth moves every frame; the camera always frames the whole exhibit
@@ -152,11 +191,14 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     /** How much of each piece's own colour shows over the cloth's (0 none, 1 all). Set the colours with `tints`. */
     tintAmount,
     /** One colour per solver vertex (r, g, b in 0..1), usually constant over a cut piece. */
-    tints: (colours: ArrayLike<number>) => { shell.attribute("tint", colours, 3); },
+    tints: (colours: ArrayLike<number>) => {
+      const tint = shell.attribute("tint", colours, 3);
+      if (options.panelFabrics) shell.geometry.setAttribute("color", tint);
+    },
     /** Scales the fine wrinkles drawn where the cloth is compressed. */
     wrinkleGain: face.uniforms.wrinkleGain,
     /** Move the garment to the solver's vertex positions (y up). */
     update: (points: ArrayLike<number>) => shell.update(points, options.form?.()),
-    dispose() { shell.dispose(); face.dispose(); reverse.dispose(); rim.dispose(); },
+    dispose() { shell.dispose(); for (const surface of surfaces) surface.dispose(); rim.dispose(); },
   };
 }

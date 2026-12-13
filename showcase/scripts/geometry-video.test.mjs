@@ -322,6 +322,35 @@ test("the sewn ensemble keeps both skins on their own sides of the trouser folds
   shell.dispose();
 });
 
+test("a satin panel keeps its own finish through refinement and the cut rim carries the panel dye", async () => {
+  const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
+  const { dressCloth } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": cloth, "./weave": weave });
+  const mesh = { vertices: 6, triangles: [0,1,2, 3,4,5], seams: [], panels: { wool: [0,3], satin: [3,6] } };
+  const flat = [0,0, .02,0, .02,.02, .03,0, .05,0, .03,.02];
+  const satin = { ...weave.fabrics.rustTwill, finish: "silk" };
+  for (const roundOutline of [false, true]) {
+    const garment = dressCloth(mesh, flat, weave.fabrics.navyTwill, { roundOutline, panelFabrics: new Map([["satin", satin]]) });
+    const geo = garment.mesh.geometry, size = roundOutline ? 12 : 3;
+    garment.tints([0,0,1, 0,0,1, 0,0,1, 1,0,0, 1,0,0, 1,0,0]);
+    garment.update(flat.flatMap((x, i) => i % 2 ? [x, 0] : [x]));
+    const [w, s, back, edge] = geo.groups;
+    assert.equal(w.count, size);
+    assert.equal(s.start, size);
+    assert.equal(s.count, size);
+    assert.equal(garment.materials[w.materialIndex].anisotropy, 0);
+    assert.ok(garment.materials[s.materialIndex].anisotropy > 0);
+    assert.equal(back.start, 2*size);
+    assert.equal(back.count, 2*size);
+    assert.equal(edge.start, 4*size);
+    assert.equal(edge.start + edge.count, geo.index.count);
+    const edgeRed = Array.from(geo.index.array.slice(edge.start), i => geo.attributes.color.getX(i));
+    assert.deepEqual(new Set(edgeRed), new Set([0, 1]));
+    assert.equal(garment.materials[edge.materialIndex].vertexColors, true);
+    garment.dispose();
+  }
+});
+
 test("the woven shell closes cut edges and keeps both sides welded through a fold", async () => {
   const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });

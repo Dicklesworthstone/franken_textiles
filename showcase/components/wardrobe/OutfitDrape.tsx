@@ -33,7 +33,8 @@ const WHOLE = "outfit";
 // Display colours after the costumes' usual cloths: a look, not a measured fabric (the drape's cloth is the
 // pattern's default, recorded in each package's summary).
 const wool = (colour: string, sheen: string): DrapeLook["fabric"] =>
-  ({ colour, lining: "#c9bfa8", sheen, weave: "plain", yarnPitchMm: 0.9, thickness: 0.002, nap: 0.7, wrinkleMm: 14 });
+  ({ colour, lining: "#c9bfa8", sheen, weave: "twill", yarnPitchMm: 0.85, thickness: 0.002,
+    nap: .32, specular: .065, roughness: .98, normalDepth: .46, wrinkleMm: 16, wrinkleScale: .54 });
 // Keyed by garment, or `garment@wearer` where the sizes differ (the Russian general: green at age 5, crimson at age 2).
 const LOOKS: Record<string, Record<string, DrapeLook>> = {
   zouave: { zouave_bolero: { fabric: wool("#1b2440", "#4d5d86"), cord: "#c8322e" },
@@ -54,11 +55,34 @@ const LOOKS: Record<string, Record<string, DrapeLook>> = {
   landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f"), cord: "#d9b45a" } },
   "renaissance-dress": { dress: { fabric: wool("#2f6b4a", "#5f9a78"), cord: "#e58fb0" } },
   viking: { "tunic@child-5y": { fabric: { ...wool("#7a6550", "#9a8570"), weave: "twill" } },
-    "tunic@toddler-2y": { fabric: { ...wool("#a8835a", "#c8a37a"), weave: "twill" } },
+    "tunic@toddler-2y": { fabric: { ...wool("#6e4428", "#ad8155"), finish: "leather", roughness: .78,
+      specular: .27, nap: .08, normalDepth: .32, wrinkleScale: .2 } },
     undertunic: { fabric: { ...wool("#4a3628", "#6f5848"), weave: "twill" } } },
 };
 const lookOf = (outfit: string, garment: string, wearer: Wearer): DrapeLook =>
   LOOKS[outfit]?.[`${garment}@${wearer}`] ?? LOOKS[outfit]?.[garment] ?? { fabric: wool("#3d4a52", "#6f7f88") };
+
+// The solver records the cloth names per cut piece. These display swatches
+// change reflection and surface grain only, never the simulated material.
+const finishes: Record<string, DrapeLook["fabric"]> = {
+  "tan leather": LOOKS.viking["tunic@toddler-2y"].fabric,
+  suede: { ...wool("#4f3a28", "#907a5c"), nap: .57, normalDepth: .22, wrinkleScale: .24 },
+  "yellow satin": { ...wool("#d9a62a", "#fbdb81"), finish: "silk", nap: .58, roughness: .45,
+    specular: .4, normalDepth: .17, wrinkleScale: .37 },
+  "white linen": { ...wool("#ece6d6", "#fffaf0"), weave: "plain", nap: .14, normalDepth: .57 },
+};
+
+// Diameters of the closed button circles on the chart cuts, in millimetres.
+// The short open marks amongst the hussar frogging are attachment stations.
+function buttonSize(id: string, wearer: Wearer) {
+  switch (id) {
+    case "generals-tunic": case "dress-tunic": return wearer === "child-5y" ? 16 : 13;
+    case "prussian-tunic": return 15;
+    case "landsknecht": return 14;
+    case "zouave-turban": return 12.6;
+    case "hussar-dolman": case "hussar-pelisse": return 10;
+  }
+}
 
 /** `jacket`: framed on a jacket mount at the chest; otherwise the whole form (trousers, a long tunic). */
 function views(stature: number, jacket: boolean, crown = 1, leftHip = false): Record<string, DrapeView> {
@@ -104,6 +128,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const [garment, setGarment] = useState(garments[0].garment);
   const [framing, setFraming] = useState({ preset: "Front" });
   const shown = garments.find(d => d.garment === garment) ?? garments[0];
+  const look = lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer);
+  const cloths = shown.cloths && { ...shown.cloths, finishes,
+    colours: { ...shown.cloths.colours, "tan leather": finishes["tan leather"].colour } };
+  const base = outfit.id === "viking" && shown.garment === WHOLE ? LOOKS.viking.undertunic : look;
   const size = WEARERS.find(w => w.id === wearer)!;
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;
@@ -111,8 +139,11 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   if (outfit.garments.find(g => g.id === shown.garment)?.lower) presets.Detail.target = 0.37 * shown.stature;
   return <div className="ow-drape">
     <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
-      looks={{ [shown.garment]: lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer) }} look={shown.garment} cloths={shown.cloths}
+      looks={{ [shown.garment]: base }}
+      look={shown.garment} cloths={cloths}
       views={presets} view={framing} mountAt={mount} headless opensFinished
+      buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
+      pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
       buttonFront={["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht", "zouave-turban"].includes(outfit.id) ? "L" : undefined}
       head={shown.accessories ? "smooth" : shown.head} accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
