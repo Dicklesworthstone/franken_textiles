@@ -51,7 +51,8 @@ export function outfitDrapes(outfit: Outfit): OutfitDrapeEntry[] {
   return WEARERS.flatMap(w => outfit.garments.flatMap(g => {
     const drape = entryOf(outfit, g, w.id)?.drape;
     return drape ? [{ garment: g.id, name: g.name, wearer: w.id, source: drape.source, recording: drape.recording,
-      stature: w.statureM, jacket: !g.lower && !g.long && !drape.accessories, closed: drape.closed, cloths: drape.cloths,
+      stature: w.statureM, jacket: !g.lower && !g.long && (!drape.accessories || g.id === "shirt"),
+      closed: drape.closed, cloths: drape.cloths,
       accessories: drape.accessories, head: drape.head, crown: drape.crown }] : [];
   }));
 }

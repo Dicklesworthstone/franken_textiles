@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (beret, boots, bow, bullion_epaulettes, dress_fastening, dress_waist, drum,
+from items import (beret, boots, bow, bullion_epaulettes, cotton_shirt, dress_fastening, dress_waist, drum,
                    frills, gaiters, lacing, medal, pelt,
                    prussian_facings, sash, shirt_front, slung_pelisse, waistband, zouave_buttonholes,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
@@ -138,6 +138,26 @@ class CostumeFit(unittest.TestCase):
                         self.assertGreater(len(near), 80)
                         sides = np.cross(normal, np.roll(lo, -1, axis=0)-lo)
                         self.assertGreater(np.einsum("ijk,jk->ij", near[:, None]-lo, sides).min(), 0)
+
+    def test_separate_shirts_use_their_own_gathers_and_both_plackets(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for name in ("zouave", "landsknecht"):
+            with self.subTest(name=name):
+                entry = data[name]["child-5y"]["shirt"]["drape"]
+                base = str(SITE / "public")+entry["source"]
+                d, m = Drape(base), Mesh()
+                cotton_shirt(m, Figure(d, 1.1), json.loads(Path(base+"-pattern.json").read_text()))
+                self.assertEqual(len(m.parts["shirt_buttons"]["v"]), 2)
+                self.assertEqual("gathered_frill" in m.parts, name == "landsknecht")
+                for part in ("placket_buttons", "buttonholes"):
+                    centres = np.array([v.mean(0) for v in m.parts[part]["v"]])
+                    self.assertEqual(len(centres), 5)
+                    self.assertTrue(np.all(np.diff(centres[:, 2]) < -.06))
+                collar = m.parts["collar_frill"]["v"][0].reshape(4, -1, 3)
+                self.assertGreater(np.ptp(collar[0, :, 1]), .09)
+                self.assertTrue(np.all(collar[-1, :, 2] > collar[0, :, 2]+.006))
+                packed = json.loads((SITE / "public" / entry["accessories"].lstrip("/")).read_text())
+                self.assertEqual(packed["parts"], m.document())
 
     def test_forearm_slashes_taper_to_the_lips_and_the_stomacher_unfolds_once(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())

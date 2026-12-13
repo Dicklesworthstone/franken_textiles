@@ -1197,9 +1197,9 @@ def shirt_front(mesh, fig, *, z_lo, half_width, stand=None):
     mesh.add("shirt", "cloth", "#eeeade", *loft(rows, closed=False))
 
 
-def zouave_buttonholes(mesh, drape, pattern):
-    """The left front carries the drawn slits. The matching circles on
-    the right are raised by the moving fastener layer in SolverDrape."""
+def zouave_buttonholes(mesh, drape, pattern, *, slit="#080c19", thread="#243253"):
+    """Worked slits on the left front. Shirts interleave the button
+    circles and slits, while the jacket groups them by kind."""
     piece = next(p for p in pattern["pieces"] if p["id"].split("::")[-1] == "front")
     instance = piece["id"] + ".L"
     lo, hi = drape.panels[instance]
@@ -1208,16 +1208,70 @@ def zouave_buttonholes(mesh, drape, pattern):
     marks = piece["internal"]
     first = next(i for i, mark in enumerate(marks) if "buttonholes, L front" in mark.get("label", ""))
     count = int(marks[first]["label"].split()[0])
-    for mark in marks[first:first+count]:
+    holes = [m for m in marks[first:] if m["kind"] == "draw" and len(m["pts"]) == 2]
+    if len(holes) < count:
+        raise ValueError("missing marked buttonhole")
+    for mark in holes[:count]:
         a, b = board(mark["pts"])
         edge = np.array([a[1]-b[1], b[0]-a[0]])
         edge *= .0012 / np.linalg.norm(edge)
         axis = np.linspace(a, b, 7)
         xyz, n = _map_flat(drape, faces, axis)
-        mesh.add("buttonholes", "cloth", "#080c19", *tube(xyz+.0015*n, .00085, 6))
+        mesh.add("buttonholes", "cloth", slit, *tube(xyz+.0015*n, .00085, 6))
         loop = np.vstack([axis+edge, axis[::-1]-edge, a+edge])
         xyz, n = _map_flat(drape, faces, loop)
-        mesh.add("buttonhole_stitches", "cloth", "#243253", *tube(xyz+.0019*n, .0006, 6, cap=False))
+        mesh.add("buttonhole_stitches", "cloth", thread, *tube(xyz+.0019*n, .0006, 6, cap=False))
+
+
+def cotton_shirt(mesh, fig, pattern):
+    """Finish the unfastened shirt on its own form. Keep each mark on its
+    own panel even where one side of the placket laps over the other."""
+    d = fig.d
+    pieces = {p["id"]: p for p in pattern["pieces"]}
+    ivory = "#f3f0e8"
+    def folded(piece):
+        return (piece["vertices"]["tl"][1]-piece["vertices"]["bl"][1]) / 2000
+
+    wrist = folded(pieces["wrist_frill"]) if "wrist_frill" in pieces else None
+    frills(mesh, fig, ivory, shirt=True, collar=False, wrist_frill=wrist)
+    zouave_buttonholes(mesh, d, pattern, slit="#786f60", thread="#d8cdb9")
+    front = pieces["front"]
+    circles = [np.array(m["pts"]) for m in front["internal"] if m["kind"] == "draw" and m.get("closed")]
+    centres = [(p.min(0)+p.max(0))/2 for p in circles]
+    lo, hi = d.panels["front.R"]
+    faces = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+    buttons, normals = _map_flat(d, faces, _piece_to_board(d, front, "front.R")(centres))
+    for p, n, circle in zip(buttons, normals, circles):
+        radius = np.ptp(circle[:, 0])/2000
+        x = np.cross(n, [0., 0., 1.])
+        x /= np.linalg.norm(x)
+        y = np.cross(n, x)
+        centre = p + .0024*n
+        _place(mesh, "placket_buttons", "enamel", "#e6d9c0", sphere(radius, 8, 20, squash=.32),
+               centre, x, y, n)
+        mesh.add("placket_thread", "cloth", "#9b8b74", *tube(
+            [centre+.32*radius*n+h*y for h in (-.0014, .0014)], .00048, 6))
+
+    # The open frill follows the folded collar's actual top edge from one
+    # front end round the nape to the other. The cut supplies the gather ratio.
+    collar = pieces["collar"]["vertices"]
+    dx, dy = np.subtract(collar["fe_top"], collar["cb_top"])
+    lo, hi = d.panels["collar"]
+    faces = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+    flat = d.flat[lo:hi]
+    origin = np.array([(flat[:, 0].min()+flat[:, 0].max())/2,
+                       flat[:, 1].max() - dy/1000])
+    t = np.linspace(-1, 1, 241)
+    seam, outward = _map_flat(d, faces, origin + np.c_[dx*t, dy*np.abs(t)]/1000)
+    frill = pieces["frill"]
+    height = folded(frill)
+    length = frill["vertices"]["br"][0] - frill["vertices"]["bl"][0]
+    gathers = round(length/(2000*height))
+    wave = np.sin(math.pi*gathers*t)
+    rows = [seam + outward*(.0007+height*u*(.32+.28*wave))[:, None]
+            + np.outer(height*u*(.92+.08*u*wave), [0., 0., 1.]) for u in (0, .3, .65, 1)]
+    mesh.add("collar_frill", "cloth", ivory, *loft(rows, closed=False))
+    mesh.add("collar_turn", "cloth", "#ede5d6", *tube(rows[-1], .0007, 5))
 
 
 def front_panel(mesh, fig, pid, material, colour, *, z_lo, z_hi, half_angle, lift, rows=12, buttoned=False):

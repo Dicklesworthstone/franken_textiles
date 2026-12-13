@@ -616,7 +616,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         }
         const halfWidth = view.fitWidth ? 0.53*(extent.x*Math.abs(Math.cos(view.yaw))+extent.z*Math.abs(Math.sin(view.yaw))) : undefined;
         // Plumes can extend well past a nominal crown. Reserve that space throughout sewing too.
-        if (extras && view.fitWidth) {
+        if (extras && mountAt === undefined && view.fitWidth) {
           orient(view.yaw, dressedBounds.min.y - stand.y + extent.y / 2, extent.y * 0.548, halfWidth);
         } else orient(view.yaw, view.target, view.span, halfWidth, view.elevation);
       };

@@ -220,12 +220,12 @@ def main():
             colours = json.loads(Path(sys.argv[5]).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the cloth colours {sys.argv[5]}: {e}") from e
-    if outfit not in OUTFITS or size not in STATURE:
+    if (outfit not in OUTFITS and outfit != "shirt") or size not in STATURE:
         raise SystemExit(f"unknown outfit or size: {outfit} {size}")
     drape = Drape(base)
     fig = Figure(drape, STATURE[size])
     mesh = Mesh()
-    top = OUTFITS[outfit](mesh, fig, size)
+    top = None if outfit == "shirt" else OUTFITS[outfit](mesh, fig, size)
     # The closed pelisse has one exposed facing over the braid. The two
     # flat allowances underneath would cover the entire row of fasteners.
     covered = []
@@ -234,11 +234,13 @@ def main():
                    if "fur" in p["cloth"] and "::front." in p["instance"]]
     it.applied_fur(mesh, drape, covered=covered)
     under = SLASH_UNDERLAYS.get(outfit)
-    if under or outfit in ("viking", "prussian-tunic", "zouave-turban") or colours:
+    if under or outfit in ("viking", "prussian-tunic", "zouave-turban", "shirt") or colours:
         try:
             pattern = json.loads(Path(base + "-pattern.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             raise SystemExit(f"cannot read the packed pattern {base}-pattern.json: {e}") from e
+    if outfit == "shirt":
+        it.cotton_shirt(mesh, fig, pattern)
     if outfit == "viking":
         it.lacing(mesh, drape, pattern)
         # photo: the leather tunic's hem cut ragged into irregular points over the long undertunic

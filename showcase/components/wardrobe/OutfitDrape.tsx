@@ -162,7 +162,8 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
       buttonFront={outfit.id === "zouave-turban" ? "R" :
         ["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht"].includes(outfit.id) ? "L" : undefined}
-      head={shown.accessories ? "smooth" : shown.head} accessories={shown.accessories} pieceName={pieceName}
+      head={shown.accessories && shown.garment !== "shirt" ? "smooth" : shown.head}
+      accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}
         {shown.closed && (outfit.id === "renaissance-dress" ? " · back fastened" : " · front closed")}

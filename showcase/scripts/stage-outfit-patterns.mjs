@@ -186,6 +186,19 @@ const admitted = dir => {
   return (report.gating ?? []).length === 0 && report.numerical?.settled === true;
 };
 
+function finishRecording(entry, outfit, wearer) {
+  if (!entry) return;
+  const base = path.join(SITE, "public", entry.source);
+  const integrity = data => "sha256-" + createHash("sha256").update(data).digest("base64");
+  if (integrity(readFileSync(base + ".json")) !== entry.recording.layoutIntegrity ||
+      integrity(readFileSync(base + ".gz")) !== entry.recording.geometryIntegrity)
+    throw new Error(`Mismatched recording for ${outfit} ${wearer}`);
+  const worn = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(entry.source), entry.cloths);
+  if (!worn) throw new Error(`Missing accessories for ${outfit} ${wearer}`);
+  Object.assign(entry, { head: undefined, crown: undefined }, worn);
+  console.log(outfit, wearer, path.basename(worn.accessories));
+}
+
 if (root === "--accessories-only") {
   const file = name => path.join(SITE, "components/wardrobe/outfit-" + name + ".json");
   const garments = json(file("data")), staged = json(file("ensembles"));
@@ -194,19 +207,10 @@ if (root === "--accessories-only") {
   for (const [outfit, sizes] of Object.entries(garments)) {
     if (selected.size && !selected.has(outfit)) continue;
     for (const [wearer, pieces] of Object.entries(sizes)) {
+      finishRecording(pieces.shirt?.drape, "shirt", wearer);
       const principal = Object.keys(OUTFITS[outfit].garments)[0];
       const entry = staged[outfit]?.[wearer] ?? pieces[principal]?.drape;
-      if (!entry) continue;
-      const base = path.join(SITE, "public", entry.source);
-      const bytes = readFileSync(base + ".json");
-      const integrity = data => "sha256-" + createHash("sha256").update(data).digest("base64");
-      if (integrity(bytes) !== entry.recording.layoutIntegrity ||
-          integrity(readFileSync(base + ".gz")) !== entry.recording.geometryIntegrity)
-        throw new Error(`Mismatched recording for ${outfit} ${wearer}`);
-      const worn = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(entry.source), entry.cloths);
-      if (!worn) throw new Error(`Missing accessories for ${outfit} ${wearer}`);
-      Object.assign(entry, { head: undefined, crown: undefined }, worn);
-      console.log(outfit, wearer, path.basename(worn.accessories));
+      finishRecording(entry, outfit, wearer);
     }
   }
   writeFileSync(file("data"), JSON.stringify(garments, null, 1) + "\n");
@@ -214,8 +218,19 @@ if (root === "--accessories-only") {
   process.exit(0);
 }
 
+// A full stage limited to some outfits (node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT OUTFIT ...) re-stages
+// only those; every other outfit keeps its published entries as they are.
+const only = new Set(process.argv.slice(3));
+for (const id of only) if (!Object.hasOwn(OUTFITS, id)) throw new Error("Unknown outfit " + id);
+const published = only.size ? { data: json(path.join(SITE, "components/wardrobe/outfit-data.json")),
+  ensembles: json(path.join(SITE, "components/wardrobe/outfit-ensembles.json")) } : null;
 const data = {}, ensembles = {};
 for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
+  if (published && !only.has(outfit)) {
+    data[outfit] = published.data[outfit] ?? {};
+    ensembles[outfit] = published.ensembles[outfit] ?? {};
+    continue;
+  }
   data[outfit] = {};
   ensembles[outfit] = {};
   for (const wearer of WEARERS) {
@@ -320,6 +335,7 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         const { name, source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
           `${outfit}-${wearer}-${garment}`);
         entry.drape = { closed, source, recording, cloths: clothsOf(path.join(out, `${name}.json`), outfit, wearer) };
+        if (garment === "shirt") finishRecording(entry.drape, "shirt", wearer);
       }
       data[outfit][wearer][garment] = entry;
       console.log(`${outfit} ${wearer} ${garment}: flat ${entry.flat.status} (${entry.flat.round}); drape ${entry.drape ? (entry.drape.closed ? "packed (fastened)" : "packed") : gating.length ? `refused: ${gating.join("; ").slice(0, 90)}` : "none"}`);
