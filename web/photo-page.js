@@ -271,7 +271,7 @@ function draw() {
     c.beginPath(); c.arc(p[0]+.5,p[1]+.5,Math.max(4,canvas.width/250),0,2*Math.PI); c.stroke();
   }
   let pairs=[];
-  try { pairs=Object.values(pointPairs()).map(p=>Array.isArray(p)?p:(p.points||[])); } catch {}
+  try { pairs=Object.values(pointPairs()).map(p=>Array.isArray(p)?p:p?.points).filter(Array.isArray); } catch {}
   const valid=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
   c.save(); c.setLineDash([canvas.width/130,canvas.width/210]);
   for(const pair of pairs) if(pair.length===2 && pair.every(valid)) {
@@ -2988,14 +2988,21 @@ $("image").onclick=e=>{
   const name=$("name").value.trim(), box=$("image").getBoundingClientRect();
   if(!name) {$("error").textContent="Choose a measurement name first."; return;}
   const point=[(e.clientX-box.left)*bitmap.width/box.width-.5,(e.clientY-box.top)*bitmap.height/box.height-.5];
-  if(point.some((v,i)=>v<0||v>[bitmap.width,bitmap.height][i]-1)) return;
+  if(point.some((v,i)=>!Number.isFinite(v)||v<0||v>[bitmap.width,bitmap.height][i]-1)) return;
   withdraw(); pending.push(point);
   if(pending.length===2) {
     try {
-      const pairs=pointPairs();
-      pointSource=null;
-      $("points").value=JSON.stringify(Object.fromEntries([...Object.entries(pairs),[name,pending]]),null,2); pending=[];
-    } catch(error) {pending=[]; $("error").textContent=error.message;}
+      const pairs=checkedPointPairs(pointText());
+      const previous=Object.hasOwn(pairs,name)?pairs[name]:undefined;
+      // The view, definition and depth offset belong to the measurement, even when both clicks change.
+      const replacement=previous && !Array.isArray(previous)?{...previous,points:pending}:pending;
+      $("points").value=JSON.stringify({...pairs,[name]:replacement},null,2);
+      pointSource=null; pending=[];
+    } catch(error) {
+      pending=[]; $("error").textContent=error.message;
+      $("clickStatus").textContent="Saved pairs are unchanged.";
+      status("Could not save this pair. Correct the point JSON and try again."); draw(); controls(); return;
+    }
   }
   $("clickStatus").textContent=pending.length?"First point selected; click the second.":"Pair added. Review its name and coordinates.";
   status(pending.length?"First point selected; click the second.":"Point pairs changed; measure again."); draw(); controls();

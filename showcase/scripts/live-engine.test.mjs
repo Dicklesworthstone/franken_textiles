@@ -83,10 +83,30 @@ test("a failed contact search or invalid readback preserves the last usable clot
         device.queue.submit([enc.finish()]);
         await engine.readFrame(ring[0], 1, 0);
       } else {
+        if (fault === "healthy") {
+          // The queue can finish before JS gets the mapped coordinates. While
+          // every slot is pending, even a direct step must leave time alone.
+          const enc = device.createCommandEncoder();
+          for (const slot of ring) engine.stageFrame(enc, slot);
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          const mappings = ring.map(slot => engine.readFrame(slot, 0, 0));
+          const ready = engine.canStep(), submitted = engine.step();
+          await Promise.all(mappings);
+          if (ready || submitted || engine.frame !== 1 || engine.clothTime !== 0 || engine.collider.frames !== 0) {
+            throw Error("advanced without a free readback slot");
+          }
+          if (!engine.readbacksComplete() || !engine.canStep()) throw Error("readback slots did not recover");
+        }
         if (fault === "self") device.queue.writeBuffer(sim.self.uniform, 16, new Uint32Array([1])); // SelfParams.capacity
         if (!engine.step()) throw Error("frame was never submitted");
-        await device.queue.onSubmittedWorkDone();
-        while (ring.some(r => r.busy)) await new Promise(resolve => setTimeout(resolve, 1));
+        if (fault === "self") {
+          await engine.finishFrames().then(() => { throw Error("accepted a truncated final self-contact list"); },
+            error => { if (error.message !== engine.failure) throw error; });
+        } else {
+          await engine.finishFrames();
+          if (!engine.readbacksComplete() || engine.latest.frame !== engine.frame - 1) throw Error("stale final frame");
+        }
       }
       if (engine.failure) {
         await engine.readFrame(ring[2], 1, 0);
@@ -250,10 +270,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       const phase = f / frames;
       const name = poses.find(([until]) => phase < until)[1];
       // as the page does: the pose advances only with a submitted frame (at most two frames on the GPU)
-      while (!engine.canStep()) {
-        if (engine.failure || engine.lost) throw Error(engine.failure ?? engine.lost.message);
-        await engine.device.queue.onSubmittedWorkDone();
-      }
+      if (!engine.canStep()) await engine.finishFrames();
       const builds = engine.collider.frames;
       engine.poser.approach(engine.poser.preset(name), engine.substeps * engine.dt);
       if (!engine.step()) throw Error(`Missed motion frame ${f}`);
@@ -264,7 +281,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       lastMoved = moved;
       const held = f === holdFrames - 1;
       if (everyFrame || f === ipcFrame || held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
-        await engine.device.queue.onSubmittedWorkDone();
+        await engine.finishFrames();
         const d = await engine.diagnostics();
         const x = await engine.sim.readPositions();
         if (held) {

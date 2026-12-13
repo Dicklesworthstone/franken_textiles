@@ -60,6 +60,7 @@ $("run").onclick = async () => {
   $("run").disabled = true;
   lines.length = 0;
   $("rows").textContent = "";
+  $("summary").textContent = "";
   try {
     const adapter = await webGpuAdapter();
     if (!adapter) { $("state").textContent = "This browser has no usable WebGPU adapter."; return; }
@@ -69,20 +70,26 @@ $("run").onclick = async () => {
     const weightsBytes = await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer();
     const w = await parseFtxnedo(weightsBytes);
     const device = await adapter.requestDevice();
-    for (const side of [32, 48, 64]) {
-      for (const [solver, iterations] of [["vbd", undefined], ["nedo", 5]]) {
-        $("state").textContent = `sheet ${side}×${side}, ${solver}…`;
-        const s = sheet(side, side, 0.6 / side, { z0: 0.32 });
-        const model = buildModel(s.uv, s.x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 1e-5 });
-        const sim = new ClothSim(device, model, { solver, iterations, nedo: { W: w.W, D: w.D, params: w.params } });
-        await sim.ready;
-        sim.setColliders({ floorZ: 0, spheres: [{ c0: [0, 0, 0.15], c1: [0, 0, 0.15], r: 0.15 }] });
-        const ms = await time(device, () => sim.step(5));
-        row("sheet over sphere", solver, model.n, 5, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, 5 * sim.dt, ms);
-        sim.destroy();
+    try {
+      for (const side of [32, 48, 64]) {
+        for (const [solver, iterations] of [["vbd", undefined], ["nedo", 5]]) {
+          $("state").textContent = `sheet ${side}×${side}, ${solver}…`;
+          const s = sheet(side, side, 0.6 / side, { z0: 0.32 });
+          const model = buildModel(s.uv, s.x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 1e-5 });
+          const sim = new ClothSim(device, model, { solver, iterations, nedo: { W: w.W, D: w.D, params: w.params } });
+          try {
+            await sim.ready;
+            sim.setColliders({ floorZ: 0, spheres: [{ c0: [0, 0, 0.15], c1: [0, 0, 0.15], r: 0.15 }] });
+            const ms = await time(device, () => sim.step(5));
+            row("sheet over sphere", solver, model.n, 5, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, 5 * sim.dt, ms);
+          } finally {
+            sim.destroy();
+          }
+        }
       }
+    } finally {
+      device.destroy();
     }
-    device.destroy();
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     // as on the page, cloth-cloth contact on (block descent; the trousers are the largest garment at 3,528 vertices with
     // elastic segments; NeDO as ?solver=nedo runs it, guarded and polished by block descent), then NeDO's guarded
@@ -100,18 +107,18 @@ $("run").onclick = async () => {
       ]);
       const engine = await LiveEngine.create(await webGpuAdapter(), { solver, polish, weights: solver === "nedo" ? weightsBytes : undefined, selfContact: selfContact ? {} : false,
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
-      // at most two frames in flight, as on the page: wait for the queue when both are busy
-      const ms = await time(engine.device, async () => {
-        while (!engine.canStep()) {
-          if (engine.failure || engine.lost) throw new Error(engine.failure ?? engine.lost.message);
-          await engine.device.queue.onSubmittedWorkDone();
-        }
-        engine.step();
-      });
-      if (engine.failure || engine.lost) throw new Error(engine.failure ?? engine.lost.message);
-      const sim = engine.sim;
-      row(`${garment}${selfContact ? " + cloth-cloth" : " on the form"}`, solver, engine.model.n, engine.substeps, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, engine.substeps * engine.dt, ms);
-      engine.destroy();
+      try {
+        const ms = await time(engine.device, async () => {
+          if (!engine.canStep()) await engine.finishFrames();
+          if (!engine.step()) throw new Error("Could not submit the next cloth frame.");
+        });
+        // The last contact failure may arrive after the queue timer stops.
+        await engine.finishFrames();
+        const sim = engine.sim;
+        row(`${garment}${selfContact ? " + cloth-cloth" : " on the form"}`, solver, engine.model.n, engine.substeps, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, engine.substeps * engine.dt, ms);
+      } finally {
+        engine.destroy();
+      }
     }
     $("state").textContent = "done";
   } catch (error) {

@@ -238,6 +238,33 @@ test('photo controls retain exact local documents and explicitly asserted captur
   await p.analyze();assert.equal(p.current().messages[0].calibration,'');assert.equal(p.current().messages[0].capture,'{}');
 });
 
+test('photo canvas replacement sends the new endpoints with their original measurement annotations',async()=>{
+  const p=await photoPage();p.select();await p.analyze();
+  const across={points:[[30,40],[80,40]],view:'back',depth_offset_mm:40,definition_id:'across_back'};
+  const other=[[5,6],[9,10]];
+  p.e.points.value=JSON.stringify({across_back:across,arm_length:other});p.e.points.handlers.input();
+  p.e.image.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});
+  p.e.image.onclick({clientX:30.25,clientY:40.25});
+  assert.deepEqual(JSON.parse(p.e.points.value).across_back,across);
+  p.e.image.onclick({clientX:70.25,clientY:80.25});
+  await p.e.measure.onclick();
+  assert.deepEqual(JSON.parse(p.current().messages[0].points),{
+    across_back:{...across,points:[[60,80],[140,160]]},arm_length:other,
+  });
+});
+
+test('photo canvas replacement leaves invalid input untouched and reports a failed edit',async()=>{
+  const p=await photoPage();p.select();await p.analyze();
+  p.e.image.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});
+  for(const text of ['{','{"across_back":{"points":"xy"}}']){
+    p.e.points.value=text;p.e.points.handlers.input();
+    p.e.image.onclick({clientX:30.25,clientY:40.25});p.e.image.onclick({clientX:70.25,clientY:80.25});
+    assert.equal(p.e.points.value,text);
+    assert.ok(p.e.error.textContent);assert.equal(p.e.cancelPoint.disabled,true);
+    assert.doesNotMatch(p.e.clickStatus.textContent,/added/i);assert.doesNotMatch(p.e.status.textContent,/pairs changed/i);
+  }
+});
+
 test('photo pair removal keeps other annotations and cancels stale measurement replies',async()=>{
   for(const completed of [false,true]){
     const p=await photoPage();p.select();await p.analyze();

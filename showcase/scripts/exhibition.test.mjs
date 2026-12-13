@@ -186,6 +186,24 @@ test("the costume viewer opens dressed at either size and can replay the cut", a
   } finally { await page.close(); }
 });
 
+test("an interrupted costume download releases the renderer before another size opens", async () => {
+  const page = await browser.newPage(opts);
+  try {
+    const stage = page.locator(".ow-drape");
+    let context;
+    await page.route("**/exhibits/outfits/dress-tunic/child-5y/outfit/*.gz*", async route => {
+      context = await stage.locator("canvas").evaluateHandle(canvas => canvas.getContext("webgl2"));
+      await route.abort();
+    });
+    await page.goto(site + "/wardrobe/outfits/dress-tunic/");
+    await stage.locator(".mk-failed").waitFor();
+    await page.waitForFunction(gl => gl.isContextLost(), context, { timeout: 5000 });
+    await stage.getByRole("button", { name: "Age 2" }).click();
+    await stage.locator("canvas[data-frame]").waitFor();
+    assert.match(await stage.locator(".ow-drape-tag").innerText(), /Age 2/);
+  } finally { await page.close(); }
+});
+
 test("the younger Viking opens with both layers and reports the rise for the selected recording", async () => {
   const page = await browser.newPage({ ...opts, viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(90000);
@@ -963,6 +981,24 @@ test("a failed 3D package plays the selected cut's chapters and can retry the li
     await page.unroute("**/hussar/dolman.gz*");
     await jacket.getByRole("button",{name:"Retry 3D"}).click();
     await jacket.locator('canvas[data-ready="Yellow"]').waitFor();
+  } finally { await page.close(); }
+});
+
+test("the dolman waits for most of the stage before playing its sewing sequence", async () => {
+  const page = await browser.newPage({ ...opts, reducedMotion: "no-preference" });
+  try {
+    await page.goto(site + "/wardrobe/hussar/");
+    const stage = page.locator("#native-dolman .mk-canvas");
+    const play = page.locator("#native-dolman .mk-play:enabled");
+    await play.waitFor();
+    await stage.evaluate(async el => {
+      const rect = el.getBoundingClientRect();
+      window.scrollBy({ top: rect.top - innerHeight + rect.height / 5, behavior: "instant" });
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+    assert.match(await play.getAttribute("aria-label"), /^Play/);
+    await stage.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await page.locator('#native-dolman .mk-play[aria-label^="Pause"]').waitFor({ timeout: 5000 });
   } finally { await page.close(); }
 });
 

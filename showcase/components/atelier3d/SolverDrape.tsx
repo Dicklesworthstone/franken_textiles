@@ -439,15 +439,16 @@ export default function SolverDrape(props: SolverDrapeProps) {
   // Play the making once, the first time most of the stage is on screen. A visitor who prefers no motion
   // starts on the finished garment and can play or scrub. (The opening frame itself is set when the drape loads.)
   useEffect(() => {
-    if (!info || offered.current) return;
+    if (failed || !info || offered.current) return;
     if (startsFinished() || latest.current.opensFinished) { offered.current = true; return; }
+    const threshold = 0.55;
     const watch = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || offered.current) return;
+      if (!entry.isIntersecting || entry.intersectionRatio < threshold || offered.current) return;
       offered.current = true; began.current = performance.now(); play(true); watch.disconnect();
-    }, { threshold: 0.55 });
+    }, { threshold });
     watch.observe(host.current!);
     return () => watch.disconnect();
-  }, [info]);
+  }, [failed, info]);
   useEffect(() => {
     if (!playing || !info) return;
     // The flat cut is held long enough to be read, and each new stage a moment, before the frames run on.
@@ -473,7 +474,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
   function jump(stage: number) { if (!info) return; offered.current = true; play(false); setFrame(stageStart(info, stage)); }
 
   useEffect(() => {
-    const surface = host.current!, abort = new AbortController(), { signal } = abort;
+    // The error message replaces the canvas without unmounting the wardrobe.
+    // On failure run the previous cleanup and leave the detached stage alone.
+    const surface = host.current;
+    if (failed || !surface) return;
+    const abort = new AbortController(), { signal } = abort;
     let renderer: T.WebGLRenderer;
     try { renderer = new T.WebGLRenderer({ alpha: true, antialias: true }); } catch { fail.current(); return; }
     renderer.setClearColor(0, 0); prepareRenderer(renderer);
@@ -887,7 +892,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();
     };
-  }, [source, recording, mountAt, headless, headMode, wardrobe, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook]);
+  }, [failed, source, recording, mountAt, headless, headMode, wardrobe, accessories, buttonFront, buttonDiameterMm, pairedToggles, pipedFront, label, captureHook]);
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));
@@ -913,7 +918,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           <text x={piece.at[0]} y={sheet.box[3] + (k % 2 ? 96 : 52)} textAnchor="middle" fontSize="34">{name(piece.panel)}</text></g>)}
       </svg>
       <figcaption><span><b>The flat pattern</b> · {sheet.pieces.length} cut pieces, each in the colour it carries on the form until it is sewn</span>
-        <label><input type="checkbox" checked={tinted} onChange={event => keepTint(event.target.checked)} /> Keep the pieces coloured</label></figcaption>
+        {!failed && <label><input type="checkbox" checked={tinted} onChange={event => keepTint(event.target.checked)} /> Keep the pieces coloured</label>}</figcaption>
     </figure>}
   </div>;
 }

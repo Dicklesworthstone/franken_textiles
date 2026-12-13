@@ -342,18 +342,31 @@ export class LiveEngine {
     this.bodySubsteps = this.substeps;
   }
 
-  /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
-  canStep() { return !this.destroyed && !this.lost && !this.failure && this.inFlight < 2; }
+  // GPU work can finish while all three mappings are pending. Every submitted
+  // pose needs its own coordinates and contact flags, including the last one.
+  availableSlot() {
+    if (this.destroyed || this.lost || this.failure || this.inFlight >= 2) return;
+    return this.ring.find(r => !r.busy);
+  }
+
+  canStep() { return !!this.availableSlot(); }
 
   // The queue may be idle one task before the last mapAsync publishes its
   // positions and contact flags. Don't certify the previous frame in that gap.
   readbacksComplete() { return !this.inFlight && this.ring.every(r => !r.busy); }
 
+  /** Called after the last step of a batch, outside the interactive loop. */
+  async finishFrames() {
+    await this.device.queue.onSubmittedWorkDone();
+    await Promise.all(this.ring.map(r => r.readback));
+    if (this.failure || this.lost) throw new Error(this.failure ?? this.lost.message);
+  }
+
   /** Called on a checked pose, never on the per-frame path. */
   strain(positions) { return materialStrain(positions, this.model); }
 
   // Both contact flags travel with the coordinates from the same submission.
-  // They persist even if all staging buffers were busy when a drop occurred.
+  // They persist across substeps and settling frames.
   stageFrame(enc, slot) {
     const bytes = this.model.n * 16;
     enc.copyBufferToBuffer(this.sim.x, 0, slot.buffer, 0, bytes);
@@ -438,11 +451,12 @@ export class LiveEngine {
 
   /**
    * Advance one display frame: the form moves from its last pose to the poser's current one over `substeps`
-   * substeps of `dt`. Returns false (and does nothing) while two frames are still running; otherwise submits and
+   * substeps of `dt`. Returns false without advancing if the queue or readback ring is full, otherwise submits and
    * returns true at once. Positions arrive in `latest` when the GPU is done.
    */
   step() {
-    if (!this.canStep()) return false;
+    const slot = this.availableSlot();
+    if (!slot) return false;
     const { device } = this;
     const S = this.substeps;
     const enc = device.createCommandEncoder({ label: `live frame ${this.frame}` });
@@ -450,15 +464,13 @@ export class LiveEngine {
     const pass = enc.beginComputePass();
     for (let s = 0; s < S; s++) this.sim.encodeSubstep(pass, s);
     pass.end();
-    const slot = this.ring.find(r => !r.busy);
     const frame = this.frame++;
     this.clothTime += S * this.dt;
-    if (slot) this.stageFrame(enc, slot);
+    this.stageFrame(enc, slot);
     device.queue.submit([enc.finish()]);
     this.inFlight++;
     device.queue.onSubmittedWorkDone().then(() => { this.inFlight--; }, () => { this.inFlight--; });
-    if (!slot) return true; // every staging buffer is still in flight: skip this frame's readback
-    void this.readFrame(slot, frame, this.clothTime);
+    slot.readback = this.readFrame(slot, frame, this.clothTime);
     return true;
   }
 
