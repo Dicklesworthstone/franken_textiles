@@ -6,6 +6,8 @@ const editControls = [...document.querySelectorAll("#edits textarea")];
 let worker, epoch = 0, request = 0, pending = null;
 let ready = false, busy = false, hasSheet = false;
 let sheetSource = null, traceOptions = null, restoredEdits = null, draftLoading = false;
+// A painted mask supplies the outlines. Equal pixel dimensions do not identify the sheet or crop.
+let maskCrop = null;
 let reviewPattern = null, workbenchTransfer = null;
 const query = new URL((window?.location || globalThis.location)?.href || "https://local.invalid/").searchParams;
 let useExhibitSheet = !query.has("blank") && query.get("sample") !== "blank" && ![...query.keys()].some(key => /(?:Import|Return)$/.test(key));
@@ -128,10 +130,20 @@ function begin() {
   return pending;
 }
 
+function cropCoordinates() {
+  const text = $("crop").value.trim();
+  return text ? text.split(",").map(s => s.trim() ? Number(s) : Number.NaN) : null;
+}
+
 function imageOptions() {
-  const crop = $("crop").value.trim();
-  const stroke = $("stroke").value.trim();
-  const area = $("area").value.trim();
+  const numberText = (id, label) => {
+    // A partially typed number such as "-" has the same value as an empty optional input.
+    if ($(id).validity?.badInput) throw new Error(`${label} must be a number.`);
+    return $(id).value.trim();
+  };
+  const crop = cropCoordinates();
+  const stroke = numberText("stroke", "Stroke width");
+  const area = numberText("area", "Area fraction");
   const polarity = $("invert").value;
   const options = {
     channel: $("channel").value,
@@ -141,11 +153,10 @@ function imageOptions() {
     min_area_frac: area ? Number(area) : Number.NaN,
   };
   if (crop) {
-    const parts = crop.split(",").map((s) => s.trim());
-    if (parts.length !== 4 || parts.some((s) => !s || !Number.isSafeInteger(Number(s)) || Number(s) < 0)) {
+    if (crop.length !== 4 || crop.some(n => !Number.isSafeInteger(n) || n < 0)) {
       throw new Error("Crop must be four nonnegative integers: x,y,width,height.");
     }
-    options.crop = parts.map(Number);
+    options.crop = crop;
   }
   if (stroke) {
     options.stroke = Number(stroke);
@@ -170,13 +181,13 @@ function imageOptions() {
   for (const [id, key, label] of [...(masked ? [] : [["close", "close_px", "Close gaps"]]), ["open", "open_px", "Remove specks"],
     ["cornerDeg", "corner_deg", "Sharp corner"], ["softDeg", "soft_deg", "Rounded corner"],
     ["simplify", "simplify_frac", "Straight-run tolerance"], ["smooth", "smooth_px", "Outline smoothing"]]) {
-    const raw = $(id).value.trim();
+    const raw = numberText(id, label);
     if (!raw) continue;
     const n = Number(raw);
     if (!Number.isFinite(n)) throw new Error(`${label} must be a number.`);
     options[key] = n;
   }
-  return JSON.stringify(options);
+  return options;
 }
 
 $("trace").onclick = async () => {
@@ -185,6 +196,19 @@ $("trace").onclick = async () => {
   sheetSource = restoredEdits = null;
   $("names").value = "{}"; $("targets").value = "[]"; $("labels").value = "[]";
   try {
+    const settings = imageOptions();
+    const options = JSON.stringify(settings);
+    const maskFile = $("mask").files[0];
+    if (maskFile) {
+      if (maskFile.size > 16 * 1024 * 1024) throw new Error("Select an edited mask PNG no larger than 16 MiB.");
+      const crop = settings.crop?.join(",") ?? "full";
+      if (maskCrop !== null && maskCrop !== crop) {
+        $("mask").value = "";
+        maskCrop = null;
+        throw new Error("The crop changed. The previous mask was cleared. Select a mask for this crop or trace again without one.");
+      }
+      maskCrop = crop;
+    }
     let file = $("image").files[0];
     if (!file && useExhibitSheet) {
       const response = await fetch(new URL("./atelier-assets/trace-bolero.png", import.meta.url));
@@ -193,11 +217,8 @@ $("trace").onclick = async () => {
       if (generation !== epoch || pending !== id) return;
     }
     if (!file || file.size > 16 * 1024 * 1024) throw new Error("Select a PNG, JPEG or WebP no larger than 16 MiB.");
-    const options = imageOptions();
     traceOptions = options;
     const bytes = await file.arrayBuffer();
-    const maskFile = $("mask").files[0];
-    if (maskFile && maskFile.size > 16 * 1024 * 1024) throw new Error("Select an edited mask PNG no larger than 16 MiB.");
     const mask = maskFile ? await maskFile.arrayBuffer() : null;
     if (generation !== epoch || pending !== id) return;
     worker.postMessage({ type: "trace", request: id, bytes, mask, options }, mask ? [bytes, mask] : [bytes]);
@@ -224,6 +245,7 @@ $("loadTraceExample").onclick = () => {
     else control.value = control.defaultValue;
   }
   useExhibitSheet = runExhibitOnReady = applyExhibitEdits = true;
+  maskCrop = null;
   $("exhibitSource").hidden = false;
   $("traceReferencePdf").hidden = false;
   startWorker();
@@ -232,7 +254,27 @@ $("loadTraceExample").onclick = () => {
 // review, so the page collapsed under the pointer, the press ended off the button and the click was lost. The click
 // reads the typed value itself (the box's change is then ignored, below).
 $("trace").addEventListener("mousedown", (event) => event.preventDefault());
-const sameTraceOptions = () => { try { return imageOptions() === traceOptions; } catch { return false; } };
+const sameTraceOptions = () => { try { return JSON.stringify(imageOptions()) === traceOptions; } catch { return false; } };
+// Withdraw a review while typing, before a pending tab can request it. Keep the editor text until
+// the change is committed, so undoing a partial input doesn't discard names or scale targets.
+for (const input of sourceControls) {
+  if (input.type !== "text" && input.type !== "number") continue;
+  input.addEventListener("input", () => {
+    if (busy) return;
+    if (hasSheet && sameTraceOptions()) {
+      if ($("apply").disabled) {
+        controls();
+        $("status").textContent = "Original settings restored. Apply edits to produce a new review.";
+      }
+      return;
+    }
+    runExhibitOnReady = applyExhibitEdits = false;
+    if (!hasSheet) return;
+    clearResults();
+    $("apply").disabled = $("saveDraft").disabled = $("draftFile").disabled = true;
+    $("status").textContent = "Tracing settings changed. Trace the sheet again.";
+  });
+}
 for (const input of sourceControls) input.addEventListener("change", () => {
   // Source or trace-setting changes require a new trace, not an edit of the old sheet. A typed box reports its
   // change on blur. Starting a trace disables, and so blurs, the focused box while that trace reads its value; and
@@ -240,10 +282,17 @@ for (const input of sourceControls) input.addEventListener("change", () => {
   // the user cannot change them during a trace; a pending draft load still yields to an actual source-setting change.)
   if (input !== $("image") && input !== $("mask") && ((busy && !draftLoading) || (hasSheet && sameTraceOptions()))) return;
   runExhibitOnReady = applyExhibitEdits = false;
+  const clearMask = input === $("image") && maskCrop !== null;
   if (input === $("image")) {
+    if (clearMask) $("mask").value = "";
     useExhibitSheet = false;
     $("exhibitSource").hidden = true;
     $("traceReferencePdf").hidden = true;
+  }
+  if (input === $("mask") || input === $("image")) {
+    // On a blank page a mask can be chosen before the first image.
+    maskCrop = $("mask").files.length && (useExhibitSheet || $("image").files.length)
+      ? cropCoordinates()?.join(",") ?? "full" : null;
   }
   $("names").value = "{}"; $("targets").value = "[]"; $("labels").value = "[]";
   // An idle, loaded worker is kept: its next trace frees and replaces the sheet, and Trace stays usable instead of
@@ -254,7 +303,9 @@ for (const input of sourceControls) input.addEventListener("change", () => {
   pending = null;
   clearResults();
   $("error").hidden = true;
-  $("status").textContent = "Ready. Trace the sheet with the current source and settings.";
+  $("status").textContent = clearMask
+    ? "Ready. The previous mask was cleared. Select a matching mask if needed, then trace the new image."
+    : "Ready. Trace the sheet with the current source and settings.";
   controls();
 });
 for (const id of editFields) $(id).addEventListener("input", () => {

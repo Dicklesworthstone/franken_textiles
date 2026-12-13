@@ -90,7 +90,11 @@ class Element {
 }
 async function pageModule() {
   const elements = Object.fromEntries([...read('trace.html').matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element()]));
-  const source = ['image', 'channel', 'threshold', 'invert', 'stroke', 'area', 'crop', 'dashes'].map(k => elements[k]);
+  const source = ['image', 'mask', 'channel', 'threshold', 'invert', 'stroke', 'area', 'crop', 'dashes',
+    'erase', 'bg', 'close', 'open', 'cornerDeg', 'softDeg', 'simplify', 'smooth'].map(k => elements[k]);
+  for (const id of ['image', 'mask']) elements[id].type = 'file';
+  for (const id of ['crop', 'erase', 'bg']) elements[id].type = 'text';
+  for (const id of ['stroke', 'area', 'close', 'open', 'cornerDeg', 'softDeg', 'simplify', 'smooth']) elements[id].type = 'number';
   const edits = ['names', 'targets', 'labels'].map(k => elements[k]);
   edits.forEach(e=>{e.type='textarea';});if(elements.draftFile)elements.draftFile.type='file';
   Object.assign(elements.channel, { value: 'auto' });
@@ -441,6 +445,81 @@ test('blank crop slots and empty area fraction are refused instead of coercing t
   await p.e.trace.onclick();
   assert.equal(p.current().messages.length, 0);
   assert.match(p.e.error.textContent, /Area fraction must be finite/);
+});
+
+test('a mask selected first on a blank page survives the first image but never follows a replacement', async () => {
+  const p = await pageModule();
+  p.e.mask.files = [new Blob(['painted'])]; p.e.mask.handlers.change();
+  p.select(); await p.trace();
+  assert.ok(p.current().messages.at(-1).mask instanceof ArrayBuffer);
+  p.e.area.value = '0.02'; p.e.area.handlers.change();
+  await p.trace();
+  assert.ok(p.current().messages.at(-1).mask instanceof ArrayBuffer);
+  p.e.image.files = [new Blob(['different sheet'])]; p.e.image.handlers.change();
+  assert.equal(p.e.mask.files.length, 0);
+  assert.match(p.e.status.textContent, /mask/i);
+  await p.trace();
+  assert.equal(p.current().messages.at(-1).mask, null);
+  assert.equal(JSON.parse(p.current().messages.at(-1).options).channel, 'auto');
+});
+
+test('a used mask cannot shift to an equal-sized crop even if Trace precedes blur', async () => {
+  const p = await pageModule(); p.select();
+  p.e.crop.value = '0, 0, 400, 200';
+  p.e.mask.files = [new Blob(['painted'])]; p.e.mask.handlers.change();
+  await p.trace();
+  p.e.crop.value = '0,0,400,200'; p.e.crop.handlers.change();
+  assert.equal(p.e.results.hidden, false);
+  p.e.crop.value = '10,0,400,200';
+  await p.e.trace.onclick();
+  assert.equal(p.current().messages.length, 1);
+  assert.equal(p.e.mask.files.length, 0);
+  assert.match(p.e.error.textContent, /crop/i);
+  await p.trace();
+  assert.equal(p.current().messages.at(-1).mask, null);
+});
+
+test('the crop belongs to the mask from selection, including before its first trace', async () => {
+  const p = await pageModule(); p.select();
+  p.e.crop.value = '0,0,400,200';
+  p.e.mask.files = [new Blob(['painted'])]; p.e.mask.handlers.change();
+  p.e.crop.value = '0,50,400,200'; p.e.crop.handlers.change();
+  await p.e.trace.onclick();
+  assert.equal(p.current().messages.length, 0);
+  assert.equal(p.e.mask.files.length, 0);
+  p.e.mask.files = [new Blob(['replacement'])]; p.e.mask.handlers.change();
+  await p.trace();
+  assert.ok(p.current().messages.at(-1).mask instanceof ArrayBuffer);
+});
+
+test('typing a setting withdraws downloads and an outstanding handoff before blur', async () => {
+  const p = await pageModule(); p.select(); await p.trace();
+  p.e.names.value = '{"pieces":{}}';
+  p.e.saveDraft.onclick(); p.e.openPattern.onclick();
+  const child = p.popups[0], token = new URL(child.url).searchParams.get('traceImport');
+  p.e.crop.value = '10,'; p.e.crop.handlers.input();
+  assert.equal(p.e.results.hidden, true); assert.equal(p.live.size, 0);
+  assert.equal(p.e.apply.disabled, true); assert.equal(p.e.saveDraft.disabled, true);
+  p.events.message({ origin: 'https://unit.invalid', source: child, data: { type: 'ftx-trace-pattern-ready', token } });
+  assert.equal(child.messages[0].data.type, 'ftx-trace-pattern-cancelled');
+  p.e.crop.value = ''; p.e.crop.handlers.input(); p.e.crop.handlers.change();
+  assert.equal(p.e.names.value, '{"pieces":{}}'); assert.equal(p.e.apply.disabled, false);
+  assert.equal(p.e.results.hidden, true);
+});
+
+test('an incomplete number cannot become an empty optional tracing setting', async () => {
+  const p = await pageModule(); p.select();
+  for (const id of ['stroke', 'close', 'open', 'cornerDeg', 'softDeg', 'simplify', 'smooth']) {
+    p.e[id].validity = { badInput: true };
+    await p.e.trace.onclick();
+    assert.equal(p.current().messages.length, 0, id);
+    assert.match(p.e.error.textContent, /number/);
+    p.e[id].validity.badInput = false;
+  }
+  p.e.close.validity.badInput = true;
+  p.e.mask.files = [new Blob(['painted'])]; p.e.mask.handlers.change();
+  await p.trace();
+  assert.ok(p.current().messages.at(-1).mask instanceof ArrayBuffer, 'a mask bypasses Close gaps');
 });
 
 test('edited-mask traces strip channel-stage options and bind edit drafts to mask_sha256', async () => {

@@ -22,6 +22,11 @@ optional crop/stroke width, area floor and dashed-line bridging. Inspect the
 overlay and unannotated source-label crops before interpreting printed labels.
 The initial pattern remains `UNSCALED`.
 
+To correct a broken outline, download `mask.png`, paint foreground white and background
+black, and select the edited PNG with the original image and crop. Replacing the image
+clears the mask. If the crop changes, even by moving without resizing, **Trace sheet**
+clears the mask and stops. Select the matching mask or trace again without one.
+
 Apply the native `names.json` format to name pieces, edges, seams and construction,
 for example:
 
@@ -96,8 +101,9 @@ the edits; use **Apply edits and audit** and review all ordinary scale/audit fin
 JSON inside an editor can be saved for repair; it remains invalid when the Rust review runs.
 Drafts contain no source image, cutting approval or body-fit evidence. Keep them privately.
 
-The browser draft object has exactly six fields: `schema: "ftx-trace-edits/1"`,
-`source_sha256`, and the original `options`, `names`, `targets`, `labels` JSON texts as strings.
+The browser draft records `schema: "ftx-trace-edits/1"`, `source_sha256`, and the original
+`options`, `names`, `targets`, `labels` JSON texts as strings. For an edited mask it also
+records `mask_sha256`. Select the same edited PNG before retracing to load that draft.
 The whole file is at most 8 MiB, each editor text at most 256 KiB. Restored editor text is
 passed unchanged to Rust until that editor is changed. Wrong-source/settings or malformed
 drafts preserve current edits; cancellation/source changes discard late reads. Editing
