@@ -423,6 +423,7 @@ apparatus notes survive reopening unchanged; use the complete-file workflow to a
 Saving a record does not qualify a material. The existing native ingestion performs reduction and held-out checks before returning a frozen selection.</p>
 </div>
 <button id="benchIngest" data-command="benchIngest" disabled>Ingest bench measurements into frozen selection</button>
+<p>Have all three observation files? <a href="#studyMode">Choose “Compare three bench materials”</a> to try them on the same pattern.</p>
 <p class="note">Choose all three materials to download one ZIP with linen, leather and knit worksheets, printable checklists,
 blank observations and all three Fisher certificates. Each certificate checks a planning protocol; it does not contain measured fabric properties.
 The full binder includes the excitation checks automatically. Individual material presets and custom requests can also be checked separately below.
@@ -939,9 +940,29 @@ requested observation. Inspect a result's exact source or add an eligible result
 Its scalar frontier is not a garment ranking. Original observations and protocols remain inspectable for excluded candidates too.</p>
 <label>Build this comparison <select id="studyMode">
 <option value="guided">Choose materials and goals here</option>
+<option value="trio">Compare three bench materials</option>
 <option value="file">Load a complete study request (advanced)</option>
 </select></label>
 <div id="guidedStudy">
+<fieldset id="benchTrioControls" hidden><legend>Compare the same cut in linen, leather and knit</legend>
+<p>Load the <a href="#materialPattern">original pattern</a> and three completed bench observation files.
+The original materials stay in the comparison as the baseline. Your separate shortlist and alteration settings stay saved while you work here.</p>
+<label>Woven linen observations <input id="benchLinen" type="file" accept=".json,application/json"></label>
+<label>Bovine leather observations <input id="benchLeather" type="file" accept=".json,application/json"></label>
+<label>Performance knit observations <input id="benchKnit" type="file" accept=".json,application/json"></label>
+<label>Replace material on <select id="benchTrioTarget">
+<option value="default">Pieces that inherit the pattern default</option>
+<option value="pieces">Selected source pieces only</option>
+<option value="all">All source pieces, including explicit assignments</option>
+</select></label>
+<label>Source pieces <select id="benchTrioPieces" multiple size="4" disabled></select></label>
+<p class="note">Choose specific shell pieces to keep a separate lining. Include at least one simulated piece.
+Existing friction observations stay tied to their original material pairs.</p>
+<button id="benchTrio" data-command="benchTrio" disabled>Prepare three alternatives</button>
+<p id="benchTrioStatus" role="status">Prepare the alternatives before running or saving a comparison.</p>
+<div id="benchTrioReview" class="comparison"></div>
+</fieldset>
+<div id="shortlistControls">
 <p>Add eligible discovery results above, <a href="#materialCatalog">inspect individual materials in section 1</a>, or
 <a href="#materialPattern">save a complete configuration from section 2</a>. The original pattern is always included as
 <strong>baseline</strong>. Individual materials use the shared target below; saved configurations retain their own default,
@@ -1146,6 +1167,7 @@ Rejected, passing-but-unselected and unvisited candidates stay visible in the re
 fit on a real wearer. Loading or adopting another pattern clears these alteration settings so spreads are not applied again.</p>
 </div>
 </fieldset>
+</div>
 <fieldset><legend>Stock and cutting</legend>
 <label>Stock planning mode <select id="guidedStockMode">
 <option value="roll">Roll fabric</option>

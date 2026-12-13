@@ -15,7 +15,7 @@ const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
 const boundOperations = ["exports", "fold", "heat", "vaporSurface", "coverage", "cut", "stock", "stockIdentities", "stockPrice", "cutJob", "price", "sew", "sewPreview"];
 const operations = [...boundOperations, "screen", "study", "scenario", "pressure", "linearizeOrigin", "treatment", "vapor", "calibrate",
-  "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "outfit", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
+  "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "benchTrio", "outfit", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
 const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
 let source = null, inspected = null, bound = null, drape = null;
@@ -52,6 +52,8 @@ let sewingPreviewSource = null;
 let selectedStockRequest = null;
 let benchObservationSource = null, benchObservationRead = 0;
 let benchGeneratedTemplates = [];
+const benchTrioFiles = { woven_linen: "benchLinen", bovine_leather: "benchLeather", performance_knit: "benchKnit" };
+let benchTrioCandidates = null;
 const pieceChanges = new Map(), urls = new Map();
 const combinationGroups = new Map();
 const studyCandidates = [];
@@ -252,6 +254,7 @@ for (const op of operations) {
     stripHistory: "Strip loading and recovery", cylinderExperiment: "Cylindrical-holder forward experiment", vaporSurface: "Vapor transfer on this drape",
     stripFit: "Clamped-strip identification", cylinderFit: "Cylindrical-holder identification",
     benchKit: "Bench characterization worksheet & SVG checklist", benchCheckDesign: "Fisher-information D-optimal excitation check",
+    benchTrio: "Three bench materials on the original pattern",
     benchIngest: "Ingested bench material characterization", outfit: "Imported joint outfit", cutJob: "Complete mixed cutting job",
     stockIdentities: "Exact physical-stock identities", stockPrice: "Whole-item finite-stock prices", sewPreview: "Sewing operation preview",
     garmentcode: "Imported GarmentCode pattern — review required", bodyCheck: "Body target comparison" })[op] || op;
@@ -264,7 +267,9 @@ const text = value => JSON.stringify(value, null, 2);
 const fitMode = () => $("fitSource").value || "file";
 const has = id => id === "fit" && fitMode() !== "file" ? fitMode() === "guided" && guidedFitText !== null :
   (id === "stockRequest" && selectedStockRequest !== null) || roundFiles.has(id) || !!$(id).files.length;
-const guidedStudyMode = () => $("studyMode").value === "guided";
+const benchTrioMode = () => $("studyMode").value === "trio";
+const guidedStudyMode = () => $("studyMode").value === "guided" || benchTrioMode();
+const linkedDesignActive = () => $("studyMode").value === "guided" && $("guidedDesign").checked;
 const guidedScreenMode = () => $("screenMode").value === "guided";
 const guidedScenarioMode = () => ["guided", "guided_matrix"].includes($("scenarioMode").value);
 const guidedMatrixMode = () => $("scenarioMode").value === "guided_matrix";
@@ -276,7 +281,7 @@ const guidedMotionCoverageActive = () => guidedMotionMode() === "form" && $("gui
 const guidedCoverageTopologyActive = () => ($("guidedCoverage").checked && guidedCoverageMode() === "form") || guidedMotionCoverageActive();
 const guidedStockMode = () => $("guidedStockMode").value || "roll";
 const guidedStockScope = (scope, mode) => !scope || scope === mode || (scope === "priced" && ["roll", "job"].includes(mode));
-const studyUsesBody = () => guidedStudyMode() ? $("guidedDesign").checked : $("studyOnBody").checked;
+const studyUsesBody = () => guidedStudyMode() ? linkedDesignActive() : $("studyOnBody").checked;
 const studyBodyMode = () => $("studyBodySource").value || "measurements";
 function studyBodyReady() {
   const mode = studyBodyMode();
@@ -300,7 +305,7 @@ function guidedSourceStudies(id) {
   const scenarioKeys = scenarioSource ? [guidedMatrixMode() ? "scenarioDraft" : "scenario"] : [];
   if (!guidedStudyMode()) return scenarioKeys;
   const mode = guidedStockMode(), cutting = $("guidedCutting").checked;
-  const used = (id === "fit" && $("guidedDesign").checked) ||
+  const used = (id === "fit" && linkedDesignActive()) ||
     (id === "cutOptions" && cutting && mode === "roll" && $("guidedCuttingSource").value === "file") ||
     (id === "stockRequest" && cutting && mode === "finite") || (id === "cutJobRequest" && cutting && mode === "job") ||
     (["sewOptions", "sewOptimize"].includes(id) && $("guidedSewing").checked) ||
@@ -365,6 +370,12 @@ function controls() {
   $("clearStudyCandidates").disabled = !studyCandidates.length;
   $("guidedStudy").hidden = !guided;
   $("studyFileControls").hidden = guided;
+  $("shortlistControls").hidden = benchTrioMode();
+  $("benchTrioControls").hidden = !benchTrioMode();
+  const namedPieces = $("benchTrioTarget").value === "pieces";
+  $("benchTrioPieces").disabled = !source || !namedPieces;
+  $("benchTrio").disabled ||= !benchTrioMode() || !source || !Object.values(benchTrioFiles).every(has) ||
+    (namedPieces && !$("benchTrioPieces").selectedOptions.length);
   $("guidedScenario").hidden = !guidedScenarioMode();
   $("scenarioFileControls").hidden = guidedScenarioMode();
   for (const id of ["guidedScenarioSubdivisionHalvings", "guidedScenarioSubdivisionTrials"]) {
@@ -673,7 +684,8 @@ function controls() {
   $("benchCheckDesignRequest").disabled = !!benchPreset;
   $("benchKit").textContent = benchPreset === "plan-25-trio" ?
     "Generate all three bench kits & certificates (ZIP)" : "Generate bench worksheet & SVG checklist";
-  const studyReady = guided ? $("guidedDesign").checked ? has("fit") : studyCandidates.length > 0 : has("studyRequest");
+  const studyReady = benchTrioMode() ? !!benchTrioCandidates :
+    guided ? linkedDesignActive() ? has("fit") : studyCandidates.length > 0 : has("studyRequest");
   const combinationsReady = guided || !$("combinationMode").checked || combinationGroups.size > 0;
   const studyInputsReady = !!source && studyReady && combinationsReady &&
     (!studyUsesBody() || (has("body") && studyBodyReady()));
@@ -757,6 +769,11 @@ function clear(keys) {
     }
     if (key === "treatment") preparedTreatment = null;
     if (key === "benchKit") setBenchGeneratedTemplates([]);
+    if (key === "benchTrio") {
+      benchTrioCandidates = null;
+      $("benchTrioReview").replaceChildren();
+      $("benchTrioStatus").textContent = "Prepare the alternatives before running or saving a comparison.";
+    }
     if (key === "benchObservationSave") {
       $("benchObservationFiles").replaceChildren(); $("benchObservationSaveStatus").textContent = "";
     }
@@ -805,6 +822,46 @@ function authoredRollOptions() {
   return buildRollCutOptions(options);
 }
 function benchObservationMode() { return $("benchObservationMode").value || "file"; }
+async function prepareBenchTrio(msg) {
+  if (!sourceText || !benchTrioMode()) throw Error("Load a pattern and choose the three-material comparison first.");
+  msg.pattern = sourceText;
+  const scope = $("benchTrioTarget").value;
+  if (scope === "default") msg.benchPieces = [];
+  else if (scope === "all") msg.benchPieces = source.pieces.map(p => p.id);
+  else if (scope === "pieces" && $("benchTrioPieces").selectedOptions.length) {
+    msg.benchPieces = Array.from($("benchTrioPieces").selectedOptions, option => option.value);
+  } else throw Error("Select at least one source piece or use the pattern default.");
+  let total = new Blob([msg.pattern]).size;
+  for (const id of Object.values(benchTrioFiles)) {
+    const file = $(id).files[0];
+    if (!file || file.size > MAX_BENCH_OBSERVATION_BYTES) throw Error("Choose three observation files of at most 4 MiB each.");
+    total += file.size;
+  }
+  if (total > 64 * 1024 * 1024) throw Error("Pattern and observations exceed 64 MiB combined.");
+  msg.benchInputs = Object.fromEntries(await Promise.all(Object.entries(benchTrioFiles).map(
+    async ([key, id]) => [key, await read(id)])));
+}
+function benchTrioResult(result) {
+  const rows = result.archetypes, targets = result.target_piece_ids, simulated = result.simulated_target_piece_ids;
+  if (result.schema !== "ftx-bench-trio-study/1" || rows?.length !== 3 ||
+      !Object.keys(benchTrioFiles).every((key, i) => rows[i]?.archetype === key && typeof rows[i].changes_json === "string") ||
+      !targets?.length || !simulated?.length) {
+    error("The three-material preparation is incomplete. Reload the workbench before trying again.");
+    return { available: false };
+  }
+  const review = table($("benchTrioReview"), "Prepared materials", ["Material", "Evidence", "Sheet mechanics", "Bound pattern with self-contact"]);
+  for (const row of rows) cells(review, [row.material_id, row.synthetic_lab_only ? "Synthetic" :
+    row.real_specimen_qualified ? "Bench observations" : "Unqualified",
+    row.simulation_ready ? "Ready" : row.mechanics_refusal?.message || "Unavailable",
+    row.drape_materials_with_self_contact?.ready ? "Ready" : row.drape_materials_with_self_contact?.refusal?.message || "Unavailable"]);
+  // The same guided builder supplies the original baseline, goals and process inputs. Preserve
+  // the exact frozen changes because reserializing the selections in JS can change source hashes.
+  benchTrioCandidates = rows.map(row => ({ key: row.archetype, changes: row.changes_json }));
+  $("benchTrioStatus").textContent = `Original plus three alternatives prepared for ${targets.length} piece(s), including ${simulated.length} simulated. ` +
+    "Choose goals below and run a manufacturing or body comparison. Readiness covers material inputs only.";
+  return { target_piece_ids: targets, simulated_target_piece_ids: simulated,
+    archetypes: rows.map(({ changes_json, ...evidence }) => evidence) };
+}
 function benchObservationControls() {
   const form = benchObservationMode() === "form";
   $("benchObservationForm").hidden = !form; $("benchIngestFileField").hidden = form;
@@ -5662,6 +5719,7 @@ function show(op, msg, request) {
       [{ key: "Current bound pattern", cutting_job: { status: "available", result: r } }], false);
     const foldElasticHold = op === "fold" ? elasticHoldWindowSummary(r) : null;
     const summary = ["screen", "study", "scenario"].includes(op) ? comparison(op, r) :
+      op === "benchTrio" ? benchTrioResult(r) :
       op === "bodyCheck" ? bodyCheckResult(s.comparison, r) :
       op === "linearizeOrigin" ? originResult(s.comparison, r) :
       op === "calibrate" ? calibrationResult(s.comparison, r) :
@@ -7211,7 +7269,8 @@ async function guidedStudyInput(scenarioRead) {
     if (!raw || !Number.isFinite(Number(raw))) throw Error(`Supply a finite ${label}.`);
     return Number(raw);
   };
-  const candidates = studyCandidates.map(candidate => ({ ...candidate }));
+  if (benchTrioMode() && !benchTrioCandidates) throw Error("Prepare the three alternatives first.");
+  const candidates = (benchTrioMode() ? benchTrioCandidates : studyCandidates).map(candidate => ({ ...candidate }));
   const needsTarget = candidates.some(candidate => Object.hasOwn(candidate, "selection"));
   const scope = $("studyTarget").value;
   const target = !needsTarget ? null : scope === "default" ? { scope: "default" } : scope === "all" ?
@@ -7233,7 +7292,7 @@ async function guidedStudyInput(scenarioRead) {
   // original UTF-8 fragments reach Rust without JS number reserialization or BOM replacement.
   const input = { candidates, ...(target ? { target } : {}),
     pieceIds: source.pieces.map(p => p.id), ...(cutting ? { cutting } : {}), ...guidedComparisonInput(number, stockMode) };
-  if ($("guidedDesign").checked) {
+  if (linkedDesignActive()) {
     input.design = guidedDesignInput(number, !!scenarioRead);
     if (guidedDesignAfter.length) input.seamIds = guidedDesignSeamIds();
   }
@@ -7938,7 +7997,7 @@ async function guidedScenarioInput(includeCasePolicy = false) {
   };
   const fitSource = $("guidedScenarioFitSource").value;
   if (!["file", "none"].includes(fitSource)) throw Error("Choose the original fit contract or explicitly request a numerical study without one.");
-  const designFit = guidedStudyMode() && $("guidedDesign").checked;
+  const designFit = linkedDesignActive();
   const surface = $("guidedScenarioHeat").checked;
   const motionMode = guidedMotionMode(), materialStrain = $("guidedMaterialStrain").checked;
   const liquidMode = motionMode === "form" && $("guidedMotionHeat").checked ? ($("guidedMotionWaterMode").value || "none") : "none";
@@ -8422,6 +8481,7 @@ async function runSavedStudy() {
 async function execute(op, studio = null) {
   if (!ready || pending) return;
   if (op === "bind") clear(["bind", ...boundOperations]);
+  else if (op === "benchTrio") clear(["benchTrio", "study", "scenario"]);
   else if (op === "fold") clear(["fold", "heat", "vaporSurface", "coverage"]);
   else if (sections.has(op)) clear([op]);
   if (selectionOperations.includes(op) && !(op === "calibrate" && $("calibrationMode").value === "friction_pair")) {
@@ -8489,6 +8549,7 @@ async function execute(op, studio = null) {
     else if (op === "benchIngest") msg.benchRequest = benchObservationMode() === "form" ?
       buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed: $("benchObservedConsent").checked }) :
       await read("benchIngestRequest");
+    else if (op === "benchTrio") await prepareBenchTrio(msg);
     else if (op === "screen") msg.screenRequest = guidedScreenMode() ?
       buildMaterialScreenRequest(guidedScreenInput()) : await read("screenRequest");
     else if (op === "study" || op === "scenario") {
@@ -8703,8 +8764,12 @@ $("clearStudyCandidates").onclick = () => {
 };
 $("studyMode").addEventListener("change", () => {
   ++guidedDesignAfterRead;
-  invalidate(["study", "scenario", ...($("guidedScenarioPolicySource").value === "snapshot" ? ["scenarioDraft"] : [])], true);
+  invalidate(["study", "scenario", ...(pending?.op === "benchTrio" ? ["benchTrio"] : []),
+    ...($("guidedScenarioPolicySource").value === "snapshot" ? ["scenarioDraft"] : [])], true);
 });
+for (const id of [...Object.values(benchTrioFiles), "benchTrioTarget", "benchTrioPieces"]) {
+  $(id).addEventListener("change", () => invalidate(["benchTrio", ...(benchTrioMode() ? ["study", "scenario"] : [])], true));
+}
 $("guidedDesignRestartAdd").onclick = () => saveGuidedDesignRestart();
 $("guidedDesignRestartClear").onclick = () => { guidedDesignRestarts.length = 0; changedGuidedDesignRestarts(); };
 $("guidedDesignAfterAdd").onclick = () => saveGuidedDesignAfter();
@@ -9580,7 +9645,7 @@ function installPattern(raw, label, garments = [], data = parsePattern(raw)) {
     garments.forEach((garment, i) => group(`@garment:${i}`, `${garment.id} — every source piece`, Object.values(garment.pieces)));
   }
   for (const p of data.pieces) {
-    for (const target of ["target", "combinationPieces", "studyPieces", "guidedDesignPieces"]) {
+    for (const target of ["target", "combinationPieces", "studyPieces", "benchTrioPieces", "guidedDesignPieces"]) {
       const o = document.createElement("option"); o.value = p.id; o.textContent = p.id; $(target).append(o);
     }
   }
@@ -9636,9 +9701,10 @@ function resetPatternInput(keepImport = false, keepFitTargets = false) {
   outfitTargets.clear();
   combinationGroups.clear(); showCombinations(); $("combinationPieces").replaceChildren();
   studyCandidates.length = 0; studyCandidateSequence = 0; showStudyCandidates(); $("studyPieces").replaceChildren();
+  $("benchTrioPieces").replaceChildren();
   resetGuidedScenarios(); resetGuidedDesign();
   if (!keepFitTargets) resetGuidedFit();
-  invalidate(["bodyCheck", "bind", ...boundOperations, "study", "scenario", "outfit", ...(keepImport ? [] : ["garmentcode"])]);
+  invalidate(["bodyCheck", "bind", ...boundOperations, "benchTrio", "study", "scenario", "outfit", ...(keepImport ? [] : ["garmentcode"])]);
   $("patternName").textContent = "No pattern loaded.";
   $("target").replaceChildren(); const base = document.createElement("option"); base.value = "";
   base.textContent = "Pattern default (preserve explicit piece choices)"; $("target").append(base);

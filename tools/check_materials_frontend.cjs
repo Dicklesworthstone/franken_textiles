@@ -360,6 +360,77 @@ function benchTrioDownload() {
   return {...manifest,download:{files,archive_base64:Buffer.from([80,75,3,4,1,2,3]).toString('base64'),archive_sha256:'03'.repeat(32)}};
 }
 
+// Binding doubles exercise transport and refusals only. Bench physics belongs to Rust.
+function benchTrioWorkerInputs() {
+  return {type:'benchTrio',request:1,
+    pattern:' {"pieces":[{"id":"front","fabric":{}},{"id":"back","x":-0.0},{"id":"lining","fabric":{}},{"id":"trim","sim":false}]}\n',
+    benchInputs:{woven_linen:' {"form":"woven","x":1.0}\n',bovine_leather:'{"form":"hide"}',
+      performance_knit:'{"form":"knit","structure":{"archetype":"performance_knit"}}'}};
+}
+function benchTrioWorkerBindings(calls) {
+  return {default:async()=>{},material_bench_ingest:input=>{
+    calls.push(input);
+    const id=JSON.parse(input).form,hash=({woven:'01',hide:'02',knit:'03'})[id].repeat(32);
+    return JSON.stringify({report:{schema:'ftx-bench-ingest-report/1',material:{id},material_sha256:hash,
+      synthetic_lab_only:true,real_specimen_qualified:false},material:{capabilities:{mechanical_coefficients:{ready:true}}},
+      selection_json:`{"id":"${id}","expected_sha256":"${hash}","record":{"x":-0.0,"y":1.0}}`});
+  },material_bind:(pattern,changes)=>{
+    calls.push([pattern,changes]);
+    const c=JSON.parse(changes);
+    const pieces=JSON.parse(pattern).pieces.map(p=>({piece_id:p.id,inherited_default:!p.fabric&&!c.pieces?.[p.id],
+      material_sha256:(c.pieces?.[p.id]||(!p.fabric&&c.default))?.expected_sha256||'unchanged'}));
+    return JSON.stringify({geometry_changed:false,pieces,drape_materials_without_self_contact:{ready:true},
+      drape_materials_with_self_contact:{ready:false,refusal:{message:'missing unlike-sheet friction'}}});
+  }};
+}
+test('bench trio worker binds frozen alternatives separately to original inherited or explicit panels',async()=>{
+  for (const benchPieces of [[],['trim','front','back']]) {
+    const calls=[],w=await workerModule({bindings:benchTrioWorkerBindings(calls)});
+    const msg={...benchTrioWorkerInputs(),benchPieces},r=await w.send(msg);
+    assert.equal(r.type,'result',r.message);
+    const {result,files}=r,study=JSON.parse(result.study_request_json);
+    assert.equal(result.schema,'ftx-bench-trio-study/1');assert.equal(study.schema,'ftx-material-study/1');
+    assert.equal(result.fit_claim,false);assert.equal(result.empirical_validation_claim,false);
+    assert.deepEqual(plain(result.target_piece_ids),benchPieces.length?['front','back','trim']:['back','trim']);
+    assert.deepEqual(plain(result.simulated_target_piece_ids),benchPieces.length?['front','back']:['back']);
+    assert.equal(files.find(f=>f.name==='study-request.json').text,result.study_request_json);
+    assert.equal(files.find(f=>f.name==='original-pattern.json').text,msg.pattern);
+    assert.deepEqual(study.variants.map(v=>v.key),['baseline',...Object.keys(msg.benchInputs)]);
+    assert.deepEqual(study.variants[0].changes,{schema:'ftx-material-bindings/1'});
+    for(const [i,row] of result.archetypes.entries()){
+      const input=msg.benchInputs[row.archetype],changes=study.variants[i+1].changes;
+      assert.equal(calls[2*i],input);assert.deepEqual(calls[2*i+1],[msg.pattern,row.changes_json]);
+      assert.ok(result.study_request_json.includes(row.changes_json));assert.match(row.changes_json,/"x":-0\.0,"y":1\.0/);
+      assert.equal(files.find(f=>f.name===row.archetype+'/observations.json').text,input);
+      assert.equal(row.simulation_ready,true);assert.equal(row.drape_materials_with_self_contact.ready,false);
+      assert.equal(row.drape_materials_with_self_contact.refusal.message,'missing unlike-sheet friction');
+      assert.equal(row.real_specimen_qualified,false);assert.equal(row.synthetic_lab_only,true);
+      if(benchPieces.length){
+        assert.deepEqual(Object.keys(changes.pieces),['front','back','trim']);assert.equal(changes.default,undefined);
+        for(const sel of Object.values(changes.pieces))assert.equal(sel.expected_sha256,row.material_sha256);
+      }else assert.equal(changes.default.expected_sha256,row.material_sha256);
+    }
+    assert.equal(calls.length,6);
+  }
+});
+test('bench trio worker refuses inactive, misidentified, oversized and partially failed studies atomically',async()=>{
+  for(const [mutate,reason] of [
+    [m=>m.benchPieces=['trim'],/simulated source/],
+    [m=>m.pattern='{"pieces":[{"id":"shell","fabric":{}},{"id":"trim","sim":false}]}',/simulated source/],
+    [m=>m.benchPieces=['front','front'],/unique/],[m=>m.benchPieces=['front','other'],/Unknown/],
+    [m=>m.benchInputs.bovine_leather='{"form":"woven"}',/bovine_leather/],
+    [m=>m.benchInputs.performance_knit='{"form":"knit","structure":{"archetype":"woven_linen"}}',/performance_knit/],
+    [m=>m.benchInputs.woven_linen='é'.repeat(2*1024*1024+1),/4 MiB/],
+    [(m,b)=>{const bind=b.material_bind;b.material_bind=(p,c)=>c.includes('"knit"')?'{"pieces":[],"geometry_changed":false}':bind(p,c);},/performance_knit: Material binding/],
+    [(m,b)=>{const ingest=b.material_bench_ingest;b.material_bench_ingest=s=>{if(s.includes('"knit"'))throw Error('CHECK refused');return ingest(s);};},/performance_knit: CHECK refused/]
+  ]){
+    const msg=benchTrioWorkerInputs(),bindings=benchTrioWorkerBindings([]);mutate(msg,bindings);
+    const w=await workerModule({bindings}),r=await w.send(msg);
+    assert.equal(r.type,'error');assert.match(r.message,reason);assert.equal(r.files,undefined);
+    assert.equal(w.sent.some(x=>x.type==='result'),false);
+  }
+});
+
 test('complete bench binder worker preserves all three exact worksheets, certificates and one ZIP',async()=>{
   const bundle=benchTrioDownload(),request=' {"preset":"plan-25-trio"}\n',calls=[];
   const w=await workerModule({bindings:{default:async()=>{},material_bench_kit:input=>{calls.push(input);return JSON.stringify(bundle);}}});
@@ -1661,7 +1732,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
   const ids = [...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'materials.html must not contain duplicate element IDs');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
-  for(const id of ['studyPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials'])
+  for(const id of ['studyPieces','benchTrioPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
   e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
@@ -9027,6 +9098,78 @@ test('guided choices reach body scenarios without a study file and preserve the 
   const link=descendants(s).find(n=>n.download==='body-input.json');
   assert.equal(await p.blobs.get(link.href).text(),body);
   p.e.guidedGap.value='3';p.e.guidedGap.handlers.input();assert.equal(s.hidden,true);assert.equal(p.live.size,0);
+});
+
+const trioInputs = { benchLinen:'woven_linen', benchLeather:'bovine_leather', benchKnit:'performance_knit' };
+function selectTrioFiles(p, scope) {
+  p.e.studyMode.value='trio'; p.e.studyMode.handlers.change();
+  p.e.benchTrioTarget.value=scope; p.e.benchTrioTarget.handlers.change();
+  for (const [id,key] of Object.entries(trioInputs)) {
+    p.select(id,` {"archetype":"${key}","reading":1.0,"offset":-0.0}\n`); p.e[id].handlers.change();
+  }
+}
+
+test('bench trio page carries exact configurations into manufacturing and body studies without altering the shortlist or uploaded study',async()=>{
+  const pattern=' {"pieces":[{"id":"front","offset":-0.0},{"id":"lining"}],"source":18446744073709551615}\n';
+  const p=await pageModule(); p.select('patternFile',pattern); await p.e.patternFile.onchange(); guidedControls(p);
+  const saved=guidedSelection('d','shortlist'); await addGuidedSelection(p,saved);
+  p.e.guidedDesign.checked=true; p.e.guidedDesign.handlers.change();
+  const uploaded=' {"schema":"ftx-material-study/1","variants":[]}\n';
+  p.select('studyRequest',uploaded); p.e.studyRequest.handlers.change();
+  selectTrioFiles(p,'pieces');
+  assert.equal(p.e.benchTrio.disabled,true); assert.equal(p.e.study.disabled,true);
+  p.e.benchTrioPieces.children[0].selected=true; p.e.benchTrioPieces.handlers.change();
+  assert.equal(p.e.benchTrio.disabled,false); await p.e.benchTrio.onclick();
+  const prep=p.current().messages.at(-1);
+  assert.equal(prep.type,'benchTrio',p.e.error.textContent); assert.equal(prep.pattern,pattern);
+  assert.deepEqual(plain(prep.benchPieces),['front']);
+  for(const key of Object.values(trioInputs)) assert.equal(prep.benchInputs[key],` {"archetype":"${key}","reading":1.0,"offset":-0.0}\n`);
+  const archetypes=Object.values(trioInputs).map((key,i)=>({archetype:key,material_id:key,synthetic_lab_only:true,
+    simulation_ready:true,drape_materials_with_self_contact:{ready:false,refusal:{message:'Missing pair evidence'}},
+    changes_json:`{"schema":"ftx-material-bindings/1","pieces":{"front":${guidedSelection('abc'[i],key)}}}`}));
+  p.emit({schema:'ftx-bench-trio-study/1',archetypes,target_piece_ids:['front'],simulated_target_piece_ids:['front']},
+    [{name:'study-request.json',text:'{}'}]);
+  assert.equal(p.e.study.disabled,false); assert.equal(p.e.saveStudy.disabled,false);
+  assert.match(p.e.benchTrioStatus.textContent,/three alternatives/);
+  assert.ok(descendants(p.e.benchTrioReview).some(x=>x.textContent==='Missing pair evidence'));
+  p.select('scenarioRequest','{"options":{"self_contact":null}}'); p.e.scenarioRequest.handlers.change();
+  p.select('scenarioBody','{"measurements":{}}'); p.e.scenarioBody.handlers.change();
+  p.e.studyBodySource.value='request'; p.e.studyBodySource.handlers.change();
+  p.e.body.files=[new Blob([new Uint8Array([1,2])])]; p.e.body.handlers.change();
+  for(const op of ['study','scenario']) {
+    assert.equal(p.e[op].disabled,false); await p.e[op].onclick(); const sent=p.current().messages.at(-1);
+    assert.equal(sent.type,op,p.e.error.textContent); assert.equal(sent.pattern,pattern);
+    const study=JSON.parse(sent.studyRequest); assert.equal(study.schema,'ftx-material-study/1');
+    assert.deepEqual(study.variants.map(v=>v.key),['baseline',...Object.values(trioInputs)]);
+    assert.ok(study.cutting); for(const row of archetypes) assert.ok(sent.studyRequest.includes(row.changes_json));
+    if(op==='study') p.emit(studyReport()); else p.emit(scenarioReport());
+  }
+  p.e.benchLeather.handlers.change();
+  assert.equal(p.e.scenario.disabled,true); assert.equal(p.e.saveStudy.disabled,true); assert.equal(p.live.size,0);
+  assert.equal(p.e.benchTrioReview.children.length,0);
+  assert.equal(section(p,'Fresh drape and heat alternatives').hidden,true);
+  assert.equal(p.e.guidedDesign.checked,true); p.e.guidedDesign.checked=false;
+  for(const mode of ['guided','file']) {
+    p.e.studyMode.value=mode; p.e.studyMode.handlers.change(); await p.e.study.onclick();
+    const raw=p.current().messages.at(-1).studyRequest;
+    if(mode==='guided') assert.ok(raw.includes(saved)); else assert.equal(raw,uploaded);
+    p.emit(studyReport());
+  }
+});
+
+test('bench trio page checks file budgets before reading and cancels pending preparation after a target or pattern edit',async()=>{
+  const p=await pageModule(); await p.load(); guidedControls(p); selectTrioFiles(p,'default');
+  let reads=0; p.e.benchLinen.files=[{size:4194305,arrayBuffer:async()=>{reads++;}}];
+  await p.e.benchTrio.onclick(); assert.equal(reads,0); assert.match(p.e.error.textContent,/4 MiB/);
+  const wait=deferred(),old=p.current();
+  p.e.benchLinen.files=[{size:2,arrayBuffer:()=>wait.promise}]; p.e.benchLinen.handlers.change();
+  const pending=p.e.benchTrio.onclick(); p.e.benchTrioTarget.value='all'; p.e.benchTrioTarget.handlers.change();
+  wait.resolve(utf8Buffer('{}')); await pending;
+  assert.equal(old.dead,true); assert.equal(old.messages.length,0); p.ready();
+  await p.e.benchTrio.onclick(); const active=p.current();
+  assert.deepEqual(plain(active.messages.at(-1).benchPieces),['front','lining']);
+  await p.load(); assert.equal(active.dead,true); assert.equal(p.e.study.disabled,true);
+  assert.equal(p.e.benchTrioPieces.children.length,2);
 });
 
 test('switching guided and complete-file study modes preserves each source without mixing policies', async () => {

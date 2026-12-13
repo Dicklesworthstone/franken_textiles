@@ -167,11 +167,94 @@ Comparison covers admitted whole-item offers only. Unknown or excluded offers ar
 }
 function budget(msg) {
   let bytes = 0;
-  for (const value of [...Object.values(msg), ...Object.values(msg.outfit || {})]) {
+  for (const value of [...Object.values(msg), ...Object.values(msg.outfit || {}),
+    ...Object.values(msg.benchInputs || {}), ...Object.values(msg.benchPieces || {})]) {
     if (typeof value === "string") bytes += new TextEncoder().encode(value).byteLength;
   }
   if (bytes > 64 * 1024 * 1024) throw Error("Combined JSON inputs exceed 64 MiB.");
   if (msg.bytes?.byteLength > 256 * 1024 * 1024) throw Error("Body model exceeds 256 MiB.");
+}
+
+// Keep Rust's frozen JSON verbatim. Re-encoding selection numbers in JS can invalidate
+// a material digest. Every variant starts from the original pattern, including its lining.
+function benchTrio({ pattern, benchInputs, benchPieces = [] }) {
+  if (typeof ftx.material_bench_ingest !== "function" || typeof ftx.material_bind !== "function") {
+    throw Error("Rebuild web/pkg: bench ingestion and material binding are required.");
+  }
+  const forms = { woven_linen: "woven", bovine_leather: "hide", performance_knit: "knit" };
+  const size = text => new TextEncoder().encode(text).byteLength;
+  if (!benchInputs || Object.keys(benchInputs).length !== 3 || Object.keys(forms).some(key =>
+      typeof benchInputs[key] !== "string" || size(benchInputs[key]) > 4 * 1024 * 1024)) {
+    throw Error("Provide three bench observation files, each up to 4 MiB.");
+  }
+  const pieces = typeof pattern === "string" && json(pattern)?.pieces;
+  if (!Array.isArray(pieces) || !pieces.length || pieces.length > 4096 ||
+      !Array.isArray(benchPieces) || benchPieces.length > pieces.length ||
+      benchPieces.some(id => typeof id !== "string" || !id.trim()) ||
+      new Set(benchPieces).size !== benchPieces.length) {
+    throw Error("Choose unique source piece IDs on a pattern with 1–4096 pieces.");
+  }
+  const selected = new Set(benchPieces);
+  const targets = pieces.filter(p => selected.size ? selected.has(p.id) : !Object.hasOwn(p, "fabric"));
+  if (selected.size && targets.length !== selected.size) throw Error("Unknown source piece in the bench selection.");
+  const simulated = targets.filter(p => p.sim !== false);
+  if (!simulated.length) throw Error("The bench substitution must reach a simulated source piece. Select the shell pieces explicitly.");
+
+  const schema = '"schema":"ftx-material-bindings/1"';
+  const variants = [`{"key":"baseline","changes":{${schema}}}`];
+  const files = [file("original-pattern.json", pattern)], archetypes = [];
+  const limit = 16 * 1024 * 1024;
+  let bytes = 0;
+  for (const [archetype, form] of Object.entries(forms)) {
+    const input = benchInputs[archetype];
+    try {
+      const obs = json(input);
+      if (obs?.form !== form || (obs.structure && Object.hasOwn(obs.structure, "archetype") &&
+          obs.structure.archetype !== archetype)) throw Error(`Expected ${form} observations with a matching archetype.`);
+      const raw = ftx.material_bench_ingest(input);
+      const { report, material, selection_json: selection } = json(raw);
+      const mechanics = material?.capabilities?.mechanical_coefficients;
+      if (report?.schema !== "ftx-bench-ingest-report/1" || typeof selection !== "string" ||
+          !report.material_sha256 || json(selection).expected_sha256 !== report.material_sha256 ||
+          typeof mechanics?.ready !== "boolean") throw Error("Rebuild web/pkg: incomplete frozen bench selection.");
+
+      // Check multiplication before repeating an embedded selection over many panels.
+      if (bytes + size(selection) * (selected.size || 1) > limit) throw Error("Bench study request exceeds 16 MiB.");
+      const edit = selected.size
+        ? `"pieces":{${targets.map(p => JSON.stringify(p.id) + ":" + selection).join(",")}}`
+        : `"default":${selection}`;
+      const changes = `{${schema},${edit}}`;
+      bytes += size(changes);
+      if (bytes > limit) throw Error("Bench study request exceeds 16 MiB.");
+      const binding = ftx.material_bind(pattern, changes);
+      const bound = json(binding);
+      const assignments = new Map(bound.pieces.map(p => [p.piece_id, p]));
+      if (bound.geometry_changed !== false || targets.some(p =>
+          assignments.get(p.id)?.material_sha256 !== report.material_sha256 ||
+          assignments.get(p.id).inherited_default !== !selected.size)) {
+        throw Error("Material binding did not apply the frozen selection to every requested piece.");
+      }
+      const status = ({ ready, refusal }) => ({ ready, refusal });
+      archetypes.push({ archetype, changes_json: changes, material_id: report.material.id,
+        material_sha256: report.material_sha256, synthetic_lab_only: report.synthetic_lab_only,
+        real_specimen_qualified: report.real_specimen_qualified,
+        simulation_ready: mechanics.ready, mechanics_refusal: mechanics.refusal ?? null,
+        drape_materials_without_self_contact: status(bound.drape_materials_without_self_contact),
+        drape_materials_with_self_contact: status(bound.drape_materials_with_self_contact) });
+      variants.push(`{"key":"${archetype}","changes":${changes}}`);
+      files.push(file(`${archetype}/observations.json`, input), file(`${archetype}/ingest_report.json`, raw),
+        file(`${archetype}/binding_report.json`, binding));
+    } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError) throw e;
+      throw Error(`${archetype}: ${e.message || e}`);
+    }
+  }
+  const study = `{"schema":"ftx-material-study/1","variants":[${variants.join(",")}]}`;
+  if (size(study) > limit) throw Error("Bench study request exceeds 16 MiB.");
+  files.unshift(file("study-request.json", study));
+  return { files, result: { schema: "ftx-bench-trio-study/1", study_request_json: study,
+    target_piece_ids: targets.map(p => p.id), simulated_target_piece_ids: simulated.map(p => p.id),
+    archetypes, fit_claim: false, empirical_validation_claim: false, hardware_execution_authorized: false } };
 }
 
 self.onmessage = async ({ data: msg }) => {
@@ -545,6 +628,9 @@ self.onmessage = async ({ data: msg }) => {
         files = [file("bench-doe-report.json", raw), file("bench-doe-input.json", msg.benchRequest)];
         break;
       }
+      case "benchTrio":
+        ({ result, files } = benchTrio(msg));
+        break;
       case "benchIngest": {
         if (typeof ftx.material_bench_ingest !== "function") throw Error("Rebuild web/pkg: missing material_bench_ingest.");
         raw = ftx.material_bench_ingest(msg.benchRequest);
