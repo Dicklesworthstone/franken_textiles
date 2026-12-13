@@ -201,6 +201,8 @@ pub struct WrapPlacement {
     /// point (`x0`, this y) on the part's axis, +x toward the wearer's right and +y to the front turned
     /// `theta_deg` about the axis; `radius` is unused. `None`: the cylinder wrap.
     pub plane_y0: Option<f64>,
+    /// Optional loose folds around the entire torso circumference, before relaxation.
+    pub flutes: Option<u8>,
 }
 
 /// The isometric wrap of one instance's 2D points (mm) into metres (spec 04 §3.3–3.4).
@@ -232,8 +234,54 @@ pub(crate) fn drafted(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec2> {
         .collect()
 }
 
+/// Tangent circular arcs with alternating signed curvature (spec 04 §3.3.1).
+/// Each arc spans the same *length* on the cut as on the reference cylinder.
+fn fluted(points: &[Vec2], p: &WrapPlacement, count: u8, k: f64) -> Vec<Vec3> {
+    use ftx_core::det::{sin, sin_cos};
+    let step = std::f64::consts::PI / f64::from(count);
+    let slope = 2.2 / step;
+    let theta0 = p.theta_deg.to_radians();
+    let f = p.frame;
+    let radial = |angle| {
+        let (s, c) = sin_cos(angle);
+        f.front * c + f.lat * s
+    };
+    let section = |roll: f64| {
+        let turn = roll * step;
+        let scale = p.radius / roll;
+        let radii = [scale / (1. + slope), scale / (1. - slope)];
+        // The two arc centres and their common end are collinear. Project
+        // their separation onto the perpendicular to each centre's ray.
+        let span = (radii[0] - radii[1]) / sin(turn);
+        let centres = [
+            span * sin(1.1 * roll - turn / 2.),
+            span * sin(1.1 * roll + turn / 2.),
+        ];
+        move |theta: f64| {
+            let i = (theta / step).round();
+            let j = (i as i64 & 1) as usize;
+            let axis = theta0 + roll * (i * step - theta0);
+            let offset = (theta - i * step) * p.radius / radii[j];
+            radial(axis) * centres[j] + radial(axis + offset) * radii[j]
+        }
+    };
+    let curve = section(k);
+    let origin = if k == 1. {
+        f.origin
+    } else {
+        f.origin + (section(1.)(theta0) - curve(theta0))
+    };
+    points
+        .iter()
+        .map(|q| origin + f.up * (p.h0 + q.y) + curve(theta0 + (q.x - p.x0) / p.radius))
+        .collect()
+}
+
 /// The reference's `body.wrap` of drafted-frame points, in mm (no own-side rule, no mirroring).
 pub(crate) fn wrap_drafted(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec3> {
+    if let Some(count) = p.flutes {
+        return fluted(points, p, count, 1.);
+    }
     let f = &p.frame;
     let theta0 = p.theta_deg.to_radians();
     if let Some(y0) = p.plane_y0 {
@@ -270,6 +318,17 @@ pub fn roll_points(points: &[Vec2], p: &WrapPlacement, k: f64) -> Vec<Vec3> {
         return wrap_points(points, p);
     }
     let pts = drafted(points, p);
+    if let Some(count) = p.flutes {
+        return fluted(&pts, p, count, k.max(1e-6))
+            .into_iter()
+            .map(|mut v| {
+                if p.mirrored {
+                    v.x = -v.x;
+                }
+                v * MM
+            })
+            .collect();
+    }
     let f = &p.frame;
     let kk = k.max(1e-6) / p.radius;
     let column: Vec<Vec2> = pts.iter().map(|q| Vec2::new(p.x0, q.y)).collect();

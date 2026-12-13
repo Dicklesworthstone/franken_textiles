@@ -380,6 +380,21 @@ pub fn placements(
                 "Supply a positive radius_mm or choose clearance_mm that gives a positive radius.",
             ));
         }
+        let flutes = match num("flutes")? {
+            None => None,
+            Some(n)
+                if part == "torso" && !plane && (4.0..=32.0).contains(&n) && n.fract() == 0.0 =>
+            {
+                Some(n as u8)
+            }
+            Some(_) => {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!("{id}: flutes requires a torso wrap and an integer count from 4 to 32"),
+                )
+                .repair("Omit flutes for a cylinder, a limb or a level panel."));
+            }
+        };
         // A level piece is no wrapped torso panel: it never laps a mirror.
         torso_piece.push((part == "torso" && !plane).then_some(inst.piece_index));
         part_names.push(part);
@@ -395,6 +410,7 @@ pub fn placements(
                 && part == "leg",
             own_side_left: physical == Some(Side::L) && part == "leg",
             plane_y0: plane.then_some(y0),
+            flutes,
         });
     }
     layer_lapped_pairs(mesh, &torso_piece, &mut out);
@@ -5079,6 +5095,50 @@ mod grain_tests {
         }
         fn section_radius(&self, _: &str, _: f64) -> f64 {
             80.0
+        }
+    }
+
+    #[test]
+    fn fluted_wrap_closes_and_preserves_cut_length_through_roll() {
+        let skirt = |n: f64, plane: bool, part: &str| {
+            let mut piece = physical_panel("skirt", part, None);
+            piece["placement"]["flutes"] = json!(n);
+            piece["placement"]["plane"] = json!(plane);
+            Pattern::new(json!({"schema":"fabric-pattern/1","units":"mm",
+                "pieces":[piece],"seams":[]}))
+        };
+        let mesh = build_garment(&skirt(10., false, "torso"), 12.).unwrap();
+        for (n, plane, part) in [
+            (3., false, "torso"),
+            (33., false, "torso"),
+            (6.5, false, "torso"),
+            (6., true, "torso"),
+            (6., false, "arm"),
+        ] {
+            assert!(placements(&skirt(n, plane, part), &mesh, &DummyFrames).is_err());
+        }
+        for n in [4., 9., 32.] {
+            let p = placements(&skirt(n, false, "torso"), &mesh, &DummyFrames).unwrap()[0];
+            let length = std::f64::consts::TAU * p.radius;
+            let cut: Vec<_> = (-8192..=8192)
+                .map(|i| Vec2::new(p.x0 + length * f64::from(i) / 16384., 0.))
+                .collect();
+            let wrapped = wrap_points(&cut, &p);
+            assert!((wrapped[0] - wrapped[16384]).norm() < 1e-12);
+            let r = |v: &Vec3| v.x.hypot(v.y);
+            assert!(wrapped.iter().map(r).fold(0., f64::max) > 0.82 * p.radius * MM);
+            assert!(wrapped.iter().map(r).fold(1., f64::min) < 0.8 * p.radius * MM);
+            for k in [0., 0.5, 0.999999, 1.] {
+                let path = roll_points(&cut, &p, k);
+                assert!((path[8192] - wrapped[8192]).norm() < 1e-9);
+                for pair in path.windows(2) {
+                    let ratio = (pair[1] - pair[0]).norm() * 16384. / (length * MM);
+                    assert!((ratio - 1.).abs() < 1e-5);
+                }
+                if k > 0.99 {
+                    assert!((path[0] - wrapped[0]).norm() < 1e-6);
+                }
+            }
         }
     }
 

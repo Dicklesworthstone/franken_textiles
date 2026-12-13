@@ -1179,6 +1179,7 @@ mod tests {
                 own_side: false,
                 own_side_left: false,
                 plane_y0: None,
+                flutes: None,
             })
             .collect();
         let board = board_layout(&mesh);

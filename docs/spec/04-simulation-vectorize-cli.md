@@ -262,6 +262,21 @@ The wrap preserves arclength along x at radius R and along y exactly. The tested
 - leg: `1.05·thigh / 2π`. If the point's world z > origin_z − 20 mm, also clear the pelvis: let xj = |origin.x|. Take
   `reach = |cy| + b·√(1 − (xj/a)²)` if a > xj, else b. Then `r = max(r, reach, a − xj)`.
 
+#### 3.3.1 Optional fluted start (native)
+
+On a torso wrap, `placement.flutes` may give an integer count N from 4 through 32 around the
+whole circumference. Omit it for the reference cylinder. A full skirt placed on that cylinder
+can retain a round hoop at its hem even with a two-to-one gather at the waist (§5.4).
+Use the same N and R on adjoining panels. R still specifies the length of the cut divided by 2π.
+
+Keep h and θ above. In the (front, lat) plane turn the unit tangent of the circle through a
+triangle wave of amplitude 1.1 radians, zero at θ = 0, rising to its first maximum at π/(2N).
+This gives alternating convex and concave circular arcs, each πR/N long, tangent at their
+joins and centred symmetrically about the torso. The amplitude is an initial pose choice.
+It adds no rest curvature, forces or constraints. In the roll (§3.6) keep the wrapped anchor
+column fixed and scale the tangent angles relative to θ0 by max(k, 1e-6). At k = 1 use the
+wrap exactly. The usual relaxation, admission and contact checks still apply.
+
 ### 3.4 Mirrored instances and the leg midline
 
 - A mirrored instance (the `.L` copy of a cut-2 piece) is handled in four steps: mirror its 2D x, wrap as a right
