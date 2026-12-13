@@ -65,6 +65,9 @@ const lookOf = (outfit: string, garment: string, wearer: Wearer): DrapeLook =>
 // The solver records the cloth names per cut piece. These display swatches
 // change reflection and surface grain only, never the simulated material.
 const finishes: Record<string, DrapeLook["fabric"]> = {
+  // The sundress's plain cotton display weave, undyed and without the print.
+  "white cotton": { colour: "#f3efe6", lining: "#eee9dd", sheen: "#fffaf0", weave: "plain",
+    yarnPitchMm: .7, thickness: .0012, nap: .3, wrinkleMm: 14 },
   "tan leather": LOOKS.viking["tunic@toddler-2y"].fabric,
   suede: { ...wool("#4f3a28", "#907a5c"), nap: .57, normalDepth: .22, wrinkleScale: .24 },
   "yellow satin": { ...wool("#d9a62a", "#fbdb81"), finish: "silk", nap: .58, roughness: .45,
@@ -132,7 +135,9 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const cloths = shown.cloths && { ...shown.cloths, finishes,
     continuousBand: outfit.id === "renaissance-dress" ? "stomacher" : undefined,
     colours: { ...shown.cloths.colours, "tan leather": finishes["tan leather"].colour } };
-  const base = outfit.id === "viking" && shown.garment === WHOLE ? LOOKS.viking.undertunic : look;
+  const base = shown.garment === "shirt" && shown.cloths?.colours["white cotton"]
+    ? { ...look, fabric: finishes["white cotton"] }
+    : outfit.id === "viking" && shown.garment === WHOLE ? LOOKS.viking.undertunic : look;
   const size = WEARERS.find(w => w.id === wearer)!;
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;

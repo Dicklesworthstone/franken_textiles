@@ -192,6 +192,38 @@ function dressSurface(m: T.MeshStandardMaterial, kind: string, grain: T.Texture)
   };
 }
 
+/** Soft contact below the two soles supplements the long directional shadow.
+ * Coordinates here are already rotated into the studio's y-up frame. */
+function shoeShadows(group: T.Group, soles: T.BufferGeometry, disposables: { dispose(): void }[]) {
+  const xyz = soles.getAttribute("position"), point = new T.Vector3();
+  soles.computeBoundingBox();
+  const floor = soles.boundingBox!.min.y, middle = soles.boundingBox!.getCenter(point).x;
+  const feet = [new T.Box3(), new T.Box3()];
+  for (let i = 0; i < xyz.count; i++) {
+    point.fromBufferAttribute(xyz, i);
+    if (point.y < floor + .001) feet[Number(point.x > middle)].expandByPoint(point);
+  }
+  const shape = new T.PlaneGeometry(2, 2, 24, 32), positions = shape.getAttribute("position");
+  const rgba = new T.BufferAttribute(new Float32Array(4 * positions.count), 4);
+  for (let i = 0; i < positions.count; i++) {
+    const r = Math.hypot(positions.getX(i), positions.getY(i));
+    rgba.setXYZW(i, 1, 1, 1, 1 - T.MathUtils.smoothstep(r, .34, 1));
+  }
+  shape.setAttribute("color", rgba);
+  const shade = new T.MeshBasicMaterial({ color: 0x0b0704, vertexColors: true, transparent: true,
+    opacity: .55, depthWrite: false, toneMapped: false });
+  disposables.push(shape, shade);
+  for (const foot of feet) {
+    if (foot.isEmpty()) continue;
+    const size = foot.getSize(point), patch = new T.Mesh(shape, shade);
+    foot.getCenter(patch.position);
+    patch.position.y = floor - .00025;
+    patch.rotation.x = -Math.PI / 2;
+    patch.scale.set(size.x/2 + .035, size.z/2 + .042, 1);
+    group.add(patch);
+  }
+}
+
 /** Turn the modelled pieces upright with the body. */
 function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
   const group = new T.Group(), grain = trimGrain();
@@ -205,6 +237,7 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
     if (["cloth", "felt", "leather"].includes(part.material)) dressSurface(m, part.material, grain);
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
     disposables.push(g, m);
+    if (part.id === "sole") shoeShadows(group, g, disposables);
     if (part.material === "fur") group.add(furPile(g, part.colour, disposables, part.pile));
   }
   return group;
