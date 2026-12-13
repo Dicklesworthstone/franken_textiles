@@ -97,7 +97,7 @@ ftx-materials calibrate-friction SLIDING.json [--allow-estimates]
 ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]
 ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR
 ftx-materials bench-ingest OBSERVATIONS.json [--out NEW.json]
-ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]
+ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]
 ftx-materials thermal-transient STACK.json
 ftx-materials thermal-compression HISTORY.json
 ftx-materials thermal-vapor STACK.json
@@ -518,9 +518,7 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
             let mut pattern: Option<&str> = None;
             let mut measurements: Option<&str> = None;
             let mut out: Option<&str> = None;
-            let mut scenario: Option<&str> = None;
-            let mut model: Option<&str> = None;
-            let mut nedo_weights: Option<&str> = None;
+            let mut options = bench::TrioOptions::default();
             let mut i = 0;
             while i < rest.len() {
                 match rest[i] {
@@ -549,17 +547,21 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                         out = Some(v);
                         i += 2;
                     }
-                    "--scenario" | "--model" | "--nedo-weights" => {
+                    "--pieces" | "--scenario" | "--model" | "--nedo-weights" => {
                         let Some(v) = rest.get(i + 1).filter(|v| !v.starts_with("--")) else {
                             return Err(invalid(format!(
-                                "bench-ingest-trio {} requires a path",
+                                "bench-ingest-trio {} requires a value",
                                 rest[i]
                             )));
                         };
-                        match rest[i] {
-                            "--scenario" => scenario = Some(v),
-                            "--model" => model = Some(v),
-                            _ => nedo_weights = Some(v),
+                        let slot = match rest[i] {
+                            "--pieces" => &mut options.pieces,
+                            "--scenario" => &mut options.scenario,
+                            "--model" => &mut options.model,
+                            _ => &mut options.nedo_weights,
+                        };
+                        if slot.replace(*v).is_some() {
+                            return Err(invalid(format!("duplicate option {}", rest[i])));
                         }
                         i += 2;
                     }
@@ -581,18 +583,10 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                 (dir, pattern, measurements, out)
             else {
                 return Err(invalid(
-                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]",
+                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]",
                 ));
             };
-            bench::bench_ingest_trio(
-                dir,
-                pattern,
-                measurements,
-                out,
-                scenario,
-                model,
-                nedo_weights,
-            )
+            bench::bench_ingest_trio(dir, pattern, measurements, out, options)
         }
         ["freeze", id] | ["freeze", id, "--allow-estimates"] => {
             let snapshot = catalog()?.resolve(&Selection {
