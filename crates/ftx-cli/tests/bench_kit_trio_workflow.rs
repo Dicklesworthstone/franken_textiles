@@ -183,6 +183,195 @@ fn plan_25_trio_binder_emits_deterministic_7of7_rank_certificates_and_refuses_ov
 }
 
 #[test]
+fn trio_targets_explicit_shell_pieces_and_refuses_inert_substitutions() {
+    let work = fresh_temp_dir("explicit_shell");
+    std::fs::create_dir_all(&work).unwrap();
+    let (pat_path, meas_path) = oracle_bolero_fixture_files(&work);
+    let mut source: Value = serde_json::from_slice(&std::fs::read(&pat_path).unwrap()).unwrap();
+    for spec in plan_25_trio_specs() {
+        let observations = make_synthetic_observations(&spec.archetype, true);
+        std::fs::write(
+            work.join(format!("{}.json", spec.archetype)),
+            serde_json::to_vec(&observations).unwrap(),
+        )
+        .unwrap();
+    }
+    let original = ftx_pattern::material_bench_kit::ingest_bench_observations(
+        &make_synthetic_observations("woven_linen", true),
+    )
+    .unwrap();
+    let fabric = serde_json::json!({"material": original.selection});
+    source["fabric"] = fabric.clone();
+    for piece in source["pieces"].as_array_mut().unwrap() {
+        piece["fabric"] = fabric.clone();
+    }
+    let pieces = source["pieces"].as_array().unwrap();
+    let ids: Vec<_> = pieces.iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert!(ids.len() >= 3);
+    let active: Vec<_> = pieces.iter().filter(|p| p["sim"] != false)
+        .map(|p| p["id"].as_str().unwrap()).take(2).collect();
+    assert_eq!(active.len(), 2);
+    std::fs::write(&pat_path, serde_json::to_vec(&source).unwrap()).unwrap();
+    let run = |standalone: bool, target: Option<&str>, out: &std::path::Path| {
+        let mut command = if standalone {
+            Command::new(ftx_materials_bin())
+        } else {
+            let mut command = Command::new(ftx_bin());
+            command.args(["materials", "--json"]);
+            command
+        };
+        command.arg("bench-ingest-trio").arg(&work)
+            .arg("--pattern").arg(&pat_path)
+            .arg("--measurements").arg(&meas_path)
+            .arg("--out").arg(out);
+        if let Some(target) = target {
+            command.args(["--pieces", target]);
+        }
+        command.output().unwrap()
+    };
+    let refused = work.join("refused");
+    let duplicate = serde_json::to_string(&[ids[0], ids[0]]).unwrap();
+    for target in [None, Some("[]"), Some(&duplicate[..]), Some(r#"["unknown"]"#)] {
+        let output = run(true, target, &refused);
+        assert!(!output.status.success(), "accepted {target:?}");
+        assert!(!refused.exists());
+    }
+    let targets = serde_json::to_string(&[active[1], active[0]]).unwrap();
+    for standalone in [false, true] {
+        let out = work.join(format!("shell-{standalone}"));
+        let output = run(standalone, Some(&targets), &out);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let read = |path: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(out.join(path)).unwrap()).unwrap()
+        };
+        let summary = read("trio_ingest_report.json");
+        assert_eq!(summary["target_piece_ids"], serde_json::json!(active));
+        assert_eq!(summary["simulated_target_piece_ids"], summary["target_piece_ids"]);
+        let study = read("study_request.json");
+        for variant in &study["variants"].as_array().unwrap()[1..] {
+            let arch = variant["key"].as_str().unwrap();
+            let bound = read(&format!("{arch}/bound_pattern.json"));
+            let selected = read(&format!("{arch}/selection.json"));
+            let mut expected = source.clone();
+            for piece in expected["pieces"].as_array_mut().unwrap() {
+                if active.contains(&piece["id"].as_str().unwrap()) {
+                    piece["fabric"]["material"] = selected.clone();
+                }
+            }
+            assert_eq!(bound, expected);
+            let changes: ftx_pattern::material_binding::Changes =
+                serde_json::from_value(variant["changes"].clone()).unwrap();
+            let replay = changes.apply(&ftx_pattern::Pattern::new(source.clone())).unwrap();
+            assert_eq!(replay["pattern"], bound);
+        }
+    }
+
+    // An excluded piece inheriting the default cannot turn a no-op into a simulated swap.
+    let mut excluded = source.clone();
+    excluded["pieces"][0].as_object_mut().unwrap().remove("fabric");
+    excluded["pieces"][0]["sim"] = Value::Bool(false);
+    std::fs::write(&pat_path, serde_json::to_vec(&excluded).unwrap()).unwrap();
+    let trim = serde_json::to_string(&[ids[0]]).unwrap();
+    for target in [None, Some(trim.as_str())] {
+        let output = run(true, target, &refused);
+        assert!(!output.status.success());
+        assert!(!refused.exists());
+    }
+}
+
+#[test]
+fn trio_executes_the_declared_consumers_and_preserves_replay_and_unknowns() {
+    let work = fresh_temp_dir("mass");
+    std::fs::create_dir_all(&work).unwrap();
+    let (_, measurements) = oracle_bolero_fixture_files(&work);
+    for spec in plan_25_trio_specs() {
+        let obs = make_synthetic_observations(&spec.archetype, true);
+        std::fs::write(
+            work.join(format!("{}.json", spec.archetype)),
+            serde_json::to_vec(&obs).unwrap(),
+        )
+        .unwrap();
+    }
+    // Two 20 x 100 mm panels, no allowance. The original has thickness but no areal mass.
+    let pattern = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/materials/synthetic-sewing-pattern.json"
+    );
+    let options = work.join("options.json");
+    let run = |standalone: bool, settings: &Value, output: &std::path::Path| {
+        std::fs::write(&options, serde_json::to_vec(settings).unwrap()).unwrap();
+        let mut command = if standalone {
+            Command::new(ftx_materials_bin())
+        } else {
+            let mut cmd = Command::new(ftx_bin());
+            cmd.args(["materials", "--json"]);
+            cmd
+        };
+        command
+            .arg("bench-ingest-trio")
+            .arg(&work)
+            .args(["--pattern", pattern, "--measurements"])
+            .arg(&measurements)
+            .arg("--study-options")
+            .arg(&options)
+            .arg("--out")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let mut settings = serde_json::json!({
+        "schema":"ftx-material-study/1",
+        "assembly_mass":{"schema":"ftx-assembly-mass/1","inventory_complete":true,
+                         "seam_allowance_mm":0.0,"extras":[]}
+    });
+    for complete in [true, false] {
+        settings["assembly_mass"]["inventory_complete"] = Value::Bool(complete);
+        let out = work.join(format!("mass-{complete}"));
+        let result = run(complete, &settings, &out);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let bytes = std::fs::read(out.join("material_study.json")).unwrap();
+        let report: Value = serde_json::from_slice(&bytes).unwrap();
+        let summary: Value = serde_json::from_slice(
+            &std::fs::read(out.join("trio_ingest_report.json")).unwrap(),
+        ).unwrap();
+        assert_eq!(summary["simulation"]["status"], "not_requested");
+        assert_eq!(summary["manufacturing"]["report_sha256"], sha256_hex(&bytes));
+        let rows = report["alternatives"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for row in rows {
+            let density = match row["key"].as_str().unwrap() {
+                "baseline" => {
+                    assert!(row["metrics"]["assembly_mass_kg"].is_null());
+                    continue;
+                }
+                "woven_linen" => 0.210,
+                "bovine_leather" => 0.850,
+                "performance_knit" => 0.240,
+                key => panic!("unexpected variant {key}"),
+            };
+            let sheet = &row["assembly_mass"]["result"]["sheet_mass"]["kg"];
+            assert!((sheet.as_f64().unwrap() - 0.004 * density).abs() < 1e-12);
+            assert_eq!(row["metrics"]["assembly_mass_kg"].is_number(), complete);
+        }
+        let replay = Command::new(ftx_materials_bin())
+            .arg("study")
+            .arg(out.join("source_pattern.json"))
+            .arg(out.join("study_request.json"))
+            .output()
+            .unwrap();
+        assert!(replay.status.success());
+        assert_eq!(serde_json::from_slice::<Value>(&replay.stdout).unwrap(), report);
+    }
+    for key in ["variants", "designs", "combinations", "screened", "unknown"] {
+        let mut bad = settings.clone();
+        bad[key] = serde_json::json!([]);
+        let out = work.join(key);
+        assert!(!run(true, &bad, &out).status.success());
+        assert!(!out.exists());
+    }
+}
+
+#[test]
 fn bench_ingest_trio_prepares_fixed_jacket_inputs_and_enforces_negative_controls() {
     let work = fresh_temp_dir("ingest_work");
     std::fs::create_dir_all(&work).unwrap();

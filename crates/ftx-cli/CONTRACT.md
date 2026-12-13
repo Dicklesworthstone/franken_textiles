@@ -15,8 +15,32 @@ scenarios and scenario matrices retain their existing numerical budgets, motion 
 contracts. An available study report may contain refused alternatives; those refusals
 are retained and never converted to successful simulations or wearer-fit claims.
 
-Each substitution changes the default material through `ftx-material-bindings/1`.
-Explicit lining/cuff selections and pair-friction evidence are preserved and validated by
+Use `--study-options OPTIONS.json` with a fixed-pattern `ftx-material-study/1` document
+containing the desired consumers and optional comparison policy. Omit alternative sources
+and design controls. The command inserts the baseline and three frozen variants into
+`study_request.json`. Without a scenario this runs the ordinary manufacturing study and
+saves `material_study.json`. With a scenario the same consumers run inside the existing
+scenario study. For example, the following request tracks sheet mass while keeping
+the mass of the complete garment unknown until the full inventory is declared.
+
+```json
+{
+  "schema": "ftx-material-study/1",
+  "assembly_mass": {
+    "schema": "ftx-assembly-mass/1",
+    "inventory_complete": false,
+    "extras": []
+  }
+}
+```
+
+By default each substitution changes the pattern default. For an explicitly assigned shell,
+pass e.g. `--pieces '["front","back"]'` to replace exactly those source IDs through
+`ftx-material-bindings/1` while retaining the original default. A named edit needs a
+source-bearing default. Empty, repeated or unknown IDs refuse. At least one targeted piece
+must participate in simulation, even in default mode. The report lists all targeted IDs and
+the simulated subset in source order. Untargeted selections and pair-friction evidence are
+preserved and validated by
 the same binding and mechanical authorities as ordinary studies. `simulation_ready`
 describes complete bound-pattern mechanical admission under default numerical options;
 the requested scenario has its own recorded outcomes. The new output directory retains

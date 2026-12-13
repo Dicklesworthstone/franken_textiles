@@ -3,6 +3,7 @@
 //! 3-archetype lab binder (`--preset plan-25-trio`), fail-closed observation ingestion
 //! (`bench-ingest`), and trio-to-fixed-jacket replay (`bench-ingest-trio`).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use ftx_core::{Refusal, RefusalCode, det, receipt::sha256_hex};
@@ -244,6 +245,64 @@ fn find_archetype_observations(dir: &Path, archetype: &str) -> Result<String, Re
     )))
 }
 
+#[derive(Default)]
+pub(super) struct TrioOptions<'a> {
+    pub(super) pieces: Option<&'a str>,
+    pub(super) study_options: Option<&'a str>,
+    pub(super) scenario: Option<&'a str>,
+    pub(super) model: Option<&'a str>,
+    pub(super) nedo_weights: Option<&'a str>,
+}
+
+/// The same source IDs must receive all three substitutions. A changed default that only
+/// reaches excluded trim would otherwise compare the original simulated cloth three times.
+fn substitution_targets<'a>(
+    pattern: &'a Pattern,
+    requested: Option<&[String]>,
+) -> Result<(Vec<&'a str>, Vec<&'a str>), Refusal> {
+    let mut pending = BTreeSet::new();
+    if let Some(ids) = requested {
+        if !(1..=4096).contains(&ids.len()) {
+            return Err(invalid("--pieces needs 1..4096 source piece IDs"));
+        }
+        for id in ids {
+            if id.trim().is_empty() || !pending.insert(id.as_str()) {
+                return Err(invalid("--pieces needs unique, nonempty source piece IDs"));
+            }
+        }
+    }
+    let mut targets = Vec::new();
+    let mut simulated = Vec::new();
+    let pieces = pattern.raw()["pieces"]
+        .as_array()
+        .ok_or_else(|| invalid("pattern needs source pieces"))?;
+    for piece in pieces {
+        let id = piece["id"]
+            .as_str()
+            .ok_or_else(|| invalid("source piece ID must be text"))?;
+        let targeted = if requested.is_some() {
+            pending.remove(id)
+        } else {
+            piece.get("fabric").is_none()
+        };
+        if targeted {
+            targets.push(id);
+            if piece["sim"] != false {
+                simulated.push(id);
+            }
+        }
+    }
+    if let Some(id) = pending.first() {
+        return Err(invalid(format!("unknown source piece {id}")));
+    }
+    if simulated.is_empty() {
+        return Err(invalid(
+            "no simulated piece receives the bench material; use --pieces with active source piece IDs",
+        ));
+    }
+    Ok((targets, simulated))
+}
+
 /// Ingest all 3 Plan §25.1 archetype observation JSONs through the unchanged fail-closed
 /// `ingest_bench_observations` pipeline, freeze their fixed-pattern bindings, and optionally run
 /// the ordinary fixed-body scenario study. Preparation alone never claims a completed solve.
@@ -252,10 +311,15 @@ pub(super) fn bench_ingest_trio(
     pattern_path: &str,
     measurements_path: &str,
     out_dir: &str,
-    scenario_path: Option<&str>,
-    model_path: Option<&str>,
-    nedo_weights_path: Option<&str>,
+    options: TrioOptions<'_>,
 ) -> Result<Value, Refusal> {
+    let TrioOptions {
+        pieces,
+        study_options,
+        scenario: scenario_path,
+        model: model_path,
+        nedo_weights: nedo_weights_path,
+    } = options;
     if scenario_path.is_some() != model_path.is_some() {
         return Err(invalid(
             "bench-ingest-trio replay requires both --scenario and --model",
@@ -279,6 +343,10 @@ pub(super) fn bench_ingest_trio(
         )));
     }
     let piece_count = pattern_val["pieces"].as_array().map_or(0, Vec::len);
+    let requested = pieces
+        .map(|raw| serde_json::from_str::<Vec<String>>(raw).map_err(invalid))
+        .transpose()?;
+    let (target_ids, simulated_ids) = substitution_targets(&pattern, requested.as_deref())?;
 
     let meas_raw_text = read_with_budget(measurements_path, &mut remaining)?;
     let measurements_sha256 = sha256_hex(meas_raw_text.as_bytes());
@@ -291,6 +359,9 @@ pub(super) fn bench_ingest_trio(
     let specs = plan_25_trio_specs();
     let db = catalog()?;
     let mut ingested = Vec::with_capacity(specs.len());
+    // Explicit targeting embeds one complete record per piece. Bound the expansion
+    // before cloning, independently of the size of the three input files.
+    let mut selection_budget = 16 * 1024 * 1024_usize;
     let mut variants = Vec::with_capacity(specs.len() + 1);
     variants.push(Variant {
         key: "baseline".into(),
@@ -320,13 +391,27 @@ pub(super) fn bench_ingest_trio(
         let mechanics = report
             .material
             .mechanics(report.selection.allow_estimates)?;
-        let changes = Changes {
+        let copies = if requested.is_some() { target_ids.len() } else { 1 };
+        let bytes = serde_json::to_vec(&report.selection).map_err(invalid)?.len();
+        selection_budget = selection_budget
+            .checked_sub(bytes.saturating_mul(copies))
+            .ok_or_else(|| Refusal::new(
+                RefusalCode::BudgetExceeded,
+                "expanded bench selections exceed 16 MiB",
+            ))?;
+        let mut changes = Changes {
             schema: "ftx-material-bindings/1".into(),
-            default: Some(report.selection.clone()),
             ..Changes::default()
         };
-        // This authority freezes and validates retained lining/cuff assignments too. A default
-        // substitution cannot silently erase them or replace their pair-friction observations.
+        if requested.is_some() {
+            changes.pieces = target_ids
+                .iter()
+                .map(|&id| (id.to_owned(), report.selection.clone()))
+                .collect();
+        } else {
+            changes.default = Some(report.selection.clone());
+        }
+        // Validate untouched linings and cuffs through the same binding as the final study.
         let binding = changes.apply(&pattern)?;
         let bound = Pattern::new(binding["pattern"].clone());
         let readiness = material_readiness.and_then(|()| {
@@ -351,7 +436,28 @@ pub(super) fn bench_ingest_trio(
         ));
     }
 
-    let study_input = json!({"schema":"ftx-material-study/1", "variants":variants});
+    // The caller owns inventory, process conditions, and comparison objectives. Only the
+    // frozen bench inputs may choose alternatives, and a trio never alters garment geometry.
+    let mut study_input = if let Some(path) = study_options {
+        let raw = read_with_budget(path, &mut remaining)?;
+        let input: Value = serde_json::from_str(&raw).map_err(invalid)?;
+        if input["schema"] != "ftx-material-study/1"
+            || [
+                "variants", "screened", "combinations", "designs", "design_fit",
+                "design_grid", "design_adaptive",
+            ].iter().any(|field| input.get(*field).is_some())
+        {
+            return Err(invalid(
+                "--study-options needs ftx-material-study/1 consumer settings without variants, screening, combinations or designs",
+            ));
+        }
+        input
+    } else {
+        json!({"schema":"ftx-material-study/1"})
+    };
+    study_input["variants"] = serde_json::to_value(variants).map_err(invalid)?;
+    let request: StudyRequest = serde_json::from_value(study_input.clone()).map_err(invalid)?;
+    let mut manufacturing = None;
     let mut simulation = json!({"status":"not_requested"});
     let mut scenario_raw_text = None;
     if let (Some(scenario_path), Some(model_path)) = (scenario_path, model_path) {
@@ -365,7 +471,6 @@ pub(super) fn bench_ingest_trio(
             "bench body model exceeds 512 MiB",
         )?;
         let model_sha256 = sha256_hex(&model_bytes);
-        let request: StudyRequest = serde_json::from_value(study_input.clone()).map_err(invalid)?;
         let result = super::scenario::run_inputs(
             pattern_val,
             request,
@@ -380,6 +485,8 @@ pub(super) fn bench_ingest_trio(
             "scenario_path":scenario_path, "scenario_input_sha256":sha256_hex(raw.as_bytes()),
             "model_path":model_path, "model_sha256":model_sha256});
         scenario_raw_text = Some(raw);
+    } else if study_options.is_some() {
+        manufacturing = Some(serde_json::to_value(request.evaluate(&pattern)?).map_err(invalid)?);
     }
 
     // No outputs are published until all observations, bindings and requested study admission pass.
@@ -461,7 +568,7 @@ pub(super) fn bench_ingest_trio(
         }));
     }
 
-    let summary = json!({
+    let mut summary = json!({
         "schema": BENCH_TRIO_INGEST_REPORT_SCHEMA,
         "source_dir": dir,
         "out_dir": out_dir,
@@ -483,7 +590,13 @@ pub(super) fn bench_ingest_trio(
             "body_input_json": "body_input.json",
             "study_request_json": "study_request.json"
         },
-        "substitution_scope": "default_material; explicit piece selections and pair-friction evidence are retained",
+        "substitution_scope": if requested.is_some() {
+            "named_pieces; default, other source selections and pair-friction evidence are retained"
+        } else {
+            "default_material; explicit piece selections and pair-friction evidence are retained"
+        },
+        "target_piece_ids": target_ids,
+        "simulated_target_piece_ids": simulated_ids,
         "simulation_readiness_basis": "complete bound-pattern mechanical admission with default numerical options; actual scenario outcomes are reported separately",
         "all_simulation_ready": all_simulation_ready,
         "all_real_specimen_qualified": all_real_specimen_qualified,
@@ -492,6 +605,13 @@ pub(super) fn bench_ingest_trio(
         "empirical_validation_claim": false,
         "hardware_execution_authorized": false
     });
+    if let Some(result) = manufacturing {
+        let digest = write_pretty_json(&root.join("material_study.json"), &result)?;
+        summary["manufacturing"] = json!({
+            "status": "available", "report_path": "material_study.json",
+            "report_sha256": digest, "result": result,
+        });
+    }
     write_pretty_json(&root.join("trio_ingest_report.json"), &summary)?;
     Ok(summary)
 }
