@@ -5,6 +5,24 @@ import * as THREE from "three";
 
 export type WeaveKind = "twill" | "plain";
 
+/** At a grazing angle a triangle can cover only one MSAA sample. Depth
+ * extrapolated at the pixel centre can put the lining or the form in
+ * front of an opaque sleeve. Interpolate at a covered point instead.
+ * Both mounted views use ordinary WebGL depth, with no depth bias. */
+export function useCoveredDepth(material: THREE.Material) {
+  const compile = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => key + "-covered-depth";
+  material.onBeforeCompile = (shader, renderer) => {
+    compile(shader, renderer);
+    // Divide after interpolation so this also works on the perspective live camera.
+    shader.vertexShader = "centroid out vec2 coveredZW;\n" + shader.vertexShader.replace(
+      "#include <project_vertex>", "#include <project_vertex>\ncoveredZW = gl_Position.zw;");
+    shader.fragmentShader = "centroid in vec2 coveredZW;\n" + shader.fragmentShader.replace(
+      "#include <opaque_fragment>", "#include <opaque_fragment>\ngl_FragDepth = .5 * (coveredZW.x / coveredZW.y) + .5;");
+  };
+}
+
 const THREADS = 12;   // divisible by the plain (2) and twill (3) repeats
 const SIZE = 384;     // 32 texels per yarn
 

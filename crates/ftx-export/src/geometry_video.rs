@@ -255,7 +255,8 @@ pub struct PanelWrinkleDiagnostics {
     pub mid_band_frac: f64,
     /// Fraction of AC curvature 2D-DCT energy (`ku + kv >= 2`) in high frequencies (`r > 0.45`, fine wrinkles / ringing).
     pub high_band_frac: f64,
-    /// Ratio of horizontal (`ku > kv`) to vertical (`kv > ku`) AC energy (>1 means vertical folds along warp).
+    /// AC energy projected onto the flat u and v axes, as a ratio. These
+    /// axes need not coincide with the textile's warp and weft.
     pub anisotropy_u_over_v: f64,
     /// Dominant AC fold spatial wavelength on the flat pattern in millimetres.
     pub dominant_wavelength_mm: f64,
@@ -2067,7 +2068,7 @@ fn panel_residuals(
     Ok(())
 }
 
-/// Analyze per-panel 2D-DCT spatial wavelengths, warp/weft fold anisotropy, high-frequency
+/// Analyze per-panel 2D-DCT spatial wavelengths, pattern-axis fold anisotropy, high-frequency
 /// ringing ratio, and optional temporal high-frequency flicker between `prev_frame` and `frame`.
 pub fn analyze_wrinkle_spectrum(
     atlas: &PatternAtlas,
@@ -2112,8 +2113,6 @@ pub fn analyze_wrinkle_spectrum(
         let mut e_low = 0.0_f64;
         let mut e_mid = 0.0_f64;
         let mut e_high = 0.0_f64;
-        let mut e_u_dom = 0.0_f64;
-        let mut e_v_dom = 0.0_f64;
         let mut dt_total = 0.0_f64;
         let mut dt_high = 0.0_f64;
         let mut mode_energy = vec![0.0_f64; block_len];
@@ -2156,11 +2155,6 @@ pub fn analyze_wrinkle_spectrum(
                     } else {
                         e_high += e;
                     }
-                    if nu > nv {
-                        e_u_dom += e;
-                    } else if nv > nu {
-                        e_v_dom += e;
-                    }
                     if let Some(dp) = &dct_prev {
                         let diff = dct_cur[idx] - dp[idx];
                         let de = diff * diff;
@@ -2181,11 +2175,6 @@ pub fn analyze_wrinkle_spectrum(
         let low_band_frac = fraction(e_low);
         let mid_band_frac = fraction(e_mid);
         let high_band_frac = fraction(e_high);
-        let anisotropy_u_over_v = if spatial {
-            e_u_dom / e_v_dom.max(1e-18)
-        } else {
-            0.0
-        };
         let temporal_hf_flicker = if dt_total > noise {
             dt_high / dt_total
         } else {
@@ -2195,18 +2184,27 @@ pub fn analyze_wrinkle_spectrum(
         // Exclude the DC and first axial modes from the reported bands.
         let mut best_idx = 0_usize;
         let mut best_e = -1.0_f64;
+        let (mut e_u, mut e_v) = (0.0, 0.0);
         for kv in 0..p.h {
+            let v2 = (kv as f64 / panel_span_v_mm).powi(2);
             for ku in 0..p.w {
                 if ku + kv < 2 {
                     continue;
                 }
                 let idx = kv * p.w + ku;
+                // Project each mode by squared direction cosines. A diagonal
+                // wave contributes to both axes, even on non-square texels.
+                let u2 = (ku as f64 / panel_span_u_mm).powi(2);
+                let energy = mode_energy[idx] / (u2 + v2);
+                e_u += energy * u2;
+                e_v += energy * v2;
                 if mode_energy[idx] > best_e {
                     best_e = mode_energy[idx];
                     best_idx = idx;
                 }
             }
         }
+        let anisotropy_u_over_v = if spatial { e_u / e_v.max(1e-18) } else { 0.0 };
         let dominant_wavelength_mm = if spatial && best_e > 0.0 {
             let ku = (best_idx % p.w) as f64;
             let kv = (best_idx / p.w) as f64;
@@ -2556,6 +2554,36 @@ mod tests {
                         .unwrap();
                 assert_eq!(comparison.panels[0].temporal_hf_flicker > 0.999, reversed);
             }
+        }
+    }
+
+    #[test]
+    fn oblique_modes_share_energy_in_physical_pattern_axes() {
+        let (mut mesh, _, _) = synthetic_two_panel_garment();
+        mesh.vertices = 144;
+        mesh.panels.remove("back");
+        mesh.seams.clear();
+        mesh.triangles.retain(|t| t[0] < 144);
+        for (ku, kv, aspect) in [(4.0, 4.0, 1.0), (4.0, 2.0, 1.05), (2.0, 4.0, 1.0)] {
+            let uv: Vec<_> = (0..144)
+                .map(|i| [f64::from(i % 12) * 0.01, f64::from(i / 12) * 0.01 / aspect])
+                .collect();
+            let atlas = build_pattern_atlas(&mesh, &uv, 12, 12, None).unwrap();
+            let wave: Vec<_> = uv
+                .iter()
+                .enumerate()
+                .map(|(i, &[x, y])| {
+                    let phase = |j: usize| (j as f64 + 0.5) * std::f64::consts::PI / 12.0;
+                    [
+                        x,
+                        y,
+                        0.002 * det::cos(ku * phase(i % 12)) * det::cos(kv * phase(i / 12)),
+                    ]
+                })
+                .collect();
+            let report = analyze_wrinkle_spectrum(&atlas, &mesh, &wave, None, 0, None).unwrap();
+            let expected = (ku / (kv * aspect)).powi(2);
+            assert!((report.panels[0].anisotropy_u_over_v - expected).abs() < 1e-6);
         }
     }
 

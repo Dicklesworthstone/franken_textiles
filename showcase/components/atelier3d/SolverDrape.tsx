@@ -7,11 +7,11 @@ import { fullControls } from "./viewControls";
 import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
 import {cuttingTable,sampleIndex} from "../construction/replay";
-import { dressCloth, unfoldCords } from "./garment";
+import { dressCloth, unfoldCords, type CuffFinish } from "./garment";
 import { makeTrim, type RecordedTrim } from "./trim";
 import { insetDisplayForm } from "./cloth";
 import { MATERIALS } from "../doll/materials";
-import type { Fabric } from "./weave";
+import { useCoveredDepth, type Fabric } from "./weave";
 import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
 import "./solver-drape.css";
 
@@ -25,8 +25,11 @@ import "./solver-drape.css";
 
 export interface DrapeInfo { frames: number; phases: { fold: number; zip: number; sew: number; drape: number }; sourceFrames: number[] }
 /** Where the camera looks (metres above the floor), half the height it shows, and its angle round the form. */
-export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; footwear?: boolean; elevation?: number }
-export interface DrapeLook { fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string }
+export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; footwear?: boolean; elevation?: number; cuffPanel?: string }
+export interface DrapeLook {
+  fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string;
+  cuffs?: (flat: Float32Array, panels: Package["panels"], seams: Package["seams"]) => CuffFinish;
+}
 type Pose = (yaw: number, targetCm: number, spanCm: number) => void;
 declare global { interface Window { ftxHussarFrame?: Pose; ftxDressFrameDrape?: Pose; ftxMakingFrame?: Pose } }
 
@@ -418,13 +421,13 @@ export default function SolverDrape(props: SolverDrapeProps) {
   const latest = useRef({ ...props, frame, tinted }), began = useRef(0), offered = useRef(false);
   const fail = useRef(() => { setFailed(true); play(false); latest.current.onFailure?.(); });
 
-  // Hats and footwear exist only on the dressed frame. Selecting either during a
+  // Applied trim and accessories are inspected on the dressed frame. Selecting one during a
   // replay should take the visitor there, even on a second click. Apply
   // the frame and camera together to avoid drawing the old cut in between.
   useEffect(() => {
     const selected = props.view !== latest.current.view;
     const view = props.views[props.view.preset];
-    const finish = info && selected && (view?.headwear || view?.footwear);
+    const finish = info && selected && (view?.headwear || view?.footwear || view?.cuffPanel);
     const index = finish ? info.frames - 1 : frame;
     latest.current = { ...props, frame: index, tinted };
     if (finish) { play(false); setFrame(index); }
@@ -493,6 +496,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       studio.key.shadow.autoUpdate = false;
     }
     const form = formMaterial(), body = new T.BufferGeometry();
+    if (wardrobe) useCoveredDepth(form);
     const disposables: { dispose(): void }[] = [];
     // The camera shows `span` either side of its target vertically and at least `reach` either side horizontally.
     let span = 0.5, reach = 0.34, aspect = 1, steered = false;
@@ -644,6 +648,19 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const feet = extras?.children.filter(p => ["sole", "boots", "shoes", "gaiters"].includes(p.name));
       const footBounds = feet?.length ? feet.reduce((bounds, p) => bounds.expandByObject(p), new T.Box3()) : null;
       const frameForm = (view:DrapeView) => {
+        const sleeve = view.cuffPanel && pack.panels[view.cuffPanel];
+        if (sleeve && dressed && garment) {
+          const uv = garment.shell.geometry.getAttribute("cuffUv");
+          const bounds = new T.Box3(), point = new T.Vector3();
+          for (let i = sleeve[0]; uv && i < sleeve[1]; i++) {
+            if (uv.getY(i) < .11) bounds.expandByPoint(point.fromArray(sewn, 3*i));
+          }
+          if (!bounds.isEmpty()) {
+            const centre = bounds.getCenter(point);
+            orient(view.yaw, centre.y-stand.y, view.span, view.span, view.elevation, centre.x, centre.z);
+            return;
+          }
+        }
         if (view.footwear && footBounds && extras?.visible) {
           const centre = footBounds.getCenter(new T.Vector3()), size = footBounds.getSize(new T.Vector3());
           const tilt = view.elevation ?? .32, c = Math.abs(Math.cos(view.yaw)), s = Math.abs(Math.sin(view.yaw));
@@ -813,6 +830,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, panelFabrics, edge: look.edge ?? "hem",
+            cuffs: look.cuffs?.(flat, pack.panels, pack.seams),
             roundOutline: wardrobe, form: () => wardrobe && mount.visible ? surface : undefined });
           garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;
           trim.colour(look.cord, look.button, next.cloths?.trims);

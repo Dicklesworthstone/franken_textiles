@@ -19,7 +19,7 @@ import "./hussar.css";
 const Scene = dynamic(() => import("./HussarDrape"), { ssr: false });
 const svgPath = sampler.pieces[0].decor[0].pts.map(([x, y], i) => `${i ? "L" : "M"}${x} ${36 - y}`).join(" ");
 const source = "https://sfhm.se/wp-content/uploads/2025/04/SFHM_skriftserie_Svenska_armens_uniformer_del_1_kavalleriet.pdf#page=21";
-const cameras = ["Jacket", "Chest", "Reverse", "Figure"] as const satisfies readonly Framing[];
+const cameras = ["Jacket", "Chest", "Cuff", "Reverse", "Figure"] as const satisfies readonly Framing[];
 const excluded = drape.scope.excluded_instances?.length ?? 0;
 const gating: readonly string[] = drape.gating;
 const advisories = drape.flags.filter(flag => !gating.includes(flag));
@@ -71,7 +71,7 @@ export default function HussarLab() {
     </aside></div>
     <details className="hu-method" open><summary>What the solver did, and what is drawn <span>{drape.gating.length ? "Reported with flags" : "Settled"}</span></summary>
       <p>The jacket on the form is the output of the FrankenTextiles cloth solver, replayed. {drape.instances.length} panels of the published pattern were wrapped round a synthetic adult form (stature 178 cm, chest 100 cm, waist 86 cm, arms {drape.armDeg}° from the side), sewn along their seams over {drape.phases.sew} steps and left to hang under gravity for {drape.phases.drape}. The replay shows the solver’s own positions.</p>
-      <p>The front fastens with loops and buttons. The solver closes it as a seam and checks the jacket against both the body and its own panels throughout sewing and gravity. The shell uses a 1 mm cloth contact setting. The drape covers the jacket shell; the cuffs{excluded ? ` (${excluded} pieces)` : ""}, facings, breeches, cap and pelisse are in the printable pattern.</p>
+      <p>The solver joins the front edges and checks the shell against the body and itself through sewing and gravity, with 1 mm cloth contact. The 3D replay maps the pointed cuffs{excluded ? ` (${excluded} pieces)` : ""} onto the sleeves. The cuffs and lining are surface finishes. The printable pattern also includes the facings, breeches, cap and pelisse.</p>
       <p>Each panel bends on its own section of the cutting table, then the view cuts to the solver’s checked starting position on the form. The cord and buttons follow their marks on the pattern.</p>
       <p>The cut was refined by draping it and looking. Trial drapes of the first draft pulled tight across the shoulder blades, so three allowances were let out: 14 mm each side of the side-back seams at the armscye, 10 mm on each front and side-back panel at the underarm, and 14 mm on each half of the upper sleeve, lowering its cap. In those trials the 95th-percentile edge strain fell from 9.5% to 6.3%, and the seams the solver called distorted from six to two. The PDF is the revised cut.</p>
       <p>The cloth stands in for a lined wool ({(drape.fabric.areal_kg_m2 * 1000).toFixed(0)} g/m², bending {drape.fabric.bending_Nm} N·m). Edge strain over the whole jacket runs from {drape.edgeStrainPercent.min}% to +{drape.edgeStrainPercent.max}%.</p>

@@ -487,6 +487,7 @@ export default function GeometryVideoLab() {
   const [weldSeams, setWeldSeams] = useState(true);
   const [simulate420, setSimulate420] = useState(false);
   const [injectRinging, setInjectRinging] = useState(false);
+  const [inspectDecoded, setInspectDecoded] = useState(false);
   const [lumaPackedView, setLumaPackedView] = useState(false);
   const [useWebGpu, setUseWebGpu] = useState(false);
   const [webGpuUnsupported, setWebGpuUnsupported] = useState(false);
@@ -581,25 +582,30 @@ export default function GeometryVideoLab() {
     return noisy;
   }, [exhibit, frameIdx, injectRinging]);
 
+  const previewOptions = useMemo(() => ({
+    freqCutoff, bits, harmonicGutter, simulate420, weldSeams,
+  }), [freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+
   const decoded = useMemo<PreviewFrame | null>(() => {
     if (!exhibit || !activeFrame) return null;
     const reference = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
-    const frame = encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, {
-      freqCutoff,
-      bits,
-      harmonicGutter,
-      simulate420,
-      weldSeams,
-    }, reference);
+    const frame = encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, previewOptions, reference);
     return { ...frame, viewBounds: computeSequenceBBox([reference], exhibit.meta.vertices) };
-  }, [exhibit, activeFrame, frameIdx, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+  }, [exhibit, activeFrame, frameIdx, previewOptions]);
 
+  const inspected = inspectDecoded ? decoded?.positions : activeFrame;
+  const prior = useMemo(() => {
+    if (!exhibit || frameIdx === 0) return null;
+    const prev = exhibit.frames[frameIdx - 1];
+    // Compare like with like. The synthetic disturbance is a one-frame impulse.
+    return inspectDecoded
+      ? encodeDecodeFrame(exhibit.atlas, exhibit.meta, prev, exhibit.bbox, previewOptions, prev).positions
+      : prev;
+  }, [exhibit, frameIdx, inspectDecoded, previewOptions]);
   const wrinkles = useMemo<WrinkleDiagnosticsReport | null>(() => {
-    if (!exhibit || !activeFrame) return null;
-    const idx = Math.min(frameIdx, exhibit.frames.length - 1);
-    const prev = idx > 0 ? exhibit.frames[idx - 1] : null;
-    return analyzeWrinkleSpectrum(exhibit.atlas, exhibit.meta, activeFrame, prev, idx, idx > 0 ? idx - 1 : null);
-  }, [exhibit, activeFrame, frameIdx]);
+    if (!exhibit || !inspected) return null;
+    return analyzeWrinkleSpectrum(exhibit.atlas, exhibit.meta, inspected, prior, frameIdx, prior ? frameIdx - 1 : null);
+  }, [exhibit, inspected, prior, frameIdx]);
 
   // Paint live RGB or 3W×H Luma-Packed Geometry Video atlas canvas.
   useEffect(() => {
@@ -923,7 +929,7 @@ export default function GeometryVideoLab() {
               />}
             </div>
             <div className="gv-card-foot">
-              Fabric bending stiffness piles energy into each panel&apos;s top-left corner (copper). High-frequency spikes reveal checkerboard ringing immediately.
+              This spectrum shows the position channels used for compression. Even a tilted flat panel produces strong coefficients here. The wrinkle diagnostics below remove the panel’s placement.
             </div>
           </article>
         </section>
@@ -1031,7 +1037,7 @@ export default function GeometryVideoLab() {
                 <input type="checkbox" checked={injectRinging} onChange={e => setInjectRinging(e.target.checked)} />
                 <span>
                   <strong>Inject synthetic ringing</strong>
-                  <small>Adds ±16 mm to the preview input. Seam matching, error reference and full-sequence runs use the original recording.</small>
+                  <small>Adds ±16 mm to the current frame only. The previous frame, seam matching, error reference and full-sequence runs use the original recording.</small>
                 </span>
               </label>
             </div>
@@ -1111,16 +1117,22 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
         <section className="gv-diag-grid" aria-label="Frequency-domain wrinkle diagnostics and corpus savings">
           <div className="gv-panel">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
-              <h2 style={{ margin: 0 }}>Frequency-Domain Wrinkle &amp; Ringing Diagnostics</h2>
+              <h2 style={{ margin: 0 }}>Wrinkles and ringing</h2>
               {wrinkles && (
                 <span className={`gv-badge ${wrinkles.anyRingingOrJitterFlag ? "is-alert" : "is-ok"}`}>
-                  {wrinkles.anyRingingOrJitterFlag ? "Ringing / HF Jitter Flagged" : "Clean Drape Spectrum"}
+                  {wrinkles.anyRingingOrJitterFlag ? "Ringing / HF Jitter Flagged" : "No high-frequency flag"}
                 </span>
               )}
             </div>
+            <div className="gv-group" role="group" aria-label="Wrinkle analysis" style={{ marginBottom: 10 }}>
+              <button type="button" className="gv-btn" aria-pressed={!inspectDecoded} onClick={() => setInspectDecoded(false)}>Preview input</button>
+              <button type="button" className="gv-btn" aria-pressed={inspectDecoded} onClick={() => setInspectDecoded(true)}>Decoded cloth</button>
+            </div>
             <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#414e53", lineHeight: 1.5 }}>
+              {inspectDecoded ? "The decoder uses the current settings for every frame. " : "These values describe the cloth before compression. "}
               Each panel’s spectrum shows departures from its best flat placement. λ is the strongest
-              wavelength along the pattern. A high-frequency signal can come from a fold or a numerical artifact.
+              wavelength along the pattern. The u/v ratio compares energy along the flat pattern axes,
+              which can differ from the grain. High frequencies can come from folds or numerical artifacts.
             </p>
             {wrinkles && (
               <table className="gv-bench-table" aria-label="Per-panel frequency-domain wrinkle diagnostics">
@@ -1154,7 +1166,7 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
                         {(p.highBandFrac * 100).toFixed(1)}%
                       </td>
                       <td style={{ color: p.temporalHfJitterSuspect ? "var(--rust)" : undefined }}>
-                        {(p.temporalHfFlicker * 100).toFixed(0)}%
+                        {wrinkles.prevFrameIndex === null ? "–" : (p.temporalHfFlicker * 100).toFixed(0) + "%"}
                       </td>
                       <td>{p.dominantWavelengthMm ? p.dominantWavelengthMm.toFixed(0) : "–"}</td>
                       <td>{!p.dominantWavelengthMm ? "–" : p.anisotropyUOverV > 99 ? ">99" : p.anisotropyUOverV.toFixed(2)}</td>

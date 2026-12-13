@@ -242,6 +242,36 @@ export function getDctTable(n: number): DctTable {
   return t;
 }
 
+// Multiply two row-major matrices into a panel. Four adjacent outputs
+// share each left-hand load. Keep each dot product in increasing k order
+// so quantization at a half step gives the very same stream bytes.
+function panelProduct(left: Float32Array | Float64Array, right: Float64Array,
+  out: Float32Array | Float64Array, w: number, h: number, inner: number,
+  transpose: "left" | "right" | "none") {
+  const row = transpose === "left" ? 1 : inner, stepA = transpose === "left" ? h : 1;
+  const col = transpose === "right" ? inner : 1, stepB = transpose === "right" ? 1 : w;
+  for (let y = 0; y < h; y++) {
+    let x = 0;
+    for (; x + 3 < w; x += 4) {
+      let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+      for (let k = 0, i = y*row, j = x*col; k < inner; k++, i += stepA, j += stepB) {
+        const a = left[i];
+        s0 += a * right[j];
+        s1 += a * right[j + col];
+        s2 += a * right[j + 2*col];
+        s3 += a * right[j + 3*col];
+      }
+      const dst = y*w + x;
+      out[dst] = s0; out[dst+1] = s1; out[dst+2] = s2; out[dst+3] = s3;
+    }
+    for (; x < w; x++) {
+      let sum = 0;
+      for (let k = 0; k < inner; k++) sum += left[y*row + k*stepA] * right[x*col + k*stepB];
+      out[y*w + x] = sum;
+    }
+  }
+}
+
 /** Orthonormal separable 2D DCT-II: src (H × W) -> dst (H × W). */
 export function dct2d(src: Float32Array | Float64Array, w: number, h: number, dst?: Float64Array): Float64Array {
   const out = dst && dst.length === w * h ? dst : new Float64Array(w * h);
@@ -249,23 +279,8 @@ export function dct2d(src: Float32Array | Float64Array, w: number, h: number, ds
   const tw = getDctTable(w).cos;
   const th = getDctTable(h).cos;
 
-  for (let y = 0; y < h; y++) {
-    const sRow = y * w;
-    for (let ku = 0; ku < w; ku++) {
-      const cRow = ku * w;
-      let sum = 0;
-      for (let x = 0; x < w; x++) sum += src[sRow + x] * tw[cRow + x];
-      tmp[sRow + ku] = sum;
-    }
-  }
-  for (let ku = 0; ku < w; ku++) {
-    for (let kv = 0; kv < h; kv++) {
-      const cRow = kv * h;
-      let sum = 0;
-      for (let y = 0; y < h; y++) sum += tmp[y * w + ku] * th[cRow + y];
-      out[kv * w + ku] = sum;
-    }
-  }
+  panelProduct(src, tw, tmp, w, h, w, "right");
+  panelProduct(th, tmp, out, w, h, h, "none");
   return out;
 }
 
@@ -276,21 +291,8 @@ export function idct2d(coeff: Float64Array, w: number, h: number, dst?: Float32A
   const tw = getDctTable(w).cos;
   const th = getDctTable(h).cos;
 
-  for (let ku = 0; ku < w; ku++) {
-    for (let y = 0; y < h; y++) {
-      let sum = 0;
-      for (let kv = 0; kv < h; kv++) sum += coeff[kv * w + ku] * th[kv * h + y];
-      tmp[y * w + ku] = sum;
-    }
-  }
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    for (let x = 0; x < w; x++) {
-      let sum = 0;
-      for (let ku = 0; ku < w; ku++) sum += tmp[row + ku] * tw[ku * w + x];
-      out[row + x] = sum;
-    }
-  }
+  panelProduct(th, coeff, tmp, w, h, h, "left");
+  panelProduct(tmp, tw, out, w, h, w, "none");
   return out;
 }
 
@@ -1105,7 +1107,7 @@ function panelResiduals(atlas: PatternAtlas, frame: ArrayLike<number>, previous:
   return { cur, prev };
 }
 
-/** Frequency-domain drape, wrinkle wavelength, warp/weft anisotropy, and numerical ringing diagnostics. */
+/** Frequency-domain drape, wrinkle wavelength, pattern-axis anisotropy, and numerical ringing diagnostics. */
 export function analyzeWrinkleSpectrum(
   atlas: PatternAtlas,
   mesh: GarmentMeshDescriptor,
@@ -1131,7 +1133,6 @@ export function analyzeWrinkleSpectrum(
     const spanVMm = p.h / p.scaleY * 1000;
 
     let eLow = 0, eMid = 0, eHigh = 0;
-    let eUDom = 0, eVDom = 0;
     let dtTotal = 0, dtHigh = 0;
     const modeEnergy = new Float64Array(blockLen);
 
@@ -1151,8 +1152,6 @@ export function analyzeWrinkleSpectrum(
           if (r <= 0.25) eLow += e;
           else if (r <= 0.45) eMid += e;
           else eHigh += e;
-          if (nu > nv) eUDom += e;
-          else if (nv > nu) eVDom += e;
           if (dctPrev) {
             const diff = dctCur[idx] - dctPrev[idx];
             const de = diff * diff;
@@ -1168,20 +1167,27 @@ export function analyzeWrinkleSpectrum(
     const lowBandFrac = eAc > noise ? eLow / eAc : 0;
     const midBandFrac = eAc > noise ? eMid / eAc : 0;
     const highBandFrac = eAc > noise ? eHigh / eAc : 0;
-    const anisotropyUOverV = eAc > noise ? eUDom / Math.max(1e-18, eVDom) : 0;
     const temporalHfFlicker = dtTotal > noise ? dtHigh / dtTotal : 0;
 
     let bestIdx = 0, bestE = -1;
+    let eU = 0, eV = 0;
     for (let kv = 0; kv < p.h; kv++) {
+      const v2 = (kv / spanVMm) ** 2;
       for (let ku = 0; ku < p.w; ku++) {
         if (ku + kv < 2) continue;
         const idx = kv * p.w + ku;
+        // Project onto the physical pattern axes. A diagonal contributes to both.
+        const u2 = (ku / spanUMm) ** 2;
+        const energy = modeEnergy[idx] / (u2 + v2);
+        eU += energy * u2;
+        eV += energy * v2;
         if (modeEnergy[idx] > bestE) {
           bestE = modeEnergy[idx];
           bestIdx = idx;
         }
       }
     }
+    const anisotropyUOverV = eAc > noise ? eU / Math.max(1e-18, eV) : 0;
     let dominantWavelengthMm = 0;
     if (eAc > noise && bestE > 0) {
       const ku = bestIdx % p.w;

@@ -18,6 +18,25 @@ before(async () => {
 after(async () => { await browser?.close(); });
 const opts = { userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0", viewport: { width: 1120, height: 820 } };
 
+test("wrinkle diagnostics distinguish the decoded cuffs from the unchanged input", async () => {
+  const page = await browser.newPage(opts);
+  try {
+    await page.goto(site + "/experiments/geometry-video/");
+    await page.getByRole("button", { name: /Toddler trousers/ }).click();
+    const panel = page.getByRole("table", { name: /Per-panel frequency/ });
+    const cuff = panel.getByRole("row").filter({ hasText: "cuff.L" });
+    const input = await cuff.innerText();
+    await page.getByRole("button", { name: "Decoded cloth", exact: true }).click();
+    const decoded = await cuff.innerText();
+    await page.locator("#gv-cutoff").press("Home");
+    assert.notEqual(await cuff.innerText(), decoded);
+    await page.getByRole("button", { name: "Preview input", exact: true }).click();
+    assert.equal(await cuff.innerText(), input);
+    await page.getByRole("button", { name: "Flat", exact: true }).click();
+    assert.equal(await cuff.locator("td").nth(3).innerText(), "–");
+  } finally { await page.close(); }
+});
+
 test("the costume viewer opens dressed at either size and can replay the cut", async () => {
   const page = await browser.newPage({ ...opts, reducedMotion: "no-preference" });
   const errors = [];
@@ -882,6 +901,9 @@ test("the hussar wardrobe connects the dressed figure, pattern front and native 
       assert.ok(controls.y+controls.height<=canvas.y+1 && canvas.y+canvas.height<=caption.y+1,
         "The entire cut has its own viewport between the controls and the caption");
     }
+    await replay.getByRole("button",{name:"Cuff",exact:true}).click();
+    const frame = replay.getByRole("slider",{name:"Sewing replay frame"});
+    assert.equal(await frame.inputValue(), await frame.getAttribute("max"));
     const file=p.getByRole("link",{name:"Download DST"});
     const dst=await file.evaluate(async a=>new Uint8Array(await (await fetch(a.href)).arrayBuffer()).slice(0,3).join(","));
     assert.equal(dst,"76,65,58"); // Tajima header begins with "LA:".

@@ -62,6 +62,20 @@ test("2D orthonormal DCT-II / IDCT-II round-trips to machine precision on non-sq
   assert.ok(maxErr < 1e-6, `DCT/IDCT round-trip maxErr=${maxErr}`);
 });
 
+test("odd panel widths preserve the last DCT mode and reuse supplied buffers", async () => {
+  const { dct2d, idct2d } = await loadTsModule("components/geometry-video/codec.ts");
+  const h = 5;
+  for (const w of [2, 5, 6, 7, 11]) {
+    const basis = (i, n) => Math.sqrt(2/n)*Math.cos(Math.PI*(2*i+1)*(n-1)/(2*n));
+    const input = Float64Array.from({ length: w*h }, (_,i) => basis(i%w,w)*basis(Math.floor(i/w),h));
+    const coeff = new Float64Array(w*h).fill(NaN), output = new Float32Array(w*h).fill(NaN);
+    assert.equal(dct2d(input, w, h, coeff), coeff);
+    assert.ok(coeff.every((v,i) => Math.abs(v - Number(i === w*h-1)) < 1e-12));
+    assert.equal(idct2d(coeff, w, h, output), output);
+    assert.ok(output.every((x,i) => Math.abs(x-input[i]) < 1e-7));
+  }
+});
+
 test("seam upload closes a three-panel junction, then reopens just the released edge", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
   const gpu = await loadTsModule("components/geometry-video/webgpuPlayer.ts");
@@ -208,6 +222,16 @@ test("a flat patch and a 24 mm wave keep their spectra under rotation and transl
     assert.equal(flicker(.0001), 0);
     assert.ok(flicker(-.0001) > .999);
     assert.throws(() => analyzeWrinkleSpectrum(atlas, mesh, plane.slice(3), null, 0), /vertex count/);
+  }
+  for (const [ku, kv, aspect] of [[4,4,1], [4,2,1.05], [2,4,1]]) {
+    const coords = uv.map((x,i) => i%2 ? x/aspect : x);
+    const layout = buildPatternAtlasFromUv(mesh, coords, n, n);
+    const phase = j => (j+.5)*Math.PI/n;
+    const wave = Array.from({ length: n*n }, (_,i) => [
+      coords[2*i], coords[2*i+1], .002*Math.cos(ku*phase(i%n))*Math.cos(kv*phase(Math.floor(i/n))),
+    ]).flat();
+    const p = analyzeWrinkleSpectrum(layout, mesh, wave, null, 0).panels[0];
+    assert.ok(Math.abs(p.anisotropyUOverV - (ku/(kv*aspect))**2) < 1e-6);
   }
 });
 
@@ -494,6 +518,13 @@ test("a satin panel keeps its own finish through refinement and the cut rim carr
     const edgeRed = Array.from(geo.index.array.slice(edge.start), i => geo.attributes.color.getX(i));
     assert.deepEqual(new Set(edgeRed), new Set([0, 1]));
     assert.equal(garment.materials[edge.materialIndex].vertexColors, true);
+    for (const material of garment.materials) {
+      const { vertexShader, fragmentShader } = THREE.ShaderLib[material.isMeshPhysicalMaterial ? "physical" : "standard"];
+      const program = { vertexShader, fragmentShader, uniforms: {} };
+      material.onBeforeCompile(program);
+      assert.equal(program.vertexShader.includes("centroid out vec2 coveredZW"), roundOutline);
+      assert.equal(program.fragmentShader.includes("gl_FragDepth = .5 * (coveredZW.x"), roundOutline);
+    }
     garment.dispose();
   }
 });
@@ -578,6 +609,7 @@ test("the 1761 dolman carries every cord and button on the live shell through be
   const matches = (layout, hash = h.source.pc2_sha256) => matchesTrim(layout, hash, triangles, h.display);
   assert.ok(matches(pack));
   assert.ok(!matches(pack, "other"));
+  for (const key of ["panels", "triangles", "cords", "buttons"]) assert.equal(matches({ ...pack, [key]: undefined }), false);
   const changed = structuredClone(pack);
   changed.triangles.reverse();
   assert.ok(!matches(changed));
@@ -627,6 +659,51 @@ test("the 1761 dolman carries every cord and button on the live shell through be
   assert.equal(poses[0], poses[2]);
   trim.dispose();
   shell.dispose();
+});
+
+test("both turned cuffs match the printable point and meet across the mirrored sleeve seams in live and replay charts", async () => {
+  const dir = join(showcaseRoot, "public");
+  const json = async path => JSON.parse(await readFile(join(dir, path + ".json")));
+  const pattern = await json("exhibits/hussar/dolman-pattern");
+  const { dolmanCuffs } = await loadTsModule("components/hussar/cuff.ts", {
+    three: THREE, "../../public/exhibits/hussar/dolman-pattern.json": { default: pattern },
+  });
+  const pack = await json("exhibits/hussar/dolman"), live = await json("live/dolman/garment");
+  const raw = gunzipSync(await readFile(join(dir, "exhibits/hussar/dolman.gz")));
+  const board = new Float32Array(raw.buffer, raw.byteOffset + 16 + 12*raw.readUInt32LE(0) + 4*raw.readUInt32LE(4), 2*pack.vertices);
+  const bin = await readFile(join(dir, "live/dolman/garment.bin")), { offset, count } = live.arrays.mesh_pattern_mm;
+  const flat = Float32Array.from(new Float32Array(bin.buffer, bin.byteOffset + offset, count), x => x/1000);
+  const { uv, heights, colour } = dolmanCuffs(flat, pack.panels, Object.fromEntries(live.display.seams.map(s => [s.id,s])));
+  const yellow = dolmanCuffs(board, pack.panels, pack.seams, "Yellow");
+  assert.notEqual(yellow.colour, colour);
+  assert.ok(uv.every((x,i) => Math.abs(x-yellow.uv[i]) < .00001));
+  const piece = p => p.pieces.find(x => x.id === "dolman_cuff");
+  const { vertices: v } = piece(pattern);
+  for (const regiment of ["blue","yellow"]) {
+    const cut = piece(await json("patterns/hussar-"+regiment));
+    assert.deepEqual(cut.vertices, v);
+    assert.deepEqual(cut.edges, piece(pattern).edges);
+  }
+  for (const [x,y] of [v.v3,v.v4,v.v5,v.v6]) {
+    assert.ok(Math.abs(1000*heights[Math.round(x/v.v2[0]*(heights.length-1))]-y) < .12);
+  }
+  for (const side of ["L","R"]) {
+    for (const join of ["forearm","elbow"]) {
+      const s = pack.seams["dolman_"+join+"_"+side];
+      const wristFirst = ids => ids.toSorted((a,b) => flat[2*a+1]-flat[2*b+1]);
+      const top = wristFirst(s.side_a), under = wristFirst(s.side_b);
+      const split = v.v1[0]/v.v2[0];
+      for (let k = 0; k <= 6; k++) {
+        const a = top[k]*2, b = under[k]*2;
+        assert.ok(Math.abs(uv[a]-(join === "elbow" ? split : 0)) < 1e-6);
+        assert.ok(Math.abs(uv[b]-(join === "elbow" ? split : 1)) < 1e-6);
+        assert.ok(Math.abs(uv[a+1]-uv[b+1]) < 1e-6);
+        if (!k) assert.ok(Math.abs(uv[a+1]) < 1e-6);
+        else assert.ok(uv[a+1] > uv[2*top[k-1]+1]);
+      }
+      assert.ok(uv[2*top[6]+1] > .091);
+    }
+  }
 });
 
 test("cut-on-fold braid follows both halves of the Hussar back and collar on their own triangles", async () => {

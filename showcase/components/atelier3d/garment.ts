@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ClothShell, type ClothTopology, type FormSurface } from "./cloth";
-import { clothMaterial, type Fabric } from "./weave";
+import { clothMaterial, useCoveredDepth, type Fabric } from "./weave";
 
 export interface GarmentTopology extends ClothTopology {
   /** Vertex range of each cut piece, when known. Distances are then measured within a piece. */
@@ -76,7 +76,17 @@ export function unfoldCords<C extends { instance?: string; anchors: number[] }>(
   return cords;
 }
 
+export interface CuffFinish {
+  /** Per vertex, fraction around the wrist and distance up the sleeve (m). */
+  uv: Float32Array;
+  /** Height of the turned edge (m) at uniform wrist fractions including both ends. */
+  heights: Float32Array;
+  colour: string;
+  cord: string;
+}
+
 export interface DressOptions {
+  cuffs?: CuffFinish;
   /** A pose with the seams closed, in any axes. */
   sewn?: ArrayLike<number>;
   /** How the unsewn edges are finished: a bound edge with two cords, or a turned and stitched hem. */
@@ -114,12 +124,22 @@ function distanceTo(edges: number[], flat: ArrayLike<number>, topology: GarmentT
   return result;
 }
 
-const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: number, fleck: boolean) => ({
-  key: "garment-" + edge + (fleck ? "-nap" : ""),
-  uniforms: { tintAmount, panelNap: { value: nap } },
-  vertexHead: "attribute float cutDistance; attribute float seamDistance; attribute vec3 tint; varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint;\n",
-  vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n",
-  fragmentHead: `varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount; uniform float panelNap;
+function cuffUniforms(cuff: CuffFinish) {
+  const tex = new THREE.DataTexture(cuff.heights, cuff.heights.length, 1, THREE.RedFormat, THREE.FloatType);
+  tex.needsUpdate = true;
+  return { cuffHeight: { value: tex }, cuffDye: { value: new THREE.Color(cuff.colour) },
+    cuffCord: { value: new THREE.Color(cuff.cord) } };
+}
+
+const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: number, fleck: boolean,
+  cuff?: ReturnType<typeof cuffUniforms>) => ({
+  key: "garment-" + edge + (fleck ? "-nap" : "") + (cuff ? "-cuff" : ""),
+  uniforms: { tintAmount, panelNap: { value: nap }, ...cuff },
+  vertexHead: "attribute float cutDistance; attribute float seamDistance; attribute vec3 tint; varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint;\n"
+    + (cuff ? "attribute vec2 cuffUv; varying vec2 wrist;\n" : ""),
+  vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n" + (cuff ? "wrist = cuffUv;\n" : ""),
+  fragmentHead: `${cuff ? "varying vec2 wrist; uniform sampler2D cuffHeight; uniform vec3 cuffDye; uniform vec3 cuffCord;" : ""}
+  varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount; uniform float panelNap;
   // Slope of 1 - smoothstep(lo, hi, d) at a fixed filter width.
   // Differentiate the distance alone, never the screen-space filter.
   vec2 reliefSlope(float lo, float hi, float d) {
@@ -129,12 +149,32 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
   `,
   // Whole costumes set tintAmount to one. Replacing the final shaded colour
   // there would erase the yarn tones and all the darkening inside a fold.
-  dye: "diffuseColor.rgb = mix(diffuseColor.rgb, pieceTint, tintAmount);",
+  dye: `${cuff ? `
+  // A turned cuff lies on the public face. Interpolate the float samples
+  // explicitly so the sampler needs no optional float filtering extension.
+  int lastCuff = textureSize(cuffHeight, 0).x - 1;
+  float station = clamp(wrist.x, 0., 1.) * float(lastCuff);
+  int k = min(int(station), lastCuff-1);
+  float drop = mix(texelFetch(cuffHeight, ivec2(k,0), 0).r,
+                   texelFetch(cuffHeight, ivec2(k+1,0), 0).r, station-float(k)) - wrist.y;
+  float cuffAA = clamp(fwidth(drop), .0001, .008);
+  float turn = smoothstep(-.5*cuffAA, .5*cuffAA, drop);
+  diffuseColor.rgb = mix(diffuseColor.rgb, cuffDye, turn);
+  float piping = min(abs(drop-.003), abs(wrist.y-.003));
+  float pipeAA = clamp(fwidth(piping), .0001, .008);
+  float cordCover = 1. - smoothstep(.00125-.5*pipeAA, .00125+.5*pipeAA, piping);
+  diffuseColor.rgb = mix(diffuseColor.rgb, cuffCord, turn*cordCover*min(1., .0025/pipeAA));
+  ` : ""}
+  diffuseColor.rgb = mix(diffuseColor.rgb, pieceTint, tintAmount);`,
   // The look's sheen colour is one per garment mesh. Where the panels are dyed per piece (a whole costume: red trousers
   // under a blue jacket) each panel's sheen follows its own dye instead; otherwise the jacket's blue sheen turns the
   // trousers magenta and a red pelisse's sheen turns navy trousers plum.
   sheen: "material.sheenColor = mix(material.sheenColor, panelNap * clamp(diffuseColor.rgb * 1.6 + 0.03, 0., 1.), tintAmount);",
-  colour: `${fleck ? `
+  colour: `${cuff ? `
+  float cuffDetail = (1.-tintAmount) * (1.-smoothstep(.001, .005, cuffAA));
+  diffuseColor.rgb *= 1. - .46 * (1.-smoothstep(0., .002, abs(drop))) * cuffDetail;
+  wrinkleDelta += cuffDetail * (.00048 * reliefSlope(0., .0016, piping)
+    - .00065 * reliefSlope(-.0008, .0008, drop));` : ""}${fleck ? `
   // Flecks in the nap stay with the cut, fading as their footprint drops
   // below a pixel. Break up the uninterrupted sheen across dark broadcloth.
   vec2 fibre = mat2(.8, .6, -.6, .8) * clothMetres * vec2(590., 370.);
@@ -227,9 +267,12 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
   shell.attribute("seamDistance", distanceTo(seamEdges, flat, topology), 1);
   shell.attribute("cutDistance", distanceTo(cutEdges, flat, topology), 1);
   const tintAmount = { value: 0 };
+  const cuff = options.cuffs && cuffUniforms(options.cuffs);
+  if (options.cuffs) shell.attribute("cuffUv", options.cuffs.uv, 2);
   const finish = (swatch: Fabric, back: boolean) => clothMaterial(swatch, back,
     hook(options.edge ?? "hem", tintAmount, back ? .2 : swatch.nap ?? .6,
-      !!options.panelFabrics && !back && (swatch.finish ?? "woven") === "woven" && swatch.weave === "twill"));
+      !!options.panelFabrics && !back && (swatch.finish ?? "woven") === "woven" && swatch.weave === "twill",
+      back ? undefined : cuff));
   const face = finish(fabric, false);
   // The reverse carries the same seams, hems and piece colours: a piece seen from behind is still that piece.
   const reverse = finish(fabric, true);
@@ -271,7 +314,9 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
   // The diagrams need room for lines on the cloth. Dressed outfits carry
   // raised trim already. A slope-dependent depth offset there can push a
   // steep facet behind the lining and leave a false crease in the depth map.
-  if (!options.roundOutline) {
+  if (options.roundOutline) {
+    for (const material of materials) useCoveredDepth(material);
+  } else {
     for (const { material } of surfaces) { material.polygonOffset = true; material.polygonOffsetFactor = 1; material.polygonOffsetUnits = 1; }
   }
   const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>(shell.geometry, materials);
@@ -290,6 +335,6 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     wrinkleGain: face.uniforms.wrinkleGain,
     /** Move the garment to the solver's vertex positions (y up). */
     update: (points: ArrayLike<number>) => shell.update(points, options.form?.()),
-    dispose() { shell.dispose(); for (const surface of surfaces) surface.dispose(); rim.dispose(); },
+    dispose() { shell.dispose(); for (const surface of surfaces) surface.dispose(); cuff?.cuffHeight.value.dispose(); rim.dispose(); },
   };
 }

@@ -18,8 +18,9 @@ export interface RecordedTrim extends TrimLayout {
 export function matchesTrim(pack: RecordedTrim, recording: string, triangles: Uint32Array,
   display: { mesh_vertices: number; pieces: { id: string; first: number; end: number }[] }) {
   return pack.sourcePc2Sha256 === recording && pack.vertices === display.mesh_vertices &&
+    Array.isArray(pack.cords) && Array.isArray(pack.buttons) && Array.isArray(pack.triangles) &&
     triangles.length === pack.triangles.length && triangles.every((v, i) => v === pack.triangles[i]) &&
-    Object.keys(pack.panels).length === display.pieces.length &&
+    pack.panels != null && Object.keys(pack.panels).length === display.pieces.length &&
     display.pieces.every(p => pack.panels[p.id]?.[0] === p.first && pack.panels[p.id]?.[1] === p.end);
 }
 interface TrimOptions {

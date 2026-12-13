@@ -9,9 +9,10 @@ import { dressCloth } from "../atelier3d/garment";
 import { makeTrim, matchesTrim, type RecordedTrim } from "../atelier3d/trim";
 import { replayAsset } from "../replayAsset";
 import dolman from "../../public/exhibits/hussar/dolman-summary.json";
+import { dolmanCuffs } from "../hussar/cuff";
 import { extendFormNeck, insetDisplayForm, type FormSurface } from "../atelier3d/cloth";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
-import { fabrics, type Fabric } from "../atelier3d/weave";
+import { fabrics, useCoveredDepth, type Fabric } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
 
 const FORM_INSET = 0.0025;
@@ -76,6 +77,8 @@ export type LiveStatus = {
   /** Smallest distance from the cloth to the form (mm) in the last diagnostic; negative inside. */
   clearanceMm?: number;
   trim?: { cords: number; buttons: number } | null;
+  trimError?: string;
+  cuffs?: boolean;
   shell?: { reducedVertices: number; collapsedVertices: number; unresolvedPairs: number; unresolvedFormPairs: number; formChecked: boolean };
   adapter?: string;
   grabbing?: string;
@@ -283,13 +286,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       publish();
       const manifest = await (await bytes(BASE + "manifest.json")).json();
       const cloth = manifest.cloths.find((c: LiveCloth) => c.id === clothId) ?? manifest.cloths[0];
-      const [formHeader, formBin, garmentHeader, garmentBin, marks] = await Promise.all([
+      // The optional recording of button and braid positions must never delay the solver.
+      const marks = garmentId === "dolman" ? replayAsset("/exhibits/hussar/dolman.json", dolman.layoutIntegrity)
+        .then(r => r.json() as Promise<RecordedTrim>).catch(() => null) : null;
+      const [formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
         bytes(BASE + manifest.form.header).then(r => r.json()),
         bytes(BASE + manifest.form.data).then(gunzip),
         bytes(BASE + cloth.header).then(r => r.json()),
         bytes(BASE + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
-        garmentId === "dolman" ? replayAsset("/exhibits/hussar/dolman.json", dolman.layoutIntegrity)
-          .then(r => r.json() as Promise<RecordedTrim>).catch(() => null) : null,
       ]);
       if (!alive) return;
       // Explicit solverMode prop takes precedence; otherwise ?solver=nedo runs the neural optimizer
@@ -452,8 +456,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     }
 
     function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
-      garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number }; source?: { pc2_sha256?: string } },
-      garmentBin: Uint8Array, clothIdNow: string, settled: Float32Array, marks: RecordedTrim | null) {
+      garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { id: string; side_a: number[]; side_b: number[] }[]; mesh_vertices: number }; source?: { pc2_sha256?: string } },
+      garmentBin: Uint8Array, clothIdNow: string, settled: Float32Array, marks: Promise<RecordedTrim | null> | null) {
       if (!engine) return;
       idleSince = performance.now();
       const display = engine.rig.surfaces.display;
@@ -493,6 +497,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       bodyGeometry.setIndex(kept);
       bodyGeometry.computeVertexNormals();
       const plaster = formMaterial();
+      useCoveredDepth(plaster);
       bodyMesh = new THREE.Mesh(bodyGeometry, plaster);
       bodyMesh.castShadow = bodyMesh.receiveShadow = true;
       scene.add(bodyMesh);
@@ -590,28 +595,44 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const material = LIVE_GARMENTS[garmentId]?.look ?? MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
       clothColour = material.look.colour;
       const sewn = toThree(meshXyz);
+      const pattern = Float32Array.from(flat, v => v / 1000);
+      const { pieces, seams } = garmentHeader.display;
+      const panels = Object.fromEntries(pieces.map(p => [p.id, [p.first, p.end] as [number, number]]));
+      const matchingDolman = garmentId === "dolman" && garmentHeader.source?.pc2_sha256 === dolman.sourcePc2Sha256;
       garment = dressCloth({
         vertices: m, triangles: meshTris,
-        weld: meshOf ?? undefined,
-        seams: garmentHeader.display.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
-        panels: Object.fromEntries(garmentHeader.display.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
-      }, Float32Array.from(flat, v => v / 1000), material.look, {
+        weld: meshOf ?? undefined, seams, panels,
+      }, pattern, material.look, {
         sewn,
+        cuffs: matchingDolman ? dolmanCuffs(pattern, panels, Object.fromEntries(seams.map(s => [s.id,s]))) : undefined,
         edge: material.edge ?? "braid",
         roundOutline: true,
         form: () => displayedForm,
       });
       garment.tintAmount.value = 0;
-      if (garmentId === "dolman") {
-        status.trim = null;
-        if (marks && garmentHeader.source?.pc2_sha256 === dolman.sourcePc2Sha256 &&
-            matchesTrim(marks, dolman.sourcePc2Sha256, meshTris, garmentHeader.display)) {
-          trim = makeTrim(marks, sewn, { wardrobe: true });
-          trim.colour();
-          scene.add(trim.group);
-          disposables.push(trim);
-          status.trim = { cords: marks.cords.length, buttons: marks.buttons.length };
-        }
+      if (marks) {
+        status.cuffs = matchingDolman;
+        void marks.then(pack => {
+          if (!alive || !garment || status.phase !== "live") return;
+          if (pack && matchingDolman &&
+              matchesTrim(pack, dolman.sourcePc2Sha256, meshTris, garmentHeader.display)) {
+            const attached = makeTrim(pack, sewn, { wardrobe: true });
+            disposables.push(attached);
+            attached.colour();
+            // A pose change or IPC refinement may already have replaced the opening.
+            attached.update(garment.shell);
+            scene.add(attached.group);
+            trim = attached;
+            invalidateView();
+            status.trim = { cords: pack.cords.length, buttons: pack.buttons.length };
+          } else status.trim = null;
+          publish();
+        }).catch(error => {
+          if (!alive) return;
+          status.trim = null;
+          status.trimError = String(error?.message ?? error);
+          publish();
+        });
       }
       writeClothPoints(settled);
       // Frame the settled garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).

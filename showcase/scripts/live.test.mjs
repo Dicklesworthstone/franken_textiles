@@ -235,12 +235,23 @@ test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, t
 });
 
 test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, timeout: 900_000 }, async () => {
-  const { page, errors } = await open(gpu, "/live/?garment=dolman");
+  const { page, errors } = await open(gpu, "/live/?garment=dolman", 1440, () => {
+    const fetchAsset = window.fetch.bind(window);
+    const hold = new Promise(resolve => { window.releaseTrim = resolve; });
+    window.fetch = async (...args) => {
+      const response = await fetchAsset(...args);
+      if (response.url.includes("/exhibits/hussar/dolman.json")) await hold;
+      return response;
+    };
+  });
   await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("dolman:", readout);
   assert.match(readout, /2,284/);
-  assert.match(await page.textContent(".live-panel"), /24 rows of braid and 24 buttons/);
+  assert.match(await page.textContent(".live-panel"), /cuffs and pale lining as surface finishes/);
+  assert.doesNotMatch(await page.textContent(".live-panel"), /rows of braid/);
+  await page.evaluate(() => window.releaseTrim());
+  await page.getByText(/24 rows of braid and 24 buttons/).waitFor();
   assert.match(await page.textContent(".live-panel"), /pointed cuffs and facing/);
   assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /dolman/);
   assert.deepEqual(errors, []);
