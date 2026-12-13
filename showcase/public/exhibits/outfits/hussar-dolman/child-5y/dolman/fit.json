@@ -98,11 +98,11 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist (dolman 5 mm below the waist)",
+      "label": "Back length vs nape-to-waist (dolman 40 mm below the waist)",
       "target_mm": [
-        -5.0,
-        5.0,
-        25.0
+        30.0,
+        40.0,
+        60.0
       ],
       "to": "cb_hem"
     }

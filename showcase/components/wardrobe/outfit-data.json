@@ -849,7 +849,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "010",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -869,11 +869,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/child-5y/dolman/drape-edaf0839e215",
+     "source": "/exhibits/outfits/hussar-dolman/child-5y/dolman/drape-bf30e9d4b9e9",
      "recording": {
-      "sourcePc2Sha256": "f6d9d49afe43b0d15699d19adb0e9bc54b6dd94e91cf8d23558250d87c63bc68",
-      "layoutIntegrity": "sha256-Nt5VUidL7VpR7+auL6DRH94mC3F24Gt9xLQMJaqKr3c=",
-      "geometryIntegrity": "sha256-Qog8jBPMJJ1B8AnV4WVyB7pzFRpAZVU15r9w7Sw+OAk="
+      "sourcePc2Sha256": "f44f8e17a8896e835a115aade509e8ec85f2990c5d3f14ee066f39f81f748dee",
+      "layoutIntegrity": "sha256-KqYF2fC62LJHvHOug/97N8kL/iu0iZDAMksNKjZLyX0=",
+      "geometryIntegrity": "sha256-v0zkseoQ2nHgU9YO4DhGAy5Ifh7Y6yZ5Ib1T7P2PI+A="
      },
      "cloths": {
       "colours": {
@@ -1502,7 +1502,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "014",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1522,10 +1522,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-d7b2ae814e9b",
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-45ea6536de86",
      "recording": {
       "sourcePc2Sha256": "72c2d19f0f2c08808d5333e6edbb151fa5ce25840209c5b3489ea1a9fba02ace",
-      "layoutIntegrity": "sha256-2y1jjE1fsSffjkSVRzk0+C7KRXkukHbdga7W3vFp/uo=",
+      "layoutIntegrity": "sha256-vBTgPFhnhPXYSohRywfB2Hz/TerJ3R/39oMy6tD4GCU=",
       "geometryIntegrity": "sha256-GWGGKQmKXS4roI9fFZ+2IC93TZoJDzwoDowF5j74xlw="
      },
      "cloths": {
@@ -1546,7 +1546,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-d7ad90972da4.json"
+     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-c40fb7135ac6.json"
     }
    },
    "trousers": {
@@ -1596,7 +1596,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "014",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1616,10 +1616,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-4fca6dca3720",
+     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-522ddeda8b4e",
      "recording": {
       "sourcePc2Sha256": "fe7e1f5e633edab4547d9bc0986c9dcf803f765886f69e51b62d675dd6da9f81",
-      "layoutIntegrity": "sha256-Xw7UdNEODl+QRbT3sV437+Y14xMjo2PSBxvKiyX+6ys=",
+      "layoutIntegrity": "sha256-QeBk4ERNY0ZWddYZZbZccnzsLBEgLhXI8LduAM5Gskk=",
       "geometryIntegrity": "sha256-HZhOWLb10faY/rVan3y3kF86vqqsNgXHTEZqQFcO4Ms="
      },
      "cloths": {
@@ -1640,7 +1640,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-42a516a70b39.json"
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-fa5b3d16d08d.json"
     }
    },
    "trousers": {

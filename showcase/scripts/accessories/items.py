@@ -569,9 +569,12 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
                          for a in angles(96)])
     mesh.add("bonnet_band", "cloth", band_colour, *band(flat_ring(z0, 0.001), flat_ring(z0 + 0.028, 0.001), 0.004))
     big = radius
-    crown = centre[2] + axes[2] + 0.065 - z0  # (photo: a puffed crown standing well over the head)
-    rim_h, roll = .037, .013
-    tilt = 0.16  # radians, down to the wearer's right
+    # photo: a soft velvet cushion, its top about 35 mm over the head, falling in one curve into a fat rolled edge
+    # that comes down to the brows and over the ears; each segment's own cloth runs round the roll and only the
+    # underside is dark (a thin dark brim all round read as a stiff bowler)
+    crown = centre[2] + axes[2] + 0.035 - z0
+    e_top, roll = .045, .022
+    tilt = 0.16  # radians, down to the wearer's left (+x), as in the photo
     up = np.array([0.0, 0.0, 1.0])
 
     def at(a, rho, h):
@@ -580,18 +583,27 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
         p[2] += -math.sin(tilt) * (p[0] - centre[0])
         return p
 
-    def top_h(u):
-        return crown * (1 - u ** 3) + rim_h * u ** 3
+    def sag(a):  # the soft edge falls over the ears and the back of the head; it stays at the brows in front
+        return .045 * math.sin(a) ** 2 + .03 * max(0.0, -math.cos(a))
+
+    def top_h(u, a):
+        return e_top + (crown - e_top) * (1 - u * u) - sag(a) * u * u
 
     def surface(u, a):
-        gather = .005*math.sin(math.pi*u)*(math.cos(8*a)+.4*math.sin(16*a+2*u))
-        return at(a, big*u, top_h(u)-gather)
+        puff = .007*math.sin(math.pi*u)*(math.cos(8*a)+.4*math.sin(16*a+2*u))  # each segment bulges between seams
+        return at(a, big*u, top_h(u, a)+puff)
 
-    rim = [(big + roll * math.sin(t), rim_h - roll + roll * math.cos(t)) for t in np.linspace(0.0, math.pi, 8)]
+    # The roll continues the top's slope at the edge round to the underside.
+    t0 = math.atan(2 * (crown - e_top) / big)
+    cx, cz = big - roll * math.sin(t0), e_top - roll * math.cos(t0)
+
+    def rim(a):
+        return [(cx + roll * math.sin(t), cz - sag(a) + roll * math.cos(t)) for t in np.linspace(t0, math.pi, 8)]
 
     def under(a):
         hr = head_r(a) + 0.004
-        return [(big - (big - hr) * v, (rim_h - 2 * roll) * (1 - v) + 0.028 * v - 0.012 * math.sin(math.pi * v))
+        z_lo = cz - sag(a) - roll
+        return [(cx - (cx - hr) * v, z_lo * (1 - v) + 0.028 * v - 0.008 * math.sin(math.pi * v))
                 for v in np.linspace(0.0, 1.0, 7)]
 
     for k in range(8):
@@ -600,7 +612,9 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
         # 30 and 52 mm openings on each of the eight 150 mm crown wedges.
         _slashed_sector(mesh, f"bonnet_top_{k}", segments[k], puffs[k%2], surface, a0, a1,
                         [(.33-.015/big, .33+.015/big, .006), (.62-.026/big, .62+.026/big, .009)])
-        rows = [[at(a, *(rim + under(a)[1:])[i]) for a in sweep] for i in range(len(rim) + 6)]
+        rows = [[at(a, *rim(a)[i]) for a in sweep] for i in range(8)]
+        mesh.add(f"bonnet_roll_{k}", "cloth", segments[k], *loft(rows, closed=False))
+        rows = [[at(a, *under(a)[i]) for a in sweep] for i in range(7)]
         mesh.add("bonnet_ring", "cloth", ring_colour, *loft(rows, closed=False))
     # photo: big ostrich plumes tucked under the brim, the yellow drooping past the right ear to the shoulder, the
     # red sweeping out and up on the left

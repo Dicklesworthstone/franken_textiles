@@ -70,7 +70,8 @@ def hussar_dolman(m, f, size):
     w = f.waist_z
     if size == "child-5y":
         top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.16, flare=1.17, plume=["#e6c34a", "#1a1a1a", "#e6c34a"])
-        it.waistband(m, f, "dolman_belt", "leather", "#a6161b", centre=w + .017, width=.04, lift=.005)
+        # photo: the sword belt is worn under the hip-length dolman; only its red slings show below the hem (a red
+        # belt drawn over the dolman read as a sash the photo does not have)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5)
         # photo: a brass-hilted sabre in a black scabbard, slung forward from the left hip across to the left knee
         it.sabre(m, f, waist=w, theta_hilt=-0.25, theta_tip=0.8, z_tip=f.knee_z - 0.03, length=0.6, drop=0.12)
@@ -187,16 +188,17 @@ def viking(m, f, size):
         # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
         top = it.viking_helmet(m, f, dome="#6b4a2d", metal="#5f5a55", horn="#d9ccb2", depth=0.47, horns=1.35)
         # photo: the pelt hangs to the ankles behind and down the right front to the knee
-        it.fur_cloak(m, f, "cloak", "#5b4330", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.04, opening=0.5,
+        # photo: a dark brown pelt with grey-brown tips (#5b4330 rendered a ruddy blanket brown)
+        it.fur_cloak(m, f, "cloak", "#3d3126", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.04, opening=0.5,
                     front_drop=(-1, f.knee_z + 0.03))
         it.hand_tool(m, f, side=-1, kind="axe", haft=0.3, tilt=0.3)  # photo: the axe in the right hand
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
-        it.animal_head(m, f, f.neck_z - .135, -.62, "#58432d")
+        it.animal_head(m, f, f.neck_z - .135, -.62, "#3b3027")  # the pelt's own head, as dark as the cloak
     else:
         # The younger tunic has no belt to carry suspended accessories.
         top = it.viking_helmet(m, f, dome="#8a6233", metal="#9a7a4a", horn="#d9ccb2", depth=0.45, horns=1.2)
-        it.pelt(m, f, colour="#918164", head_colour="#75654e")
+        it.pelt(m, f, colour="#7d705d", head_colour="#6a5b47")  # photo: a grey-tan coyote (#918164 rendered near white)
         it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
         it.hand_tool(m, f, side=-1, kind="hammer", haft=0.17, wood="#8a5a33", iron="#5b5752")  # photo: in the right hand
     it.shoes(m, f, colour="#3a2617", style="hide")
