@@ -308,13 +308,21 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         // the garment's pieces named by the cloth they are cut from (its own fabric for a piece without one)
         const clothed = { ...flatPattern, pieces: flatPattern.pieces.map(p => ({ ...p,
           cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatPattern.fabric?.name ?? "cloth" } })) };
-        const packing = JSON.stringify(scrub({ ...json(pattern), meta: clothed.meta, pieces: clothed.pieces }), null, 1) + "\n";
+        // The flat download can predate a change to the wrap. Keep the initial folds
+        // with the recording along with its real closure pairs and seam definitions.
+        const solved = json(pattern);
+        const pieces = clothed.pieces.map(p => {
+          const original = solved.pieces.find(q => q.id === p.id);
+          return original && (original.placement?.flutes || p.placement?.flutes)
+            ? { ...p, placement: original.placement } : p;
+        });
+        const packing = JSON.stringify(scrub({ ...solved, meta: clothed.meta, pieces }), null, 1) + "\n";
         const { name, source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
           `${outfit}-${wearer}-${garment}`);
         entry.drape = { closed, source, recording, cloths: clothsOf(path.join(out, `${name}.json`), outfit, wearer) };
       }
       data[outfit][wearer][garment] = entry;
-      console.log(`${outfit} ${wearer} ${garment}: flat ${entry.flat.status} (${entry.flat.round}); drape ${entry.drape ? (entry.drape.closed ? "packed (front closed)" : "packed") : gating.length ? `refused: ${gating.join("; ").slice(0, 90)}` : "none"}`);
+      console.log(`${outfit} ${wearer} ${garment}: flat ${entry.flat.status} (${entry.flat.round}); drape ${entry.drape ? (entry.drape.closed ? "packed (fastened)" : "packed") : gating.length ? `refused: ${gating.join("; ").slice(0, 90)}` : "none"}`);
     }
     // The whole outfit draped together in one contact system (ftx drape of an ftx-outfit-drape/1 request), from
     // WORKSPACE_ROOT/ensembles/<workspace>/<run>/ (request.json, drape/): the last admitted run in name order whose
