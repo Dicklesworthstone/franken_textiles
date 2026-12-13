@@ -248,6 +248,7 @@ fn find_archetype_observations(dir: &Path, archetype: &str) -> Result<String, Re
 #[derive(Default)]
 pub(super) struct TrioOptions<'a> {
     pub(super) pieces: Option<&'a str>,
+    pub(super) study_options: Option<&'a str>,
     pub(super) scenario: Option<&'a str>,
     pub(super) model: Option<&'a str>,
     pub(super) nedo_weights: Option<&'a str>,
@@ -314,6 +315,7 @@ pub(super) fn bench_ingest_trio(
 ) -> Result<Value, Refusal> {
     let TrioOptions {
         pieces,
+        study_options,
         scenario: scenario_path,
         model: model_path,
         nedo_weights: nedo_weights_path,
@@ -434,7 +436,28 @@ pub(super) fn bench_ingest_trio(
         ));
     }
 
-    let study_input = json!({"schema":"ftx-material-study/1", "variants":variants});
+    // The caller owns inventory, process conditions, and comparison objectives. Only the
+    // frozen bench inputs may choose alternatives, and a trio never alters garment geometry.
+    let mut study_input = if let Some(path) = study_options {
+        let raw = read_with_budget(path, &mut remaining)?;
+        let input: Value = serde_json::from_str(&raw).map_err(invalid)?;
+        if input["schema"] != "ftx-material-study/1"
+            || [
+                "variants", "screened", "combinations", "designs", "design_fit",
+                "design_grid", "design_adaptive",
+            ].iter().any(|field| input.get(*field).is_some())
+        {
+            return Err(invalid(
+                "--study-options needs ftx-material-study/1 consumer settings without variants, screening, combinations or designs",
+            ));
+        }
+        input
+    } else {
+        json!({"schema":"ftx-material-study/1"})
+    };
+    study_input["variants"] = serde_json::to_value(variants).map_err(invalid)?;
+    let request: StudyRequest = serde_json::from_value(study_input.clone()).map_err(invalid)?;
+    let mut manufacturing = None;
     let mut simulation = json!({"status":"not_requested"});
     let mut scenario_raw_text = None;
     if let (Some(scenario_path), Some(model_path)) = (scenario_path, model_path) {
@@ -448,7 +471,6 @@ pub(super) fn bench_ingest_trio(
             "bench body model exceeds 512 MiB",
         )?;
         let model_sha256 = sha256_hex(&model_bytes);
-        let request: StudyRequest = serde_json::from_value(study_input.clone()).map_err(invalid)?;
         let result = super::scenario::run_inputs(
             pattern_val,
             request,
@@ -463,6 +485,8 @@ pub(super) fn bench_ingest_trio(
             "scenario_path":scenario_path, "scenario_input_sha256":sha256_hex(raw.as_bytes()),
             "model_path":model_path, "model_sha256":model_sha256});
         scenario_raw_text = Some(raw);
+    } else if study_options.is_some() {
+        manufacturing = Some(serde_json::to_value(request.evaluate(&pattern)?).map_err(invalid)?);
     }
 
     // No outputs are published until all observations, bindings and requested study admission pass.
@@ -544,7 +568,7 @@ pub(super) fn bench_ingest_trio(
         }));
     }
 
-    let summary = json!({
+    let mut summary = json!({
         "schema": BENCH_TRIO_INGEST_REPORT_SCHEMA,
         "source_dir": dir,
         "out_dir": out_dir,
@@ -581,6 +605,13 @@ pub(super) fn bench_ingest_trio(
         "empirical_validation_claim": false,
         "hardware_execution_authorized": false
     });
+    if let Some(result) = manufacturing {
+        let digest = write_pretty_json(&root.join("material_study.json"), &result)?;
+        summary["manufacturing"] = json!({
+            "status": "available", "report_path": "material_study.json",
+            "report_sha256": digest, "result": result,
+        });
+    }
     write_pretty_json(&root.join("trio_ingest_report.json"), &summary)?;
     Ok(summary)
 }

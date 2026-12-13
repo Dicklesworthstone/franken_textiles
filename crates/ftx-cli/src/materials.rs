@@ -240,6 +240,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 "pattern",
                 "measurements",
                 "pieces",
+                "study-options",
                 "out",
                 "scenario",
                 "model",
@@ -248,7 +249,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         )?;
         let [dir] = &args.positional[2..] else {
             return Err(bad_input(
-                "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH] [--json]",
+                "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--study-options OPTIONS.json] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH] [--json]",
             ));
         };
         let (Some(pattern), Some(measurements), Some(out_dir)) = (
@@ -257,7 +258,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             args.options.get("out").map(String::as_str),
         ) else {
             return Err(bad_input(
-                "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH] [--json]",
+                "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--study-options OPTIONS.json] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH] [--json]",
             ));
         };
         let result = bench::bench_ingest_trio(
@@ -267,6 +268,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             out_dir,
             bench::TrioOptions {
                 pieces: args.options.get("pieces").map(String::as_str),
+                study_options: args.options.get("study-options").map(String::as_str),
                 scenario: args.options.get("scenario").map(String::as_str),
                 model: args.options.get("model").map(String::as_str),
                 nedo_weights: args.options.get("nedo-weights").map(String::as_str),
