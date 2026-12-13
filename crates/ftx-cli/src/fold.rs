@@ -688,6 +688,7 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "gating": gating,
             "advisory": advisory,
             "settled": report["settled"].as_bool().unwrap_or(false),
+            "numerically_settled": report["numerical"]["settled"].as_bool(),
             "arm_deg": arm_deg,
         },
     });
@@ -723,8 +724,16 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
     ))
 }
 
-fn parse_gv_size(raw: Option<&String>) -> Result<(usize, usize), Refusal> {
+fn parse_gv_size(
+    raw: Option<&String>,
+    archive_vertices: Option<usize>,
+) -> Result<(usize, usize), Refusal> {
     let Some(s) = raw else {
+        // A dense outfit can have more vertices than the entire 64² atlas
+        // has samples, even before panel padding. Bound the default DCT cost.
+        if archive_vertices.is_some_and(|n| n > 64 * 64) {
+            return Ok((128, 128));
+        }
         return Ok((64, 64));
     };
     let (ws, hs) = s
@@ -834,7 +843,10 @@ fn run_viewer_geometry_video(
     };
     use std::path::PathBuf;
 
-    let (atlas_w, atlas_h) = parse_gv_size(args.options.get("gv-size"))?;
+    let (atlas_w, atlas_h) = parse_gv_size(
+        args.options.get("gv-size"),
+        export_gv.map(|_| cache.points()),
+    )?;
     let GvSimInputs {
         mesh: mesh_in,
         flat_uv,
@@ -869,13 +881,15 @@ fn run_viewer_geometry_video(
                 .map_err(|_| bad_input("--gv-cutoff must be a float in [0.02, 1.0]"))?,
             None => 0.65,
         };
-        let dct_quant_step: Option<f64> = match args.options.get("gv-qstep") {
-            Some(s) => Some(
+        // None lets the encoder derive the coefficient step from --gv-bits.
+        let dct_quant_step = args
+            .options
+            .get("gv-qstep")
+            .map(|s| {
                 s.parse()
-                    .map_err(|_| bad_input("--gv-qstep must be a positive float"))?,
-            ),
-            None => Some(0.008),
-        };
+                    .map_err(|_| bad_input("--gv-qstep must be a positive float"))
+            })
+            .transpose()?;
         let opts = GeometryVideoOptions {
             freq_cutoff,
             bits,
@@ -1088,7 +1102,8 @@ mod tests {
         let sim_report_bytes = serde_json::to_vec(&json!({
             "style": "test",
             "settled": true,
-            "gating": [],
+            "numerical": {"settled": false},
+            "gating": ["not numerically settled"],
             "advisory": [],
             "self_contact": {"enabled": false}
         }))
@@ -1160,6 +1175,9 @@ mod tests {
         .map(String::from)
         .collect();
         assert_eq!(cmd_viewer(&crate::parse(&viewer_ok).unwrap()).unwrap().1, 0);
+        let html = fs::read_to_string(&ok_html).unwrap();
+        assert!(html.contains(r#""settled":true"#));
+        assert!(html.contains(r#""numerically_settled":false"#));
 
         let points_ok: Vec<String> = [
             "sim-points",
@@ -1303,6 +1321,17 @@ mod tests {
     }
 
     #[test]
+    fn only_dense_archives_default_to_a_larger_atlas() {
+        assert_eq!(parse_gv_size(None, None).unwrap(), (64, 64));
+        assert_eq!(parse_gv_size(None, Some(4096)).unwrap(), (64, 64));
+        assert_eq!(parse_gv_size(None, Some(4097)).unwrap(), (128, 128));
+        assert_eq!(
+            parse_gv_size(Some(&"64x48".to_string()), Some(6462)).unwrap(),
+            (64, 48)
+        );
+    }
+
+    #[test]
     fn viewer_exports_ftxgv_archive_y4m_10bit_and_wrinkle_diagnostics() {
         use ftx_core::Vec3;
         use ftx_export::geometry_video::{GarmentMeshInput, decode_standalone_zlib};
@@ -1414,6 +1443,27 @@ mod tests {
         };
         let (_atlas, dec_frames) = decode_standalone_zlib(&mesh_in, &gv_bytes).unwrap();
         assert_eq!(dec_frames.len(), 8);
+
+        // Check the actual archive, including the coefficient step in its header.
+        // An explicit override must still reproduce the old fixed-step setting.
+        let export = |name: &str, options: &[&str]| {
+            let path = root.join(name);
+            let mut argv = argv_gv.clone();
+            argv[3] = path.display().to_string();
+            argv.extend(options.iter().map(|s| s.to_string()));
+            let (_, code, _) = cmd_viewer(&crate::parse(&argv).unwrap()).unwrap();
+            assert_eq!(code, 0);
+            std::fs::read(path).unwrap()
+        };
+        let derived = (2.0_f64 / 4095.0).to_string();
+        assert_eq!(gv_bytes, export("derived.ftxgv", &["--gv-qstep", &derived]));
+        assert_ne!(gv_bytes, export("fixed.ftxgv", &["--gv-qstep", "0.008"]));
+        let precise = export("16.ftxgv", &["--gv-bits", "16"]);
+        let step = (2.0_f64 / 65535.0).to_string();
+        assert_eq!(
+            precise,
+            export("16-step.ftxgv", &["--gv-bits", "16", "--gv-qstep", &step])
+        );
 
         // 2. Export 10-bit 3W×H YUV4MPEG2 (.y4m) + JSON sidecar.
         let y4m_out = root.join("cloth.y4m");

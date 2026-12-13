@@ -397,6 +397,66 @@ fn selfWord(w: u32) -> u32 { let q = contact[C.selfLists + w / 4u]; return bitca
 const SELF_LIST_CAP: u32 = ${SELF_LIST_CAP}u;
 `;
 
+// A learned step can clear a new contact by too much. Block descent
+// relaxes the resulting rigid motion very slowly on a stiff sheet.
+// Try returning towards free flight along the line from the guarded
+// iterate. Each frozen pair's signed gap is affine along this line.
+// Stop at the first penalty boundary, including body and floor planes.
+const CONTACT_TRIAL = STRUCTS + SELF_FNS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;       // xBest
+@group(0) @binding(2) var<storage, read> xPrev: array<vec4f>;   // reference for *Disp here is free flight (xt)
+@group(0) @binding(3) var<storage, read> inc: array<u32>;
+@group(0) @binding(4) var<storage, read> contact: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> trial: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> groups: array<vec4u>;
+@group(0) @binding(7) var<uniform> P: Phys;
+var<workgroup> fraction: array<vec2f, 256>;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32) {
+  var t = vec2f(1.0);
+  for (var s = li; s < SELF_SLOTS * (C.n + C.E); s += 256u) {
+    let q = selfPlane(s);
+    if (contact[q].w == 0.0) { continue; }
+    let plane = contact[q + 1u];
+    let closing = dot(plane.xyz, selfPointDisp(s) - selfTriDisp(q));
+    if (closing <= 0.0) { continue; }
+    let slack = dot(plane.xyz, selfPoint(s) - selfTriPoint(q)) - plane.w;
+    if (slack < closing) { t.x = min(t.x, max(slack, 0.0) / closing); }
+  }
+  // Body contacts constrain the return but never trigger it on their own.
+  for (var i = li; i < C.n + C.E; i += 256u) {
+    let cp = contact[3u * i];
+    if (cp.w == 0.0) { continue; }
+    var a = i;
+    var b = i;
+    if (i >= C.n) {
+      let j = C.eList + 2u * (i - C.n);
+      a = inc[j]; b = inc[j + 1u];
+    }
+    let n = contact[3u * i + 1u].xyz;
+    let closing = dot(n, 0.5 * ((x[a].xyz - xPrev[a].xyz) + (x[b].xyz - xPrev[b].xyz)));
+    if (closing <= 0.0) { continue; }
+    let slack = dot(n, 0.5 * (x[a].xyz + x[b].xyz) - cp.xyz) - P.a.z;
+    if (slack < closing) { t.y = min(t.y, max(slack, 0.0) / closing); }
+  }
+  fraction[li] = t;
+  workgroupBarrier();
+  for (var w = 128u; w > 0u; w >>= 1u) {
+    if (li < w) { fraction[li] = min(fraction[li], fraction[li + w]); }
+    workgroupBarrier();
+  }
+  let step = min(fraction[0].x, fraction[0].y);
+  let evaluate = step > 0.0 && fraction[0].x < 1.0;
+  // Zero workgroups skip the extra gradient and guard on a clear step.
+  if (li < arrayLength(&groups)) { groups[li].z = select(0u, 1u, evaluate); }
+  if (evaluate) {
+    for (var i = li; i < C.n; i += 256u) {
+      trial[i] = vec4f(x[i].xyz + step * (xPrev[i].xyz - x[i].xyz), trial[i].w);
+    }
+  }
+}`;
+
 const VBD = STRUCTS + PRINCIPAL + SELF_FNS + /* wgsl */ `
 // ranges[c/2] holds colour c's (start, count) in .xy (even c) or .zw (odd c); at most 32 colours
 struct Sweeps { iterations: u32, colours: u32, colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32,
@@ -1196,7 +1256,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
 // proposal was rolled back, 8 those roll-backs, 9 evaluations, 10 Σ G start, 11 Σ(G kept − G polished), 12 substeps
 // measured (J).
 const GUARD = STRUCTS + /* wgsl */ `
-override MODE: u32 = 0u;   // 0 track, 1 finish, 2 measure
+override MODE: u32 = 0u;   // 0 track, 1 finish, 2 measure, 3 contact trial
 override FINISH: bool = MODE == 1u;
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<storage, read> grad: array<vec4f>;
@@ -1218,6 +1278,16 @@ fn main(@builtin(local_invocation_index) li: u32) {
   for (var w = 128u; w > 0u; w >>= 1u) {
     if (li < w) { sAbs[li] += sAbs[li + w]; sDif[li] += sDif[li + w]; }
     workgroupBarrier();
+  }
+  if (MODE == 3u) {
+    // The trial starts the polish only on strict improvement. Leave
+    // xBest intact as the measurement baseline for the entire polish.
+    let better = finite1(sAbs[0]) && finite1(sDif[0]) && sDif[0] < 0.0;
+    for (var i = li; i < C.n; i += 256u) {
+      if (better) { hist[2u * i + 1u] = vec4f(0.0); }
+      else { x[i] = vec4f(xBest[i].xyz, x[i].w); }
+    }
+    return;
   }
   if (MODE == 2u) {
     if (li == 0u) {
@@ -1445,9 +1515,10 @@ export class ClothSim {
 
     // with cloth-cloth contact each vertex's displacement may be truncated (self-gpu.mjs `truncate`): its fraction
     // (trunc) and the displacement it takes (applied); NeDO truncates each proposed update, block descent the solved substep
-    this.trunc = buf(n * 4);
-    device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
-    this.applied = o.selfContact ? buf(n * 16) : null;
+    // NeDO's unsplit update also reads the fractions (all ones).
+    this.trunc = self.truncate || this.solver === "nedo" ? buf(n * 4) : null;
+    if (this.trunc) device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
+    this.applied = self.truncate ? buf(n * 16) : null;
     this.net = null;
     if (this.solver === "nedo") {
       const graphEdges = meshEdges(model.tris);
@@ -1494,6 +1565,16 @@ export class ClothSim {
       this.passes.finish = [{ p: p.finish, g: group(p.finish, guarded), n: 1 }];
       // opt-in (o.measure): G after the polish too, so diagnostics() can split each step's drop between NeDO and the polish
       this.passes.measure = p.measure ? [{ p: p.measure, g: group(p.measure, guarded), n: 1 }] : null;
+      if (sweeping && o.selfContact && !self.truncate) {
+        const trial = pipe(CONTACT_TRIAL, "cloth-contact-trial");
+        const accept = pipe(GUARD, "cloth-contact-accept", { MODE: 3 });
+        const checks = [...this.passes.gradient, { p: accept, g: group(accept, guarded), n: 1 }];
+        const groups = buf(checks.length * 16, S | CD | GPUBufferUsage.INDIRECT);
+        device.queue.writeBuffer(groups, 0, new Uint32Array(checks.flatMap(({ n }) => [n, 1, 0, 0])));
+        const g = group(trial, [[0, this.counts], [1, this.xBest], [2, this.xt], [3, this.inc],
+          [4, this.contactBuf], [5, this.x], [6, groups], [7, this.phys]]);
+        this.contactTrial = { trial, g, groups, checks };
+      }
     }
     if (sweeping) {
       // every sweep of a substep in one single-workgroup dispatch; the uniform holds the sweep count, the layout offsets
@@ -1658,6 +1739,17 @@ export class ClothSim {
       this.encodePasses(pass, this.passes.gradient);
       this.encodePasses(pass, this.passes.finish);
       if (this.polish > 0) {
+        if (this.contactTrial) {
+          const { trial, g, groups, checks } = this.contactTrial;
+          pass.setPipeline(trial);
+          pass.setBindGroup(0, g);
+          pass.dispatchWorkgroups(1);
+          for (let j = 0; j < checks.length; j++) {
+            pass.setPipeline(checks[j].p);
+            pass.setBindGroup(0, checks[j].g);
+            pass.dispatchWorkgroupsIndirect(groups, 16 * j);
+          }
+        }
         if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
         this.encodePasses(pass, this.passes.vbd);
       }

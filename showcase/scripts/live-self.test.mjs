@@ -234,14 +234,15 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
       const start = x.map(v => v / 1000);
       const model = buildModel(uv.map(v => v / 1000), start, tris, {
         density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
-      const sim = new ClothSim(device, model, { solver, nedo, gravity: [0,0,0], dt: 1/300, damping: 0,
+      const sim = new ClothSim(device, model, { solver, nedo, measure: true, gravity: [0,0,0], dt: 1/300, damping: 0,
         selfContact: { penaltyRadius: .003, penaltyStiffness: 20000 } });
       await sim.ready;
       // At 9 m/s the upper triangle would pass entirely through the
       // lower one. The two free endpoints alone each have zero hits.
       const speeds = [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7],
-        // Stop 2 mm away, inside the 3 mm penalty, without changing sides.
-        [0,-1.2],
+        // Free flight ends 2 mm away. Repeat in translated frames and
+        // with tangential motion, without ever changing sides.
+        [0,-1.2], [.6,-.6], [.8,-.4], [0,-1.2,.9],
         // Start inside the 5 mm query. Slide 30 mm sideways while closing
         // 6 mm. The closest pass is (4.8*30 - 6*6) / hypot(30,6) > 3 mm.
         [0,-1.8,-9,4.8],
@@ -253,17 +254,39 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
           return k % 4 === 2 ? (k < 12 ? a : k < 24 ? b : -b) : 0;
         }));
         sim.step(1);
+        // measure refreshes the gradient after NeDO's final polish.
+        const residual = solver === "nedo" ? Math.hypot(...await sim.readGradient()) : null;
         rows.push({ a, b, slide, gap, tris, edges: Array.from(sim.edges),
-          x: Array.from(await sim.readPositions()), overflow: await sim.self.overflowCount() });
+          x: Array.from(await sim.readPositions()), overflow: await sim.self.overflowCount(), residual });
       }
       sim.destroy();
+      if (!pinch) {
+        // Opt-in displacement truncation must work through VBD-only
+        // startup and the selected solver. A small rigid translation
+        // lies inside the motion budget and must pass through intact.
+        const dat = new ClothSim(device, model, { solver, nedo, gravity: [0,0,0], dt: 1/300,
+          selfContact: { truncate: true, penaltyRadius: .003, penaltyStiffness: 20000 } });
+        await dat.ready;
+        device.queue.writeBuffer(dat.v, 0, Float32Array.from({ length: 4 * model.n }, (_, k) => k % 4 === 2 ? .15 : 0));
+        const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+        dat.encodeSubstep(pass, 0, true);
+        dat.encodeSubstep(pass);
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+        const p = await dat.readPositions();
+        for (let k = 0; k < p.length; k++) {
+          const expected = start[k] + (k % 3 === 2 ? .001 : 0);
+          if (!(Math.abs(p[k] - expected) < 1e-6)) throw Error(`DAT rigid motion at ${k}: ${p[k]} vs ${expected}`);
+        }
+        dat.destroy();
+      }
     }
     device.destroy();
     return rows;
   }, solver);
-  for (const { a, b, slide, gap, tris, edges, x, overflow } of rows) {
+  for (const { a, b, slide, gap, tris, edges, x, overflow, residual } of rows) {
     const freeMm = gap + (b - a) * 1000 / 300;
-    const alpha = slide === 0 ? .25 : (6 + slide * gap / (a-b)) / 24;
+    const alpha = slide === 0 ? .25 : (6 + slide * Math.min(gap / (a-b), 1000 / 300)) / 24;
     if (freeMm < -20) {
       const free = t => [0,0,0, 24,0,0, 12,0,-10, 6,-6,6, 6,6,6, 6,0,16]
         .map((v,k) => v / 1000 + (k%3 === 2 ? t * (k < 9 ? a : b) / 300 : 0));
@@ -287,7 +310,11 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
     assert.ok(x.every(Number.isFinite));
     assert.equal(overflow, 0);
     if (freeMm >= 3 || alpha < 0) assert.ok(Math.abs(gapMm - freeMm) < .001, JSON.stringify({ a, b, slide, gapMm, freeMm }));
-    else assert.ok(gapMm > Math.max(1, freeMm + .1), JSON.stringify({ a, b, slide, gapMm, freeMm }));
+    else if (freeMm > 0) {
+      // A 3 mm gap alone can hide strain or a large unbalanced impulse.
+      assert.ok(Math.abs(gapMm - 3) < .05, JSON.stringify({ a, b, slide, gapMm, freeMm }));
+      if (solver === "nedo") assert.ok(residual < .0005, JSON.stringify({ a, b, slide, residual }));
+    } else assert.ok(gapMm > Math.max(1, freeMm + .1), JSON.stringify({ a, b, slide, gapMm, freeMm }));
     if (tris.length === 9) assert.ok(1000 * (middle - (x[20] + x[23]) / 2) > 1, "lower wall passed through");
     assert.equal(crossings(x, tris, edges, true).count, 0);
   }

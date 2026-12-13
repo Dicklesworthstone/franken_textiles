@@ -433,7 +433,12 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
 - `ftx viewer SIMDIR --export-gv FILE.ftxgv [--export-y4m FILE.y4m] [--diagnose-wrinkles [JSON]] [--json]`
   encodes saved simulation geometry into the `.ftxgv` v2 spectral geometry-video container (and
   optional 10-bit 4:4:4 `.y4m` side-channel for external H.265/AV1 archival) and optionally computes
-  2D DCT-II band-energy wrinkle diagnostics (`crates/ftx-export/CONTRACT.md`). Strictly a display,
+  2D DCT-II band-energy wrinkle diagnostics (`crates/ftx-export/CONTRACT.md`).
+  For `--export-gv`, the DCT step defaults to `2 / (2^bits − 1)` with 12 bits unless
+  `--gv-bits` is given. An explicit `--gv-qstep` takes precedence. Archives with more than
+  4,096 vertices default to a 128×128 atlas. Use `--gv-size 64x64 --gv-qstep 0.008` for
+  the earlier CLI settings. Smaller archives, Y4M and standalone diagnostics keep the 64×64
+  default. Existing archives carry their own step and dimensions. Strictly a display,
   compression, and spectral-inspection surface — establishes no physical wrinkle qualification or
   wearer fit claim.
 - `ftx drape PATTERN --measurements M --out DIR [--fit F] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--model PATH]

@@ -46,6 +46,24 @@ async function loadExhibit(name) {
   return { meta, frames, rawBytes: bin.byteLength };
 }
 
+test("preview coefficient precision matches the encoded stream at each bit depth", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const { meta, frames } = await loadExhibit("bolero");
+  const atlas = codec.buildPatternAtlas(meta, frames[0], 64, 64, frames.at(-1));
+  const poses = [frames[0], frames.at(-2), frames.at(-1)];
+  const box = codec.computeSequenceBBox(poses, meta.vertices);
+  for (const bits of [8, 10, 12, 16]) {
+    const settings = { bits, freqCutoff: .65, harmonicGutter: true, simulate420: false, weldSeams: true };
+    const preview = codec.createPreviewDecoder(atlas, meta, poses, box, settings);
+    const { bytes } = codec.encodeSequenceStream(atlas, meta, poses, settings);
+    const decoded = codec.decodeSequenceStream(atlas, bytes);
+    for (const [index, positions] of decoded.entries()) {
+      const shown = preview(index).positions;
+      assert.ok(positions.every((x, i) => x === shown[i]), `${bits} bits, frame ${index}`);
+    }
+  }
+});
+
 test("neighbouring decoded previews survive seeks without leaking a synthetic impulse or old settings", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
   const { meta, frames } = await loadExhibit("bolero");

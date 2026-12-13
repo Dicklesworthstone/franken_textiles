@@ -765,13 +765,10 @@ export class SelfContact {
     new Float32Array(u, 24, 1).set([band]);
     this.params.band = band;
     device.queue.writeBuffer(this.uniform, 0, u);
-    this.nU = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    device.queue.writeBuffer(this.nU, 0, new Uint32Array([n, 0, 0, 0]));
     this.counts = buf(4 * H); this.cursor = buf(4 * H);
     this.grid = buf(4 * (H + 2 + this.capacity));
     // Word 0 is reset by overflowCount(). Word 1 stays set across skipped readbacks.
     this.overflow = buf(16);
-    this.pred = buf(16 * n);
     // The immutable rest positions and edge indices share a binding so
     // the inertial prediction fits WebGPU's eight-storage-buffer limit.
     this.xRest = buf(16 * points);
@@ -788,14 +785,12 @@ export class SelfContact {
       entries: entries.map(([binding, buffer, offset, size]) => ({ binding, resource: size ? { buffer, offset, size } : { buffer } })) });
     const p = {
       clear: pipe(CLEAR, "self-clear"), count: pipe(COUNT, "self-count"), scan: pipe(SCAN, "self-scan"), fill: pipe(FILL, "self-fill"),
-      reset: pipe(RESET, "self-reset"), vt: pipe(VT, "self-vt"), ee: pipe(EE, "self-ee"), finalize: pipe(FINALIZE, "self-finalize"),
-      predict: pipe(PREDICT, "self-predict"), applyPredict: pipe(APPLY_PREDICT, "self-apply-predict"), penalty: pipe(PENALTY, "self-penalty"),
-      solved: pipe(SOLVED, "self-solved"), orderGrid: pipe(ORDER_GRID, "self-order-grid"),
+      penalty: pipe(PENALTY, "self-penalty"), orderGrid: pipe(ORDER_GRID, "self-order-grid"),
       orderReactions: pipe(ORDER_REACTIONS, "self-order-reactions"),
     };
     // the contact buffer: body planes, these planes, then the pair lists (cloth-gpu.mjs sizes it; separate ranges)
     const L = sim.selfLists;
-    const U = this.uniform, trunc = sim.trunc, applied = sim.applied;
+    const U = this.uniform;
     const nv = Math.ceil(n / 256), nt = Math.ceil(T / 64);
     this.gridPasses = [
       { p: p.clear, g: group(p.clear, [[0, U], [1, this.counts], [2, this.cursor]]), n: Math.ceil(H / 256) },
@@ -807,25 +802,37 @@ export class SelfContact {
         [6, this.xRest], [7, sim.xt], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
       { p: p.orderReactions, g: group(p.orderReactions, [[0, U], [1, sim.contactBuf, L.offset, L.size]]), n: nv },
     ];
-    // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
-    const truncation = dx => [
-      { p: p.reset, g: group(p.reset, [[0, U], [1, trunc]]), n: nv },
-      { p: p.vt, g: group(p.vt, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc]]), n: Math.ceil(n / 64) },
-      { p: p.ee, g: group(p.ee, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc], [8, sim.inc]]), n: Math.ceil(E / 64) },
-      { p: p.finalize, g: group(p.finalize, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, trunc], [6, sim.contactBuf], [7, applied]]), n: nv },
-    ];
-    this.predictPasses = [
-      { p: p.predict, g: group(p.predict, [[0, sim.xPrev], [1, sim.xt], [2, sim.x], [3, this.pred], [4, this.nU]]), n: nv },
-      ...truncation(this.pred),
-      { p: p.applyPredict, g: group(p.applyPredict, [[1, applied], [2, sim.x], [3, this.nU]]), n: nv },
-    ];
-    // NeDO: each proposed update is truncated; block descent: the solved substep is truncated once at its end
-    this.updatePasses = sim.net && this.truncate ? truncation(sim.net.upd) : [];
-    this.solvedPasses = [
-      { p: p.solved, g: group(p.solved, [[0, sim.xPrev], [2, sim.x], [3, this.pred], [4, this.nU]]), n: nv },
-      ...truncation(this.pred),
-      { p: p.applyPredict, g: group(p.applyPredict, [[1, applied], [2, sim.x], [3, this.nU]]), n: nv },
-    ];
+    if (this.truncate) {
+      const { trunc, applied } = sim;
+      const nU = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pred = buf(16 * n);
+      device.queue.writeBuffer(nU, 0, new Uint32Array([n, 0, 0, 0]));
+      const reset = pipe(RESET, "self-reset"), vt = pipe(VT, "self-vt"), ee = pipe(EE, "self-ee");
+      const finalize = pipe(FINALIZE, "self-finalize"), apply = pipe(APPLY_PREDICT, "self-apply-predict");
+      const applyPass = { p: apply, g: group(apply, [[1, applied], [2, sim.x], [3, nU]]), n: nv };
+      const truncation = dx => [
+        { p: reset, g: group(reset, [[0, U], [1, trunc]]), n: nv },
+        { p: vt, g: group(vt, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc]]), n: Math.ceil(n / 64) },
+        { p: ee, g: group(ee, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc], [8, sim.inc]]), n: Math.ceil(E / 64) },
+        { p: finalize, g: group(finalize, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, trunc], [6, sim.contactBuf], [7, applied]]), n: nv },
+      ];
+      const limit = truncation(pred);
+      if (sim.net) {
+        const predict = pipe(PREDICT, "self-predict");
+        this.predictPasses = [
+          { p: predict, g: group(predict, [[0, sim.xPrev], [1, sim.xt], [2, sim.x], [3, pred], [4, nU]]), n: nv },
+          ...limit, applyPass,
+        ];
+        this.updatePasses = truncation(sim.net.upd);
+      }
+      // A polished NeDO simulation also uses VBD alone during static settle.
+      if (sim.passes.vbd) {
+        const solved = pipe(SOLVED, "self-solved");
+        this.solvedPasses = [
+          { p: solved, g: group(solved, [[0, sim.xPrev], [2, sim.x], [3, pred], [4, nU]]), n: nv },
+          ...limit, applyPass,
+        ];
+      }
+    }
     this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`cloth self-contact GPU setup: ${e.message}`); });
   }
 

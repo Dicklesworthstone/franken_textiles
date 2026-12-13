@@ -57,6 +57,20 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
     const button = name => page.getByRole("button", { name, exact: true }).click();
     await page.waitForFunction(() => window.clothDraws > 0);
     await nextDraw(() => button("Sewing"));
+    const atlas = page.locator('canvas[aria-label="Normalized Geometry Video position atlas"]');
+    const frame = await page.locator("#gv-frame").inputValue();
+    const originalCanvas = await page.locator(".gv-viewport-3d canvas").elementHandle();
+    assert.equal(await atlas.getAttribute("width"), "384");
+    await button("Run full-sequence round-trip");
+    const measured = page.locator(".gv-bench-box").getByText(/zeroed temporal/);
+    await measured.waitFor();
+    for (const side of [128, 64]) {
+      await nextDraw(() => button(`${side}×${side}`));
+      assert.equal(await measured.count(), 0);
+      assert.equal(await atlas.getAttribute("width"), String(4 * side));
+      assert.equal(await page.locator("#gv-frame").inputValue(), frame);
+      assert.ok(await originalCanvas.evaluate(c => c.isConnected));
+    }
     await nextDraw(() => button("3D error heatmap"));
     await nextDraw(() => button("Reference wireframe"));
     await nextDraw(() => page.setViewportSize({ width: 800, height: 740 }));

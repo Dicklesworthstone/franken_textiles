@@ -23,6 +23,7 @@ import {
 import {
   createWebGpuLuma3wPlayer,
   garmentFraming,
+  requestLumaDevice,
   type WebGpuLuma3wPlayer,
 } from "./geometry-video/webgpuPlayer";
 import "./geometry-video.css";
@@ -148,10 +149,27 @@ function WebGpuLumaViewport({
   latestDecodedRef.current = decoded;
   const camRef = useRef({ yaw: 0.35, pitch: 0.22, zoom: 1.0, dragging: false, lx: 0, ly: 0 });
   const [uploadMs, setUploadMs] = useState<number | null>(null);
+  const gpuRef = useRef<ReturnType<typeof requestLumaDevice> | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const pending = requestLumaDevice().catch(() => null);
+    gpuRef.current = pending;
+    void pending.then(gpu => gpu?.device.lost.then(info => {
+      if (active && info.reason !== "destroyed") onFallbackRef.current();
+    }));
+    return () => {
+      active = false;
+      gpuRef.current = null;
+      void pending.then(gpu => gpu?.device.destroy());
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !exhibit) return;
+    setUploadMs(null);
+    camRef.current.dragging = false;
     let cancelled = false;
     const size = () => {
       const scale = Math.min(window.devicePixelRatio || 1, 2);
@@ -159,12 +177,9 @@ function WebGpuLumaViewport({
     };
     [canvas.width, canvas.height] = size();
 
-    const fallback = () => { if (!cancelled) onFallbackRef.current(); };
-    createWebGpuLuma3wPlayer(canvas, exhibit.atlas, exhibit.meta, exhibit.bbox, fallback).then(player => {
-      if (cancelled) {
-        player?.dispose();
-        return;
-      }
+    gpuRef.current?.then(gpu => {
+      if (cancelled) return;
+      const player = gpu && createWebGpuLuma3wPlayer(canvas, exhibit.atlas, exhibit.meta, exhibit.bbox, gpu);
       if (!player) {
         onFallbackRef.current();
         return;
@@ -176,7 +191,12 @@ function WebGpuLumaViewport({
         const c = camRef.current;
         setUploadMs(player.uploadAtlasRgbAndRender(cur, c.yaw, c.pitch, c.zoom));
       }
-    }).catch(fallback);
+    }).catch(error => {
+      if (!cancelled) {
+        console.warn("WebGPU cloth preview failed", error);
+        onFallbackRef.current();
+      }
+    });
 
     const ro = new ResizeObserver(() => {
       const p = playerRef.current;
@@ -274,10 +294,12 @@ function GarmentViewport({
     refPosAttr: THREE.BufferAttribute;
   } | null>(null);
   const [webglError, setWebglError] = useState(false);
+  const meta = exhibit?.meta;
+  const initialBounds = exhibit?.bbox;
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !exhibit) return;
+    if (!host || !meta || !initialBounds) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -303,7 +325,7 @@ function GarmentViewport({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    let viewBounds = exhibit.bbox, distance = 1;
+    let viewBounds = initialBounds, distance = 1;
     const centre = new THREE.Vector3();
     const reframe = (bounds: BBox3) => {
       viewBounds = bounds;
@@ -328,8 +350,8 @@ function GarmentViewport({
     rim.position.set(-1.5, 0.8, -1.6);
     scene.add(rim);
 
-    const n = exhibit.meta.vertices;
-    const indices = Uint32Array.from(exhibit.meta.triangles);
+    const n = meta.vertices;
+    const indices = Uint32Array.from(meta.triangles);
 
     const decGeo = new THREE.BufferGeometry();
     const posAttr = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
@@ -402,7 +424,7 @@ function GarmentViewport({
       renderer.domElement.remove();
       sceneRef.current = null;
     };
-  }, [exhibit]);
+  }, [meta, initialBounds]);
 
   useEffect(() => {
     const s = sceneRef.current;
@@ -475,10 +497,21 @@ function GarmentViewport({
 
 export default function GeometryVideoLab() {
   const [garment, setGarment] = useState<GarmentId>("bolero");
-  const [loaded, setExhibit] = useState<LoadedExhibit | null>(null);
-  const exhibit = loaded?.id === garment ? loaded : null;
+  const [loaded, setExhibit] = useState<Omit<LoadedExhibit, "atlas"> | null>(null);
+  const [atlasSide, setAtlasSide] = useState(96);
   const [manifest, setManifest] = useState<CorpusManifest | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [fetchError, setLoadError] = useState<string | null>(null);
+  const { exhibit, atlasError } = useMemo<{ exhibit: LoadedExhibit | null; atlasError?: string }>(() => {
+    if (loaded?.id !== garment) return { exhibit: null };
+    const { meta, frames } = loaded;
+    try {
+      const atlas = buildPatternAtlas(meta, frames[0], atlasSide, atlasSide, frames[frames.length - 1]);
+      return { exhibit: { ...loaded, atlas } };
+    } catch (error) {
+      return { exhibit: null, atlasError: String(error) };
+    }
+  }, [loaded, garment, atlasSide]);
+  const loadError = fetchError ?? atlasError;
   const [selectedFrame, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
 
@@ -518,7 +551,7 @@ export default function GeometryVideoLab() {
     setBenchResult(null);
     setBenchError(null);
     setBenchRunning(false);
-  }, [garment, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+  }, [garment, atlasSide, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
 
   // Fetch the exhibit JSON and FP32 binary as one recording. Never show
   // the previous geometry or its measurements under the next garment name.
@@ -549,8 +582,7 @@ export default function GeometryVideoLab() {
         const frames: Float32Array[] = [];
         for (let f = 0; f < count; f++) frames.push(f32.subarray(f * stride, (f + 1) * stride));
         const bbox = computeSequenceBBox(frames, meta.vertices);
-        const atlas = buildPatternAtlas(meta, frames[0], 64, 64, frames[frames.length - 1]);
-        setExhibit({ id: garment, meta, frames, rawBytes: buf.byteLength, bbox, atlas });
+        setExhibit({ id: garment, meta, frames, rawBytes: buf.byteLength, bbox });
         setFrameIdx(frames.length - 1);
       })
       .catch(err => {
@@ -746,7 +778,6 @@ export default function GeometryVideoLab() {
     setBenchRunning(true);
     try {
       const t0 = performance.now();
-      const qStep = bits === 16 ? 0.002 : bits === 12 ? 0.008 : bits === 10 ? 0.025 : 0.055;
       const encoded = encodeSequenceStream(exhibit.atlas, exhibit.meta, exhibit.frames, {
         freqCutoff,
         bits,
@@ -754,7 +785,6 @@ export default function GeometryVideoLab() {
         simulate420,
         weldSeams,
         embedFlatUv: true,
-        dctQuantStep: qStep,
       });
       const { frames: decodedFrames } = decodeStandaloneStream(exhibit.meta, encoded.bytes);
       const deflatedBytes = await deflateBrowser(encoded.bytes);
@@ -811,7 +841,7 @@ export default function GeometryVideoLab() {
             <h1>Cloth is a <em>2D video</em>.</h1>
           </div>
           <p>
-            Each sewing panel occupies a tile in a 64×64 image. Change the compression settings to see
+            Each sewing panel occupies a tile in an image. Change the compression settings to see
             which folds survive, then compare the decoded cloth with the original recording.
           </p>
         </header>
@@ -892,14 +922,14 @@ export default function GeometryVideoLab() {
             )}
             <div className="gv-card-foot">
               {info.note}
-              {webGpuUnsupported && " (WebGPU adapter unavailable in this browser; showing Three.js WebGL fallback.)"}
+              {webGpuUnsupported && " (WebGPU preview unavailable. Showing the WebGL view.)"}
             </div>
           </article>
 
           <article className="gv-card">
             <div className="gv-card-head">
               <strong>{lumaPackedView ? "3W×H Luma Video (4:2:0-Safe)" : "RGB Geometry Video Atlas"}</strong>
-              <span>{lumaPackedView ? "192×64 Y-Only" : "64×64 (R,G,B)=(X,Y,Z)"}</span>
+              <span>{lumaPackedView ? `${atlasSide * 3}×${atlasSide} Y-Only` : `${atlasSide}×${atlasSide} (R,G,B)=(X,Y,Z)`}</span>
             </div>
             <div className="gv-canvas-wrap">
               {decoded && <canvas
@@ -911,7 +941,7 @@ export default function GeometryVideoLab() {
             <div className="gv-card-foot">
               {lumaPackedView
                 ? "Packing X, Y, Z side-by-side into grayscale luma lets 10-bit AV1/HEVC hardware decoders (NVDEC / WebCodecs) preserve full resolution on all 3 axes."
-                : "Each flat sewing panel occupies a disjoint tile inside one 64×64 image. Off-silhouette pixels use panel-private 1-ring affine + harmonic fill."}
+                : "Each flat sewing panel occupies a separate tile. Pixels just outside its outline extend that panel’s surface to prevent color bleeding between pieces."}
             </div>
           </article>
 
@@ -965,6 +995,15 @@ export default function GeometryVideoLab() {
               <span className="gv-slider-val">{frameIdx} / {exhibit ? exhibit.frames.length - 1 : 0}</span>
             </div>
 
+            <div className="gv-group" role="group" aria-label="Atlas size" style={{ marginBottom: 10 }}>
+              <span className="gv-label">Atlas size</span>
+              {[64, 96, 128].map(side => (
+                <button key={side} type="button" className="gv-btn" aria-pressed={atlasSide === side} onClick={() => setAtlasSide(side)}>
+                  {side}×{side}
+                </button>
+              ))}
+            </div>
+
             <div className="gv-group" style={{ marginBottom: 10 }}>
               <span className="gv-label">Bit depth (Trap #1)</span>
               {([8, 10, 12, 16] as const).map(b => (
@@ -1012,7 +1051,7 @@ export default function GeometryVideoLab() {
                 <input type="checkbox" checked={harmonicGutter} onChange={e => setHarmonicGutter(e.target.checked)} />
                 <span>
                   <strong>Harmonic gutter fill</strong>
-                  <small>1-ring affine skirt + Laplace relaxation stops Gibbs ringing at curved armholes.</small>
+                  <small>Extending the cloth surface outside each panel can reduce ringing at curved armholes.</small>
                 </span>
               </label>
 
@@ -1020,7 +1059,7 @@ export default function GeometryVideoLab() {
                 <input type="checkbox" checked={weldSeams} onChange={e => setWeldSeams(e.target.checked)} />
                 <span>
                   <strong>Canonical seam welding</strong>
-                  <small>Union-find collapses sewn edge pairs to one coordinate (0.0000 mm crack).</small>
+                  <small>Join seam pairs once their recorded positions are within 1 mm of each other.</small>
                 </span>
               </label>
 
@@ -1106,9 +1145,9 @@ export default function GeometryVideoLab() {
 
             <pre className="gv-cli-snippet">
 {`# Export compact .ftxgv archive, 10-bit 3W×H Y4M, or wrinkle diagnostics from any ftx drape / ftx round dir:
-ftx viewer rounds/001/sim --export-gv rounds/001/sim/replay.ftxgv --json
-ftx viewer rounds/001/sim --export-y4m cloth_3w_10bit.y4m --gv-fps 30 --json
-ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
+ftx viewer rounds/001/sim --export-gv rounds/001/sim/replay.ftxgv --gv-size ${atlasSide}x${atlasSide} --gv-bits ${bits} --gv-cutoff ${freqCutoff} --json
+ftx viewer rounds/001/sim --export-y4m cloth_3w_10bit.y4m --gv-size ${atlasSide}x${atlasSide} --gv-fps 30 --json
+ftx viewer rounds/001/sim --diagnose-wrinkles --gv-size ${atlasSide}x${atlasSide} --json`}
             </pre>
           </div>
         </section>
@@ -1224,7 +1263,8 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
             <span>Trap #1 · Precision</span>
             <h3>10/12-bit vs 8-bit steps</h3>
             <p>
-              8-bit quantization creates ~4–5 mm stair-stepping across a garment bounding box. 10-bit and 12-bit depth (or coarse+fine 8-bit tiles) cuts quantization noise below 0.3 mm.
+              Across a one-metre span, one texel value step is 3.92 mm at 8 bits and 0.24 mm at 12 bits.
+              Check the heatmap for the combined error from sampling, filtering and quantization.
             </p>
           </article>
           <article className="gv-trap">

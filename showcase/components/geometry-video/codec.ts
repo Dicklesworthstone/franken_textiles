@@ -125,7 +125,7 @@ export interface EncodeOptions {
   weldSeams: boolean;
   /** If true, embed quantized flat 2D UVs so the `.ftxgv` decodes standalone without frame 0 `.bin`. */
   embedFlatUv?: boolean;
-  /** Optional quantization step in DCT domain (0 = pure frequency cutoff in single-frame preview). */
+  /** Defaults to the bit-derived stream step. Zero requests cutoff alone in a single-frame preview. */
   dctQuantStep?: number;
 }
 
@@ -944,6 +944,15 @@ export function createPreviewDecoder(
   };
 }
 
+function coefficientStep(options: EncodeOptions): number {
+  const step = options.dctQuantStep;
+  if (step === undefined || step === 0) return 2 / ((1 << options.bits) - 1);
+  if (!Number.isFinite(step) || step < 1e-12) {
+    throw new Error(`dctQuantStep must be finite and >= 1e-12, got ${step}`);
+  }
+  return step;
+}
+
 /** Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT.
  * Diagnostics can perturb the input. The original pose still defines which
  * seams have closed and the reference surface for the error heatmap. */
@@ -972,7 +981,7 @@ export function encodeDecodeFrame(
   const invLevels = 1 / levels;
   const cutoff = Math.max(0.02, Math.min(1, options.freqCutoff));
   const cutoffSq = cutoff >= 0.9999 ? Infinity : 2 * cutoff * cutoff;
-  const qStep = options.dctQuantStep ?? 0;
+  const qStep = options.dctQuantStep === 0 ? 0 : coefficientStep(options);
 
   const spectrumLog = new Float32Array(total);
   let maxLog = 1e-9;
@@ -984,9 +993,8 @@ export function encodeDecodeFrame(
     totalCoeffs += blockLen * 3;
     for (let c = 0; c < 3; c++) {
       const block = extractPanelBlock(srcChannels[c], width, p);
-      for (let i = 0; i < blockLen; i++) {
-        block[i] = Math.round(block[i] * levels) * invLevels;
-      }
+      // The stream quantizes coefficients, then reconstructed texels.
+      // Rounding the source first adds a second, spatial staircase.
       const dct = dct2d(block, p.w, p.h);
       for (let kv = 0; kv < p.h; kv++) {
         const nv = kv / Math.max(1, p.h - 1);
@@ -1521,17 +1529,9 @@ export function encodeSequenceStream(
     throw new Error(`Non-finite freqCutoff ${options.freqCutoff}`);
   }
   const bbox = computeSequenceBBox(frames, vertices);
-  const levels = (1 << options.bits) - 1;
   const cutoff = Math.max(0.02, Math.min(1, options.freqCutoff));
   const cutoffSq = cutoff >= 0.9999 ? Infinity : 2 * cutoff * cutoff;
-  let qStep: number;
-  if (options.dctQuantStep === undefined || options.dctQuantStep === 0) {
-    qStep = 2.0 / levels;
-  } else if (Number.isFinite(options.dctQuantStep) && options.dctQuantStep >= 1e-12) {
-    qStep = options.dctQuantStep;
-  } else {
-    throw new Error(`dctQuantStep must be finite and >= 1e-12, got ${options.dctQuantStep}`);
-  }
+  const qStep = coefficientStep(options);
   const embedFlatUv = options.embedFlatUv ?? false;
   const panelScans = panels.map(p => buildZigzagOrder(p.w, p.h));
 

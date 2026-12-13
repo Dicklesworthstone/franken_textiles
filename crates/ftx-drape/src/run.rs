@@ -2454,6 +2454,8 @@ pub fn viewer(
         },
         150,
     );
+    // The legacy window means can be stationary even while individual vertices move.
+    payload["report"]["numerically_settled"] = json!(run.report["numerical"]["settled"].as_bool());
     if let Some(arms) = body.arm_pose {
         payload["report"]["arm_pose"] = json!(arms);
     }

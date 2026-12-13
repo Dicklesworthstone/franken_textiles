@@ -374,32 +374,25 @@ export interface WebGpuLuma3wPlayer {
   dispose(): void;
 }
 
-/**
- * Initialize a WebGPU `3W×H` Geometry Video player on `canvas`.
- * Returns `null` cleanly if WebGPU is unavailable on this browser/adapter.
- */
-export async function createWebGpuLuma3wPlayer(
-  canvas: HTMLCanvasElement,
-  atlas: PatternAtlas,
-  mesh: GarmentMeshDescriptor,
-  bbox: BBox3,
-  onDeviceLost?: () => void,
-): Promise<WebGpuLuma3wPlayer | null> {
+/** The viewport owns one device across all of its atlas resolutions. */
+export async function requestLumaDevice() {
   const nav = navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ requestDevice(): Promise<GpuLikeDevice> } | null>; getPreferredCanvasFormat(): string } };
   if (!nav.gpu) return null;
   const adapter = await nav.gpu.requestAdapter();
   if (!adapter) return null;
-  const device = await adapter.requestDevice();
-  if (onDeviceLost) {
-    void device.lost.then(info => { if (info.reason !== "destroyed") onDeviceLost(); });
-  }
-  const ctx = canvas.getContext("webgpu") as { configure(desc: unknown): void; getCurrentTexture(): { createView(): unknown } } | null;
-  if (!ctx) {
-    device.destroy();
-    return null;
-  }
+  return { device: await adapter.requestDevice(), format: nav.gpu.getPreferredCanvasFormat() };
+}
 
-  const format = nav.gpu.getPreferredCanvasFormat();
+/** Build the atlas-dependent buffers and textures on a borrowed device. */
+export function createWebGpuLuma3wPlayer(
+  canvas: HTMLCanvasElement,
+  atlas: PatternAtlas,
+  mesh: GarmentMeshDescriptor,
+  bbox: BBox3,
+  { device, format }: { device: GpuLikeDevice; format: string },
+): WebGpuLuma3wPlayer | null {
+  const ctx = canvas.getContext("webgpu") as { configure(desc: unknown): void; getCurrentTexture(): { createView(): unknown } } | null;
+  if (!ctx) return null;
   ctx.configure({ device, format, alphaMode: "premultiplied" });
 
   const videoWidth = atlas.width * 3;
@@ -641,7 +634,6 @@ export async function createWebGpuLuma3wPlayer(
       lumaTexture.destroy();
       video?.texture.destroy();
       depthTexture.destroy();
-      device.destroy();
     },
   };
 }
