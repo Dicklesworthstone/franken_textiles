@@ -260,10 +260,10 @@ export function clothMaterial(fabric: Fabric, reverse = false, inject?: ClothSha
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms, inject?.uniforms, { yarnsPerMetre: { value: 1000 / fabric.yarnPitchMm } },
       print ? { clothPrint: { value: print } } : null);
-    shader.vertexShader = "attribute float fold; attribute vec2 press; varying vec2 clothMetres; varying float clothFold; varying vec2 clothPress;\n"
+    shader.vertexShader = "attribute float fold; attribute vec3 press; varying vec2 clothMetres; varying float clothFold; varying vec3 clothPress;\n"
       + (inject?.vertexHead ?? "") + shader.vertexShader.replace(
       "#include <begin_vertex>", "#include <begin_vertex>\nclothMetres = uv; clothFold = fold; clothPress = press;\n" + (inject?.vertexBody ?? ""));
-    shader.fragmentShader = `varying vec2 clothMetres; varying float clothFold; varying vec2 clothPress;
+    shader.fragmentShader = `varying vec2 clothMetres; varying float clothFold; varying vec3 clothPress;
 uniform float wrinkleLength; uniform float wrinkleGain; uniform float yarnsPerMetre;${print ? " uniform sampler2D clothPrint;" : ""}
 ${inject?.fragmentHead ?? ""}
 float clothHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -311,9 +311,15 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   diffuseColor.rgb *= 1. - .34 * smoothstep(9., 42., bend) + .07 * smoothstep(9., 42., -bend);
   // Blend fixed pattern directions by local shortening. Rotating the sampling
   // grid with the strain eigenvectors would drag the texture across a crease.
-  float pressed = length(clothPress);
-  vec2 lean = clothPress / max(pressed, 1e-6);            // (cos 2θ, sin 2θ) of the shortened direction
-  vec4 share = pow(max(vec4(lean.x, lean.y, -lean.x, -lean.y), 0.), vec4(2.));
+  // Recover the greatest shortening after interpolation. Give the common
+  // shortening equal weight in all four directions so ties cannot flip the grain.
+  float difference = length(clothPress.xy);
+  // A partly covered MSAA pixel can extrapolate outside the triangle.
+  // A compression tensor has trace >= difference, even on a free edge.
+  float pressed = .5 * (max(clothPress.z, difference) + difference);
+  vec2 lean = clothPress.xy / max(difference, 1e-6);
+  vec4 axes = max(vec4(lean.x, lean.y, -lean.x, -lean.y), 0.);
+  vec4 share = mix(vec4(.25), axes * axes, min(1., difference / max(pressed, 1e-6)));
   vec3 ripple = share.x * clothWrinkle(clothMetres, vec2(1., 0.)) + share.y * clothWrinkle(clothMetres, vec2(.7071, .7071))
     + share.z * clothWrinkle(clothMetres, vec2(0., 1.)) + share.w * clothWrinkle(clothMetres, vec2(-.7071, .7071));
   // Use a reference sinusoid of slope 2√e for the amplitude scale only.
@@ -331,6 +337,6 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   ${inject?.sheen ?? ""}
   #endif`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-8-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-9-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }

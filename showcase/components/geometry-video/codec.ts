@@ -923,6 +923,27 @@ function writePanelBlock(dst: Float32Array, atlasW: number, p: PanelRect, block:
   }
 }
 
+/** A preview of one immutable recording at fixed settings. Neighbouring
+ * frames always occupy different slots, including after a backwards seek.
+ * Callers treat the returned buffers as read-only. */
+export function createPreviewDecoder(
+  atlas: PatternAtlas, mesh: GarmentMeshDescriptor, frames: readonly Float32Array[], bbox: BBox3, options: EncodeOptions,
+) {
+  const settings = { ...options };
+  const slots: { index: number; result: DecodedFrameResult }[] = [];
+  return (index: number, input = frames[index]): DecodedFrameResult => {
+    const reference = frames[index];
+    if (!reference) throw new RangeError("Preview frame outside the recording");
+    // An injected impulse must never become the next frame's clean predecessor.
+    if (input !== reference) return encodeDecodeFrame(atlas, mesh, input, bbox, settings, reference);
+    const slot = index % 2;
+    if (slots[slot]?.index !== index) {
+      slots[slot] = { index, result: encodeDecodeFrame(atlas, mesh, reference, bbox, settings) };
+    }
+    return slots[slot].result;
+  };
+}
+
 /** Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT.
  * Diagnostics can perturb the input. The original pose still defines which
  * seams have closed and the reference surface for the error heatmap. */

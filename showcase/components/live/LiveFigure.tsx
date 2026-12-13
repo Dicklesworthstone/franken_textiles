@@ -198,12 +198,23 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     renderer.setClearColor(0, 0);
     const scene = new THREE.Scene();
     const studio = lightStudio(renderer, scene, "warm");
+    // The key is fixed in world space. Orbiting a held pose can reuse its depth map.
+    studio.key.shadow.autoUpdate = false;
+    if (garmentId === "dolman") {
+      // Match the wardrobe close-up. The ordinary 2.2 mm bias lifts a whole braid off the jacket.
+      studio.key.shadow.normalBias = .00055;
+      studio.key.shadow.radius = 2;
+    }
     const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 20);
     const orbit = new OrbitControls(camera, canvas);
     let redraw = true;
     const invalidateView = () => { redraw = true; };
+    const invalidateSurface = () => {
+      studio.key.shadow.needsUpdate = true;
+      invalidateView();
+    };
     orbit.addEventListener("change", invalidateView);
-    canvas.addEventListener("webglcontextrestored", invalidateView);
+    canvas.addEventListener("webglcontextrestored", invalidateSurface);
     orbit.enableDamping = true;
     orbit.dampingFactor = 0.12;
     orbit.minDistance = 0.45;
@@ -599,19 +610,20 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const { pieces, seams } = garmentHeader.display;
       const panels = Object.fromEntries(pieces.map(p => [p.id, [p.first, p.end] as [number, number]]));
       const matchingDolman = garmentId === "dolman" && garmentHeader.source?.pc2_sha256 === dolman.sourcePc2Sha256;
+      const cuffs = matchingDolman ? dolmanCuffs(pattern, panels, Object.fromEntries(seams.map(s => [s.id,s]))) : undefined;
       garment = dressCloth({
         vertices: m, triangles: meshTris,
         weld: meshOf ?? undefined, seams, panels,
       }, pattern, material.look, {
         sewn,
-        cuffs: matchingDolman ? dolmanCuffs(pattern, panels, Object.fromEntries(seams.map(s => [s.id,s]))) : undefined,
+        cuffs,
         edge: material.edge ?? "braid",
         roundOutline: true,
         form: () => displayedForm,
       });
       garment.tintAmount.value = 0;
       if (marks) {
-        status.cuffs = matchingDolman;
+        status.cuffs = !!cuffs;
         void marks.then(pack => {
           if (!alive || !garment || status.phase !== "live") return;
           if (pack && matchingDolman &&
@@ -623,7 +635,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             attached.update(garment.shell);
             scene.add(attached.group);
             trim = attached;
-            invalidateView();
+            invalidateSurface();
             status.trim = { cords: pack.cords.length, buttons: pack.buttons.length };
           } else status.trim = null;
           publish();
@@ -939,7 +951,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
       const poseChanged = transforms !== drawnTransforms;
       if (bodyGeometry && rigModule && poseChanged) {
-        invalidateView();
+        invalidateSurface();
         drawnTransforms = transforms;
         displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
         const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
@@ -964,7 +976,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const cloth = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live)
         : engine.latest.positions;
       if (garment && (poseChanged || cloth !== drawnCloth || (!frozen && shown !== drawnFrame))) {
-        invalidateView();
+        invalidateSurface();
         writeClothPoints(cloth);
         drawnCloth = cloth;
         drawnFrame = shown;
@@ -1004,7 +1016,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       cancelAnimationFrame(raf);
       command.current = null;
       stopChecker();
-      canvas.removeEventListener("webglcontextrestored", invalidateView);
+      canvas.removeEventListener("webglcontextrestored", invalidateSurface);
       orbit.removeEventListener("change", invalidateView);
       canvas.removeEventListener("pointerdown", down, { capture: true });
       canvas.removeEventListener("pointermove", move);
@@ -1018,6 +1030,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       garment?.dispose();
       for (const d of disposables) d.dispose();
       engine?.destroy();
+      studio.dispose();
       renderer.dispose();
       canvas.remove();
     };

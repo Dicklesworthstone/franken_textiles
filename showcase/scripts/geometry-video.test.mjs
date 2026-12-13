@@ -46,6 +46,30 @@ async function loadExhibit(name) {
   return { meta, frames, rawBytes: bin.byteLength };
 }
 
+test("neighbouring decoded previews survive seeks without leaking a synthetic impulse or old settings", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const { meta, frames } = await loadExhibit("bolero");
+  const atlas = codec.buildPatternAtlas(meta, frames[0], 64, 64, frames.at(-1));
+  const box = codec.computeSequenceBBox(frames, meta.vertices);
+  const settings = { bits: 10, freqCutoff: 1, harmonicGutter: true, simulate420: false, weldSeams: true };
+  const preview = codec.createPreviewDecoder(atlas, meta, frames, box, settings);
+  const k = frames.length - 2, clean = preview(k);
+  preview(k-1);
+  preview(k+1);
+  assert.strictEqual(preview(k), clean);
+  const impulse = frames[k].map((v, i) => i % 3 === 1 ? v + .016 : v);
+  assert.deepEqual(preview(k, impulse), codec.encodeDecodeFrame(atlas, meta, impulse, box, settings, frames[k]));
+  assert.strictEqual(preview(k), clean);
+  for (const i of [0, k-1, 1, k+1, k]) {
+    assert.deepEqual(preview(i), codec.encodeDecodeFrame(atlas, meta, frames[i], box, settings));
+  }
+  settings.freqCutoff = .08;
+  const low = codec.createPreviewDecoder(atlas, meta, frames, box, settings);
+  assert.notDeepEqual(low(k).positions, clean.positions);
+  assert.deepEqual(preview(k).positions, clean.positions);
+  assert.throws(() => preview(-1), /outside the recording/);
+});
+
 test("2D orthonormal DCT-II / IDCT-II round-trips to machine precision on non-square grids", async () => {
   const { dct2d, idct2d } = await loadTsModule("components/geometry-video/codec.ts");
   const w = 24, h = 16;
@@ -524,6 +548,12 @@ test("a satin panel keeps its own finish through refinement and the cut rim carr
       material.onBeforeCompile(program);
       assert.equal(program.vertexShader.includes("centroid out vec2 coveredZW"), roundOutline);
       assert.equal(program.fragmentShader.includes("gl_FragDepth = .5 * (coveredZW.x"), roundOutline);
+      if (material.isMeshPhysicalMaterial) {
+        assert.equal(geo.attributes.press.itemSize, 3);
+        assert.match(program.vertexShader, /attribute vec3 press;/);
+        // Extrapolation at a partly covered pixel can otherwise feed a negative strain to sqrt.
+        assert.match(program.fragmentShader, /max\(clothPress\.z, difference\)/);
+      }
     }
     garment.dispose();
   }
@@ -610,6 +640,10 @@ test("the 1761 dolman carries every cord and button on the live shell through be
   assert.ok(matches(pack));
   assert.ok(!matches(pack, "other"));
   for (const key of ["panels", "triangles", "cords", "buttons"]) assert.equal(matches({ ...pack, [key]: undefined }), false);
+  for (const anchor of [[1, NaN, .2], [triangles.length / 3, .1, .5], [.5, .3, .2], [1, .6, .5], [1, .2]]) {
+    assert.equal(matches({ ...pack, buttons: [{ anchor }] }), false);
+    assert.equal(matches({ ...pack, cords: [{ width_mm: 3, anchors: [0,0,0,...anchor] }] }), false);
+  }
   const changed = structuredClone(pack);
   changed.triangles.reverse();
   assert.ok(!matches(changed));
@@ -675,6 +709,13 @@ test("both turned cuffs match the printable point and meet across the mirrored s
   const flat = Float32Array.from(new Float32Array(bin.buffer, bin.byteOffset + offset, count), x => x/1000);
   const { uv, heights, colour } = dolmanCuffs(flat, pack.panels, Object.fromEntries(live.display.seams.map(s => [s.id,s])));
   const yellow = dolmanCuffs(board, pack.panels, pack.seams, "Yellow");
+  const fore = pack.seams.dolman_forearm_L;
+  const changed = seam => dolmanCuffs(board, pack.panels, { ...pack.seams, dolman_forearm_L: seam });
+  assert.deepEqual(changed({ side_a: fore.side_b, side_b: fore.side_a }).uv, yellow.uv);
+  assert.equal(changed(undefined), undefined);
+  assert.equal(changed({ side_a: fore.side_a, side_b: fore.side_b.slice(1) }), undefined);
+  assert.equal(changed({ side_a: fore.side_a.slice(0,2), side_b: fore.side_b.slice(0,2) }), undefined);
+  assert.equal(changed({ side_a: fore.side_b, side_b: fore.side_b }), undefined);
   assert.notEqual(yellow.colour, colour);
   assert.ok(uv.every((x,i) => Math.abs(x-yellow.uv[i]) < .00001));
   const piece = p => p.pieces.find(x => x.id === "dolman_cuff");
@@ -801,6 +842,22 @@ test("the woven shell closes cut edges and keeps both sides welded through a fol
   // points behind the narrow panel at 120°. Both have a common outward side.
   const folded = [0,0,0, .02,0,0, .02,.02,0, .02,0,0, .019,0,.001 * Math.sqrt(3), .02,.02,0];
   garment.update(folded);
+  for (const levels of [0, 1, 2]) {
+    const shell = new cloth.ClothShell(mesh, garment.shell.thickness, undefined, levels);
+    shell.update(folded);
+    const { index, groups, attributes } = shell.geometry;
+    for (const { start, count } of groups.slice(0, 2)) {
+      for (let k = start; k < start + count; k += 3) {
+        const p = [0,1,2].map(j => new THREE.Vector3().fromBufferAttribute(attributes.position, index.getX(k+j)));
+        const outward = new THREE.Triangle(...p).getNormal(new THREE.Vector3());
+        for (let j = k; j < k+3; j++) {
+          const n = new THREE.Vector3().fromBufferAttribute(attributes.normal, index.getX(j));
+          assert.ok(Math.abs(n.length()-1) < 1e-6 && n.dot(outward) > 0, `fold level ${levels} corner ${j}`);
+        }
+      }
+    }
+    shell.dispose();
+  }
   const xyz = geo.attributes.position.array;
   for (const v of [1, 2, 3, 5]) {
     const dx = xyz[3 * v] - xyz[18 + 3 * v], dz = xyz[3 * v + 2] - xyz[20 + 3 * v];
@@ -985,6 +1042,43 @@ test("the open cuff stays apart when its incident faces wrap around the offset d
     }
   }
   shell.dispose();
+});
+
+test("wrinkle lighting retains both principal shortenings through ties, refinement and the reverse", async () => {
+  const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const shell = new ClothShell({ vertices: 3, triangles: [0,1,2], seams: [] }, .00055, undefined, 1);
+  shell.rest([0,0, 1,0, 0,1]);
+  const check = (x, y, shear, expected) => {
+    // Rotate the chart into the xz plane. The strain directions stay in pattern coordinates.
+    shell.update([0,0,0, x,0,shear, shear,0,y]);
+    const press = shell.geometry.attributes.press;
+    for (let i = 0; i < press.count; i++) {
+      const a = press.getX(i), b = press.getY(i), trace = press.getZ(i);
+      const actual = [a, b, trace];
+      assert.ok(actual.every((v, k) => Math.abs(v - expected[k]) < 3e-7), `vertex ${i}: ${actual} vs ${expected}`);
+    }
+  };
+  check(.9, .9, 0, [0, 0, .2]);
+  for (const dx of [-1e-6, 1e-6]) check(.9 + dx, .9, 0, [-dx, 0, .2 - dx]);
+  check(.9, 1.1, 0, [.1, 0, .1]);
+  check(.9, .9, .05, [0, -.1, .2]);
+  check(1.1, 1.2, 0, [0, 0, 0]);
+  shell.detail = 0;
+  check(.9, .85, 0, [0, 0, 0]);
+  shell.dispose();
+
+  // Two equal-area triangles shorten by 10% on perpendicular axes. Rotate
+  // the second to keep the diagonal sewn. Its directional part cancels at
+  // the seam, leaving 5% compression on each axis at both ends.
+  const pair = new ClothShell({ vertices: 4, triangles: [0,1,2, 0,2,3], seams: [] }, .00055, undefined, 1);
+  pair.rest([0,0, 1,0, 1,1, 0,1]);
+  pair.update([0,0,0, .9,0,0, .9,1,0, -.9*.19/1.81,.9*1.8/1.81,0]);
+  const press = pair.geometry.attributes.press;
+  for (const i of [0,2]) {
+    assert.ok(Math.hypot(press.getX(i), press.getY(i)) < 1e-7);
+    assert.ok(Math.abs(press.getZ(i) - .1) < 1e-7);
+  }
+  pair.dispose();
 });
 
 test("a crowded stack retains every layer pair on subsequent updates", async () => {

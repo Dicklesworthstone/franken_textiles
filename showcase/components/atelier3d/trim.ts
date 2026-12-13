@@ -17,8 +17,21 @@ export interface RecordedTrim extends TrimLayout {
 // vertex counts alone do not establish either of those correspondences.
 export function matchesTrim(pack: RecordedTrim, recording: string, triangles: Uint32Array,
   display: { mesh_vertices: number; pieces: { id: string; first: number; end: number }[] }) {
+  // A bad face index poisons an entire braid's lighting. Check the marks once,
+  // before allocating any geometry. Weights in the package have five decimals.
+  const valid = (marks: number[], button: boolean) => {
+    if (!Array.isArray(marks) || (button ? marks.length !== 3 : marks.length < 6 || marks.length % 3 !== 0)) return false;
+    for (let k = 0; k < marks.length; k += 3) {
+      const t = marks[k], a = marks[k+1], b = marks[k+2];
+      if (!Number.isInteger(t) || t < 0 || 3*t+2 >= triangles.length ||
+          !Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || a+b > 1.00001) return false;
+    }
+    return true;
+  };
   return pack.sourcePc2Sha256 === recording && pack.vertices === display.mesh_vertices &&
     Array.isArray(pack.cords) && Array.isArray(pack.buttons) && Array.isArray(pack.triangles) &&
+    pack.cords.every(c => Number.isFinite(c?.width_mm) && c.width_mm > 0 && valid(c.anchors, false)) &&
+    pack.buttons.every(b => valid(b?.anchor, true)) &&
     triangles.length === pack.triangles.length && triangles.every((v, i) => v === pack.triangles[i]) &&
     pack.panels != null && Object.keys(pack.panels).length === display.pieces.length &&
     display.pieces.every(p => pack.panels[p.id]?.[0] === p.first && pack.panels[p.id]?.[1] === p.end);

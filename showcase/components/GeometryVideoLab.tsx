@@ -12,7 +12,7 @@ import {
   buildPatternAtlas,
   computeSequenceBBox,
   decodeStandaloneStream,
-  encodeDecodeFrame,
+  createPreviewDecoder,
   encodeSequenceStream,
   type BBox3,
   type DecodedFrameResult,
@@ -478,7 +478,7 @@ export default function GeometryVideoLab() {
   const exhibit = loaded?.id === garment ? loaded : null;
   const [manifest, setManifest] = useState<CorpusManifest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [frameIdx, setFrameIdx] = useState(68);
+  const [selectedFrame, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
 
   const [freqCutoff, setFreqCutoff] = useState(0.55);
@@ -566,10 +566,11 @@ export default function GeometryVideoLab() {
     return () => window.clearInterval(timer);
   }, [playing, exhibit]);
 
+  const frameIdx = exhibit ? Math.min(selectedFrame, exhibit.frames.length - 1) : 0;
   // Active source frame (optionally perturbed with synthetic high-frequency checkerboard ringing).
   const activeFrame = useMemo<Float32Array | null>(() => {
     if (!exhibit) return null;
-    const base = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
+    const base = exhibit.frames[frameIdx];
     if (!base) return null;
     if (!injectRinging) return base;
     const noisy = new Float32Array(base);
@@ -582,26 +583,23 @@ export default function GeometryVideoLab() {
     return noisy;
   }, [exhibit, frameIdx, injectRinging]);
 
-  const previewOptions = useMemo(() => ({
-    freqCutoff, bits, harmonicGutter, simulate420, weldSeams,
-  }), [freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+  const preview = useMemo(() => exhibit && createPreviewDecoder(
+    exhibit.atlas, exhibit.meta, exhibit.frames, exhibit.bbox, { freqCutoff, bits, harmonicGutter, simulate420, weldSeams },
+  ), [exhibit, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
 
   const decoded = useMemo<PreviewFrame | null>(() => {
-    if (!exhibit || !activeFrame) return null;
-    const reference = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
-    const frame = encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, previewOptions, reference);
+    if (!exhibit || !activeFrame || !preview) return null;
+    const reference = exhibit.frames[frameIdx];
+    const frame = preview(frameIdx, activeFrame);
     return { ...frame, viewBounds: computeSequenceBBox([reference], exhibit.meta.vertices) };
-  }, [exhibit, activeFrame, frameIdx, previewOptions]);
+  }, [exhibit, activeFrame, frameIdx, preview]);
 
   const inspected = inspectDecoded ? decoded?.positions : activeFrame;
   const prior = useMemo(() => {
-    if (!exhibit || frameIdx === 0) return null;
-    const prev = exhibit.frames[frameIdx - 1];
+    if (!exhibit || !preview || frameIdx === 0) return null;
     // Compare like with like. The synthetic disturbance is a one-frame impulse.
-    return inspectDecoded
-      ? encodeDecodeFrame(exhibit.atlas, exhibit.meta, prev, exhibit.bbox, previewOptions, prev).positions
-      : prev;
-  }, [exhibit, frameIdx, inspectDecoded, previewOptions]);
+    return inspectDecoded ? preview(frameIdx - 1).positions : exhibit.frames[frameIdx - 1];
+  }, [exhibit, frameIdx, inspectDecoded, preview]);
   const wrinkles = useMemo<WrinkleDiagnosticsReport | null>(() => {
     if (!exhibit || !inspected) return null;
     return analyzeWrinkleSpectrum(exhibit.atlas, exhibit.meta, inspected, prior, frameIdx, prior ? frameIdx - 1 : null);

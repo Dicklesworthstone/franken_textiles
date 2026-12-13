@@ -28,7 +28,7 @@ export interface DrapeInfo { frames: number; phases: { fold: number; zip: number
 export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; footwear?: boolean; elevation?: number; cuffPanel?: string }
 export interface DrapeLook {
   fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string;
-  cuffs?: (flat: Float32Array, panels: Package["panels"], seams: Package["seams"]) => CuffFinish;
+  cuffs?: (flat: Float32Array, panels: Package["panels"], seams: Package["seams"]) => CuffFinish | undefined;
 }
 type Pose = (yaw: number, targetCm: number, spanCm: number) => void;
 declare global { interface Window { ftxHussarFrame?: Pose; ftxDressFrameDrape?: Pose; ftxMakingFrame?: Pose } }

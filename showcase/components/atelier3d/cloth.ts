@@ -118,7 +118,8 @@ function length3(x: number, y: number, z: number) {
 // detail the solver's mesh is too coarse to carry as geometry:
 //   `fold`  the surface's mean curvature in 1/m, positive at the bottom of a fold and negative on a ridge;
 //   `press` how much the cloth is shortened relative to its flat pattern, and in which pattern direction,
-//           as (amount·cos 2θ, amount·sin 2θ) so that it interpolates without a sign.
+//           as (Pxx − Pyy, 2Pxy, Pxx + Pyy) for the tensor of positive shortenings P. Its trace
+//           survives interpolation between perpendicular folds and ties have no preferred direction.
 
 export class ClothShell {
   readonly geometry = new THREE.BufferGeometry();
@@ -139,13 +140,13 @@ export class ClothShell {
   private readonly normal: THREE.BufferAttribute;
   private readonly fold: Float32Array;       // local sag estimate for the thickness taper
   private readonly shade: Float32Array;      // mean curvature for fold lighting only
-  private readonly press: Float32Array;      // per solver vertex, two numbers
+  private readonly press: Float32Array;      // per solver vertex, three pattern-space components
   private readonly edgeReach: Float32Array;  // per solver vertex, mean incident edge length
   private readonly minDot: Float32Array;     // per solver vertex, minimum dot(vertexNormal, incidentFaceNormal)
   private readonly firstCorner: Int32Array;  // incident faces grouped by the current weld
   private readonly nextCorner: Int32Array;
   private readonly faceNormals: Float32Array;
-  private readonly offsetDir: Float32Array;  // independent of the area-weighted lighting normals
+  private readonly offsetDir: Float32Array;  // guarded crease direction before normalization
   private readonly localHalf: Float32Array;  // per refined vertex, fold-safe half thickness
   private readonly around: Float32Array;     // neighbour sum (3), count, edge lengths, integrated curvature, area
   private readonly weight: Float32Array;     // scratch: triangle area gathered at each vertex
@@ -298,7 +299,7 @@ export class ClothShell {
     this.out = new Float32Array(b * 3);
     this.fold = new Float32Array(n);
     this.shade = new Float32Array(n);
-    this.press = new Float32Array(n * 2);
+    this.press = new Float32Array(n * 3);
     this.edgeReach = new Float32Array(n);
     this.minDot = new Float32Array(n);
     this.firstCorner = new Int32Array(n);
@@ -431,14 +432,15 @@ export class ClothShell {
       const f1x = ux * p + vx * r, f1y = uy * p + vy * r, f1z = uz * p + vz * r;
       const f2x = ux * q + vx * s, f2y = uy * q + vy * s, f2z = uz * q + vz * s;
       const c11 = f1x * f1x + f1y * f1y + f1z * f1z, c22 = f2x * f2x + f2y * f2y + f2z * f2z, c12 = f1x * f2x + f1y * f2y + f1z * f2z;
-      const half = (c11 - c22) / 2, root = Math.hypot(half, c12), least = Math.max(0, (c11 + c22) / 2 - root);
-      const amount = Math.max(0, 1 - Math.sqrt(least));     // 0.2 means a fifth shorter than the pattern
-      // The shortest direction is at right angles to the longest, so its doubled angle is opposite.
-      const turn = root > 1e-12 ? 1 / root : 0;
-      const x = -half * turn * amount * area, y = -c12 * turn * amount * area;
-      press[ia * 2] += x; press[ia * 2 + 1] += y; weight[ia] += area;
-      press[ib * 2] += x; press[ib * 2 + 1] += y; weight[ib] += area;
-      press[ic * 2] += x; press[ic * 2 + 1] += y; weight[ic] += area;
+      const half = (c11 - c22) / 2, mean = (c11 + c22) / 2, root = Math.hypot(half, c12);
+      const major = Math.max(0, 1 - Math.sqrt(Math.max(0, mean - root)));
+      const minor = mean + root < 1 ? 1 - Math.sqrt(mean + root) : 0;
+      // Only the difference is directional. Weight by area even on a stretched face with zero shortening.
+      const scale = root > 0 ? (minor - major) * area / root : 0;
+      const x = half * scale, y = c12 * scale, trace = (major + minor) * area;
+      press[a] += x; press[a + 1] += y; press[a + 2] += trace; weight[ia] += area;
+      press[b] += x; press[b + 1] += y; press[b + 2] += trace; weight[ib] += area;
+      press[c] += x; press[c + 1] += y; press[c + 2] += trace; weight[ic] += area;
     }
     // A sewn seam is one surface: sum every vertex in an active seam component once without double-counting 3/4-way junctions.
     if (hasSeam) {
@@ -457,11 +459,11 @@ export class ClothShell {
       const lift = (around[at] / count - points[a]) * normals[a] + (around[at + 1] / count - points[a + 1]) * normals[a + 1] + (around[at + 2] / count - points[a + 2]) * normals[a + 2];
       fold[i] = 2 * lift / (reach * reach);      // a curvature in 1/m, so it does not depend on the mesh size
       shade[i] = around[at + 5] / (around[at + 6] || 1);
-      const area = weight[i] || 1;
-      press[i * 2] *= this.detail / area; press[i * 2 + 1] *= this.detail / area;
+      const scale = this.detail / (weight[i] || 1);
+      press[a] *= scale; press[a + 1] *= scale; press[a + 2] *= scale;
     }
     this.attribute("fold", shade, 1, true);
-    this.attribute("press", press, 2, true);
+    this.attribute("press", press, 3, true);
   }
 
   /** Place the shell around the solver's vertex positions (x, y, z per vertex, y up). */
@@ -636,10 +638,17 @@ export class ClothShell {
       if (half > 0 && h === 0) this.clearance.collapsedVertices++;
       const adjusted = h > 0 && minDot[v] < 0.6;
       if (m > n) freeArc[v] = freeArc[seamParent[v]];
-      const root = adjusted && hasSeam ? seamParent[v] : v;
+      // The smooth normal can point into a smaller neighbour. Light the
+      // whole weld along its guarded offset, keeping the offset's magnitude
+      // for thickness only. Crease vertices already have zero rounding room.
+      const dir = adjusted ? offsetDir : normals, k = adjusted ? 3 * seamParent[v] : o;
+      if (adjusted) {
+        const length = length3(dir[k], dir[k+1], dir[k+2]);
+        if (length > 0) for (let j = 0; j < 3; j++) normals[o+j] = dir[k+j] / length;
+      }
       for (let j = 0; j < 3; j++) {
+        const offset = dir[k + j] * h;
         const nv = normals[o + j];
-        const offset = (adjusted ? offsetDir[3 * root + j] : nv) * h;
         position[o + j] = points[o + j] + offset; normal[o + j] = nv;
         position[m * 3 + o + j] = points[o + j] - offset; normal[m * 3 + o + j] = -nv;
       }
