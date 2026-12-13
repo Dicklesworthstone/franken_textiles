@@ -709,6 +709,30 @@ test("both turned cuffs match the printable point and meet across the mirrored s
   const flat = Float32Array.from(new Float32Array(bin.buffer, bin.byteOffset + offset, count), x => x/1000);
   const { uv, heights, colour } = dolmanCuffs(flat, pack.panels, Object.fromEntries(live.display.seams.map(s => [s.id,s])));
   const yellow = dolmanCuffs(board, pack.panels, pack.seams, "Yellow");
+  // The centre fronts meet in the solve. Their binding is a finish on the
+  // two outsides, independent of the free hem and the pale lining.
+  const cloth = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  const weave = await loadTsModule("components/atelier3d/weave.ts", { three: THREE });
+  const { dressCloth } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": cloth, "./weave": weave });
+  const opening = pack.seams.dolman_front_closure;
+  const jacket = dressCloth({ vertices: pack.vertices, triangles: pack.triangles, seams: Object.values(pack.seams),
+    panels: pack.panels }, board, weave.fabrics.dolmanBlue, { cuffs: yellow, boundOpening: opening, roundOutline: true });
+  const { openingDistance, cutDistance } = jacket.mesh.geometry.attributes;
+  for (const side of [opening.side_a, opening.side_b]) {
+    for (const i of side) assert.ok(openingDistance.getX(i) < 1e-6);
+    assert.ok(cutDistance.getX(side[Math.floor(side.length / 2)]) > .01);
+  }
+  for (const [id,[lo,hi]] of Object.entries(pack.panels)) if (!id.startsWith("dolman_front.")) {
+    for (let i = lo; i < hi; i++) assert.ok(openingDistance.getX(i) > .07);
+  }
+  for (const [i, surface] of jacket.materials.slice(0,2).entries()) {
+    const { vertexShader, fragmentShader } = THREE.ShaderLib.physical;
+    const program = { vertexShader, fragmentShader, uniforms: {} };
+    surface.onBeforeCompile(program);
+    assert.equal(program.vertexShader.includes("openingDistance"), i === 0);
+    if (i === 0) assert.equal(program.uniforms.cuffCord.value.getHexString(), yellow.cord.slice(1));
+  }
+  jacket.dispose();
   const fore = pack.seams.dolman_forearm_L;
   const changed = seam => dolmanCuffs(board, pack.panels, { ...pack.seams, dolman_forearm_L: seam });
   assert.deepEqual(changed({ side_a: fore.side_b, side_b: fore.side_a }).uv, yellow.uv);

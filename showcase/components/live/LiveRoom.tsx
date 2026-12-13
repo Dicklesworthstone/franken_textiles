@@ -210,7 +210,7 @@ export default function LiveRoom() {
 
             <a className="live-check live-print" href={g.print.href} download={g.print.download || undefined}>{g.print.label}</a>
             <p className="live-note">{g.print.note}</p>
-            {live && status.cuffs && <p className="live-note">The preview shows the cuffs and pale lining as surface finishes.</p>}
+            {live && status.cuffs && <p className="live-note">The preview shows the edge cord, cuffs and pale lining as surface finishes.</p>}
             {live && status.trim !== undefined && <p className="live-note">{status.trim
               ? `The pattern’s ${status.trim.cords} rows of braid and ${status.trim.buttons} buttons follow the cloth. Their weight and contact are outside the solve.`
               : status.trimError ? <span title={status.trimError}>Braid and buttons could not be attached to this jacket.</span>
@@ -225,8 +225,12 @@ export default function LiveRoom() {
                 : "Ready on pause"}</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
-              <div><dt>Solver gap</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
+              <div><dt>GPU layer target</dt><dd>{status.layerOffsetMm === undefined ? "–"
+                : status.layerOffsetMm === null ? "Off" : `≥ ${status.layerOffsetMm.toFixed(2)} mm`}</dd></div>
+              <div><dt>Body plane gap</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
             </dl>
+            {live && <p className="live-note">The GPU samples the gap to the form’s contact planes at cloth vertices
+              and edge midpoints. Folds can come closer than the layer target.</p>}
             {live && status.shell && (status.shell.reducedVertices > 0 || status.shell.collapsedVertices > 0 || status.shell.unresolvedPairs > 0 || status.shell.unresolvedFormPairs > 0) &&
               <p className="live-note">
                 {status.shell.reducedVertices > 0 && <>The preview narrowed the drawn thickness at {status.shell.reducedVertices} vertices.</>}

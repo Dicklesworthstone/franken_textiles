@@ -325,6 +325,9 @@ export class LiveEngine {
   /** Bone transforms of the current pose (for drawing the form with the same skin). */
   transforms() { return forwardKinematics(this.rig, this.poser.deltas()).transforms; }
 
+  /** Lower bound on the pair penalty target in motion, independent of the IPC configuration. */
+  get layerOffsetMm() { return this.sim.self ? this.sim.self.params.thickness * 1000 : null; }
+
   // The body buffers store a sweep. After a change we must encode the first
   // stationary frame too, or the previous movement and its friction repeat.
   // Cloth queries still run every substep, even on a reused body grid.
@@ -446,7 +449,6 @@ export class LiveEngine {
     this.encodeBody(enc);
     const pass = enc.beginComputePass();
     for (let s = 0; s < S; s++) this.sim.encodeSubstep(pass, s);
-    this.sim.encodePasses(pass, this.sim.passes.diag);
     pass.end();
     const slot = this.ring.find(r => !r.busy);
     const frame = this.frame++;

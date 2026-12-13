@@ -26,7 +26,8 @@
 
 const COMMON = /* wgsl */ `
 struct SelfParams { n: u32, T: u32, E: u32, mask: u32, capacity: u32, edgeList: u32, band: f32, points: u32,
-  cell: f32, pad: f32, query: f32, budget: f32, margin: f32, gamma: f32, penaltyR: f32, penaltyK: f32 };
+  cell: f32, pad: f32, query: f32, budget: f32, margin: f32, gamma: f32, penaltyR: f32, penaltyK: f32,
+  thickness: f32 };
 fn cellOf(p: vec3f, c: f32) -> vec3i { return vec3i(floor(p / c)); }
 fn bucket(c: vec3i, mask: u32) -> u32 {
   let u = bitcast<vec3u>(c);
@@ -431,10 +432,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // Keep the midpoint for face contact, but move the anchor to a closer skew edge pair.
 // For edges the found word is the second endpoint's positive interpolation weight.
 // Per-pair rest exclusion: for each candidate triangle (a, b, c) not incident to point P, PENALTY evaluates the
-// pair's own initial rest distance dRest from the immutable exported pose xRest (clamped to [1 mm, r]). Pairs that
-// start close in a gather (e.g. trousers waistband) keep their exact rest gap without popping, while distant panels
-// (sleeve vs bodice, hem vs leg) always keep the full cloth-thickness clearance r without being poisoned by an
-// unrelated seam neighbor. Candidates are ranked by signed clearance (d − rPair), so an approaching/penetrating panel
+// pair's own initial distance dRest in the immutable exported pose xRest. Inside the wider penalty radius, a
+// gather can retain its spacing down to the garment's specified layer offset. The penalty is finite, so its
+// target is not a guarantee of clearance. Candidates are ranked by signed clearance (d − rPair), so an approaching panel
 // always beats a non-penetrating gather neighbor. The lagged normal force lamSelf = k·max(0, rPair − d) is stored in
 // contact[k + 2].w so VBD and VERTEX apply symmetric lagged smoothed Coulomb cloth-cloth friction.
 /** Cloth-cloth penalty planes kept per vertex or edge: primary + opposing fold wall. */
@@ -565,43 +565,49 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // two largest corner motions. Most candidates need no extra reach.
     let da = ta - a; let db = tb - bb; let dc = tc - c;
     let travel = edgeTravel + sqrt(max(dot(da, da), max(dot(db, db), dot(dc, dc))));
-    let reach = max(S.query, travel);
+    // A pair can enter the penalty band without crossing the other
+    // sheet's plane. Bound its motion to the band, not just to zero.
+    let reach = max(S.query, travel + S.penaltyR);
     let pair = samplePair(xPrev[ea].xyz, xPrev[eb].xyz, ea != eb, a, bb, c, reach);
     let d = pair.d;
     if (d >= reach) { continue; }
     var alpha = pair.alpha;
     var weights = baryOf(a, bb, c, pair.q);
     var rankD = d;
-    if (d >= S.query) {
+    if (d >= S.penaltyR && d < travel + S.penaltyR) {
       let end = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
       let delta = pair.p - pair.q;
-      rankD = dot(delta, end) / d;
-      if (rankD >= 0.0) { continue; }
-      let time = d / (d - rankD);
-      if (length(mix(delta, end, time)) > S.penaltyR) {
-        // A sliding pair can meet away from both initial anchors. Refit
-        // at the predicted plane crossing and keep the original side.
-        let at = mix(a, ta, time); let bt = mix(bb, tb, time); let ct = mix(c, tc, time);
-        let hit = samplePair(mix(xPrev[ea].xyz, xt[ea].xyz, time), mix(xPrev[eb].xyz, xt[eb].xyz, time),
-          ea != eb, at, bt, ct, S.penaltyR);
-        if (hit.d >= S.penaltyR) { continue; }
-        alpha = hit.alpha;
-        weights = baryOf(at, bt, ct, hit.q);
-        let next = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
-        rankD = dot(delta, next) / d;
-        if (rankD >= 0.0) { continue; }
+      let projected = dot(delta, end) / d;
+      if (projected < S.penaltyR) {
+        rankD = projected;
+        // A sliding pair can meet away from both initial anchors, even
+        // inside the query. Refit at the predicted crossing or step end.
+        let time = min(1.0, d / (d - projected));
+        if (length(mix(delta, end, time)) > S.penaltyR) {
+          let at = mix(a, ta, time); let bt = mix(bb, tb, time); let ct = mix(c, tc, time);
+          let hit = samplePair(mix(xPrev[ea].xyz, xt[ea].xyz, time), mix(xPrev[eb].xyz, xt[eb].xyz, time),
+            ea != eb, at, bt, ct, S.penaltyR);
+          if (hit.d >= S.penaltyR) { continue; }
+          alpha = hit.alpha;
+          weights = baryOf(at, bt, ct, hit.q);
+          let next = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
+          rankD = dot(delta, next) / d;
+          if (rankD >= S.penaltyR) { continue; }
+        }
+      } else if (d >= S.query) {
+        continue;
       }
     }
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
     let rest = mix(xRest[ea].xyz, xRest[eb].xyz, alpha);
     let dRest = length(rest - closestOnTri(ra, rb, rc, rest));
-    let rPair = clamp(dRest, 1.0e-3, S.penaltyR);
+    let rPair = clamp(dRest, S.thickness, S.penaltyR);
     let fnorm = featureCross(bb - a, c - a);
     let candN = coherentNormal(pair.p, pair.q, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
     if (dot(candN, candN) <= 0.0) { continue; }
     let signedD = dot(candN, pair.p - pair.q);
     // Rank the predicted crossing without preloading friction at a distance.
-    let clear = select(signedD, rankD, d >= S.query) - rPair;
+    let clear = select(signedD, rankD, d >= S.penaltyR) - rPair;
     if (!found0 || clear < bestClear0) {
       if (found0) {
         if (dot(nrm0, candN) < 0.75) {
@@ -692,6 +698,19 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
 const nextPow2 = v => 2 ** Math.ceil(Math.log2(Math.max(2, v)));
 
+// Both the neighbour search and the penalty clamp must cover the layer offset.
+// Validate before ClothSim allocates any buffers or opens a GPU error scope.
+export function selfContactOptions(o) {
+  const thickness = o.thickness ?? 1e-3, query = o.query ?? 5e-3;
+  const penaltyRadius = o.penaltyRadius ?? 2e-3, penaltyStiffness = o.penaltyStiffness ?? 1000;
+  const positive = x => Number.isFinite(x) && Number.isFinite(Math.fround(x)) && Math.fround(x) > 0;
+  if (![thickness, penaltyRadius, query].every(positive) || thickness > penaltyRadius || penaltyRadius > query) {
+    throw new RangeError("Self-contact requires 0 < thickness <= penalty radius <= query distance (metres)");
+  }
+  if (!positive(penaltyStiffness)) throw new RangeError("Self-contact needs positive finite penalty stiffness (N/m)");
+  return { ...o, thickness, query, penaltyRadius, penaltyStiffness };
+}
+
 export class SelfContact {
   /**
    * @param {GPUDevice} device
@@ -705,6 +724,8 @@ export class SelfContact {
    *   a step away from the form is never truncated; edgePlanes (default true) adds a penalty plane per edge midpoint
    */
   constructor(device, sim, o = {}) {
+    const { thickness, query, penaltyRadius: penaltyR, penaltyStiffness: penaltyK } = selfContactOptions(o);
+    const gamma = o.gamma ?? 0.85;
     this.device = device;
     this.sim = sim;
     // rely on the penalty planes alone (both solvers), or also cut the solved substep (block descent) or each proposed
@@ -724,9 +745,7 @@ export class SelfContact {
       const a = sim.edges[2 * e], b = sim.edges[2 * e + 1];
       longest = Math.max(longest, Math.hypot(x[3 * a] - x[3 * b], x[3 * a + 1] - x[3 * b + 1], x[3 * a + 2] - x[3 * b + 2]));
     }
-    const thickness = o.thickness ?? 1e-3, gamma = o.gamma ?? 0.85, query = o.query ?? 0.005;
     const margin = 0.5 * thickness + 1e-6;
-    const penaltyR = o.penaltyRadius ?? 2e-3, penaltyK = o.penaltyStiffness ?? 1000;
     // The penalty kernel walks the swept edge's cells. Only DAT
     // needs the extra reach to search from a single midpoint.
     const pad = query + (this.truncate ? 0.5 * 1.25 * longest : 0) + margin;
@@ -735,11 +754,13 @@ export class SelfContact {
     this.H = H;
     this.capacity = T * 64;
     this.params = { thickness, gamma, query, margin, pad, cell, budget: 0.5 * gamma * query, longest };
-    this.uniform = buf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    const u = new ArrayBuffer(64);
+    // Keep the exact layer offset separate from DAT's padded half-gap.
+    const u = new ArrayBuffer(80);
+    this.uniform = buf(u.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const points = o.edgePlanes === false ? n : n + E;  // penalty planes: the vertices, then the edges' midpoints
     new Uint32Array(u, 0, 8).set([n, T, E, H - 1, this.capacity, sim.edgeListBase, 0, points]);
     new Float32Array(u, 32, 8).set([cell, pad, query, 0.5 * gamma * query, margin, gamma, penaltyR, penaltyK]);
+    new Float32Array(u, 64, 1).set([thickness]);
     const band = o.bodyBand ?? sim.contact.radius + 2e-3;
     new Float32Array(u, 24, 1).set([band]);
     this.params.band = band;

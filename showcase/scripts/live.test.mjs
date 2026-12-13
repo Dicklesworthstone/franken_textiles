@@ -225,6 +225,7 @@ test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, t
   assert.ok(moved.some(n => n.startsWith("shoulderL")) && moved.every(n => /L\./.test(n)), `left arm joints moved: ${moved}`);
   await page.click(".live-check");
   await page.waitForFunction(() => document.querySelector(".live-verdict"), null, { timeout: 900_000 });
+  assert.match(await page.textContent(".live-readout"), /Body plane gap\s*–/);
   const verdict = (await page.textContent(".live-verdict")).replace(/\s+/g, " ");
   log("check:", verdict);
   assert.match(verdict, /Settled|Not yet settled|Not admitted/);
@@ -248,6 +249,7 @@ test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, t
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("dolman:", readout);
   assert.match(readout, /2,284/);
+  assert.match(readout, /GPU layer target\s*≥ 1\.00 mm/);
   assert.match(await page.textContent(".live-panel"), /cuffs and pale lining as surface finishes/);
   assert.doesNotMatch(await page.textContent(".live-panel"), /rows of braid/);
   await page.evaluate(() => window.releaseTrim());
@@ -276,6 +278,7 @@ test("/live/?garment=trousers puts the gathered trousers on the child form", { s
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("trousers:", readout);
   assert.match(readout, /3,528/);
+  assert.match(readout, /GPU layer target\s*≥ 2\.00 mm/);
   assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /trousers/i);
   assert.deepEqual(errors, []);
   await page.close();

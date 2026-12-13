@@ -12,9 +12,10 @@ export type Framing = "Jacket" | "Chest" | "Cuff" | "Reverse" | "Figure";
 // Fulled wool broadcloth is a plain weave with the yarns closed up and a raised nap, lined in unbleached linen.
 // Colours follow the 1761 plate; the fabric constants of the drape are in the method note.
 const looks: Record<Regiment, DrapeLook> = {
-  Blue: { fabric: fabrics.dolmanBlue, cord: "#cfa648", button: "#a98a43", cuffs: dolmanCuffs },
+  Blue: { fabric: fabrics.dolmanBlue, cord: "#cfa648", button: "#a98a43", cuffs: dolmanCuffs,
+    boundOpening: "dolman_front_closure" },
   Yellow: { fabric: { ...fabrics.dolmanBlue, colour: "#161717", sheen: "#55595d" }, cord: "#dedacb", button: "#b9b8b2",
-    cuffs: (flat, panels, seams) => dolmanCuffs(flat, panels, seams, "Yellow") },
+    boundOpening: "dolman_front_closure", cuffs: (flat, panels, seams) => dolmanCuffs(flat, panels, seams, "Yellow") },
 };
 const views: Record<Framing, DrapeView> = {
   Jacket: { target: 1.3, span: 0.5, yaw: -0.3, fitWidth: true },

@@ -43,6 +43,7 @@ type Stretch = { max: number; areaP95: number; peak: { triangle: number; warp: n
 type Comparison = { live: Stretch; checked: Stretch };
 interface Engine {
   rig: Rig; poser: Poser; substeps: number; dt: number; clothTime: number; frame: number;
+  readonly layerOffsetMm: number | null;
   model: { n: number; weld: Uint32Array | null; tris: Uint32Array };
   latest: { positions: Float32Array; frame: number; time: number };
   lost: false | { message: string };
@@ -74,8 +75,9 @@ export type LiveStatus = {
   speed?: number;
   fps?: number;
   vertices?: number;
-  /** Smallest distance from the cloth to the form (mm) in the last diagnostic; negative inside. */
+  /** Minimum sampled signed gap to active GPU body planes (mm). */
   clearanceMm?: number;
+  layerOffsetMm?: number | null;
   trim?: { cords: number; buttons: number } | null;
   trimError?: string;
   cuffs?: boolean;
@@ -334,7 +336,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       history.set(engine.latest.frame, engine.transforms());
       build(formHeader, garmentHeader, garmentBin, cloth.id, initialChecked ?? settled, marks);
       initialChecked = null;
-      Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n });
+      Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n,
+        layerOffsetMm: engine.layerOffsetMm });
       publish();
       // End-to-end tests (?debug): where a bone's head is on the canvas, in CSS pixels.
       if (new URLSearchParams(location.search).has("debug")) {
@@ -617,6 +620,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }, pattern, material.look, {
         sewn,
         cuffs,
+        boundOpening: matchingDolman ? seams.find(s => s.id === "dolman_front_closure") : undefined,
         edge: material.edge ?? "braid",
         roundOutline: true,
         form: () => displayedForm,
@@ -884,6 +888,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const transforms = history.get(engine.latest.frame) ?? engine.transforms();
       invalidateRefine(false);
       frozen = { id: ++checks, live: liveNow, transforms, checked: null };
+      status.clearanceMm = undefined;
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
       status.check = { phase: "running", line: "starting the production solver" };
       status.showing = "live";
@@ -998,9 +1003,10 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         framesSince = 0;
         if (!diagBusy && stepping) {
           diagBusy = true;
+          const epoch = refineEpoch;
           engine.diagnostics().then(d => {
             diagBusy = false;
-            if (!alive || idleRefined) return;
+            if (!alive || idleRefined || frozen || epoch !== refineEpoch) return;
             status.clearanceMm = Number.isFinite(d.minDistance) ? d.minDistance * 1000 : undefined;
             if (d.nonFinite) Object.assign(status, { phase: "failed", message: "The cloth simulation went unstable; reload to start again." });
             publish();

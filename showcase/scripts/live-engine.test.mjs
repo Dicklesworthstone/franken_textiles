@@ -109,6 +109,41 @@ test("a failed contact search or invalid readback preserves the last usable clot
   await page.close();
 });
 
+test("body diagnostics include edge midpoints, ignore self planes and clear on position sync", { skip }, async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const result = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const model = buildModel([0,0, .01,0, 0,.02], [0,0,0, .01,0,.004, 0,.02,.008], [0,1,2], {
+      density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+    const sim = new ClothSim(device, model, { selfContact: {} });
+    await sim.ready;
+    // Vertex 0 clears its plane by 1 mm. The last edge straddles its
+    // horizontal plane, with the midpoint exactly 0.75 mm underneath.
+    const plane = (i, z) => device.queue.writeBuffer(sim.contactBuf, 48 * i,
+      new Float32Array([0,0,z,1, 0,0,1,0, 0,0,0,0]));
+    const [a, b] = sim.edges.slice(-2);
+    const end = sim.n + sim.E;
+    plane(0, -.001);
+    plane(end, .1);
+    const vertex = sim.diagnostics();
+    plane(end - 1, .5 * (model.x[3 * a + 2] + model.x[3 * b + 2]) + .00075);
+    const edge = sim.diagnostics();
+    sim.setPositions(model.x);
+    const empty = sim.diagnostics();
+    const gaps = (await Promise.all([vertex, edge, empty])).map(d => d.minDistance);
+    sim.destroy();
+    device.destroy();
+    return gaps;
+  });
+  assert.ok(Math.abs(result[0] - .001) < 1e-8);
+  assert.ok(Math.abs(result[1] + .00075) < 1e-8);
+  assert.equal(result[2], Infinity);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("material strain distinguishes tension, shear, rigid rotation and collapse", () => {
   // Rotate a translated unit material triangle into the yz plane. With
   // unit yarn lengths and a 60° angle, the principal stretch is √1.5.
@@ -241,7 +276,8 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         if (d.nonFinite || !x.every(Number.isFinite)) throw Error(`Nonfinite cloth at frame ${f}`);
         const audit = everyFrame || f === frames - 1 || f === ipcFrame ? auditFrame(x) : undefined;
         if (f === frames - 1) finalAudit = audit;
-        const row = { frame: f, t: +engine.clothTime.toFixed(6), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
+        const row = { frame: f, t: +engine.clothTime.toFixed(6), pose: name,
+          clearanceMm: Number.isFinite(d.minDistance) ? +(1000 * d.minDistance).toFixed(2) : null, maxSpeed: +d.maxSpeed.toFixed(3),
           audit,
           stretchPct: stretch(x), nonFinite: d.nonFinite, ...(d.logScale ? { logScale: d.logScale.map(v => +v.toFixed(2)) } : {}),
           // NeDO's guard since the start: substeps, those where a proposal beat the start, its last proposal refused
@@ -260,9 +296,10 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const overflow = engine.sim.self ? await engine.sim.self.overflowCount() : 0;
     const wall = (performance.now() - t0) / 1000;
     const saved = dump ? Array.from(await engine.sim.readPositions()) : null;
+    const layerOffsetMm = engine.layerOffsetMm;
     engine.destroy();
     return { log, ...finalAudit, frames, wall, vertices: model.n, overflow, x: saved, cloth: cloth.id,
-      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish };
+      layerOffsetMm, self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish };
 
     // Use the exact submitted pose while the poser is still at this frame.
     function auditFrame(x) {
@@ -370,12 +407,13 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
   }
   // LIVE_DUMP=path keeps the final cloth (solver vertices, f32 xyz) for a closer look at a failure
   if (process.env.LIVE_DUMP) writeFileSync(process.env.LIVE_DUMP, Buffer.from(Float32Array.from(result.x).buffer));
-  const worst = Math.min(...result.log.map(r => r.clearanceMm));
-  console.log(`cloth ${result.cloth}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations${result.polish ? ` + ${result.polish} polish sweeps` : ""}: worst clearance during the run ${worst} mm; ` +
+  const gaps = result.log.map(r => r.clearanceMm).filter(Number.isFinite);
+  const audited = result.log.filter(r => r.audit);
+  console.log(`cloth ${result.cloth}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations${result.polish ? ` + ${result.polish} polish sweeps` : ""}: minimum sampled body plane gap ${gaps.length ? Math.min(...gaps) + " mm" : "unavailable"}; ` +
     `held still after settling: ${result.holdDriftMm.toFixed(2)} mm RMS drift; worst p95 stretch ${Math.max(...result.log.map(r => r.stretchPct.p95))}%`);
   console.log(`${result.frames} frames, ${result.vertices} cloth vertices, ${result.wall.toFixed(1)} s wall on SwiftShader; ` +
-    `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form; ` +
-    `cloth-cloth contact ${result.self ? "on" : "off"}: ${result.selfCrossings} cloth edges through the cloth, grid overflow ${result.overflow}`);
+    `CPU audit of ${audited.length} frames: min signed vertex distance ${Math.min(...audited.map(r => r.audit.minSignedMm)).toFixed(2)} mm, final frame ${result.inside} vertices more than 0.5 mm inside the form; ` +
+    `cloth-cloth contact ${result.self ? "on (" + result.layerOffsetMm + " mm target floor)" : "off"}: ${result.selfCrossings} cloth edges through the final cloth, grid overflow ${result.overflow}`);
   const last = result.log.at(-1);
   assert.equal(last.nonFinite, 0, "non-finite cloth");
   assert.equal(result.inside, 0, "cloth inside the form");

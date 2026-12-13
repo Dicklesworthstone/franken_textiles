@@ -87,6 +87,8 @@ export interface CuffFinish {
 
 export interface DressOptions {
   cuffs?: CuffFinish;
+  /** Carry the cuff cord around the public edges and up a fastened opening. */
+  boundOpening?: ClothTopology["seams"][number];
   /** A pose with the seams closed, in any axes. */
   sewn?: ArrayLike<number>;
   /** How the unsewn edges are finished: a bound edge with two cords, or a turned and stitched hem. */
@@ -132,13 +134,16 @@ function cuffUniforms(cuff: CuffFinish) {
 }
 
 const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: number, fleck: boolean,
-  cuff?: ReturnType<typeof cuffUniforms>) => ({
-  key: "garment-" + edge + (fleck ? "-nap" : "") + (cuff ? "-cuff" : ""),
+  cuff?: ReturnType<typeof cuffUniforms>, bound = false) => ({
+  key: "garment-" + edge + (fleck ? "-nap" : "") + (cuff ? "-cuff" : "") + (bound ? "-bound" : ""),
   uniforms: { tintAmount, panelNap: { value: nap }, ...cuff },
   vertexHead: "attribute float cutDistance; attribute float seamDistance; attribute vec3 tint; varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint;\n"
-    + (cuff ? "attribute vec2 cuffUv; varying vec2 wrist;\n" : ""),
-  vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n" + (cuff ? "wrist = cuffUv;\n" : ""),
+    + (cuff ? "attribute vec2 cuffUv; varying vec2 wrist;\n" : "")
+    + (bound ? "attribute float openingDistance; varying float openingMetres;\n" : ""),
+  vertexBody: "edgeMetres = cutDistance; seamMetres = seamDistance; pieceTint = tint;\n" + (cuff ? "wrist = cuffUv;\n" : "")
+    + (bound ? "openingMetres = openingDistance;\n" : ""),
   fragmentHead: `${cuff ? "varying vec2 wrist; uniform sampler2D cuffHeight; uniform vec3 cuffDye; uniform vec3 cuffCord;" : ""}
+  ${bound ? "varying float openingMetres;" : ""}
   varying float edgeMetres; varying float seamMetres; varying vec3 pieceTint; uniform float tintAmount; uniform float panelNap;
   // Slope of 1 - smoothstep(lo, hi, d) at a fixed filter width.
   // Differentiate the distance alone, never the screen-space filter.
@@ -192,16 +197,23 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
   wrinkleDelta -= .00028 * reliefSlope(0., .0012 + seamWidth, seamMetres) * seamResolved;
   float topstitch = 1. - smoothstep(.0004, .0004 + seamWidth, abs(seamMetres - .0052));
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.28 + .015, topstitch * .5 * seamResolved);
-  float edgeWidth = max(fwidth(edgeMetres), 0.00012);
+  // Keep the two distance fields separate until after interpolation. At
+  // a front corner all three vertices can lie on one border or the other.
+  float border = ${bound ? "min(edgeMetres, openingMetres)" : "edgeMetres"};
+  float edgeWidth = max(fwidth(border), 0.00012);
   float edgeResolved = 1. - smoothstep(.001, .004, edgeWidth);
-  ${edge === "braid" ? `
+  ${edge === "braid" || bound ? `
   // A bound edge, with two rows of couched cord.
-  float binding = 1. - smoothstep(.0062 - edgeWidth, .0062 + edgeWidth, edgeMetres);
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * .46, binding);
-  float cordDistance = min(abs(edgeMetres - .0016), abs(edgeMetres - .0046));
-  float cord = 1. - smoothstep(.0007, .0007 + edgeWidth, cordDistance);
-  wrinkleDelta += .00045 * reliefSlope(.0007, .0007 + edgeWidth, cordDistance) * edgeResolved;
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.62, .40, .16), cord * .95 * edgeResolved);` : `
+  float binding = 1. - smoothstep(.0062 - edgeWidth, .0062 + edgeWidth, border);
+  float trimWeight = ${bound ? "(1. - turn) * (1. - tintAmount)" : "1."};
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * .46, binding * trimWeight);
+  float cordDistance = min(abs(border - .0016), abs(border - .0046));
+  // Centre the filter on the cord edge. Expanding it only outwards
+  // joins the four strands into a solid stripe at jacket distance.
+  float cordStart = .0007 ${bound ? "- .5 * edgeWidth" : ""};
+  float cord = 1. - smoothstep(cordStart, cordStart + edgeWidth, cordDistance);
+  wrinkleDelta += .00045 * reliefSlope(cordStart, cordStart + edgeWidth, cordDistance) * edgeResolved * trimWeight;
+  diffuseColor.rgb = mix(diffuseColor.rgb, ${bound ? "cuffCord" : "vec3(.62, .40, .16)"}, cord * .95 * edgeResolved * trimWeight);` : `
   // A turned hem: the fold is slightly proud and a single row of stitching holds it.
   float hem = 1. - smoothstep(.0118 - edgeWidth, .0118 + edgeWidth, edgeMetres);
   diffuseColor.rgb *= 1. + .05 * hem;
@@ -269,10 +281,18 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
   const tintAmount = { value: 0 };
   const cuff = options.cuffs && cuffUniforms(options.cuffs);
   if (options.cuffs) shell.attribute("cuffUv", options.cuffs.uv, 2);
+  const opening = options.cuffs && options.boundOpening;
+  if (opening) {
+    const paths: number[] = [];
+    for (const side of [opening.side_a, opening.side_b]) {
+      for (let i = 1; i < side.length; i++) paths.push(side[i - 1], side[i]);
+    }
+    shell.attribute("openingDistance", distanceTo(paths, flat, topology), 1);
+  }
   const finish = (swatch: Fabric, back: boolean) => clothMaterial(swatch, back,
     hook(options.edge ?? "hem", tintAmount, back ? .2 : swatch.nap ?? .6,
       !!options.panelFabrics && !back && (swatch.finish ?? "woven") === "woven" && swatch.weave === "twill",
-      back ? undefined : cuff));
+      back ? undefined : cuff, !back && !!opening));
   const face = finish(fabric, false);
   // The reverse carries the same seams, hems and piece colours: a piece seen from behind is still that piece.
   const reverse = finish(fabric, true);

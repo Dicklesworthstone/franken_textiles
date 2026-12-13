@@ -19,9 +19,9 @@
 // that overtakes a vertex within one substep yields a restoring force instead of an infeasible start.
 // No float atomics: elements write their per-vertex forces, vertices gather them through a CSR.
 
-import { NedoNet, buildGraph } from "./nedo-net.mjs";
+import { NedoNet, buildGraph, readBuffer } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
-import { SelfContact, SELF_LIST_CAP, SELF_SLOTS } from "./self-gpu.mjs";
+import { SelfContact, selfContactOptions, SELF_LIST_CAP, SELF_SLOTS } from "./self-gpu.mjs";
 
 /** Block-descent sweeps per substep by default (docs/live-cloth-plan.md, "Why block descent"). */
 export const VBD_ITERATIONS = 14;
@@ -1142,13 +1142,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   v[i] = vec4f(vn, along);
 }`;
 
-// Diagnostics: per workgroup (min signed distance to the contact plane, max speed, non-finite count, -).
+// Diagnostics: the same n + E body samples as body-gpu, never the self-contact slots that follow.
 const DIAG = STRUCTS + /* wgsl */ `
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<storage, read> x: array<vec4f>;
 @group(0) @binding(2) var<storage, read> v: array<vec4f>;
 @group(0) @binding(3) var<storage, read> contact: array<vec4f>;
 @group(0) @binding(4) var<storage, read_write> diag: array<vec4f>;
+@group(0) @binding(5) var<storage, read> inc: array<u32>;
 var<workgroup> sMin: array<f32, 256>;
 var<workgroup> sMax: array<f32, 256>;
 var<workgroup> sBad: array<f32, 256>;
@@ -1157,12 +1158,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
   let i = gid.x;
   var dmin = 1e30; var vmax = 0.0; var bad = 0.0;
   if (i < C.n) {
-    let xi = x[i].xyz;
     let vi = v[i].xyz;
-    if (!finite3(xi) || !finite3(vi)) { bad = 1.0; }
-    let c0 = contact[3u * i];
-    if (c0.w != 0.0) { dmin = dot(contact[3u * i + 1u].xyz, xi - c0.xyz); }
+    if (!finite3(x[i].xyz) || !finite3(vi)) { bad = 1.0; }
     vmax = length(vi);
+  }
+  if (i < C.n + C.E) {
+    let c0 = contact[3u * i];
+    if (c0.w != 0.0) {
+      var p: vec3f;
+      if (i < C.n) {
+        p = x[i].xyz;
+      } else {
+        let j = C.eList + 2u * (i - C.n);
+        p = 0.5 * (x[inc[j]].xyz + x[inc[j + 1u]].xyz);
+      }
+      dmin = dot(contact[3u * i + 1u].xyz, p - c0.xyz);
+    }
   }
   sMin[li] = dmin; sMax[li] = vmax; sBad[li] = bad;
   workgroupBarrier();
@@ -1347,7 +1358,7 @@ export class ClothSim {
   constructor(device, model, o) {
     this.device = device;
     this.model = model;
-    device.pushErrorScope("validation");
+    const self = selfContactOptions(o.selfContact ?? {});
     const n = (this.n = model.n);
     const T = (this.T = model.tris.length / 3);
     const H = (this.H = model.hinges.length / 4);
@@ -1372,6 +1383,7 @@ export class ClothSim {
     const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
     contact.eps = contact.eps ?? 0.01 * this.dt;
     this.contact = contact;
+    device.pushErrorScope("validation");
     const S = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST, CS = GPUBufferUsage.COPY_SRC;
     const owned = (this.owned = []);
     const buf = (size, usage = S | CD | CS) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b; };
@@ -1383,7 +1395,7 @@ export class ClothSim {
     this.edges = uniqueEdges(model.tris);
     this.E = this.edges.length / 2;
     // cloth-cloth penalty ½·k·max(0, r − d)² (upstream NeDO's k and r); its planes come from self-gpu.mjs
-    this.selfPenalty = { radius: o.selfContact?.penaltyRadius ?? 2e-3, stiffness: o.selfContact?.penaltyStiffness ?? 1000 };
+    this.selfPenalty = { radius: self.penaltyRadius, stiffness: self.penaltyStiffness };
     this.writePhys(o.gravity ?? [0, 0, -9.81]);
     device.queue.writeBuffer(this.coll, 0, new Float32Array(36));
 
@@ -1415,7 +1427,7 @@ export class ClothSim {
     }
     device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, this.flags, nEl, listOffset / 16, 0, 0]));
     this.inc = buf(incData.byteLength);
-    this.nDiag = Math.ceil(n / 256);
+    this.nDiag = Math.ceil((n + this.E) / 256);
     this.diag = buf(this.nDiag * 16);
     device.queue.writeBuffer(this.inc, 0, incData);
     if (sweeping) {
@@ -1474,7 +1486,7 @@ export class ClothSim {
         { p: p.vertex, g: group(p.vertex, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xt], [4, this.xPrev], [5, this.inc], [6, this.triForce], [7, this.contactBuf], [8, this.grad], [9, this.hingeForce]]), n: nv },
       ],
       end: [{ p: p.end, g: group(p.end, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xPrev], [4, this.v]]), n: nv }],
-      diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag]]), n: this.nDiag }],
+      diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag], [5, this.inc]]), n: this.nDiag }],
     };
     if (this.net) {
       const guarded = [[0, this.counts], [1, this.grad], [2, this.x], [3, this.xBest], [4, this.guard], [5, this.net.hist]];
@@ -1493,7 +1505,7 @@ export class ClothSim {
     }
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
-    this.self = o.selfContact ? new SelfContact(device, this, o.selfContact) : null;
+    this.self = o.selfContact ? new SelfContact(device, this, self) : null;
     /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
     this.ready = Promise.all([this.net?.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
   }
@@ -1660,13 +1672,11 @@ export class ClothSim {
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
     for (let s = 0; s < count; s++) this.encodeSubstep(pass);
-    this.encodePasses(pass, this.passes.diag);
     pass.end();
     this.device.queue.submit([enc.finish()]);
   }
 
   async readPositions() {
-    const { readBuffer } = await import("./nedo-net.mjs");
     const raw = new Float32Array(await readBuffer(this.device, this.x, this.n * 16));
     const out = new Float32Array(3 * this.n);
     for (let i = 0; i < this.n; i++) { out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2]; }
@@ -1674,7 +1684,6 @@ export class ClothSim {
   }
 
   async readGradient() {
-    const { readBuffer } = await import("./nedo-net.mjs");
     const raw = new Float32Array(await readBuffer(this.device, this.grad, this.n * 16));
     const out = new Float32Array(3 * this.n);
     for (let i = 0; i < this.n; i++) { out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2]; }
@@ -1682,22 +1691,31 @@ export class ClothSim {
   }
 
   /**
-   * Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats (NeDO only):
+   * Min signed gap to active body planes at vertices and edge midpoints (m, Infinity if none),
+   * max speed (m/s), non-finite vertex count, and NeDO stats (NeDO only):
    * the network's gradient RMS and log scales, and the guard's totals since creation (substeps, substeps where a
    * proposal beat the start, roll-backs of the last proposal, the summed G drop the proposals bought and the summed
    * rise the guard refused, J; with `measure`, also polishDrop, what the polish lowered G by, over `measured` substeps).
    */
   async diagnostics() {
-    const { readBuffer } = await import("./nedo-net.mjs");
+    // Reduce on request, including after settle or an IPC sync. Queue all
+    // copies before yielding so a later frame cannot change the sample.
+    const time = this.time;
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.encodePasses(pass, this.passes.diag);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
     const [d, s, gd] = await Promise.all([readBuffer(this.device, this.diag, this.nDiag * 16),
       this.net ? readBuffer(this.device, this.net.stats, 64) : null, this.net ? readBuffer(this.device, this.guard, 64) : null]);
     const a = new Float32Array(d), st = s ? new Float32Array(s) : null, g = gd ? new Float32Array(gd) : null;
     let minD = Infinity, maxV = 0, bad = 0;
     for (let k = 0; k < this.nDiag; k++) { minD = Math.min(minD, a[4 * k]); maxV = Math.max(maxV, a[4 * k + 1]); bad += a[4 * k + 2]; }
+    if (minD === Math.fround(1e30)) minD = Infinity;
     return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st ? st[0] : null, logScale: st ? [st[8], st[9], st[10]] : null,
       guard: g ? { substeps: g[4], improved: g[5], rolledBack: g[8], drop: g[6], refused: g[7], evaluations: g[9], startEnergy: g[10],
         ...(g[12] > 0 ? { polishDrop: g[11], measured: g[12] } : {}) } : null,
-      time: this.time };
+      time };
   }
 
   destroy() { this.self?.destroy(); this.net?.destroy(); for (const b of this.owned) b.destroy(); }

@@ -9,8 +9,16 @@ import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { launchWebGpu, startServer, webGpuPage } from "./live/webgpu-harness.mjs";
 import { STAGED } from "./stage-nedo-weights.mjs";
+import { selfContactOptions } from "../public/live/engine/self-gpu.mjs";
 
 const FRAMES = Number(process.env.LIVE_SELF_FRAMES ?? 45);
+test("self-contact rejects unsupported layer offsets and invalid GPU parameters", () => {
+  for (const options of [
+    { thickness: 0 }, { thickness: 1e-60 }, { thickness: NaN }, { thickness: .003 },
+    { penaltyRadius: .006 }, { query: Infinity }, { penaltyStiffness: -1 }, { penaltyStiffness: 1e40 },
+  ]) assert.throws(() => selfContactOptions(options), RangeError);
+  assert.equal(selfContactOptions({ thickness: .002, query: .002 }).penaltyRadius, .002);
+});
 let server, base, browser;
 before(async () => {
   ({ server, base } = await startServer());
@@ -141,17 +149,22 @@ test("skew cloth edges receive contact at the quarter point even when their midp
     const rows = [];
     // An edge 24 mm long above a perpendicular edge at x=6 or 18 mm.
     // All old samples are at least 6 mm away, outside the 5 mm query.
-    for (const [u, shift] of [[6, 0], [18, 0], [6, -11.8], [18, -12.2]]) {
+    for (const [u, shift, restGap = 11, thickness = 1] of [
+      [6, 0], [18, 0], [6, -11.8], [18, -12.2],
+      // A gathered waistband can start inside the requested 2 mm offset
+      // or between that offset and the 3 mm penalty radius. Units are mm.
+      [6, 0, 1.25, 2], [18, 0, 2.5, 2],
+    ]) {
       const uv = [0,0, 24,0, 12,10, 0,0, 12,0, 6,10].map(x => x / 1000);
       // Translate through a cell boundary without changing the contact.
       const points = [0,0,0, 24,0,0, 12,0,-10, u,-6,1, u,6,1, u,0,11]
         .map((x, i) => (x + (i % 3 === 0 ? shift : 0)) / 1000);
-      // Start well apart to avoid the gathered-cloth rest exception. Then
-      // translate the opposing triangle, preserving all its edge lengths.
-      const rest = points.map((x, k) => k >= 9 && k % 3 === 2 ? x + .01 : x);
+      // Translate the opposing triangle without changing its edge lengths.
+      const rest = points.map((x, k) => k >= 9 && k % 3 === 2 ? x + (restGap - 1) / 1000 : x);
       const model = buildModel(uv, rest, [0,1,2, 3,4,5], {
         density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
-      const sim = new ClothSim(device, model, { solver: "vbd", gravity: [0,0,0], selfContact: { penaltyRadius: .003 } });
+      const sim = new ClothSim(device, model, { solver: "vbd", gravity: [0,0,0],
+        selfContact: { penaltyRadius: .003, thickness: thickness / 1000 } });
       await sim.ready;
       sim.setPositions(Float32Array.from(points));
       const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
@@ -166,7 +179,8 @@ test("skew cloth edges receive contact at the quarter point even when their midp
       const k = 12 * (model.n + sim.E + SELF_SLOTS * (model.n + e));
       const grad = await sim.readGradient();
       const z = Array.from({ length: 6 }, (_, i) => grad[i * 3 + 2]);
-      rows.push({ u, shift, alpha: planes[k + 3], normalZ: planes[k + 6], radius: planes[k + 7], z,
+      rows.push({ u, shift, restGap, thickness, alpha: planes[k + 3], normalZ: planes[k + 6],
+        radius: planes[k + 7], force: planes[k + 11], z,
         bary: Array.from(planes.slice(k, k + 3)), overflow: await sim.self.overflowCount() });
       sim.destroy();
     }
@@ -177,7 +191,9 @@ test("skew cloth edges receive contact at the quarter point even when their midp
   for (const row of results) {
     assert.ok(Math.abs(row.alpha - row.u / 24) < 1e-5);
     assert.ok(row.normalZ < -.999);
-    assert.ok(Math.abs(row.radius - .003) < 1e-6);
+    const targetMm = Math.min(3, Math.max(row.restGap, row.thickness));
+    assert.ok(Math.abs(row.radius * 1000 - targetMm) < 1e-4, `pair radius ${row.radius * 1000} vs ${targetMm} mm`);
+    assert.ok(Math.abs(row.force - (targetMm - 1)) < 1e-4, "lagged load at 1 mm with a 1000 N/m penalty");
     assert.ok(row.bary.every((b, i) => Math.abs(b - [.5, .5, 0][i]) < 1e-5));
     const [a, b] = row.z;
     assert.ok(a + b > 0 && Math.abs(b / (a + b) - row.alpha) < 1e-4);
@@ -224,15 +240,20 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
       // At 9 m/s the upper triangle would pass entirely through the
       // lower one. The two free endpoints alone each have zero hits.
       const speeds = [[0,-2.7], [1.35,-1.35], [0,-.6], [2.7,2.7], [0,2.7],
+        // Stop 2 mm away, inside the 3 mm penalty, without changing sides.
+        [0,-1.2],
+        // Start inside the 5 mm query. Slide 30 mm sideways while closing
+        // 6 mm. The closest pass is (4.8*30 - 6*6) / hypot(30,6) > 3 mm.
+        [0,-1.8,-9,4.8],
         [0,-2.7,2.7], [0,-2.7,4.5], [0,-2.7,-6.3], [0,-9], [4.5,-4.5]];
-      for (const [a,b,slide = 0] of pinch ? speeds.slice(0, 1) : speeds) {
-        sim.setPositions(start);
+      for (const [a, b, slide = 0, gap = 6] of pinch ? speeds.slice(0, 1) : speeds) {
+        sim.setPositions(start.map((v, k) => k >= 9 && k % 3 === 2 ? v + (gap - 6) / 1000 : v));
         device.queue.writeBuffer(sim.v, 0, Float32Array.from({ length: 4 * model.n }, (_, k) => {
           if (k % 4 === 0 && k >= 12) return slide;
           return k % 4 === 2 ? (k < 12 ? a : k < 24 ? b : -b) : 0;
         }));
         sim.step(1);
-        rows.push({ a, b, slide, tris, edges: Array.from(sim.edges),
+        rows.push({ a, b, slide, gap, tris, edges: Array.from(sim.edges),
           x: Array.from(await sim.readPositions()), overflow: await sim.self.overflowCount() });
       }
       sim.destroy();
@@ -240,9 +261,9 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
     device.destroy();
     return rows;
   }, solver);
-  for (const { a, b, slide, tris, edges, x, overflow } of rows) {
-    const freeMm = 6 + (b - a) * 1000 / 300;
-    const alpha = slide === 0 ? .25 : (6 + slide * 6 / (a-b)) / 24;
+  for (const { a, b, slide, gap, tris, edges, x, overflow } of rows) {
+    const freeMm = gap + (b - a) * 1000 / 300;
+    const alpha = slide === 0 ? .25 : (6 + slide * gap / (a-b)) / 24;
     if (freeMm < -20) {
       const free = t => [0,0,0, 24,0,0, 12,0,-10, 6,-6,6, 6,6,6, 6,0,16]
         .map((v,k) => v / 1000 + (k%3 === 2 ? t * (k < 9 ? a : b) / 300 : 0));
@@ -251,12 +272,22 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
       assert.ok(hits(.3) > 0);
       assert.equal(hits(1), 0);
     }
-    const middle = (1 - alpha)*x[2] + alpha*x[5];
+    // A missed edge has no impact point. Check its actual ends instead
+    // of extrapolating the cloth to a fictitious negative barycentric.
+    if (alpha < 0) {
+      for (let i = 0; i < 6; i++) {
+        const initial = [0, 0, -10, gap, gap, gap + 10][i];
+        const expected = initial + (i < 3 ? a : b) * 1000 / 300;
+        assert.ok(Math.abs(x[3*i+2] * 1000 - expected) < .001,
+          JSON.stringify({ a, b, slide, gap, i, expected, actual: x[3*i+2] * 1000 }));
+      }
+    }
+    const middle = alpha < 0 ? x[2] : (1 - alpha)*x[2] + alpha*x[5];
     const gapMm = 1000 * ((x[11] + x[14]) / 2 - middle);
     assert.ok(x.every(Number.isFinite));
     assert.equal(overflow, 0);
-    if (freeMm >= 3 || alpha < 0) assert.ok(Math.abs(gapMm - freeMm) < .001, "a clear pass should remain free");
-    else assert.ok(gapMm > 1, JSON.stringify({ a, b, slide, gapMm }));
+    if (freeMm >= 3 || alpha < 0) assert.ok(Math.abs(gapMm - freeMm) < .001, JSON.stringify({ a, b, slide, gapMm, freeMm }));
+    else assert.ok(gapMm > Math.max(1, freeMm + .1), JSON.stringify({ a, b, slide, gapMm, freeMm }));
     if (tris.length === 9) assert.ok(1000 * (middle - (x[20] + x[23]) / 2) > 1, "lower wall passed through");
     assert.equal(crossings(x, tris, edges, true).count, 0);
   }

@@ -28,6 +28,8 @@ export interface DrapeInfo { frames: number; phases: { fold: number; zip: number
 export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; footwear?: boolean; elevation?: number; cuffPanel?: string }
 export interface DrapeLook {
   fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string;
+  /** A front opening joined in the solver but still bound on both sides. */
+  boundOpening?: string;
   cuffs?: (flat: Float32Array, panels: Package["panels"], seams: Package["seams"]) => CuffFinish | undefined;
 }
 type Pose = (yaw: number, targetCm: number, spanCm: number) => void;
@@ -830,6 +832,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, panelFabrics, edge: look.edge ?? "hem",
+            boundOpening: look.boundOpening ? pack.seams[look.boundOpening] : undefined,
             cuffs: look.cuffs?.(flat, pack.panels, pack.seams),
             roundOutline: wardrobe, form: () => wardrobe && mount.visible ? surface : undefined });
           garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;

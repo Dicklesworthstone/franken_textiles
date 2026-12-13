@@ -264,19 +264,14 @@ function GarmentViewport({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<{
-    renderer: THREE.WebGLRenderer;
-    scene: THREE.Scene;
-    camera: THREE.PerspectiveCamera;
-    controls: OrbitControls;
+    invalidate: () => void;
     reframe: (bounds: BBox3) => void;
     decGeo: THREE.BufferGeometry;
-    decMesh: THREE.Mesh;
     refGeo: THREE.BufferGeometry;
     refMesh: THREE.Mesh;
     posAttr: THREE.BufferAttribute;
     colAttr: THREE.BufferAttribute;
     refPosAttr: THREE.BufferAttribute;
-    garmentId: GarmentId;
   } | null>(null);
   const [webglError, setWebglError] = useState(false);
 
@@ -367,21 +362,20 @@ function GarmentViewport({
     refMesh.rotation.x = -Math.PI / 2;
     scene.add(refMesh);
 
-    sceneRef.current = {
-      renderer,
-      scene,
-      camera,
-      controls,
-      reframe,
-      decGeo,
-      decMesh,
-      refGeo,
-      refMesh,
-      posAttr,
-      colAttr,
-      refPosAttr,
-      garmentId: exhibit.id,
+    // Coalesce React updates, resize and orbit input into one draw.
+    // During damping controls.update emits another change until it settles.
+    let raf: number | null = null;
+    const invalidate = () => {
+      if (raf !== null) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        controls.update();
+        renderer.render(scene, camera);
+      });
     };
+    controls.addEventListener("change", invalidate);
+    renderer.domElement.addEventListener("webglcontextrestored", invalidate);
+    sceneRef.current = { invalidate, reframe, decGeo, refGeo, refMesh, posAttr, colAttr, refPosAttr };
 
     const ro = new ResizeObserver(() => {
       if (!host) return;
@@ -390,19 +384,14 @@ function GarmentViewport({
       camera.aspect = w / Math.max(1, h);
       reframe(viewBounds);
       renderer.setSize(w, h);
+      invalidate();
     });
     ro.observe(host);
 
-    let raf = 0;
-    const renderLoop = () => {
-      raf = requestAnimationFrame(renderLoop);
-      controls.update();
-      renderer.render(scene, camera);
-    };
-    raf = requestAnimationFrame(renderLoop);
-
     return () => {
-      cancelAnimationFrame(raf);
+      controls.removeEventListener("change", invalidate);
+      renderer.domElement.removeEventListener("webglcontextrestored", invalidate);
+      if (raf !== null) cancelAnimationFrame(raf);
       ro.disconnect();
       controls.dispose();
       decGeo.dispose();
@@ -418,17 +407,23 @@ function GarmentViewport({
   useEffect(() => {
     const s = sceneRef.current;
     if (!s || !exhibit || !decoded) return;
-    const n = exhibit.meta.vertices;
     (s.posAttr.array as Float32Array).set(decoded.positions);
     s.posAttr.needsUpdate = true;
     s.decGeo.computeVertexNormals();
     s.decGeo.computeBoundingSphere();
     s.reframe(decoded.viewBounds);
+    s.invalidate();
+  }, [exhibit, decoded]);
 
+  const heat = showHeatmap ? decoded?.vertexErrorMm : null;
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s || !exhibit) return;
+    const n = exhibit.meta.vertices;
     const cols = s.colAttr.array as Float32Array;
-    if (showHeatmap) {
+    if (heat) {
       for (let v = 0; v < n; v++) {
-        const [r, g, b] = errorHeatmapRgb(decoded.vertexErrorMm[v]);
+        const [r, g, b] = errorHeatmapRgb(heat[v]);
         cols[v * 3] = r;
         cols[v * 3 + 1] = g;
         cols[v * 3 + 2] = b;
@@ -444,15 +439,21 @@ function GarmentViewport({
       }
     }
     s.colAttr.needsUpdate = true;
+    s.invalidate();
+  }, [exhibit, heat]);
 
-    const refFrame = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s || !exhibit) return;
+    const refFrame = showGhost && exhibit.frames[frameIdx];
     if (refFrame) {
       (s.refPosAttr.array as Float32Array).set(refFrame);
       s.refPosAttr.needsUpdate = true;
       s.refGeo.computeBoundingSphere();
     }
-    s.refMesh.visible = showGhost;
-  }, [exhibit, decoded, frameIdx, showHeatmap, showGhost]);
+    s.refMesh.visible = !!refFrame;
+    s.invalidate();
+  }, [exhibit, frameIdx, showGhost]);
 
   if (webglError) {
     return (

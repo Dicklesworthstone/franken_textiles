@@ -37,6 +37,45 @@ test("wrinkle diagnostics distinguish the decoded cuffs from the unchanged input
   } finally { await page.close(); }
 });
 
+test("paused decoded cloth idles until the timeline, view or overlay changes", async () => {
+  const page = await browser.newPage(opts);
+  try {
+    await page.addInitScript(() => {
+      window.clothDraws = 0;
+      const draw = WebGL2RenderingContext.prototype.drawElements;
+      WebGL2RenderingContext.prototype.drawElements = function (...args) {
+        if (this.canvas.closest?.(".gv-viewport-3d")) window.clothDraws++;
+        return draw.apply(this, args);
+      };
+    });
+    await page.goto(site + "/experiments/geometry-video/");
+    const nextDraw = async action => {
+      const before = await page.evaluate(() => window.clothDraws);
+      await action();
+      await page.waitForFunction(n => window.clothDraws > n, before);
+    };
+    const button = name => page.getByRole("button", { name, exact: true }).click();
+    await page.waitForFunction(() => window.clothDraws > 0);
+    await nextDraw(() => button("Sewing"));
+    await nextDraw(() => button("3D error heatmap"));
+    await nextDraw(() => button("Reference wireframe"));
+    await nextDraw(() => page.setViewportSize({ width: 800, height: 740 }));
+    const canvas = page.locator(".gv-viewport-3d canvas");
+    await canvas.hover();
+    await nextDraw(() => page.mouse.wheel(0, -100));
+    // Allow layout and OrbitControls damping to finish before sampling.
+    await page.waitForTimeout(500);
+    const extra = await page.evaluate(async () => {
+      const start = window.clothDraws;
+      for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+      return window.clothDraws - start;
+    });
+    assert.equal(extra, 0, "unchanged cloth drew again");
+    await nextDraw(() => button("Play"));
+    await button("Pause");
+  } finally { await page.close(); }
+});
+
 test("the costume viewer opens dressed at either size and can replay the cut", async () => {
   const page = await browser.newPage({ ...opts, reducedMotion: "no-preference" });
   const errors = [];
