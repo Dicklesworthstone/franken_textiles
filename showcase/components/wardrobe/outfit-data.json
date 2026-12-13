@@ -1282,7 +1282,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "009",
+     "round": "011",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -1300,24 +1300,7 @@
      "fit": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/preview.svg"
     },
-    "drape": {
-     "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/drape-9a0c09f9f960",
-     "recording": {
-      "sourcePc2Sha256": "22185d237d84499e10ba1f2cbe3ff9fabb2b11d5ccf2ed3457c6ca7886da9bf4",
-      "layoutIntegrity": "sha256-WJl9mN7ItVpK7cramkjqQ5Idu59US1V0drDYp0UDiYU=",
-      "geometryIntegrity": "sha256-hmmG6MDPSGMpUw4Jpw7G8m03Vcnlg/eoRaDC+6mQgB4="
-     },
-     "cloths": {
-      "colours": {
-       "dark blue wool": "#1d2747"
-      },
-      "trims": {
-       "soutache": "#c8322e",
-       "embroidery": "#d9b45a"
-      }
-     }
-    }
+    "drape": null
    },
    "helmet": {
     "program": null,
@@ -1418,7 +1401,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1438,15 +1421,15 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/child-5y/trousers/drape-e80f88771ae8",
+     "source": "/exhibits/outfits/prussian-tunic/child-5y/trousers/drape-b3d02a6d15fd",
      "recording": {
       "sourcePc2Sha256": "cff727a00d5d483faa89792981f60dec07b88751cac0fbf93f2c373206900fc0",
-      "layoutIntegrity": "sha256-YuEiQ9qeeGXQpNB/DTOM2hyAZkHs/1nXjxrEjCn0sSI=",
+      "layoutIntegrity": "sha256-tD7hB/V9nQhsV/vDDkRaMzSzT/TY39z9qfi8q4EJNu8=",
       "geometryIntegrity": "sha256-dZeXvwdQR3XDAtNp0c9T4QSKh0hkm322kKk7FY5yRWw="
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#1d2747"
+       "navy black wool": "#121730"
       },
       "trims": {
        "soutache": "#c8322e",

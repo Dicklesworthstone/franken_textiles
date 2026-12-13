@@ -251,25 +251,26 @@
  },
  "prussian-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-e0761ddc0021",
+   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-890405262d84",
    "recording": {
-    "sourcePc2Sha256": "b6d700eda2bb149d03b6eb75513c29c5db5926be3f42c8acb2a83aec5cbdd317",
-    "layoutIntegrity": "sha256-PX1LfVShuK4xM6qQiNT7inz+YARNfbZyHYqWJs1j3Ao=",
-    "geometryIntegrity": "sha256-mF6sH0OjSukHgBtMvheToWRILq9YoG2RWyPtIdTrLn8="
+    "sourcePc2Sha256": "8163d09d09dd81ccfc5fbd4d4d9e687d3b6170243b592afd769eb69ced47f938",
+    "layoutIntegrity": "sha256-FBt5B6nqU9BJVxeRD8SAIYsaxT3tKmNRDcgMTg2GaZY=",
+    "geometryIntegrity": "sha256-Ss+Gu41bkYT+VEraqELc1Sfome8q5Uppq1G8Q1MHJbc=",
+    "rise": "26 mm with arms at 45°"
    },
    "garments": [
     "trousers",
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-6e954bf81549.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-61a2201999ca.json",
    "head": "smooth",
    "crown": 1.098,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark blue wool": "#1d2747",
-     "dark green wool": "#2b4134"
+     "dark green wool": "#2b4134",
+     "navy black wool": "#121730"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -284,10 +285,10 @@
    }
   },
   "child-5y": {
-   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-a801c2912b69",
+   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-49cdc9af1deb",
    "recording": {
     "sourcePc2Sha256": "974d92057aebe40eca21e63802d55c8b866af4794240885f209aa939b600e9c3",
-    "layoutIntegrity": "sha256-5PH7/fcuRmHZpuzvJ2WTmxdOohsUEALn2HsZTkgULv0=",
+    "layoutIntegrity": "sha256-I5EwZbjvQxRocwKhXrc2qcBfe/wLdc7WPSyTzd7RSwk=",
     "geometryIntegrity": "sha256-VuC8r6Fbw+wwY1hhi2JvvYsvFlFkUlPOgyHLmvNMsjI="
    },
    "garments": [
@@ -301,8 +302,8 @@
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark blue wool": "#1d2747",
      "dark green wool": "#2b4134",
+     "navy black wool": "#121730",
      "scarlet wool": "#c02a2a"
     },
     "trims": {
