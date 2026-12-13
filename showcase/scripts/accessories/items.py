@@ -582,11 +582,12 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36):
 
 
 # --- waist ---------------------------------------------------------------------------------------------------------
-def _waist(fig, centre, width, n=96):
+def _waist(fig, centre, width, n=96, *, cloth_only=False):
     """Taut section through the wool. Include sloping triangle edges between vertex rows."""
     rays = direction(angles(n))[:, :2]
     lo, hi = centre-width/2, centre+width/2
-    samples = [fig.trunk(centre, width/2 + .001)[:, :2]]
+    samples = ([fig.dressed[np.abs(fig.dressed[:, 2]-centre) <= width/2, :2]]
+               if cloth_only else [fig.trunk(centre, width/2 + .001)[:, :2]])
     cloth = fig.d.cloth
     edges = fig.d.faces
     for name, (start, end) in fig.d.panels.items():
@@ -721,44 +722,69 @@ def pouch(mesh, fig, *, colour, centre, theta, size, lift=0.012, flap=True, belt
         mesh.add("pouch_stud", "brass", "#c59949", v + outer - up * size[2] * .41 + d * .002, f)
 
 
-def cross_strap(mesh, fig, *, colour, from_side, to_theta, to_z, width=0.022, lift=0.006):
-    """A leather strap from over one shoulder (side +1 the wearer's left) across the chest to a point on the waist."""
+def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=.006, rear_turn=()):
+    """Fit one strap from its rear attachment over the dressed shoulder to the front attachment."""
     sh = fig.shoulder(from_side)
-    th0 = math.atan2(sh[0] - fig.axis[0], -(sh[1] - fig.axis[1]))
-    z0 = sh[2] - 0.008
-    pts = []
-    for s in np.linspace(0.0, 1.0, 26):
-        z = z0 + (to_z - z0) * s
-        th = th0 + (to_theta - th0) * s
-        q, _ = fig.outer_point(z, th, lift)
-        # A flat strap bridges the opening of the jacket and clears the sash.
-        if abs(th) < 1.35:
-            nearby = fig.trunk(z)
-            strip = nearby[np.abs(nearby[:, 0] - q[0]) < width]
-            if len(strip):
-                q[1] = min(q[1], strip[:, 1].min() - lift)
-        pts.append(q)
-    pts = np.array(pts)
-    for _ in range(4):
+    x0 = .86*sh[0]+.14*fig.axis[0]
+    z0 = sh[2]-.033
+    layers = [fig.dressed, fig.d.body]
+    for name in ("belt", "sash", "dress_sash", "vest", "back_buttons"):
+        if name in mesh.parts:
+            layers.extend(mesh.parts[name]["v"])
+    trunk = np.vstack(layers)
+    shoulder = fig.dressed[(np.abs(fig.dressed[:, 0]-x0) < width*.75) & (fig.dressed[:, 2] >= z0)]
+    # Support lines in the shoulder section give a rounded turn between
+    # the two faces even when no vertex lies at the top of the shoulder.
+    arc = []
+    for t in np.linspace(0., math.pi, 13):
+        normal = np.array([math.cos(t), math.sin(t)])
+        yz = shoulder[:, 1:]
+        edge = yz[np.argmax(yz @ normal)] + normal*lift
+        arc.append([x0, *edge])
+
+    def across(end, sign):
+        rows = []
+        for u in np.linspace(0, 1, 27, endpoint=False):
+            x = x0 + (end[0]-x0)*u
+            z = z0 + (end[2]-z0)*u
+            band = trunk[(np.abs(trunk[:, 0]-x) < width*.8) & (np.abs(trunk[:, 2]-z) < .01)]
+            if len(band):
+                rows.append([x, sign*((sign*band[:, 1]).max()+lift), z])
+        # A pulled strap bridges the hollow above the top hoop.
+        if len(rear_turn) and sign == -1:
+            for j, q in enumerate(rows):
+                q[1] = min(q[1], end[1]+(len(rows)-j)*.003)
+        return rows + [end]
+
+    pts = np.array([*rear_turn, *across(back, 1)[::-1], *arc, *across(front, -1)])
+    for _ in range(8):
         pts[1:-1] = (pts[2:] + 2*pts[1:-1] + pts[:-2]) / 4
-    pts[:, 1] -= .004
-    verts, faces = [], []
-    for k, q in enumerate(pts):
-        t = pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)]
-        t = t / max(np.linalg.norm(t), 1e-9)
-        out = q - np.array([fig.axis[0], fig.axis[1], q[2]])
-        out /= max(np.linalg.norm(out), 1e-9)
-        w = np.cross(out, t)
-        w /= max(np.linalg.norm(w), 1e-9)
-        verts += [q - w * width / 2, q + w * width / 2]
-        if k:
-            a, b = 2 * (k - 1), 2 * k
-            faces += [(a, b, b + 1), (a, b + 1, a + 1)]
-    mesh.add("cross_strap", "leather", colour, verts, faces)
-    for line in (verts[::2], verts[1::2]):
+    t = np.gradient(pts, axis=0)
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    out = pts - [fig.axis[0], fig.axis[1], z0]
+    turn = np.clip(1+(pts[:, 2]-z0)/.05, 0, 1)
+    out[:, 2] = np.maximum(out[:, 2]+.02, 0)
+    out[:, 0] *= 1-turn
+    if len(rear_turn):
+        out[-9:] = [0., -1., 0.]
+    w = np.cross(out, t)
+    w /= np.linalg.norm(w, axis=1, keepdims=True)
+    h = np.cross(t, w)*.001
+    left, right = pts-w*width/2, pts+w*width/2
+    rows = np.stack([left+h, left-h, right-h, right+h], axis=1)
+    mesh.add(pid, "leather", colour, *loft(rows, cap_start=True, cap_end=True))
+    return left, right
+
+
+def cross_strap(mesh, fig, *, colour, from_side, to_theta, to_z, width=0.022, lift=0.006):
+    """Both ends tuck into the belt, one in front and one behind."""
+    belt = mesh.parts["belt"]["v"][0].reshape(-1, 96, 3)[3]
+    front, back = [belt[int(round(a*96/TAU)) % 96] for a in (to_theta, math.pi-to_theta)]
+    lines = _shoulder_strap(mesh, fig, "cross_strap", colour, from_side, front, back, width, lift)
+    for line in lines:
         mesh.add("strap_binding", "leather", "#90613d", *tube(line, .001, 5))
     # Turn the cut end back over the belt through a leather keeper.
-    left, right = verts[-4:-2]
+    left, right = [line[-2] for line in lines]
     for pt in (left, right):
         mesh.add("strap_keeper", "leather", colour, *tube([pt+[0,.003,-.004], pt+[0,-.003,.004]], .0025, 6))
     mesh.add("strap_keeper", "leather", colour, *tube([left+[0,-.003,.004], right+[0,-.003,.004]], .0025, 6))
@@ -1420,7 +1446,10 @@ def prussian_facings(mesh, drape, pattern, colours):
     # The sleeve's centre mark starts 4 mm up from the hem and ends at the flap top.
     mark = next(m for m in sleeve["internal"] if "Brandenburg" in m.get("label", ""))
     width, height = flap["vertices"]["tr"]
-    origin = np.asarray(mark["pts"][-1]) - [width/2, height]
+    # The photos show the flap and its buttons from the front with the arms hanging: on the stage's raised arm the
+    # sleeve's centre line faces up, so the flap goes a third of the way round toward the sleeve's front.
+    hem_w = sleeve["vertices"]["hem_f"][0] - sleeve["vertices"]["hem_b"][0]
+    origin = np.asarray(mark["pts"][-1]) - [width/2, height] + [hem_w * 0.17, 0.0]
     rectangle = [np.linspace([0, y], [width, y], 11) for y in np.linspace(0, height, 23)]
     length, middle = strap["vertices"]["tip"]
     pointed = [np.linspace([0, y], [length-abs(y-middle), y], 23) for y in np.linspace(0, 2*middle, 11)]
@@ -1534,9 +1563,27 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
             ruffle(end, axis, radii.max(), wrist_frill, 14)
 
 
-def bow(mesh, fig, *, colour, centre):
+def dress_waist(mesh, fig, *, colour):
+    """The folded 60 mm sash sits just above the seam, including where the back gathers rise."""
+    d = fig.d
+    waist = []
+    for panel in ("skirt_front", "skirt_back.L", "skirt_back.R"):
+        ix = d.piece(panel)
+        waist.extend(d.cloth[ix[d.flat[ix, 1] >= d.flat[ix, 1].max() - 1e-6], 2])
+    centre = float(np.median(waist)) + .015
+    radii = waistband(mesh, fig, "dress_sash", "cloth", colour, centre=centre, width=.030,
+                      lift=.0025, thickness=.002)
+    for i in (0, 6):
+        line = ring(fig.axis, radii[i]+.002, centre+(i-3)*.005)
+        mesh.add("sash_selvedge", "cloth", "#f2adca", *tube([*line, line[0]], .00085, 6, cap=False))
+    bow(mesh, fig, colour=colour, centre=centre, seat=radii[3, 0]+.002)
+
+
+def bow(mesh, fig, *, colour, centre, seat=None):
     """Folded ribbons open out from the pinched centre and return behind the knot."""
     p, d = fig.outer_point(centre, 0.0, 0.028)
+    if seat is not None:
+        p[1] = fig.axis[1] - seat - .018
     up = np.array([0.0, 0.0, 1.0])
     side = np.cross(up, d)
     for s in (-1, 1):
@@ -1888,6 +1935,9 @@ def applied_overlays(mesh, drape, colours, lift=0.0026, step=0.003, grid=0.004):
     covered = []
     for n_patch, patch in enumerate(drape.patches):
         cloth = patch.get("cloth", "")
+        if patch.get("piece") == "sash" and "dress_sash" in mesh.parts:
+            covered.append(n_patch)
+            continue
         if "fur" in cloth or patch["instance"] not in drape.panels:
             continue
         label = cloth
@@ -1996,6 +2046,38 @@ def _piece_to_board(drape, piece, instance):
         near = flat[np.argmin(np.linalg.norm(moved[:, None, :] - flat[None, :, :], axis=2), axis=1)]
         offset = offset + np.median(near - moved, axis=0)
     return lambda pts: (np.asarray(pts, dtype=np.float64) / 1000.0) * (np.array([-1.0, 1.0]) if mirror else 1.0) + offset
+
+
+def dress_fastening(mesh, drape, pattern):
+    """A single row on the left, with the opposite edge held by thread loops."""
+    back = next(p for p in pattern["pieces"] if p["id"] == "back")
+    marks = [np.asarray(m["pts"]) for m in back["internal"] if m.get("closed") and m["kind"] == "draw"]
+
+    def locate(name, points):
+        lo, hi = drape.panels[name]
+        host = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
+        return _map_flat(drape, host, _piece_to_board(drape, back, name)(points))
+
+    centres = [(p.min(0)+p.max(0))/2 for p in marks]
+    cb = back["vertices"]["cbn"][0]
+    buttons, normals = locate("back.L", centres)
+    roots, outward = locate("back.R", [[cb, y+h] for _, y in centres for h in (2., -2.)])
+    for i, (point, normal, mark) in enumerate(zip(buttons, normals, marks)):
+        r = np.ptp(mark[:, 0]) / 2000
+        x = np.cross(normal, [0., 0., 1.])
+        x /= np.linalg.norm(x)
+        up = np.cross(x, normal)
+        centre = point + normal*.0036
+        _place(mesh, "back_buttons", "cloth", "#f2e2c4", sphere(r, 6, 16, squash=.41),
+               centre, x, up, normal)
+        _place(mesh, "button_shanks", "cloth", "#c69b72", cylinder(.0016, .003, 10),
+               point, x, up, normal)
+        a, b = (roots[2*i:2*i+2] + .0015*outward[2*i:2*i+2])
+        arc = [point + normal*.0018 + .65*r*(math.sin(t)*x + math.cos(t)*up)
+               for t in np.linspace(0, math.pi, 12)]
+        mesh.add("back_loops", "cloth", "#ec8fb9", *tube([a, *arc, b], .00095, 6))
+        mesh.add("button_stitches", "cloth", "#b1697e", *tube(
+            [centre + normal*(.41*r) + up*h for h in (-.0016, .0016)], .00052, 6))
 
 
 def slashes(mesh, drape, pattern, underlay):
@@ -2501,24 +2583,17 @@ def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope
     # Suspend the shell from two lugs on the tilted upper hoop. The waist
     # contour and the radius of the skirt at drum height need not coincide.
     top = centre + axis * depth / 2
-    # Flat webbing over the bow and the shoulder, then two short slings.
-    shoulder = fig.shoulder(-side)
-    start = math.atan2(shoulder[0]-fig.axis[0], fig.axis[1]-shoulder[1]) + .25*side
-    path = []
-    for t in np.linspace(0, 1, 36):
-        height = (1-t)*shoulder[2] + t*(top[2]+radius*.57)
-        lift = .008 + .077*math.exp(-((height-fig.waist_z-.03)/.067)**2)
-        path.append(fig.outer_point(height, (1-t)*start + t*theta*.62, lift)[0])
-    path = np.array(path)
-    for _ in range(6):
-        path[1:-1] = .25*(path[:-2]+2*path[1:-1]+path[2:])
-    knot = path[-1]
-    width = np.cross(np.gradient(path, axis=0), [0., -1., 0.])
-    width *= .007/np.linalg.norm(width, axis=1, keepdims=True)
-    mesh.add("drum_webbing", "leather", strap, *loft(np.stack([path-width, path+width], axis=1), closed=False))
-    for sign in (-1, 1):
-        lug = top + radius * (sign * e1 - e2) / math.sqrt(2)
-        mesh.add("drum_sling", "leather", strap, *tube([knot, lug], 0.004, 8))
+    # One end of the webbing passes behind the bow. The other has to turn
+    # around the skirt on its way from the back to the outer lug.
+    rear, front = [top + radius*(sign*side*e1-e2)/math.sqrt(2) for sign in (-1, 1)]
+    turn = [rear]
+    for t in np.linspace(0., 1., 17):
+        h = rear[2] + .064*t
+        a = side*(1.27 + 1.15*t)
+        r = _waist(fig, h, .024, cloth_only=True)[int(round(a*96/TAU)) % 96] + .012
+        turn.append(np.array([*fig.axis, h]) + direction(a)*r)
+    _shoulder_strap(mesh, fig, "drum_webbing", strap, -side, front, turn[-1], .014, rear_turn=turn[:-1])
+    for lug in (front, rear):
         v, f = sphere(0.007, 6, 10)
         mesh.add("drum_lugs", "brass", "#b99653", v + lug, f)
 
@@ -2729,3 +2804,190 @@ def _edge_x(outline, y, *, right):
     if not xs:
         return None
     return max(xs) if right else min(xs)
+
+
+def _section_loft(points, frames, sections, n=14):
+    """A smooth solid along `points` (k, 3): at each a rounded section of half sizes (a along frames[i][0], b along
+    frames[i][1]) offset by c along frames[i][0]. Capped at both ends."""
+    t = angles(n)
+    rings = []
+    for p, (e1, e2), (c, a, b) in zip(points, frames, sections):
+        cs, sn = np.cos(t), np.sin(t)
+        # a superellipse reads as a carved, squarish stock rather than a round pole
+        cs, sn = np.sign(cs) * np.abs(cs) ** 0.77, np.sign(sn) * np.abs(sn) ** 0.77
+        rings.append(p + e1 * c + np.outer(a * cs, e1) + np.outer(b * sn, e2))
+    return loft(rings, closed=True, cap_start=True, cap_end=True)
+
+
+def _placed_sphere(centre, radius):
+    v, f = sphere(radius, 6, 10)
+    return v + centre, f
+
+
+def _strap(mesh, part, material, colour, path, across, width, thickness):
+    """A flat strap along `path`, `width` wide along `across` (its face turned about the path), `thickness` thick."""
+    path = np.asarray(path, dtype=np.float64)
+    rings = []
+    for i, p in enumerate(path):
+        t = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]
+        t /= np.linalg.norm(t)
+        a = across - t * (across @ t)
+        a /= np.linalg.norm(a)
+        n = np.cross(t, a)
+        rings.append([p + a * width / 2 + n * thickness / 2, p - a * width / 2 + n * thickness / 2,
+                      p - a * width / 2 - n * thickness / 2, p + a * width / 2 - n * thickness / 2])
+    mesh.add(part, material, colour, *loft(rings, closed=True, cap_start=True, cap_end=True))
+
+
+def musket(mesh, fig, *, side, kind="musket", wood="#5a3520", iron="#3b3b3d", fittings="#b08d48",
+           sling="#4a2e1c", reach=0.07, bayonet=0.0):
+    """A long arm stood at the order on `side` (+1 the wearer's left): its butt on the floor beside the foot, leaning
+    out to the hand that holds it near the muzzle. kind "musket" (a percussion rifle-musket: three brass bands, a side
+    lock and hammer, a sling) or "carbine" (a bolt carbine: iron fittings, a turned-down bolt handle, a nose cap).
+    `bayonet` (m) fixes a socket bayonet at the muzzle. The trigger guard faces forward, the barrel back. Returns the
+    height of its top."""
+    hand = _hand(fig, side)
+    foot = fig.leg_centre(side, fig.ankle_z)
+    base = np.array([foot[0] + 0.55 * (hand[0] - foot[0]), hand[1] - 0.02, fig.floor])
+    top = np.array([hand[0], hand[1] - 0.01, hand[2] + reach])
+    u = (top - base) / np.linalg.norm(top - base)
+    length = float(np.linalg.norm(top - base))
+    fwd = np.array([0.0, -1.0, 0.0])
+    fwd = fwd - u * (fwd @ u)
+    fwd /= np.linalg.norm(fwd)
+    out = np.cross(fwd, u)
+    k = length / 0.62  # the stock is drawn for a 0.62 m arm
+    brass = kind == "musket"
+    fit_kind, fit = ("brass", fittings) if brass else ("iron", iron)
+    # the stock: (along, centre offset forward, half depth, half width), along as a fraction of the arm, sizes in m
+    if brass:
+        prof = [(0.0, 0.004, 0.034, 0.014), (0.02, 0.004, 0.034, 0.0145), (0.15, 0.002, 0.025, 0.013),
+                (0.23, 0.004, 0.012, 0.011), (0.27, 0.006, 0.014, 0.012), (0.33, 0.004, 0.0125, 0.0115),
+                (0.40, 0.003, 0.0105, 0.0105), (0.86, 0.002, 0.0092, 0.0095), (0.875, 0.0, 0.006, 0.007)]
+    else:
+        prof = [(0.0, 0.005, 0.032, 0.0135), (0.02, 0.005, 0.032, 0.014), (0.17, 0.003, 0.022, 0.012),
+                (0.25, 0.006, 0.0125, 0.011), (0.29, 0.008, 0.016, 0.0115), (0.36, 0.004, 0.0115, 0.0108),
+                (0.42, 0.003, 0.0102, 0.0102), (0.90, 0.002, 0.0090, 0.0092), (0.915, 0.0, 0.0065, 0.0075)]
+    pts = [base + u * s * length for s, *_ in prof]
+    secs = [(c * k, a * k, b * k) for _, c, a, b in prof]
+    mesh.add("musket_stock", "horn", wood, *_section_loft(pts, [(fwd, out)] * len(pts), secs))
+    # the barrel along the back of the stock, standing proud of it, with a lip at the muzzle
+    back = -fwd * 0.0105 * k
+    b0, b1 = base + u * 0.30 * length + back, top + back
+    mesh.add("musket_barrel", "iron", iron, *tube([b0, b1], np.array([0.0062, 0.0052]) * k, 12))
+    mesh.add("musket_barrel", "iron", iron, *tube([b1 - u * 0.004, b1 + u * 0.0015], 0.0058 * k, 12))
+    mesh.add("musket_fittings", fit_kind, fit, *tube([base + fwd * (0.004 + 0.034 * t) * k for t in (-1.0, 1.0)],
+                                                    0.0035 * k, 8))  # the butt plate
+    for s in ((0.52, 0.68, 0.84) if brass else (0.62, 0.885)):  # the bands (the carbine's band and nose cap)
+        c = base + u * s * length - fwd * 0.003 * k
+        mesh.add("musket_fittings", fit_kind, fit, *tube([c - u * 0.005 * k, c + u * 0.005 * k], 0.0145 * k, 14))
+    # the trigger guard, a bow on the front of the wrist, and its trigger
+    g0 = base + u * 0.245 * length + fwd * 0.012 * k
+    bow = [g0 + u * (0.075 * length * t) + fwd * (0.018 * k * math.sin(math.pi * t)) for t in np.linspace(0, 1, 12)]
+    mesh.add("musket_fittings", fit_kind, fit, *tube(bow, 0.0022 * k, 6))
+    mesh.add("musket_trigger", "iron", iron, *tube([g0 + u * 0.04 * length, g0 + u * 0.035 * length + fwd * 0.012 * k],
+                                                   0.0016 * k, 6))
+    lock_at = base + u * 0.31 * length
+    if brass:
+        # the side lock: a plate on the outer face and the hammer cocked behind the nipple
+        v, f = box((0.004 * k, 0.07 * length, 0.022 * k))
+        mesh.add("musket_lock", "iron", iron, transform(v, lock_at + out * 0.0125 * k, out, u, fwd), f)
+        ham = [lock_at + out * 0.016 * k + u * 0.01 * length - fwd * 0.004 * k,
+               lock_at + out * 0.017 * k + u * 0.045 * length - fwd * 0.013 * k,
+               lock_at + out * 0.015 * k + u * 0.055 * length - fwd * 0.009 * k]
+        mesh.add("musket_lock", "iron", iron, *tube(ham, 0.0032 * k, 6))
+        s0, s1 = base + u * 0.68 * length + fwd * 0.012 * k, base + u * 0.12 * length + fwd * 0.03 * k
+    else:
+        # the bolt: the receiver behind the barrel, its handle turned down on the outer side
+        mesh.add("musket_lock", "iron", iron, *tube([lock_at + back, lock_at + back + u * 0.11 * length], 0.0085 * k, 10))
+        root = lock_at + back + u * 0.06 * length
+        knob = root + out * 0.028 * k + fwd * 0.004 * k - u * 0.008 * length
+        mesh.add("musket_lock", "iron", iron, *tube([root, knob], 0.0028 * k, 6))
+        mesh.add("musket_lock", "iron", iron, *_placed_sphere(knob, 0.0062 * k))
+        s0, s1 = base + u * 0.62 * length + fwd * 0.012 * k, base + u * 0.16 * length + fwd * 0.03 * k
+    # the sling, from the band to the front of the butt, hanging a little forward
+    path = [s0 + (s1 - s0) * t + fwd * 0.033 * math.sin(math.pi * t) for t in np.linspace(0, 1, 16)]
+    _strap(mesh, "musket_sling", "leather", sling, path, out, 0.014 * k, 0.0025)
+    if bayonet > 0:
+        # the socket round the muzzle, its elbow out to the side, the triangular blade standing beside the barrel
+        mesh.add("bayonet", "iron", "#9a9a9c", *tube([b1 - u * 0.05, b1 - u * 0.002], 0.0078 * k, 12))
+        elbow = b1 - u * 0.004 + out * 0.012 * k
+        mesh.add("bayonet", "iron", "#9a9a9c", *tube([b1 - u * 0.004 + out * 0.005 * k, elbow], 0.0035 * k, 6))
+        blade = [elbow + u * (bayonet * t) for t in np.linspace(0, 1, 10)]
+        mesh.add("bayonet_blade", "iron", "#b6b6b8", *tube(blade, np.linspace(0.0045, 0.0007, 10) * k, 3))
+    return float(top[2] + bayonet)
+
+
+def sabre(mesh, fig, *, waist, theta_hilt, theta_tip, z_tip, length, scabbard="#141414", mounts="#c9a24a",
+          mount_kind="brass", hilt="#c9a24a", grip="#1a1a1a", slings="#a6161b", curve=0.045):
+    """A light cavalry sabre in its scabbard, hung on two slings from the waist: the scabbard's throat in front of the
+    hip at `theta_hilt` just under the waist, curving down to its tip at `theta_tip`, height `z_tip`, held clear of
+    whatever is worn below it. The hilt rises from the throat: a wire-bound black grip, a backstrap and pommel, a
+    stirrup guard (the knuckle bow bowed forward) and a short quillon. Two bands carry rings for the slings; a long
+    shoe at the tip. `length` is the scabbard's (m)."""
+    z0 = waist - 0.045
+    a, _ = fig.outer_point(z0, theta_hilt, 0.03)
+    b, _ = fig.outer_point(z_tip, theta_tip, 0.03)
+    chord = b - a
+    span = float(np.linalg.norm(chord))
+    bulge = np.array([0.0, -1.0, 0.0])
+    bulge = bulge - chord / span * (bulge @ chord / span)
+    bulge /= np.linalg.norm(bulge)
+    path = np.array([a + chord * t + bulge * curve * span * 4 * t * (1 - t) for t in np.linspace(0.0, 1.0, 26)])
+    for _ in range(2):  # keep every point clear of the dressed surface beneath it, then smooth
+        for i, p in enumerate(path):
+            th = math.atan2(p[0] - fig.axis[0], -(p[1] - fig.axis[1]))
+            q, d = fig.outer_point(float(p[2]), th, 0.018)
+            need = float(np.linalg.norm(q[:2] - fig.axis))
+            if float(np.linalg.norm(p[:2] - fig.axis)) < need:
+                path[i, :2] = fig.axis + d[:2] * need
+        path[1:-1] = (path[2:] + 2 * path[1:-1] + path[:-2]) / 4
+    scale = length / 0.6
+    mesh.add("sabre_scabbard", "leather", scabbard, *tube(path, np.linspace(0.0105, 0.0072, len(path)) * scale, 12))
+    seg = np.cumsum(np.r_[0, np.linalg.norm(np.diff(path, axis=0), axis=1)])
+
+    def at(s):
+        return np.array([np.interp(s, seg, path[:, j]) for j in range(3)])
+
+    # the throat locket, two suspension bands, the long shoe at the tip
+    full = float(seg[-1])
+    for s0, s1 in ((0.0, 0.06 * full), (0.19 * full, 0.215 * full), (0.52 * full, 0.545 * full), (0.86 * full, full)):
+        mesh.add("sabre_mounts", mount_kind, mounts, *tube([at(s) for s in np.linspace(s0, s1, 4) * 1.0],
+                                                           0.0122 * scale, 12))
+    up_z = np.array([0.0, 0.0, 1.0])
+    for i, s in enumerate((0.2 * full, 0.53 * full)):
+        c = at(s)
+        side = np.cross(at(s + 0.01 * full) - c, bulge)
+        side /= np.linalg.norm(side)
+        ring_c = c - bulge * 0.02 * scale
+        loop = [ring_c + 0.008 * scale * (math.cos(t) * side + math.sin(t) * up_z) for t in np.linspace(0, TAU, 13)]
+        mesh.add("sabre_mounts", mount_kind, mounts, *tube(loop, 0.0014 * scale, 6, cap=False))
+        # its sling, from the waist above it down to the ring
+        ring_top = ring_c + up_z * 0.008 * scale
+        th = math.atan2(ring_top[0] - fig.axis[0], -(ring_top[1] - fig.axis[1])) + (0.1 if i else -0.05)
+        hook, _ = fig.outer_point(waist + 0.005, th, 0.006)
+        sag = [hook + (ring_top - hook) * t + np.array([0, -0.01, 0]) * math.sin(math.pi * t)
+               for t in np.linspace(0, 1, 10)]
+        _strap(mesh, "sabre_slings", "leather", slings, sag, np.array([1.0, 0.0, 0.0]), 0.011 * scale, 0.002)
+    # the hilt, rising from the throat on the scabbard's line, bending a touch back
+    up = (path[0] - path[1]) / np.linalg.norm(path[0] - path[1])
+    fore = bulge - up * (bulge @ up)
+    fore /= np.linalg.norm(fore)
+    guard = path[0] + up * 0.008 * scale
+    g_len = 0.085 * scale
+    grip_path = [guard + up * g_len * t - fore * 0.008 * scale * t * t for t in np.linspace(0, 1, 8)]
+    mesh.add("sabre_grip", "leather", grip, *tube(grip_path, np.linspace(0.0085, 0.0095, 8) * scale, 10))
+    for t in np.linspace(0.12, 0.88, 7):  # the wire wound round the grip
+        p = guard + up * g_len * t - fore * 0.008 * scale * t * t
+        mesh.add("sabre_wire", "silver", "#b8b8bc", *tube([p - up * 0.0012, p + up * 0.0012], 0.0099 * scale, 10))
+    pommel = grip_path[-1] + up * 0.006 * scale
+    mesh.add("sabre_hilt", mount_kind, hilt, *_placed_sphere(pommel, 0.0095 * scale))
+    mesh.add("sabre_hilt", mount_kind, hilt, *tube([p - fore * 0.0085 * scale for p in grip_path] + [pommel],
+                                                   0.0032 * scale, 6))  # the backstrap
+    mesh.add("sabre_hilt", mount_kind, hilt, *tube([guard - fore * 0.014 * scale, guard + fore * 0.032 * scale],
+                                                   0.0045 * scale, 8))  # the guard plate
+    bow = [guard + fore * 0.03 * scale * (1 - t) + up * g_len * 1.02 * t - fore * 0.008 * scale * t * t
+           + fore * 0.029 * scale * math.sin(math.pi * t) for t in np.linspace(0, 1, 16)]
+    mesh.add("sabre_hilt", mount_kind, hilt, *tube(bow + [pommel], 0.0033 * scale, 8))  # the stirrup knuckle bow
+    q = [guard - fore * (0.014 + 0.016 * t) * scale + up * 0.012 * scale * math.sin(1.6 * t) for t in np.linspace(0, 1, 7)]
+    mesh.add("sabre_hilt", mount_kind, hilt, *tube(q, np.linspace(0.004, 0.0025, 7) * scale, 6))  # the quillon

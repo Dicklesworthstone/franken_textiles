@@ -37,6 +37,8 @@ def zouave(m, f, size):
         # photo: the strap from the right shoulder to the left hip, where the bayonet hangs in its frog
         it.cross_strap(m, f, colour=BROWN, from_side=-1, to_theta=0.8, to_z=w, width=0.02)
         it.scabbard(m, f, theta=1.05, waist=w, length=0.34, leather=BROWN, metal=BRASS)
+        # photo: the rifle-musket with its bayonet fixed, stood at the order in the right hand
+        it.musket(m, f, side=-1, kind="musket", bayonet=0.13)
         it.shoes(m, f, colour=BLACK)
     else:
         top = it.fez(m, f, colour="#b3201c", height=0.105, taper=0.88)
@@ -45,6 +47,7 @@ def zouave(m, f, size):
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
         it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)
         it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=1.4, to_z=w, width=0.018)
+        it.musket(m, f, side=-1, kind="musket", sling=TAN)  # photo: a rifle-musket in both hands
         it.shoes(m, f, colour=BLACK)
     return top
 
@@ -67,9 +70,14 @@ def hussar_dolman(m, f, size):
         top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.16, flare=1.17, plume=["#e6c34a", "#1a1a1a", "#e6c34a"])
         it.waistband(m, f, "dolman_belt", "leather", "#a6161b", centre=w + .017, width=.04, lift=.005)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5)
+        # photo: a brass-hilted sabre in a black scabbard, slung forward from the left hip across to the left knee
+        it.sabre(m, f, waist=w, theta_hilt=-0.2, theta_tip=0.8, z_tip=f.knee_z - 0.03, length=0.6)
         fur = "#7a5a3c"
     else:
         top = it.shako(m, f, felt="#0f6e72", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
+        # photo: a steel-hilted sabre on the left hip, its scabbard angled out and back
+        it.sabre(m, f, waist=w, theta_hilt=0.35, theta_tip=1.25, z_tip=f.knee_z + 0.03, length=0.45,
+                 mounts=SILVER, mount_kind="silver", hilt=SILVER, slings="#141414")
         fur = "#1e1a18"
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
     # the pelisse worn slung over the left shoulder
@@ -106,6 +114,8 @@ def prussian(m, f, size):
         top = it.pickelhaube(m, f, leather="#141414", brass=BRASS)
         it.belt(m, f, colour="#5a3a22", centre=w + 0.01, width=0.032, buckle="frame", lift=0.003)
         it.shoes(m, f, colour=BLACK)
+    # photo: each holds a bolt carbine at the order in the right hand, its muzzle just above the hand
+    it.musket(m, f, side=-1, kind="carbine", wood="#7a4526", reach=0.05)
     return top
 
 
@@ -153,7 +163,7 @@ def landsknecht(m, f, size):
 
 def renaissance(m, f, size):
     top = it.beret(m, f, crown="#2f62c7", band_colour="#2e8a55", piping="#e98fb4", puffs="#e98fb4")
-    it.bow(m, f, colour="#ec8fb9", centre=f.waist_z + 0.03)
+    it.dress_waist(m, f, colour="#ec8fb9")
     it.frills(m, f, "#f1a5c1", collar=False)
     # photo: a side drum on a black strap from the right shoulder, at the left hip
     it.drum(m, f, side=1, z=f.waist_z - .099, radius=.083, depth=.107,
@@ -236,8 +246,10 @@ def main():
         it.prussian_facings(mesh, drape, pattern, colours)
     if under:
         it.slashes(mesh, drape, pattern, under)
-        if outfit == "renaissance-dress" and colours:
-            it.sleeve_panes(mesh, drape, pattern, colours)
+        if outfit == "renaissance-dress":
+            it.dress_fastening(mesh, drape, pattern)
+            if colours:
+                it.sleeve_panes(mesh, drape, pattern, colours)
     if colours:
         trims = colours.pop("__trims", {})
         covered.extend(it.applied_overlays(mesh, drape, colours))
