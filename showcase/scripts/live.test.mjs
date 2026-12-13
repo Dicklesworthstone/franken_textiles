@@ -208,9 +208,15 @@ test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, t
   await page.mouse.move(hand.x, hand.y);
   await page.mouse.down();
   for (let k = 1; k <= 30; k++) { await page.mouse.move(hand.x + 2 * k, hand.y - 6 * k); await page.waitForTimeout(150); }
-  await page.waitForTimeout(5000);
+  // The poser advances in submitted cloth steps. Under software WebGPU a
+  // fixed delay can expire while both outstanding readbacks still show rest.
+  await page.waitForFunction(start => window.__ftxLive.values().some(([name, v], i) =>
+    name.startsWith("shoulderL") && Math.abs(v - start[i][1]) > .05), before, { timeout: 300_000 });
+  const frame = await page.evaluate(() => window.__ftxLive.display().frame);
+  await page.waitForFunction(f => window.__ftxLive.display().frame > f, frame, { timeout: 180_000 });
   const help = await page.textContent(".live-help");
   log("while dragging:", help);
+  assert.equal(await page.evaluate(() => window.__ftxLive.display().formChecked), true, "moving shell checks the posed form");
   await page.mouse.up();
   assert.match(help, /^Moving the left (hand|wrist|forearm)$/);
   const afterDrag = await page.evaluate(() => window.__ftxLive.values());

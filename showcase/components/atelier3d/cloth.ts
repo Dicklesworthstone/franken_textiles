@@ -26,6 +26,47 @@ export interface FormSurface {
   triangles: ArrayLike<number>;
 }
 
+/** Mirror formMaterial on the retained triangles, after updating the posed vertex normals. */
+export function insetForm(body: THREE.BufferGeometry, inset: number, previous?: FormSurface): FormSurface {
+  const { position, normal } = body.attributes;
+  const triangles = body.getIndex()!.array;
+  const surface = previous?.triangles === triangles && previous.points.length === position.array.length
+    ? previous : { points: new Float32Array(position.array.length), triangles };
+  const { points } = surface;
+  for (let i = 0; i < points.length; i++) points[i] = position.array[i] - inset * normal.array[i];
+  return surface;
+}
+
+/** Close the distance from a cut below the jaw to the wooden cap. Join
+ * the existing open edges so the plaster has no gap at a moving shoulder.
+ * The new ring rides with the cap. Only the display mesh gains vertices. */
+export function extendFormNeck(base: Float32Array, kept: number[], cutY: number, capY: number) {
+  const n = base.length / 3, open = new Map<number, number>();
+  for (let i = 0; i < kept.length; i += 3) for (let j = 0; j < 3; j++) {
+    const a = kept[i+j], b = kept[i+(j+1)%3];
+    if (Math.min(base[3*a+1], base[3*b+1]) < cutY - .04) continue;
+    if (!open.delete(b*n+a)) open.set(a*n+b, a);
+  }
+  const ring = [...open.values()], top = new Map(ring.map((v,i) => [v, n+i]));
+  const ends = [...open.keys()].map(key => key % n);
+  if (!ring.length || top.size !== ring.length || ends.some(v => !top.has(v))) {
+    throw Error("The displayed form has no closed neck opening");
+  }
+  const center = new THREE.Box3().setFromPoints(ring.map(v => new THREE.Vector3().fromArray(base,3*v))).getCenter(new THREE.Vector3());
+  const rest = new Float32Array(3 * (n + ring.length));
+  rest.set(base);
+  const neck = new THREE.Box3();
+  for (const [i,a] of ring.entries()) {
+    const b = ends[i], u = n+i, v = top.get(b)!;
+    kept.push(b,a,u, b,u,v);
+    const p = new THREE.Vector3().fromArray(base,3*a).lerp(center, .2);
+    p.y = capY;
+    p.toArray(rest,3*u);
+    neck.expandByPoint(p);
+  }
+  return { ring, rest, neck };
+}
+
 // On a shallow circular arc the mean tangent-plane correction is twice
 // the sagitta. Limit the display correction to 1.2 mm even in free space.
 const CURVE = 0.5;
@@ -77,6 +118,8 @@ export class ClothShell {
   private readonly nextFace: Int32Array;
   private readonly seen: Int32Array;
   private readonly boxes: Float32Array;
+  private planes?: Float64Array;
+  private readonly gaugeScale?: Float32Array;
   private readonly room: Float32Array;
   private readonly freeArc: Float32Array;    // remaining displacement inside separating planes (m)
   /** Additional taper for nearby layers, separate from the crease taper and solver contact. */
@@ -96,11 +139,18 @@ export class ClothShell {
   /**
    * `sewn` is any pose in which the seams are closed; it settles which end of each run meets which.
    * `levels` is how many times each triangle is split in four for display.
+   * `gaugeScale` gives each cut vertex a fraction of the maximum displayed thickness.
    */
-  constructor(topology: ClothTopology, thickness: number, sewn?: ArrayLike<number>, levels = 2) {
+  constructor(topology: ClothTopology, thickness: number, sewn?: ArrayLike<number>, levels = 2, gaugeScale?: Float32Array) {
     this.thickness = thickness;
     this.levels = levels;
     const n = this.n = topology.vertices;
+    if (gaugeScale) {
+      if (gaugeScale.length !== n || !gaugeScale.every(x => x >= 0 && x <= 1)) {
+        throw new RangeError("Expected one thickness fraction in [0, 1] per cut vertex");
+      }
+      this.gaugeScale = gaugeScale.slice();
+    }
     this.coarse = Uint32Array.from(topology.triangles);
     // Identify sewn boundary edges so thickness rims are built ONLY on true unsewn cut/hem edges,
     // never as duplicate internal walls z-fighting along sewn seams.
@@ -253,7 +303,7 @@ export class ClothShell {
    * Follow the same four children as subdivision, including the rotated
    * central triangle (ab, bc, ca). The positions include curvature and
    * the local thickness reduction where the cloth meets another layer. */
-  facePoint(triangle: number, a: number, b: number, out: THREE.Vector3) {
+  facePoint(triangle: number, a: number, b: number, out: THREE.Vector3, faceNormal?: THREE.Vector3) {
     for (let i = 0; i < this.levels; i++) {
       const c = 1-a-b;
       triangle *= 4;
@@ -264,6 +314,13 @@ export class ClothShell {
     }
     const t = 3*triangle, index = this.geometry.index!.array, p = this.position.array;
     const u = 3*index[t], v = 3*index[t+1], w = 3*index[t+2], c = 1-a-b;
+    if (faceNormal) {
+      // A rigid fitting sits on the facet itself, even when the shading
+      // normal is smoothed across a crease.
+      const x = p[v]-p[u], y = p[v+1]-p[u+1], z = p[v+2]-p[u+2];
+      const l = p[w]-p[u], m = p[w+1]-p[u+1], n = p[w+2]-p[u+2];
+      faceNormal.set(y*n-z*m, z*l-x*n, x*m-y*l).normalize();
+    }
     return out.set(a*p[u]+b*p[v]+c*p[w], a*p[u+1]+b*p[v+1]+c*p[w+1], a*p[u+2]+b*p[v+2]+c*p[w+2]);
   }
 
@@ -510,6 +567,16 @@ export class ClothShell {
         rimEnds[2*a+1] = rimEnds[2*a+1] === -1 ? b : -2;
         rimEnds[2*b] = rimEnds[2*b] === -1 ? a : -2;
       }
+      // While sewing, a shared edge takes the thinner allowance. Rebuild
+      // from the cut pieces on every pose so scrubbing backwards restores
+      // both gauges as soon as the seam opens.
+      if (this.gaugeScale) {
+        localHalf.set(this.gaugeScale);
+        if (hasSeam) for (let i = 0; i < n; i++) {
+          const r = seamParent[i];
+          localHalf[r] = Math.min(localHalf[r], localHalf[i]);
+        }
+      }
       for (let i = 0; i < n; i++) {
         const r = hasSeam ? seamParent[i] : i;
         if (r !== i) { localHalf[i] = localHalf[r]; minDot[i] = minDot[r]; continue; }
@@ -520,8 +587,9 @@ export class ClothShell {
         // Opposed faces get zero offset. Preserve sharp creases when subdividing.
         const foldAtten = Math.max(0, Math.min(1, alignment / 0.6));
         if (m > n) freeArc[i] *= Math.max(0, Math.min(1, (minDot[i] - 0.7) / 0.2));
-        const curvAtten = 1 / (1 + Math.abs(fold[i]) * half * 3.5);
-        localHalf[i] = Math.min(half * foldAtten * curvAtten, 0.12 * (edgeReach[i] || 0.01));
+        const h = this.gaugeScale ? half * localHalf[i] : half;
+        const curvAtten = 1 / (1 + Math.abs(fold[i]) * h * 3.5);
+        localHalf[i] = Math.min(h * foldAtten * curvAtten, 0.12 * (edgeReach[i] || 0.01));
       }
       this.limitLayers(half, form);
     } else {
@@ -637,7 +705,8 @@ export class ClothShell {
   }
 
   private searchLayers(half: number, form?: FormSurface) {
-    const { points: p, coarse: tri, buckets, nextFace, boxes, room, seamParent: root, clearance, seen } = this;
+    const { points: p, coarse: tri, buckets, nextFace, boxes, room, seamParent: root, clearance, seen, faceNormals: f } = this;
+    const planes = form ? (this.planes ??= new Float64Array(tri.length)) : undefined;
     if (this.freeArc.length) half += MAX_SAG;
     const band = 2 * half;
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, span = 0;
@@ -652,6 +721,17 @@ export class ClothShell {
       x0 = Math.min(x0, boxes[2*t]); x1 = Math.max(x1, boxes[2*t+3]);
       y0 = Math.min(y0, boxes[2*t+1]); y1 = Math.max(y1, boxes[2*t+4]);
       z0 = Math.min(z0, boxes[2*t+2]); z1 = Math.max(z1, boxes[2*t+5]);
+      if (planes) {
+        // A cloth triangle often faces many much smaller form triangles.
+        // Cache its side of the first separating-axis test once. Keep both
+        // extrema because the stored Float32 normal is only approximately perpendicular.
+        const x = f[t], y = f[t+1], z = f[t+2];
+        const u = x*p[a] + y*p[a+1] + z*p[a+2], v = x*p[b] + y*p[b+1] + z*p[b+2];
+        const w = x*p[c] + y*p[c+1] + z*p[c+2];
+        planes[t] = Math.min(u,v,w);
+        planes[t+1] = Math.max(u,v,w);
+        planes[t+2] = half*half*(x*x + y*y + z*z);
+      }
     }
     // Insert the padded box in every cell it covers. A cell is wider
     // than any box, so each face needs at most eight links. Shift the
@@ -686,7 +766,7 @@ export class ClothShell {
         }
       }
     }
-    if (form) {
+    if (form && planes) {
       // Query the cloth grid with the displayed form. Its faces need not
       // fit in a cell, and only the cloth may yield to a narrow gap.
       clearance.formChecked = true;
@@ -698,9 +778,11 @@ export class ClothShell {
         const yl = Math.min(q[a+1], q[b+1], q[c+1]) - half, yh = Math.max(q[a+1], q[b+1], q[c+1]) + half;
         const zl = Math.min(q[a+2], q[b+2], q[c+2]) - half, zh = Math.max(q[a+2], q[b+2], q[c+2]) + half;
         if (xh < x0 || xl > x1 || yh < y0 || yl > y1 || zh < z0 || zl > z1) continue;
-        const x = Math.max(0, Math.floor((xl-x0)/size)), xEnd = Math.min(31, Math.floor((xh-x0)/size));
-        const y = Math.max(0, Math.floor((yl-y0)/size)), yEnd = Math.min(31, Math.floor((yh-y0)/size));
-        const z = Math.max(0, Math.floor((zl-z0)/size)), zEnd = Math.min(31, Math.floor((zh-z0)/size));
+        // The grid origin is half a band below the cloth minimum. Cloth
+        // entries already include this margin, so query the bare form box.
+        const x = Math.max(0, Math.floor((xl-x0+band)/size)), xEnd = Math.min(31, Math.floor((xh-x0)/size));
+        const y = Math.max(0, Math.floor((yl-y0+band)/size)), yEnd = Math.min(31, Math.floor((yh-y0)/size));
+        const z = Math.max(0, Math.floor((zl-z0+band)/size)), zEnd = Math.min(31, Math.floor((zh-z0)/size));
         for (let k = z; k <= zEnd; k++) for (let j = y; j <= yEnd; j++) for (let i = x; i <= xEnd; i++) {
           for (let h = buckets[i + 32*j + 1024*k]; h >= 0; h = nextFace[h]) {
             const face = h >>> 3, r = 6 * face;
@@ -708,7 +790,12 @@ export class ClothShell {
             seen[face] = t;
             if (boxes[r] > xh || boxes[r+3] < xl || boxes[r+1] > yh || boxes[r+4] < yl ||
                 boxes[r+2] > zh || boxes[r+5] < zl) continue;
-            const scale = this.separation(3 * face, t, half, form);
+            const l = 3 * face, nx = f[l], ny = f[l+1], nz = f[l+2];
+            const u = nx*q[a] + ny*q[a+1] + nz*q[a+2], v = nx*q[b] + ny*q[b+1] + nz*q[b+2];
+            const w = nx*q[c] + ny*q[c+1] + nz*q[c+2];
+            const gap = Math.max(planes[l]-Math.max(u,v,w), Math.min(u,v,w)-planes[l+1]);
+            if (gap > 0 && gap*gap > planes[l+2]) continue;
+            const scale = this.separation(l, t, half, form);
             if (scale >= 1) continue;
             if (scale === 0) {
               clearance.firstFormPair ??= [face, t / 3];

@@ -518,8 +518,37 @@ smallest allowed fraction to every copy of a welded point. With a 0.4 mm
 gap between two sheets drawn 1 mm thick, the visible gap goes from −0.6
 to +0.008 mm. The diagram and solver retain the original coordinates.
 The live panel indicates local narrowing, collapse and unresolved overlaps.
-Frozen and refined poses also check the inset form triangles. This excludes
-the stand and cap. Moving frames only perform the same-garment check.
+Moving, frozen and refined poses check the inset form triangles in the pose
+of the displayed cloth readback. The wardrobe checks every frame on the
+mount, skipping the cutting table. This excludes the stand, cap and trim.
+This is a display clearance check. It cannot repair a solver crossing.
+
+On all four live forms the old horizontal cut retained jaw vertices. The
+display now cuts at or below the first jaw vertex and runs the open ring up
+to the cap with a 20% taper. This is a visual choice for the plaster mount.
+The live collider and IPC inputs keep the original anatomy.
+
+The arm lift also loads a particular seam. In the 1,066-vertex bolero,
+triangles 272 (back) and 1136 (right sleeve) share vertices 5 and 6 on
+`armhole_b_R`. Inverting the material gradients gives rest lengths 12.897
+and 13.514 mm. During the 120-frame rest, lift, wave and return sequence
+the edge reached 14.99 mm in linen and 14.98 mm in silk with VBD. The
+peaks were 14.93 and 14.89 mm with guarded NeDO and VBD polish. The
+maximum principal stretch was on the sleeve for VBD and on the back for
+NeDO. Check both faces when changing the ease or the cut. These are preset
+simulations with checked starts. Neither the cause of the peak nor a
+physical stretch limit follows from the shared edge.
+
+The shell first tests a cached projection on each cloth face normal and
+uses the grid's existing expansion when querying the form. In a paired
+Node 26.15.0 CPU measurement on an 8-vCPU EPYC Milan guest, the four runs
+above each supplied 121 samples including the opening, with 11,592 retained
+form triangles. Five passes in rotating order gave medians of 4.45–4.81 ms
+and p95 of 4.72–5.40 ms per checked shell update. The same form against
+`92f0a028` took 5.11–5.41 ms median, or 2.23–2.40 ms with no form check.
+The two checked paths agreed byte for byte on positions and normals. None
+of these samples needed extra form taper. These times exclude skinning,
+normal reconstruction on the form, solving and GPU rendering.
 
 An offline check of both layers together with the inset form covered the 49
 sewn frames of the ensemble at 1.1 mm displayed thickness. Only frame 87

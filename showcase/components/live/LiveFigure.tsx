@@ -6,6 +6,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atelier3d/studio";
 import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
+import { extendFormNeck, insetForm, type FormSurface } from "../atelier3d/cloth";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import { fabrics } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
@@ -332,7 +333,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
           },
           values: () => engine?.poser.dofs.map(d => [`${d.group}.${d.kind}`, d.value]),
-          display: () => ({ frame: drawnFrame, cloth: drawnCloth?.slice(), clothId, alive, draws: renderer.info.render.frame }),
+          display: () => ({ frame: drawnFrame, cloth: drawnCloth?.slice(), clothId, alive, draws: renderer.info.render.frame,
+            formChecked: garment?.shell.clearance.formChecked }),
         };
       }
       raf = requestAnimationFrame(tick);
@@ -349,7 +351,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let garment: ReturnType<typeof dressCloth> | null = null;
     let meshOf: Uint32Array | null = null;       // display mesh vertex -> solver vertex
     let meshPoints = new Float32Array(0);
-    let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
+    let capRig: { cap: THREE.Mesh; ring: number[]; top: Float32Array; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
     // The pose frozen for a check; `id` matches the worker's replies to this check (an older one's are ignored).
     let frozen: { id: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
     let checks = 0;
@@ -367,7 +369,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let hasPosed = false;
     let drawnTransforms: Affine[] | undefined;
     let drawnCloth: Float32Array | undefined;
-    let drawnWithForm = false;
+    let displayedForm: FormSurface | undefined;
     let drawnFrame = -2;
     let pieceAt = (_triangle: number): string | undefined => undefined;
 
@@ -419,7 +421,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }
     };
 
-    function writeClothPoints(x: Float32Array, checkForm = false) {
+    function writeClothPoints(x: Float32Array) {
       if (!garment) return;
       if (meshOf) {
         for (let i = 0; i < meshOf.length; i++) {
@@ -431,15 +433,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       } else {
         toThree(x, meshPoints);
       }
-      if (checkForm && bodyGeometry?.index) {
-        // Match formMaterial's vertex shader on the kept triangles only.
-        const { position, normal } = bodyGeometry.attributes;
-        const points = new Float32Array(position.array.length);
-        for (let i = 0; i < points.length; i++) points[i] = position.array[i] - FORM_INSET * normal.array[i];
-        garment.shell.update(meshPoints, { points, triangles: bodyGeometry.index.array });
-      } else {
-        garment.update(meshPoints);
-      }
+      garment.update(meshPoints);
       const { reducedVertices, collapsedVertices, unresolvedPairs, unresolvedFormPairs, formChecked } = garment.shell.clearance;
       const old = status.shell;
       if (!old || old.reducedVertices !== reducedVertices || old.collapsedVertices !== collapsedVertices || old.unresolvedPairs !== unresolvedPairs ||
@@ -457,18 +451,19 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const display = engine.rig.surfaces.display;
       // each display vertex's dominant bone: what a pointer on it grabs
       dominant = new Uint32Array(display.vertices);
+      let jawY = Infinity;
       for (let v = 0; v < display.vertices; v++) {
         let best = 0;
         for (let s = 1; s < display.k; s++) if (display.weights[v * display.k + s] > display.weights[v * display.k + best]) best = s;
         dominant[v] = display.bones[v * display.k + best];
+        if (engine.rig.bones[dominant[v]].name === "jaw") jawY = Math.min(jawY, display.base[3*v+2]);
       }
       const isArm = (v: number) => /arm|wrist|metacarpal|finger|thumb|hand|clavicle|shoulder/.test(engine!.rig.bones[dominant[v]].name);
       bodyGeometry = new THREE.BufferGeometry();
-      displayRows = new Float32Array(3 * display.vertices);
-      bodyGeometry.setAttribute("position", new THREE.BufferAttribute(toThree(display.base), 3));
       const floorY = formHeader.floor_mm / 1000, neckY = floorY + (formHeader.landmarks.torso.snp + 30) / 1000;
-      const at = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
-      const head = (v: number) => !isArm(v) && at.getY(v) > neckY + 0.006;
+      const base = toThree(display.base), at = new THREE.BufferAttribute(base, 3);
+      const neckCut = Math.min(neckY, jawY);
+      const head = (v: number) => !isArm(v) && at.getY(v) >= neckCut;
       // Torso mount for an upper garment on a whole form: the hem's lowest point (three.js y) less 6 cm.
       let mountY = -Infinity;
       if (LIVE_GARMENTS[garmentId]?.mount) {
@@ -484,8 +479,12 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         const [a, b, c] = [display.tris[t], display.tris[t + 1], display.tris[t + 2]];
         if (!(head(a) || head(b) || head(c) || below(a) || below(b) || below(c))) kept.push(a, b, c);
       }
+      const bodyIndexCount = kept.length;
+      const { neck, ring, rest } = extendFormNeck(base, kept, neckCut, neckY);
+      bodyGeometry.setAttribute("position", new THREE.BufferAttribute(rest, 3));
       bodyGeometry.setIndex(kept);
       bodyGeometry.computeVertexNormals();
+      displayedForm = insetForm(bodyGeometry, FORM_INSET);
       const plaster = formMaterial(undefined, { inset: FORM_INSET });
       bodyMesh = new THREE.Mesh(bodyGeometry, plaster);
       bodyMesh.castShadow = bodyMesh.receiveShadow = true;
@@ -494,9 +493,6 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // The neck cap, riding on the neck ring as the trunk and neck move.
       const box = new THREE.Box3().setFromBufferAttribute(at);
       box.max.y = Math.min(box.max.y, neckY);
-      const neck = new THREE.Box3();
-      const ring: number[] = [];
-      for (let v = 0; v < at.count; v++) if (Math.abs(at.getY(v) - neckY) < 0.006 && !isArm(v)) { neck.expandByPoint(new THREE.Vector3().fromBufferAttribute(at, v)); ring.push(v); }
       const walnut = new THREE.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.5 });
       disposables.push(walnut);
       if (!neck.isEmpty()) {
@@ -511,7 +507,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         const pick = (score: (q: THREE.Vector3) => number) => ring.reduce((best, v) => (score(p(v)) > score(p(best)) ? v : best), ring[0]);
         const idx: [number, number, number] = [pick(q => -q.x), pick(q => q.x), pick(q => q.z)];
         const centroid = ring.reduce((s, v) => s.add(p(v)), new THREE.Vector3()).multiplyScalar(1 / ring.length);
-        capRig = { cap, ring, idx, restBasis: neckBasis(idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]), restCentroid: centroid, restPosition: cap.position.clone() };
+        capRig = { cap, ring, top: rest.slice(base.length), idx, restBasis: neckBasis(idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]), restCentroid: centroid, restPosition: cap.position.clone() };
       }
       const cutMm = formHeader.trunk_cut_above_floor_mm;
       const cutY = Number.isFinite(mountY) ? mountY : cutMm == null ? box.min.y : floorY + cutMm / 1000;
@@ -520,7 +516,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         // the open edge: edges of the kept triangles used once, on the trunk, near the cut
         const uses = new Map<number, number>();
         const n = at.count;
-        for (let t = 0; t < kept.length; t += 3) for (let k = 0; k < 3; k++) {
+        for (let t = 0; t < bodyIndexCount; t += 3) for (let k = 0; k < 3; k++) {
           const a = kept[t + k], b = kept[t + (k + 1) % 3], key = Math.min(a, b) * n + Math.max(a, b);
           uses.set(key, (uses.get(key) ?? 0) + 1);
         }
@@ -592,6 +588,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         sewn: toThree(meshXyz),
         edge: material.edge ?? "braid",
         roundOutline: true,
+        form: () => displayedForm,
       });
       garment.tintAmount.value = 0;
       writeClothPoints(settled);
@@ -620,7 +617,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
       const near = [a, b, c].reduce((best, v) => (hit.point.distanceToSquared(new THREE.Vector3().fromBufferAttribute(pos, v))
         < hit.point.distanceToSquared(new THREE.Vector3().fromBufferAttribute(pos, best)) ? v : best), a);
-      const bone = dominant[near];
+      const bone = dominant[near < dominant.length ? near : capRig!.ring[near - dominant.length]];
       const name = engine.rig.bones[bone].name;
       if (/^(root|pelvis)/.test(name) || engine.poser.chainFor(bone).length === 0) return null;
       return { bone, name, point: hit.point.clone() };
@@ -897,32 +894,37 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const shown = engine.latest.frame;
       const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame) ?? engine.transforms();
       if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
-      if (bodyGeometry && rigModule && transforms !== drawnTransforms) {
+      const poseChanged = transforms !== drawnTransforms;
+      if (bodyGeometry && rigModule && poseChanged) {
         invalidateView();
         drawnTransforms = transforms;
         displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
         const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
         toThree(displayRows, pos.array as Float32Array);
-        pos.needsUpdate = true;
-        bodyGeometry.computeVertexNormals();
-        bodyGeometry.computeBoundingSphere();
         if (capRig) {
           const p = (v: number) => new THREE.Vector3().fromBufferAttribute(pos, v);
           const centroid = capRig.ring.reduce((s, v) => s.add(p(v)), new THREE.Vector3()).multiplyScalar(1 / capRig.ring.length);
           const turn = neckBasis(capRig.idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]).multiply(capRig.restBasis.clone().transpose());
           capRig.cap.position.copy(capRig.restPosition).sub(capRig.restCentroid).applyMatrix4(turn).add(centroid);
           capRig.cap.quaternion.setFromRotationMatrix(turn);
+          const q = new THREE.Vector3();
+          for (let i = 0; i < capRig.ring.length; i++) {
+            q.fromArray(capRig.top, 3*i).sub(capRig.restCentroid).applyMatrix4(turn).add(centroid);
+            pos.setXYZ(dominant.length+i, q.x, q.y, q.z);
+          }
         }
+        pos.needsUpdate = true;
+        bodyGeometry.computeVertexNormals();
+        displayedForm = insetForm(bodyGeometry, FORM_INSET, displayedForm);
+        bodyGeometry.computeBoundingSphere();
       }
       // Readbacks reuse the same typed array. A new frame or a comparison toggle
       // changes the surface. Turning the camera and waiting on the GPU do not.
       const cloth = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live)
         : engine.latest.positions;
-      const checkForm = !!frozen || idleRefined;
-      if (garment && (cloth !== drawnCloth || (!frozen && shown !== drawnFrame) || drawnWithForm !== checkForm)) {
+      if (garment && (poseChanged || cloth !== drawnCloth || (!frozen && shown !== drawnFrame))) {
         invalidateView();
-        writeClothPoints(cloth, checkForm);
-        drawnWithForm = checkForm;
+        writeClothPoints(cloth);
         drawnCloth = cloth;
         drawnFrame = shown;
       }

@@ -8,6 +8,8 @@ import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
 import {cuttingTable,sampleIndex} from "../construction/replay";
 import { dressCloth, unfoldCords } from "./garment";
+import { insetForm } from "./cloth";
+import { MATERIALS } from "../doll/materials";
 import type { Fabric } from "./weave";
 import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
 import "./solver-drape.css";
@@ -90,6 +92,15 @@ interface Sheet { box: [number, number, number, number]; pieces: Outline[] }
 // How far from the axis counts as trunk and legs, not arms and hands, when the form is cut for a mount; and how
 // far inside the solver's surface the form is drawn, so flat cloth facets over a curved arm do not show it through.
 const TRUNK_HALF_WIDTH = 0.27, FORM_INSET = 0.0025;
+
+// The costume finishes borrow wool as a colour and lighting base. Use
+// the posing room's visual gauges for the named inserts, never its
+// mechanical presets. The recording still owns all solver coordinates.
+const insertGauge = new Map([
+  ["yellow satin", MATERIALS.find(m => m.id === "satin")!.look.thickness],
+  ["white linen", MATERIALS.find(m => m.id === "linen")!.look.thickness],
+  ["tan leather", MATERIALS.find(m => m.id === "leather")!.look.thickness],
+]);
 // One colour per cut piece while it is being assembled; a mirrored pair shares its colour.
 const PIECE_COLOURS = ["#c9785c", "#d9b25f", "#7fa6a0", "#8c8fb8", "#b98fb0", "#9cb37a", "#6f9bc0", "#c2a878", "#d08f6b", "#a8a59c"];
 const STAGES = ["Cut flat", "Shape the panels", "Seams sewn", "Hung under gravity"] as const;
@@ -670,6 +681,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
       let clothTints: Float32Array | null = null;
       if (cloths && pack.cloth) {
         const ct = clothTints = new Float32Array(n * 3), fabric = new T.Color(latest.current.looks[latest.current.look].fabric.colour);
+        const finishes = new Map(Object.entries(cloths.finishes ?? {}));
+        for (const [name, thickness] of insertGauge) {
+          const swatch = finishes.get(name);
+          if (swatch) finishes.set(name, { ...swatch, thickness });
+        }
         const clothName = (label: string, panel: string) => {
           const [right, left = right] = label.split(" / ");
           return panel.endsWith(".L") ? left : right;
@@ -680,7 +696,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         };
         for (const [panel, [lo, hi]] of Object.entries(pack.panels)) {
           const label = pack.cloth[panel] ?? "";
-          const swatch = cloths.finishes?.[clothName(label, panel)];
+          const swatch = finishes.get(clothName(label, panel));
           if (swatch) panelFabrics?.set(panel, swatch);
           colourOf(label, panel);
           for (let v = lo; v < hi; v++) tone.toArray(ct, v * 3);
@@ -776,14 +792,13 @@ export default function SolverDrape(props: SolverDrapeProps) {
 
       const tri = pack.triangles, a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), normal = new T.Vector3();
       const edge = new T.Vector3();
-      const faceNormal = (t: number, out: T.Vector3, at = points) => {
+      const triangleAt = (t: number, at: Float32Array) => {
         a.fromArray(at, tri[t * 3] * 3); b.fromArray(at, tri[t * 3 + 1] * 3); c.fromArray(at, tri[t * 3 + 2] * 3);
-        out.subVectors(b, a).cross(edge.subVectors(c, a)).normalize();
       };
-      // A point carried on the cloth: its triangle and two weights, lifted off the face along the triangle's normal.
-      const carried = (t: number, w0: number, w1: number, lift: number, out: T.Vector3, at = points) => {
-        faceNormal(t, normal, at);
-        return out.copy(a).multiplyScalar(w0).addScaledVector(b, w1).addScaledVector(c, 1 - w0 - w1).addScaledVector(normal, lift);
+      // Measure braid length and pair matching on the settled mid-surface.
+      const sewnPoint = (t: number, w0: number, w1: number, out: T.Vector3) => {
+        triangleAt(t, sewn);
+        return out.copy(a).multiplyScalar(w0).addScaledVector(b, w1).addScaledVector(c, 1 - w0 - w1);
       };
       // One cord material per kind of braid (all the look's cord colour unless the cloths give a colour per kind).
       const cordMaterials = new Map<string, T.MeshStandardMaterial>();
@@ -823,7 +838,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       // marks meet there, while the three ball buttons on each side stay apart.
       const partners = new Map<number, number>();
       if (pairedToggles) {
-        const final = fasteners.map(b => carried(...b.anchor, 0, new T.Vector3(), sewn));
+        const final = fasteners.map(b => sewnPoint(...b.anchor, new T.Vector3()));
         fasteners.forEach((button, k) => {
           if (!button.instance?.endsWith("front.R")) return;
           const mate = fasteners.findIndex((other, i) => other.instance?.endsWith("front.L") &&
@@ -862,7 +877,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         for (let i = 0; i < count; i++) for (let j = 0; j < sides; j++) {
           const at = i*sides+j, next = i*sides+(j+1)%sides;
           if (yarn && j === 0) {
-            carried(cord.anchors[3*i], cord.anchors[3*i+1], cord.anchors[3*i+2], 0, sample, sewn);
+            sewnPoint(cord.anchors[3*i], cord.anchors[3*i+1], cord.anchors[3*i+2], sample);
             if (i) length += sample.distanceTo(prior);
             prior.copy(sample);
           }
@@ -888,7 +903,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
         function update() {
           for (let i = 0; i < count; i++) {
             const j = 3*i;
-            faceNormal(cord.anchors[j], normals[i]);
+            triangleAt(cord.anchors[j], points);
+            normals[i].subVectors(b, a).cross(edge.subVectors(c, a)).normalize();
             garment!.shell.facePoint(cord.anchors[j], cord.anchors[j+1], cord.anchors[j+2], path[i]);
           }
           for (let i = 0; i < count; i++) {
@@ -924,27 +940,28 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const place = new T.Matrix4(), spot = new T.Vector3(), up = new T.Vector3(0, 0, 1), turn = new T.Quaternion();
       const squash = new T.Vector3(1, 1, domed ? 1 : buttonDiameterMm ? .84 : .55);
       const mate = new T.Vector3(), toggle = new T.Vector3(.69, .69, .67);
-      const ownNormal = new T.Vector3();
-      function carryTrim(thickness: number) {
+      const mateNormal = new T.Vector3();
+      buttonShape.computeBoundingBox();
+      const underside = -buttonShape.boundingBox!.min.z;
+      function carryTrim() {
         for (const cord of cords) cord.update();
         let count = 0;
         fasteners.forEach((button, k) => {
           const partner = partners.get(k);
-          const lift = thickness/2 + (partner !== undefined ? .003 : buttonDiameterMm && !domed ? radius*.95 : .0016);
-          carried(...button.anchor, lift, spot);
+          const scale = partner !== undefined ? toggle : squash;
+          garment!.shell.facePoint(...button.anchor, spot, normal);
           if (partner !== undefined) {
-            // Sampling the mate changes the shared face normal. Each open half
-            // follows its own panel until the two anchors meet.
-            ownNormal.copy(normal);
-            carried(...fasteners[partner].anchor, lift, mate);
+            // Join by the distance between the attachment points. The
+            // thickness of the hardware must not make two panels meet.
+            garment!.shell.facePoint(...fasteners[partner].anchor, mate, mateNormal);
             if (spot.distanceToSquared(mate) < .007 ** 2) {
               if (k > partner) return;
               spot.lerp(mate, .5);
-              if (ownNormal.dot(normal) > 0) ownNormal.add(normal).normalize();
+              if (normal.dot(mateNormal) > 0) normal.add(mateNormal).normalize();
             }
-            normal.copy(ownNormal);
           }
-          buttons.setMatrixAt(count++, place.compose(spot, turn.setFromUnitVectors(up, normal), partner !== undefined ? toggle : squash));
+          spot.addScaledVector(normal, underside * scale.z);
+          buttons.setMatrixAt(count++, place.compose(spot, turn.setFromUnitVectors(up, normal), scale));
         });
         buttons.count = count;
         buttons.instanceMatrix.needsUpdate = true;
@@ -953,11 +970,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const wrapped = stageStart(drape, 2), hung = frameCount - 1;
       let firstHung = frameCount - 1;
       for (let i = 0; i < frameCount; i++) if (stageOf(drape, i) === 3) { firstHung = i; break; }
-      const surface = wardrobe ? {
-        points: Float32Array.from(body.getAttribute("position").array,
-          (x, i) => x - FORM_INSET * body.getAttribute("normal").array[i]),
-        triangles: body.getIndex()!.array,
-      } : undefined;
+      const surface = wardrobe ? insetForm(body, FORM_INSET) : undefined;
       let shownTint: boolean | undefined;
       function change() {
         const next = latest.current, look = next.looks[next.look];
@@ -969,7 +982,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, panelFabrics, edge: look.edge ?? "hem",
-            roundOutline: wardrobe, form: () => dressed ? surface : undefined });
+            roundOutline: wardrobe, form: () => mount.visible ? surface : undefined });
           garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;
           for (const [kind, m] of cordMaterials) m.color.set(next.cloths?.trims?.[kind] ?? look.cord ?? "#cfa648");
           buttonMaterial.color.set(look.button ?? "#a98a43");
@@ -986,7 +999,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           mount.visible=!onBoard;
           dressed = wardrobe && index === frameCount - 1;
           if (extras) extras.visible = dressed;
-          garment!.update(points); carryTrim(look.fabric.thickness);
+          garment!.update(points); carryTrim();
           threads.visible = stage === 1; if (threads.visible) carryThreads();
           studio.key.shadow.needsUpdate = true; shownFrame = index; el.dataset.frame = String(pack.frames[sourceIndex]);
           // Follow the making unless the visitor has taken the camera: wide on the flat cut, then in on the form.

@@ -228,7 +228,7 @@ export default function LiveRoom() {
                 {status.shell.collapsedVertices > 0 && <> The two sides meet at {status.shell.collapsedVertices} vertices.</>}
                 {status.shell.unresolvedPairs > 0 && <> Possible overlap between cloth layers in {status.shell.unresolvedPairs} triangle pairs.</>}
                 {status.shell.unresolvedFormPairs > 0 && <> Possible overlap with the form in {status.shell.unresolvedFormPairs} triangle pairs.</>}
-                {!status.shell.formChecked && <> The drawn form is checked only on a frozen or refined pose.</>}
+                {!status.shell.formChecked && <> The drawn form hasn’t been checked for this frame.</>}
               </p>}
             <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy
               (compression softening, Discrete Shells bending and Rayleigh internal damping), colour by colour, in WebGPU

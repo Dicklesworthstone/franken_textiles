@@ -85,7 +85,7 @@ export interface DressOptions {
   thickness?: number;
   /** Add display midpoints where the solver surface leaves room for a rounded outline. */
   roundOutline?: boolean;
-  /** Optical overrides on the public face of individual panels. The cloth
+  /** Public-face finish and displayed thickness of individual panels. The cloth
    *  still shares a single shell, seam graph and solver recording. */
   panelFabrics?: Map<string, Fabric>;
   /** The displayed form in the same pose as the cloth, including its visual inset. */
@@ -178,8 +178,21 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }, nap: nu
  */
 export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, fabric: Fabric, options: DressOptions = {}) {
   // The visual allowance for face, reverse and hem is independent of IPC thickness.
-  const shell = new ClothShell(topology, options.thickness ?? Math.min(fabric.thickness * 0.55, 0.0011),
-    options.sewn, options.roundOutline ? 1 : 0);
+  const gauge = (swatch: Fabric) => Math.min(swatch.thickness * 0.55, 0.0011);
+  let thickness = options.thickness ?? gauge(fabric);
+  let scale: Float32Array | undefined;
+  if (options.thickness === undefined && options.panelFabrics?.size && topology.panels) {
+    // The largest gauge bounds the clearance search, including when the
+    // default swatch belongs to a lighter garment than the outer layer.
+    for (const swatch of options.panelFabrics.values()) thickness = Math.max(thickness, gauge(swatch));
+    for (const [panel, swatch] of options.panelFabrics) {
+      if (gauge(swatch) === gauge(fabric)) continue;
+      scale ??= new Float32Array(topology.vertices).fill(gauge(fabric) / thickness);
+      const [lo, hi] = topology.panels[panel];
+      scale.fill(gauge(swatch) / thickness, lo, hi);
+    }
+  }
+  const shell = new ClothShell(topology, thickness, options.sewn, options.roundOutline ? 1 : 0, scale);
   shell.attribute("uv", flat, 2);
   shell.rest(flat);
   const n = topology.vertices, count = new Map<number, number>();
