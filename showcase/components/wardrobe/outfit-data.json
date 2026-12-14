@@ -32,7 +32,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#1a2346"
+       "royal blue wool": "#1b2f62"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -79,7 +79,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#1a2346"
+       "royal blue wool": "#1b2f62"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -162,7 +162,7 @@
       "sourcePc2Sha256": "70ff7eff7833a54eaaa3418292caa0bf6e8a0d6e19590c75512c735522e74f40",
       "layoutIntegrity": "sha256-5NSXisVhFRwCVcjgAFedftHCljxg15G/prRkrl+6lzE=",
       "geometryIntegrity": "sha256-7F2CnzAdl/hiWdu1Zw3OtYczCK7cvjhdjmBgxWO6Lhk=",
-      "rise": "29 mm with arms at 35\u00b0",
+      "rise": "29 mm with arms at 35°",
       "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
@@ -405,7 +405,7 @@
       "sourcePc2Sha256": "ebc220ff13419877eb6a8ca66f51bf3b5fcb2bd26387f32d0bea4357e2f6956c",
       "layoutIntegrity": "sha256-lPvrbzGbBj5egkbnhdulC5Ugulv7DUoPPpzKrm8EXnU=",
       "geometryIntegrity": "sha256-bz/bIEnjnOVkkHZraCw5Ba1OkWkx26wCcNIqyPfud4s=",
-      "rise": "26 mm with arms at 35\u00b0"
+      "rise": "26 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -572,7 +572,7 @@
       "sourcePc2Sha256": "5ab3fc353f1a2720d7ac3c5067178d84a46534c68a8c73dc6d07b198085c9e14",
       "layoutIntegrity": "sha256-c6pWlMX91Y2tYhd31HUxFKYM+PR5y7YgwJrLCxeswtU=",
       "geometryIntegrity": "sha256-s4pZ+gFr5EBvqUcyvsJrxizHjz5CPSDWtrQZvxd901I=",
-      "rise": "28 mm with arms at 35\u00b0"
+      "rise": "28 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -750,7 +750,7 @@
       "sourcePc2Sha256": "c1ee4fb0a38167818ea83aa6383270b37abbec9ccd12231a65e443c5eade5924",
       "layoutIntegrity": "sha256-s4ts0sdmY/zRBfjIb4mcOjP2xc+92TsQ3PC4EHjTxOs=",
       "geometryIntegrity": "sha256-QaL+ISnbKrK8L/pTGtfhrqPf96/vEsemjrveUVYGNzM=",
-      "rise": "26 mm with arms at 35\u00b0",
+      "rise": "26 mm with arms at 35°",
       "balance": "front hangs 10 mm higher than the back"
      },
      "cloths": {
@@ -1272,7 +1272,7 @@
       "sourcePc2Sha256": "5fd1b4257fdf18569eb35e9cc33c3687bfd5ac10aed5c425e1c5b15d62ba9584",
       "layoutIntegrity": "sha256-WxRoH3nCejNlX9bP0uUza+FcBViSLF9xZM6ownLujx0=",
       "geometryIntegrity": "sha256-JHQHzKy+4puzLm8rrv9YTCFH+BjVIBa4boazbJOnzD4=",
-      "rise": "28 mm with arms at 35\u00b0",
+      "rise": "28 mm with arms at 35°",
       "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
@@ -1392,7 +1392,7 @@
       "sourcePc2Sha256": "70506f83291768c1991d8783b9b30573bbedf5e7d1f074efc1a72948fafb0ccd",
       "layoutIntegrity": "sha256-69bCLEYLurILaQXv5KAFzD8jLKk1C06Byzlp4feYGwM=",
       "geometryIntegrity": "sha256-0pyYH3w0Ek6oiq32wEuWcvu+8oRnj1bjUtUw2+o2no8=",
-      "rise": "25 mm with arms at 35\u00b0"
+      "rise": "25 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1557,7 +1557,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "010",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1651,7 +1651,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "008",
+     "round": "012",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1669,26 +1669,7 @@
      "fit": "/exhibits/outfits/generals-tunic/child-5y/trousers/fit.json",
      "preview": "/exhibits/outfits/generals-tunic/child-5y/trousers/preview.svg"
     },
-    "drape": {
-     "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/trousers/drape-c27493b37c83",
-     "recording": {
-      "sourcePc2Sha256": "6eec59e4ac7fa34fd485fa3956d3413dec61731a4e250f35ee2395305a7abec1",
-      "layoutIntegrity": "sha256-gJFlOFjGdw5PB1Z8Vs6kcwRsEqPtTm382wMA5TA+IcE=",
-      "geometryIntegrity": "sha256-YmpXo/msv8HRgXF0vUV8viA5sU2l+T3HSZ5HWWB+htw="
-     },
-     "cloths": {
-      "colours": {
-       "dark blue wool": "#1a2140",
-       "scarlet wool": "#a8141f"
-      },
-      "trims": {
-       "soutache": "#c8322e",
-       "embroidery": "#d9b45a"
-      }
-     },
-     "accessories": "/exhibits/outfits/generals-tunic/child-5y/trousers/accessories-0355e236b345.json"
-    }
+    "drape": null
    }
   }
  },
@@ -1936,7 +1917,7 @@
       "sourcePc2Sha256": "ebc220ff13419877eb6a8ca66f51bf3b5fcb2bd26387f32d0bea4357e2f6956c",
       "layoutIntegrity": "sha256-uzOJ5v626PwvrflcBzTHniPqdiFU3HNQDl2CZNZx4EM=",
       "geometryIntegrity": "sha256-bz/bIEnjnOVkkHZraCw5Ba1OkWkx26wCcNIqyPfud4s=",
-      "rise": "26 mm with arms at 35\u00b0"
+      "rise": "26 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -2071,7 +2052,7 @@
       "sourcePc2Sha256": "b671da70645fec75937417187c0c2c6a6931a39ae9bac6dc9cc7cc0e5c8ffc05",
       "layoutIntegrity": "sha256-6niAuzz8liDs44VjQCZIZqo6wNt6077Acgn+upStCxI=",
       "geometryIntegrity": "sha256-CEO80nzpgFD1K2Bwa8HMHqkG12WgVDFZe+TnAKccL1U=",
-      "rise": "32 mm with arms at 35\u00b0"
+      "rise": "32 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -2192,7 +2173,7 @@
       "sourcePc2Sha256": "e9acafe0cce5d4b61797c4103deb41bf251978a4cccea80b578e0e1af2ac1005",
       "layoutIntegrity": "sha256-Hw1ECwMrKwDLMtgpBVT1lz6v79DBZkCAThKB8BXuUjo=",
       "geometryIntegrity": "sha256-BfhRj+lfh8+RSIojMzhuDfQ87owaGT61kEvClM0tNjQ=",
-      "rise": "27 mm with arms at 35\u00b0"
+      "rise": "27 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -2304,7 +2285,7 @@
       "sourcePc2Sha256": "d4d219cb91eadc4b79d26b7818b7acf079660a147234a063300e8012da2adb35",
       "layoutIntegrity": "sha256-X0PAiOXqpm3nwFUoU/IshxKH+dnyHDUZPfUHOutSGP0=",
       "geometryIntegrity": "sha256-XBT+yfV+ARyJRiD3w86DLCzYt+g+rNr1LTeKL0q6kto=",
-      "rise": "27 mm with arms at 35\u00b0"
+      "rise": "27 mm with arms at 35°"
      },
      "cloths": {
       "colours": {

@@ -90,7 +90,7 @@ export function recordedPieces(flat, solved) {
 // (re-measured against them 2026-12-13), not as swatch colours.
 export const CLOTH_COLOURS = {
   // blues
-  "dark blue wool": "#1a2140", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#1a2346", "blue wool": "#142a6e",
+  "dark blue wool": "#1a2140", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#1b2f62", "blue wool": "#142a6e",
   "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78", "black velvet": "#141214",
   "navy black wool": "#121730",
   // reds

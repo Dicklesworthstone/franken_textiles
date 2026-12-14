@@ -19,7 +19,7 @@
     "colours": {
      "brown leather": "#6b4226",
      "madder red wool": "#761618",
-     "royal blue wool": "#1a2346"
+     "royal blue wool": "#1b2f62"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -350,11 +350,11 @@
    "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-5e0553a59ec9.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/generals-tunic/child-5y/outfit/drape-fbee318c87df",
+   "source": "/exhibits/outfits/generals-tunic/child-5y/outfit/drape-c8cc4c76ce5a",
    "recording": {
-    "sourcePc2Sha256": "84a33fa462f2f23217a16f18e250ebd235f7e85ad775085da5ad4344618d9f6a",
-    "layoutIntegrity": "sha256-0HzOJckwhiHtYpavvoVEd35QzU+sH9I4g6xlmzSSlE0=",
-    "geometryIntegrity": "sha256-rcG3FPVfqHhujznr/UVQw5MGsj3oZOHOBo/RLa21Apw=",
+    "sourcePc2Sha256": "cd974c834a0ae5801c2baeb9807cf3ebf2fe2383cbbd9c2ab14eed5d5ebeca43",
+    "layoutIntegrity": "sha256-UqJ+S4yFf5s/m5KxAwqQE7F/LSAL8repE0gPc8v57B4=",
+    "geometryIntegrity": "sha256-wRPfDH0l8v4YsMw2d+1wKYVzM2HUIIGaW7JnqXTOvlw=",
     "rise": "27 mm with arms at 50°"
    },
    "garments": [
@@ -379,7 +379,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-24d2ecc12ce6.json"
+   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-dc1c48fb5e10.json"
   }
  },
  "dress-tunic": {
