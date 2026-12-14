@@ -42,7 +42,7 @@ interface Poser {
 interface Diagnostics { minDistance: number; maxSpeed: number; nonFinite: number; logScale: number[] | null; time: number }
 type StrainLocation = { triangle: number; piece?: string };
 type Stretch = { max: number; areaP95: number; peak: StrainLocation & { warp: number; weft: number };
-  minimum: StrainLocation & { change: number } };
+  minimum: StrainLocation & { change: number; areaRatio: number } };
 type Comparison = { live: Stretch; checked: Stretch };
 interface Engine {
   rig: Rig; poser: Poser; substeps: number; dt: number; clothTime: number; frame: number;

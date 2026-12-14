@@ -202,7 +202,8 @@ export default function LiveRoom() {
                 return <p key={which}><b>{which === "checked" ? "Checked" : status.refine?.fromBake ? "Saved pose" : "Live"}</b> · 95% of the cloth area stretched
                   by {s.areaP95.toFixed(2)}% or less. The peak was {s.max.toFixed(2)}% {strainLocation(s.peak)}.
                   {" "}At that point the warp changed by {s.peak.warp.toFixed(2)}% and the weft by {s.peak.weft.toFixed(2)}%.
-                  {s.minimum.change < 0 && <> The largest local shortening was {(-s.minimum.change).toFixed(2)}% {strainLocation(s.minimum)}.</>}</p>;
+                  {s.minimum.change < 0 && <> The largest local shortening was {(-s.minimum.change).toFixed(2)}% {strainLocation(s.minimum)}.
+                    {" "}That triangle covers {(100 * s.minimum.areaRatio).toFixed(2)}% of its flat area.</>}</p>;
               })}
               <p>The peak can run diagonally across the yarns. These are simulated changes in length. Fabric limits and fit need separate measurements.</p>
             </details>}

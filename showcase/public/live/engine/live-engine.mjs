@@ -8,7 +8,7 @@
 // (`ftx-posable-body/1` header with `rig`, and its arrays) and the garment (`ftx-live-garment/1` from
 // WebDrapeSession.live_export, plus display topology).
 
-import { ClothSim } from "./cloth-gpu.mjs?prediction=2";
+import { ClothSim } from "./cloth-gpu.mjs?prediction=3";
 import { legacyCompression } from "./cloth-mesh.mjs";
 import { BodyCollider } from "./body-gpu.mjs?contact=3"; // in-place swept grid
 import { parseFtxnedo } from "./nedo-weights.mjs";
@@ -24,34 +24,38 @@ import { Poser } from "./ik.mjs";
 export function materialStrain(x, { tris, triG, triArea }) {
   const samples = [];
   let totalArea = 0, peak = null;
-  let minorMin = Infinity, minorTriangle = -1;
+  let minorMin = Infinity, minorTriangle = -1, minorArea = 0;
+  const ab = [0, 0, 0], ac = [0, 0, 0];
   for (let t = 0; t < tris.length / 3; t++) {
     const a = tris[3 * t], b = tris[3 * t + 1], c = tris[3 * t + 2];
     const g = 6 * t;
     let uu = 0, uv = 0, vv = 0;
     for (let k = 0; k < 3; k++) {
-      const ab = x[3 * b + k] - x[3 * a + k], ac = x[3 * c + k] - x[3 * a + k];
-      const u = ab * triG[g + 2] + ac * triG[g + 4];
-      const v = ab * triG[g + 3] + ac * triG[g + 5];
+      ab[k] = x[3 * b + k] - x[3 * a + k];
+      ac[k] = x[3 * c + k] - x[3 * a + k];
+      const u = ab[k] * triG[g + 2] + ac[k] * triG[g + 4];
+      const v = ab[k] * triG[g + 3] + ac[k] * triG[g + 5];
       uu += u * u;
       uv += u * v;
       vv += v * v;
     }
-    const area = triArea[t], det = uu * vv - uv * uv;
-    if (!(area > 0 && det > 0 && Number.isFinite(area) && Number.isFinite(det))) {
-      throw Error(`Degenerate material triangle ${t}`);
-    }
+    // |F₁ × F₂| = |ab × ac| |det G|. Forming uu·vv − uv² instead can
+    // round a narrow triangle down to zero, losing the entire comparison.
+    const area = triArea[t];
+    const areaRatio = Math.hypot(ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2],
+      ab[0] * ac[1] - ab[1] * ac[0]) * Math.abs(triG[g + 2] * triG[g + 5] - triG[g + 3] * triG[g + 4]);
     const gap = Math.hypot(uu - vv, 2 * uv);
     const major = Math.sqrt(0.5 * (uu + vv + gap));
-    // The smallest principal length can be on a different panel. Recover
-    // it from the area ratio rather than subtracting nearly equal roots.
-    const minor = Math.sqrt(det) / major;
-    if (minor < minorMin) { minorMin = minor; minorTriangle = t; }
+    const minor = areaRatio / major;
+    if (!(area > 0 && Number.isFinite(area) && minor > 0 && Number.isFinite(minor) && Number.isFinite(major))) {
+      throw Error(`Degenerate material triangle ${t}`);
+    }
+    if (minor < minorMin) { minorMin = minor; minorTriangle = t; minorArea = areaRatio; }
     samples.push({ value: major - 1, area });
     totalArea += area;
     if (!peak || major > peak.major) {
       peak = { major, triangle: t, vertices: [a, b, c], warp: Math.sqrt(uu) - 1, weft: Math.sqrt(vv) - 1,
-        logPrincipal: [Math.log(major), 0.5 * Math.log(det) - Math.log(major)],
+        logPrincipal: [Math.log(major), Math.log(minor)],
         angleFromWarpDeg: gap === 0 ? null : Math.atan2(2 * uv, uu - vv) * 90 / Math.PI,
         shearCos: uv / Math.sqrt(uu * vv) };
     }
@@ -63,7 +67,7 @@ export function materialStrain(x, { tris, triG, triArea }) {
   let area = 0;
   const area95 = samples.find(el => (area += el.area) >= 0.95 * totalArea);
   return { p50: at(0.5), p95: at(0.95), areaP95: pct(area95.value), max: pct(peak.major - 1),
-    minimum: { change: pct(minorMin - 1), triangle: minorTriangle },
+    minimum: { change: pct(minorMin - 1), triangle: minorTriangle, areaRatio: minorArea },
     peak: { triangle: peak.triangle, vertices: peak.vertices, warp: pct(peak.warp), weft: pct(peak.weft),
       logPrincipal: peak.logPrincipal, angleFromWarpDeg: peak.angleFromWarpDeg, shearCos: +peak.shearCos.toFixed(5) } };
 }

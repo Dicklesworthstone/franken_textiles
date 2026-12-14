@@ -164,6 +164,72 @@ test("the VBD start keeps rigid motion and the inertial target when a fast fold 
   assert.deepEqual(errors, []);
 });
 
+test("the VBD start limits closing edges at both coarse and fine spacing", async t => {
+  const { page, errors } = await webGpuPage(browser, base);
+  t.after(() => page.close());
+  const results = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { materialStrain } = await import("/live/engine/live-engine.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const rows = [];
+    for (const spacing of [.003, .012]) {
+      const s = sheet(5, 5, spacing);
+      const model = buildModel(s.uv, s.x, s.tris, {
+        density: .12, material: orthotropic(8542, 8542, 0, 1708.4, .04), bending: 4.42e-6,
+      });
+      model.compressionModel = "principal";
+      for (const bad of [Number.MIN_VALUE, Number.MAX_VALUE]) {
+        const mass = Float64Array.from(model.mass);
+        mass[12] = bad;
+        try {
+          new ClothSim(device, { ...model, mass }, { limitPrediction: true });
+          throw Error("accepted a mass that vanishes or overflows on upload");
+        } catch (error) {
+          if (!(error instanceof RangeError) || !error.message.includes("mass at 12")) throw error;
+        }
+      }
+      const sim = new ClothSim(device, model, {
+        gravity: [0, 0, 0], rayleighMem: .0018, limitPrediction: true, iterations: 0,
+      });
+      await sim.ready;
+      // The centre would pass its neighbour. Inspect the starting guess
+      // with no sweeps, then replay the same impact through the full solve.
+      const v = new Float32Array(4 * model.n);
+      v[4 * 12] = 1.1 * spacing / sim.dt;
+      const impact = async () => {
+        sim.setPositions(s.x);
+        device.queue.writeBuffer(sim.v, 0, v);
+        sim.step();
+        return sim.readPositions();
+      };
+      const start = await impact();
+      // An equally fast transverse step on the fine patch leaves all edge
+      // projections unchanged and fits inside the original global radius.
+      if (spacing === .003) {
+        v[4 * 12 + 2] = v[4 * 12];
+        v[4 * 12] = 0;
+        const lifted = await impact();
+        if (Math.abs(lifted[3 * 12 + 2] - s.x[3 * 12 + 2] - 1.1 * spacing) > 1e-7) throw Error("limited transverse motion");
+        v[4 * 12] = v[4 * 12 + 2];
+        v[4 * 12 + 2] = 0;
+      }
+      sim.iterations = 14;
+      const solved = materialStrain(await impact(), model);
+      rows.push({ edge: (start[3 * 13] - start[3 * 12]) / spacing, min: solved.minimum.change });
+      sim.destroy();
+    }
+    device.destroy();
+    return rows;
+  });
+  for (const row of results) {
+    assert.ok(Math.abs(row.edge - 2 / 3) < 1e-6, "limit free closure to a third of the edge");
+    assert.ok(row.min > -2, "the solved patch recovers its lengths");
+  }
+  assert.ok(Math.abs(results[0].edge - results[1].edge) < 1e-6, "same initial edge ratio at both scales");
+  assert.deepEqual(errors, []);
+});
+
 test("Rayleigh references follow the starting stretch and signed fold, including after a pose reset", async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const samples = await page.evaluate(async () => {

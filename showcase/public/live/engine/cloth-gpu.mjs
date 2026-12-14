@@ -1015,8 +1015,21 @@ fn main(@builtin(local_invocation_index) li: u32) {
         let shift = motion.shift + cross(motion.spin, xPrev[j].xyz - motion.centre);
         let delta = (p.xyz - xPrev[j].xyz) - shift;
         let len = length(delta);
-        if (len > P.c.w) {
-          p = vec4f(xPrev[j].xyz + shift + delta * (P.c.w / len), p.w);
+        // An edge shorter than the step radius can reverse in free flight.
+        // Back off when the projected closing motion exceeds a third of
+        // its current length. Use immutable targets for both endpoints:
+        // neighbours may already be writing their starting guesses to x.
+        var radius = P.c.w;
+        for (var k = inc[C.eBase + j]; k < inc[C.eBase + j + 1u]; k++) {
+          let other = inc[C.eBase + C.n + 2u + 2u * k];
+          let edge = xPrev[j].xyz - xPrev[other].xyz;
+          let projected = dot(edge, xt[j].xyz - xt[other].xyz);
+          let length2 = dot(edge, edge);
+          let closing = length2 - projected;
+          if (3.0 * closing > length2) { radius = min(radius, len * length2 / (3.0 * closing)); }
+        }
+        if (len > radius) {
+          p = vec4f(xPrev[j].xyz + shift + delta * (radius / len), p.w);
           x[j] = p;
         }
       }
@@ -1483,6 +1496,12 @@ export function colourVertices(n, tris, hinges, elastics) {
   return { order, ranges, colour };
 }
 
+function positiveF32(value) {
+  if (!Number.isFinite(value)) return false;
+  const f = Math.fround(value);
+  return f > 0 && Number.isFinite(f);
+}
+
 export class ClothSim {
   /**
    * @param {GPUDevice} device
@@ -1494,7 +1513,7 @@ export class ClothSim {
    *          selfContact?:object|null}} o
    *   solver: "vbd" (vertex block descent, the default) or "nedo" (the learned optimizer; needs `nedo` weights);
    *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
-   *   limitPrediction: apply that radius to the VBD starting guess relative to the garment's rigid motion;
+   *   limitPrediction: limit the initial VBD guess relative to rigid motion by maxStep and projected edge closure;
    *   polish: NeDO only, block-descent sweeps after the guarded NeDO passes (production's default NeDO hands its
    *   best iterate to a second-order polish; 0 = the neural passes alone); measure: NeDO only, also evaluate G after
    *   the polish (one more gradient pass per substep) so diagnostics() reports what the polish lowered G by;
@@ -1520,13 +1539,14 @@ export class ClothSim {
     // block-descent sweeps run for the block-descent solver and for NeDO's polish
     const sweeping = this.solver === "vbd" || this.polish > 0;
     this.maxStep = o.maxStep ?? 0.005;
-    const radius = Math.fround(this.maxStep);
-    if (!Number.isFinite(this.maxStep) || !(radius > 0 && Number.isFinite(radius))) {
+    if (!positiveF32(this.maxStep)) {
       throw new RangeError("VBD needs a positive finite step radius in metres");
     }
-    if (this.solver === "vbd" && o.limitPrediction && !(n > 0 && model.mass?.length === n &&
-      model.mass.every(m => m > 0 && Number.isFinite(m)))) {
-      throw new RangeError("A moving garment needs a positive finite mass at each vertex");
+    if (this.solver === "vbd" && o.limitPrediction) {
+      if (!(n > 0 && model.mass?.length === n)) throw new RangeError("Missing garment vertex masses");
+      for (let i = 0; i < n; i++) {
+        if (!positiveF32(model.mass[i])) throw new RangeError(`Invalid garment vertex mass at ${i}`);
+      }
     }
     // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction;
     // internal Rayleigh damping (s) dissipates membrane stretch-rate and dihedral bend-rate vibrations with zero drag on rigid motion

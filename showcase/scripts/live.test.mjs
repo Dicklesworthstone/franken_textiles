@@ -137,6 +137,7 @@ test("only the current settled pose can replace the live cloth", { skip, timeout
     const detail = await page.textContent("details.live-note");
     log("opening", result, detail);
     assert.equal(detail.match(/largest local shortening was [\d.]+% on the /g)?.length, 2, "both endpoints name the compressed panel");
+    assert.equal(detail.match(/That triangle covers [\d.]+% of its flat area/g)?.length, 2, "both endpoints report the same face's area");
     return result;
   };
   await opening("default");
