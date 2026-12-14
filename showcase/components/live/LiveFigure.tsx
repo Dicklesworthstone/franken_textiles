@@ -53,7 +53,7 @@ interface Engine {
   canStep(): boolean;
   readbacksComplete(): boolean;
   strain(positions: Float32Array): Stretch;
-  step(): boolean;
+  step(transforms: Affine[]): boolean;
   settle(frames?: number, freeFrames?: number, checked?: () => boolean): Promise<Float32Array>;
   syncPositions(x3: Float32Array): void;
   diagnostics(): Promise<Diagnostics>;
@@ -1010,8 +1010,10 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           if (engine.poser.approach(goal, clothDt)) { goal = null; idleSince = now; }
         }
         const unchanged = engine.frame !== lastPoseFrame && history.get(engine.frame - 1);
-        history.set(engine.frame, unchanged || engine.transforms());
-        engine.step();
+        // Use the very same bone matrices for collision and delayed display.
+        const pose = unchanged || engine.transforms();
+        history.set(engine.frame, pose);
+        engine.step(pose);
       }
       // After the pose sits still for a short beat, ask the production IPC worker to refine the live approximation.
       if (refining && rigModule && engine.readbacksComplete()) {

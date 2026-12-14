@@ -273,8 +273,10 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       if (!engine.canStep()) await engine.finishFrames();
       const builds = engine.collider.frames;
       engine.poser.approach(engine.poser.preset(name), engine.substeps * engine.dt);
-      if (!engine.step()) throw Error(`Missed motion frame ${f}`);
-      const current = packTransforms(engine.transforms());
+      const pose = engine.transforms();
+      if (!engine.step(pose)) throw Error(`Missed motion frame ${f}`);
+      const current = packTransforms(pose);
+      if (current.some((x, i) => x !== engine.lastBodyPose[i])) throw Error("Collision pose differs from display");
       const moved = lastPose.some((x, i) => x !== current[i]);
       if (engine.collider.frames - builds !== Number(moved || lastMoved)) throw Error("Stale or redundant body sweep");
       lastPose = current;

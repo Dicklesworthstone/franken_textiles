@@ -331,8 +331,8 @@ export class LiveEngine {
   // The body buffers store a sweep. After a change we must encode the first
   // stationary frame too, or the previous movement and its friction repeat.
   // Cloth queries still run every substep, even on a reused body grid.
-  encodeBody(encoder) {
-    const pose = packTransforms(this.transforms());
+  encodeBody(encoder, transforms = this.transforms()) {
+    const pose = packTransforms(transforms);
     const same = this.lastBodyPose?.length === pose.length && pose.every((x, i) => x === this.lastBodyPose[i]);
     if (same && this.bodyStill && this.bodySubsteps === this.substeps) return;
     this.collider.setPose(pose, this.substeps);
@@ -453,14 +453,15 @@ export class LiveEngine {
    * Advance one display frame: the form moves from its last pose to the poser's current one over `substeps`
    * substeps of `dt`. Returns false without advancing if the queue or readback ring is full, otherwise submits and
    * returns true at once. Positions arrive in `latest` when the GPU is done.
+   * A viewer retaining the current pose for delayed readbacks can supply that same transforms() result.
    */
-  step() {
+  step(transforms) {
     const slot = this.availableSlot();
     if (!slot) return false;
     const { device } = this;
     const S = this.substeps;
     const enc = device.createCommandEncoder({ label: `live frame ${this.frame}` });
-    this.encodeBody(enc);
+    this.encodeBody(enc, transforms);
     const pass = enc.beginComputePass();
     for (let s = 0; s < S; s++) this.sim.encodeSubstep(pass, s);
     pass.end();

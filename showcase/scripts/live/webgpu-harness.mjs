@@ -60,7 +60,7 @@ export async function launchWebGpu() {
 
 /** A page on the local server with a WebGPU device ready; console errors are collected in `errors`. */
 export async function webGpuPage(browser, base) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
   const errors = [];
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", e => errors.push(String(e)));
