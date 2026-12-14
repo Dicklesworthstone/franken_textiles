@@ -303,13 +303,14 @@ def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.44):
     brass, the eagle plate and a cockade at the front."""
     c, base, z0 = _egg_band(fig, depth, 0.004)
     # a soft cap: straight over the band, the crown swelling out above it and rounding over to a flat top
-    profile_ = ((0.0, 1.0), (0.3, 1.02), (0.55, 1.08), (0.8, 1.13), (0.92, 1.1), (0.98, 0.96), (1.0, 0.7))
+    # photo: the crown flares well out over the band, widest just under the flat top
+    profile_ = ((0.0, 1.0), (0.25, 1.03), (0.5, 1.1), (0.75, 1.18), (0.9, 1.21), (0.97, 1.12), (1.0, 0.8))
     rings = [_scaled_ring(c, base, z0 + height * h, r) + direction(0.0) * 0.006 * h for h, r in profile_]
     v, f = loft(rings, closed=True, cap_end=True)
     mesh.add("shako_body", "felt", felt, v, f)
-    seam = .42*height
-    scale = np.interp(.42, *zip(*profile_))
-    upper = _scaled_ring(c, base, z0 + seam, scale, .0006) + direction(0.)*.006*.42
+    seam = .2*height
+    scale = np.interp(.2, *zip(*profile_))
+    upper = _scaled_ring(c, base, z0 + seam, scale, .0006) + direction(0.)*.006*.2
     v, f = band(_scaled_ring(c, base, z0 - .001, 1., .0006), upper, .0015)
     mesh.add("shako_band", "leather", band_colour, v, f)
     top = rings[4]  # the piping round the crown's widest edge
@@ -318,8 +319,9 @@ def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.44):
     mesh.add("shako_piping", "felt", piping, v, f)
     front, up = direction(0.0), np.array([0.0, 0.0, 1.0])
     side = np.cross(up, front)
-    _eagle_plate(mesh, "shako_eagle", "#c9a24a", rings, z0+seam, (1., 1.), .0038)
-    cock = np.array([c[0], c[1], z0+height-.016]) + front * (base[0] * 1.13 + 0.006 * 0.84 + 0.004)
+    # photo: a big eagle spread across the crown, between the band and the cockade
+    _eagle_plate(mesh, "shako_eagle", "#c9a24a", rings, z0+.5*height, (1.08, 1.12), .0038)
+    cock = np.array([c[0], c[1], z0+height-.012]) + front * (base[0] * 1.2 + 0.006 * 0.9 + 0.004)
     for r, col in ((0.012, "#151515"), (0.009, "#eeeeee"), (0.006, "#b3171d"), (0.003, "#151515")):
         v, f = _disc(r, 0.003, 20)
         _place(mesh, f"shako_cockade_{col}", "enamel", col, (v, f), cock + front * (0.012 - r) * 0.3, side, up, front)
@@ -418,13 +420,25 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
     mesh.add("helmet_rear_peak", "leather", leather, v, f)
     up = np.array([0.0, 0.0, 1.0])
     top = np.array([c[0], c[1], crown - 0.004])
-    v, f = cylinder(0.022, 0.006, 4)
+    # photo: a heavy spike on a cross-shaped base whose four arms run down the dome, a collar and a fluted neck
+    for a in (0.0, math.pi / 2, math.pi, 3 * math.pi / 2):
+        d = direction(a)
+        arm = [top + up * 0.002 + d * 0.004]
+        for s in np.linspace(0.012, 0.042, 4):
+            q = np.array([c[0], c[1], 0.0]) + d * s
+            k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
+            frac = min(s / (base[k] * 0.98), 0.999)
+            arm.append(np.array([q[0], q[1], z0 + (crown - z0) * math.cos(math.asin(frac)) + 0.0015]))
+        mesh.add("helmet_spike_base", "brass", brass, *tube(np.array(arm), np.linspace(0.009, 0.005, len(arm)), 8))
+    v, f = cylinder(0.019, 0.007, 24)
     mesh.add("helmet_spike_base", "brass", brass, v + top, f)
-    v, f = cylinder(0.008, 0.03, 16, radius_top=0.0035)
-    mesh.add("helmet_spike", "brass", brass, v + top + up * 0.006, f)
-    v, f = cylinder(0.0035, 0.025, 16, radius_top=0.0004)
-    mesh.add("helmet_spike", "brass", brass, v + top + up * 0.036, f)
-    _eagle_plate(mesh, "helmet_eagle", brass, rings, z0+.040, (.07388/.110, .044/.060), .001)
+    v, f = cylinder(0.0125, 0.016, 16, radius_top=0.0105)
+    mesh.add("helmet_spike", "brass", brass, v + top + up * 0.007, f)
+    v, f = cylinder(0.0135, 0.004, 16)
+    mesh.add("helmet_spike", "brass", brass, v + top + up * 0.022, f)
+    v, f = cylinder(0.0105, 0.05, 16, radius_top=0.0006)
+    mesh.add("helmet_spike", "brass", brass, v + top + up * 0.026, f)
+    _eagle_plate(mesh, "helmet_eagle", brass, rings, z0+.042, (.98, 1.02), .001)
     # Worn up over the peak. The 15 mm strap passes through two open slides.
     for s in (-1, 1):
         t = np.linspace(0., s*math.pi/2, 33)
@@ -445,7 +459,7 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
             for x, z, width, height in ((0., .009, .019, .002), (.0085, 0., .002, .017)):
                 at = strap[14]+.0025*normal+sign*(x*side+z*up)
                 _place(mesh, "helmet_slides", "brass", brass, box((width, height, .003)), at, side, up, normal)
-    return crown + 0.065
+    return crown + 0.08
 
 
 def stage_egg(fig):
@@ -3311,6 +3325,50 @@ def _slab(outline, origin, u, v, w, thickness):
     return verts, faces
 
 
+def _ear_clip(outline):
+    """Triangles (index triples, counter-clockwise) of a simple polygon given counter-clockwise, by ear clipping."""
+    pts = np.asarray(outline, dtype=np.float64)
+    left, tris = list(range(len(pts))), []
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    while len(left) > 3:
+        for k in range(len(left)):
+            i, j, l = left[k - 1], left[k], left[(k + 1) % len(left)]
+            a, b, c = pts[i], pts[j], pts[l]
+            if cross(a, b, c) <= 1e-12:
+                continue  # a reflex or straight corner is no ear
+            if any(cross(a, b, pts[q]) >= 0 and cross(b, c, pts[q]) >= 0 and cross(c, a, pts[q]) >= 0
+                   for q in left if q not in (i, j, l)):
+                continue
+            tris.append((i, j, l))
+            left.pop(k)
+            break
+        else:
+            raise ValueError("not a simple polygon")
+    tris.append(tuple(left))
+    return tris
+
+
+def _plate(outline, origin, u, v, w, thickness):
+    """A flat solid of any simple 2D outline (in the u, v plane) extruded `thickness` along w: _slab for outlines
+    that are not star-shaped about their first point (crescent blades, hooks)."""
+    outline = np.asarray(outline, dtype=np.float64)
+    x, y = outline[:, 0], outline[:, 1]
+    if float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y)) < 0:
+        outline = outline[::-1]
+    m = len(outline)
+    flat = origin + np.outer(outline[:, 0], u) + np.outer(outline[:, 1], v)
+    verts = np.concatenate([flat - w * thickness / 2, flat + w * thickness / 2])
+    faces = []
+    for a, b, c in _ear_clip(outline):
+        faces += [(a, c, b), (m + a, m + b, m + c)]
+    for i in range(m):
+        j = (i + 1) % m
+        faces += [(i, j, m + j), (i, m + j, m + i)]
+    return verts, faces
+
+
 def belt_tool(mesh, fig, *, theta, waist, kind, haft=0.3, wood="#8a5a33", iron="#55524e"):
     """An axe or a hammer pushed through the belt at angle `theta` round the waist, its head resting above the belt
     and its haft down along the thigh, the head flat against the hip."""
@@ -3511,15 +3569,19 @@ def halberd(mesh, fig, *, side, wood="#6b4a2f", iron="#8c8c8a"):
     up = np.array([0.0, 0.0, 1.0])
     mesh.add("halberd_shaft", "leather", wood, *tube([base, np.array([hand[0], hand[1], top_z])], 0.0085, 10))
     head = np.array([hand[0], hand[1], top_z])
-    mesh.add("halberd_head", "iron", iron, *tube([head - up * 0.03, head + up * 0.03], 0.011, 10))
-    spike = [head + up * 0.03, head + up * 0.16]
-    mesh.add("halberd_head", "iron", iron, *tube(spike, np.array([0.007, 0.0008]), 8))
+    mesh.add("halberd_head", "iron", iron, *tube([head - up * 0.045, head + up * 0.03], 0.0108, 10))
     front = np.cross(up, out)
-    blade = [(0.0, 0.035), (0.03, 0.04), (0.07, 0.06), (0.085, 0.02), (0.08, -0.03), (0.06, -0.06), (0.03, -0.02),
-             (0.0, -0.025)]
-    mesh.add("halberd_head", "iron", iron, *_slab(blade, head, out, up, front, 0.004))
-    hook = [(0.0, 0.015), (-0.03, 0.02), (-0.06, 0.045), (-0.05, 0.012), (-0.03, -0.004), (0.0, -0.015)]
-    mesh.add("halberd_head", "iron", iron, *_slab(hook, head, out, up, front, 0.004))
+    # As in the photo: a long flat spear point with a raised midrib, and two crescent wings at its foot, the outer one
+    # an axe whose upper horn sweeps up and out (a small spur beside the socket), the inner one a fluke curving up.
+    point = [(-0.011, 0.02), (0.011, 0.02), (0.008, 0.08), (0.004, 0.17), (0.0, 0.215), (-0.004, 0.17), (-0.008, 0.08)]
+    mesh.add("halberd_head", "iron", iron, *_plate(point, head, out, up, front, 0.0035))
+    mesh.add("halberd_head", "iron", iron, *tube([head + up * 0.02, head + up * 0.2], np.array([0.0045, 0.0012]), 6))
+    axe = [(0.006, 0.022), (0.02, 0.026), (0.025, 0.045), (0.031, 0.029), (0.055, 0.04), (0.098, 0.075),
+           (0.078, 0.038), (0.07, 0.0), (0.074, -0.04), (0.058, -0.088), (0.04, -0.05), (0.02, -0.04), (0.006, -0.038)]
+    mesh.add("halberd_head", "iron", iron, *_plate(axe, head, out, up, front, 0.004))
+    fluke = [(-0.006, 0.012), (-0.03, 0.002), (-0.062, 0.012), (-0.092, 0.042), (-0.078, 0.008), (-0.058, -0.018),
+             (-0.032, -0.034), (-0.006, -0.04)]
+    mesh.add("halberd_head", "iron", iron, *_plate(fluke, head, out, up, front, 0.004))
     for z in (top_z - 0.06, top_z - 0.11):  # the langets' rivet bands
         mesh.add("halberd_head", "iron", iron, *tube([[hand[0], hand[1], z - 0.004], [hand[0], hand[1], z + 0.004]],
                                                     0.0098, 10))
@@ -3979,8 +4041,18 @@ def hand_tool(mesh, fig, *, side, kind, haft=0.24, wood="#8a5a33", iron="#55524e
     fwd = np.cross(down, out)
     s = haft / 0.24
     if kind == "hammer":
-        v, f = box((0.034 * s, 0.075 * s, 0.034 * s))
-        mesh.add("tool_head", "iron", iron, transform(v, end + down * 0.014 * s, out, fwd, -down), f)
+        # photo: a sledge's rectangular iron block, its long axis across the haft and side-on from the front, about
+        # one and a half hands long; the faces chamfered (a narrower block at each end) and the haft's end poking out
+        # below the head
+        length, square = 0.078, 0.04
+        centre = end + down * (0.5 * square - 0.012)
+        v, f = box((length - 0.012, square, square))
+        mesh.add("tool_head", "iron", iron, transform(v, centre, out, fwd, -down), f)
+        for sgn in (-1.0, 1.0):
+            v, f = box((0.006, square - 0.007, square - 0.007))
+            mesh.add("tool_head", "iron", iron, transform(v, centre + out * sgn * (length / 2 - 0.003), out, fwd, -down), f)
+        mesh.add("tool_haft", "leather", wood, *tube([centre, centre + down * (0.5 * square + 0.012)],
+                                                     0.0085 * haft / 0.24, 8))
     else:
         blade = [(0.0, 0.0), (0.0, 0.022), (0.03, 0.02), (0.06, 0.05), (0.072, 0.03), (0.078, -0.005), (0.068, -0.045),
                  (0.05, -0.06), (0.035, -0.03), (0.0, -0.022)]
