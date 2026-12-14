@@ -26496,11 +26496,16 @@ test('opt-in foot_collider wires fail-closed across both workbenches, workers, h
   assert.equal(fSec.hidden, true, 'changing drapeFeet must invalidate prior fold');
   await p.e.fold.onclick();
   assert.equal(p.current().messages.at(-1).footCollider, 'ankle');
+  // execute() ignores a second request while the previous one is pending.
+  p.emit({ settled: true, body: { legs: 'standing', leg_fraction: 1 } },
+    [{ name: 'sim_report.json', text: '{}', mime: 'application/json' }]);
+  assert.equal(fSec.hidden, false);
 
   p.e.drapeFeet.value = 'shoe';
   const beforeBad = p.current().messages.length;
   await p.e.fold.onclick();
   assert.equal(p.current().messages.length, beforeBad);
+  assert.equal(p.e.error.hidden, false);
   assert.match(p.e.error.textContent, /foot collider/i);
 
   // 2. Materials worker routes convex -> legacy fold_up, ankle -> fold_up_configured, refuses shoe.
@@ -26583,10 +26588,13 @@ test('opt-in foot_collider wires fail-closed across both workbenches, workers, h
   assert.equal(scenSection.hidden, true);
   await sp.e.scenario.onclick();
   assert.equal(Object.hasOwn(JSON.parse(sp.current().messages.at(-1).measurements), 'foot_collider'), false);
+  sp.emit(scenarioReport());
+  assert.equal(scenSection.hidden, false);
   sp.e.drapeFeet.value = 'shoe';
   const beforeBadScen = sp.current().messages.length;
   await sp.e.scenario.onclick();
   assert.equal(sp.current().messages.length, beforeBadScen);
+  assert.equal(sp.e.error.hidden, false);
   assert.match(sp.e.error.textContent, /foot collider/i);
 });
 
