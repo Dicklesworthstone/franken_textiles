@@ -480,7 +480,7 @@ impl Request {
             .zip(&policies)
             .map(|(case, policy)| (case.key.clone(), (*policy).clone()))
             .collect();
-        let mut work = ManufacturingWork::new();
+        let mut work = ManufacturingWork::new(&guided)?;
         let mut evaluations = 0;
         // The legacy single-material request retains one anchor under None. Explicit material
         // lists anchor each material independently while keeping every case's protocol distinct.

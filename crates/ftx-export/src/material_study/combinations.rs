@@ -4,9 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ftx_core::Refusal;
-use ftx_pattern::{
-    Pattern, material_binding::Changes, material_friction::Interface, material_screen::Candidate,
-};
+use ftx_pattern::{Pattern, material_binding::Changes, material_screen::Candidate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -108,33 +106,6 @@ impl Request {
                 }
             }
         }
-        if let Some(pool) = &self.interfaces {
-            if pool.len() > 2016 {
-                return Err(budget(
-                    "material combination interface pool exceeds 2016 pairs",
-                ));
-            }
-            let mut pairs = BTreeSet::new();
-            for raw in pool {
-                let interface = Interface::parse(raw)?;
-                interface.validate_observation()?;
-                let mut pair = interface.materials;
-                if pair.iter().any(|h| {
-                    h.len() != 64 || !h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                }) {
-                    return Err(invalid(
-                        "material combination interfaces need exact lowercase SHA-256 snapshot identities",
-                    ));
-                }
-                pair.sort();
-                if pair[0] == pair[1] || !pairs.insert(pair) {
-                    return Err(invalid(
-                        "material combination interface pool has duplicate or same-material pairs",
-                    ));
-                }
-            }
-        }
-
         let mut groups: Vec<_> = self.groups.iter().collect();
         groups.sort_by(|a, b| a.key.cmp(&b.key));
         let mut combinations = vec![PreparedVariant {
@@ -178,35 +149,5 @@ impl Request {
         }
         debug_assert_eq!(combinations.len(), count);
         Ok(combinations)
-    }
-
-    pub(super) fn interfaces_for(&self, bound: &Value) -> Result<Option<Vec<Value>>, Refusal> {
-        let Some(pool) = &self.interfaces else {
-            return Ok(None);
-        };
-        let assigned: BTreeSet<_> = bound["pieces"]
-            .as_array()
-            .ok_or_else(|| {
-                invalid("bound combination omitted its effective source-piece assignments")
-            })?
-            .iter()
-            .map(|piece| {
-                piece["material_sha256"].as_str().ok_or_else(|| {
-                    invalid("bound combination omitted a material snapshot identity")
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        let mut selected = Vec::new();
-        for raw in pool {
-            let interface = Interface::parse(raw)?;
-            if interface
-                .materials
-                .iter()
-                .all(|hash| assigned.contains(hash.as_str()))
-            {
-                selected.push(raw.clone());
-            }
-        }
-        Ok(Some(selected))
     }
 }

@@ -440,6 +440,46 @@ fn friction_body_and_self_outputs_change_only_the_named_contact_property() {
 }
 
 #[test]
+fn contact_pool_matches_after_substitution_and_replays_the_exact_selected_table() {
+    let fit: Value = serde_json::from_str(
+        &materials::calibrate_friction(
+            include_str!("../../../tests/fixtures/materials/synthetic-friction-sliding.json"),
+            true,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut raw: Value = serde_json::from_str(PATTERN).unwrap();
+    let pair: Value = serde_json::from_str(fit["interface_json"].as_str().unwrap()).unwrap();
+    let mut unused = pair.clone();
+    unused["materials"][0] = json!("a".repeat(64));
+    raw["fabric"]["interfaces"] = json!([unused]);
+    raw["pieces"][1]["fabric"] = json!({"material":fit["binding"]["materials"][1]});
+    let original = raw.to_string();
+    let edits = changes(fit["binding"]["materials"][0].clone()).to_string();
+    let apply =
+        |pool: Value| materials::bind_with_interface_pool(&original, &edits, &pool.to_string());
+    let bound: Value = serde_json::from_str(&apply(json!([unused, pair])).unwrap()).unwrap();
+    assert_eq!(bound["pattern"]["fabric"]["interfaces"], json!([pair]));
+    let replay = bound["changes_json"].as_str().unwrap();
+    let again: Value = serde_json::from_str(&materials::bind(&original, replay).unwrap()).unwrap();
+    assert_eq!(again["pattern_json"], bound["pattern_json"]);
+    assert_eq!(
+        again["drape_materials_with_self_contact"],
+        bound["drape_materials_with_self_contact"]
+    );
+    let cleared: Value = serde_json::from_str(&apply(json!([])).unwrap()).unwrap();
+    assert_eq!(cleared["pattern"]["fabric"]["interfaces"], json!([]));
+    assert_eq!(cleared["drape_materials_with_self_contact"]["ready"], false);
+    assert!(materials::bind_with_interface_pool(&original, replay, "[]").is_err());
+    let mut reversed = unused.clone();
+    reversed["materials"].as_array_mut().unwrap().reverse();
+    assert!(apply(json!([unused, reversed])).is_err());
+    unused["friction"]["unit"] = json!("N");
+    assert!(apply(json!([pair, unused])).is_err());
+}
+
+#[test]
 fn contact_pair_staging_preserves_other_evidence_and_requires_explicit_replacement() {
     let fit: Value = serde_json::from_str(
         &materials::calibrate_friction(

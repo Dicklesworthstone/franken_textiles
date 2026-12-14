@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ftx_core::{Refusal, RefusalCode, receipt::sha256_hex};
 use ftx_pattern::{
-    Pattern, material_binding::Changes, material_catalog::Selection, material_cost::QuoteBook,
+    Pattern,
+    material_binding::{Changes, InterfacePool},
+    material_catalog::Selection,
+    material_cost::QuoteBook,
     material_screen, textile_import,
 };
 use serde::{Deserialize, Serialize};
@@ -58,19 +61,26 @@ struct PreparedStudy {
     design_search: Option<design::SearchReceipt>,
 }
 
-struct ManufacturingWork {
+struct ManufacturingWork<'a> {
+    interfaces: Option<InterfacePool<'a>>,
     mass: Work,
     design: Work,
     stations: usize,
 }
 
-impl ManufacturingWork {
-    fn new() -> Self {
-        Self {
+impl<'a> ManufacturingWork<'a> {
+    fn new(request: &'a Request) -> Result<Self, Refusal> {
+        Ok(Self {
+            interfaces: request
+                .combinations
+                .as_ref()
+                .and_then(|c| c.interfaces.as_deref())
+                .map(InterfacePool::new)
+                .transpose()?,
             mass: Work::new(40_000_000),
             design: Work::new(40_000_000),
             stations: 0,
-        }
+        })
     }
 }
 
@@ -848,7 +858,7 @@ impl Request {
             Some(scenario) => self.scenario_identity(pattern, scenario, fit)?,
             None => self.manufacturing_identity(fit)?,
         };
-        let mut work = ManufacturingWork::new();
+        let mut work = ManufacturingWork::new(self)?;
         let (mut variants, receipt, mut retained) = adaptive.expand_with(
             self,
             pattern,
@@ -1112,7 +1122,7 @@ impl Request {
         self.reserve_consumers(pattern, variants.len())?;
         variants.sort_by(|a, b| a.variant.key.cmp(&b.variant.key));
         let mut alternatives = Vec::new();
-        let mut work = ManufacturingWork::new();
+        let mut work = ManufacturingWork::new(self)?;
         for variant in variants {
             alternatives.push(*self.evaluate_charged(pattern, variant, fit, &mut work)?);
         }
@@ -1131,9 +1141,9 @@ impl Request {
         pattern: &Pattern,
         variant: PreparedVariant,
         fit: Option<&design::fit::Context<'_>>,
-        work: &mut ManufacturingWork,
+        work: &mut ManufacturingWork<'_>,
     ) -> Result<Box<Alternative>, Refusal> {
-        let row = self.evaluate_variant(pattern, variant, &mut work.mass, &mut work.design, fit)?;
+        let row = self.evaluate_variant(pattern, variant, work, fit)?;
         if work.design.exhausted {
             return Err(budget(
                 "design study exceeds 40000000 aggregate outline-validation work units",
@@ -1276,8 +1286,7 @@ impl Request {
         &self,
         source: &Pattern,
         prepared: PreparedVariant,
-        mass_work: &mut Work,
-        design_work: &mut Work,
+        work: &mut ManufacturingWork<'_>,
         fit: Option<&design::fit::Context<'_>>,
     ) -> Result<Box<Alternative>, Refusal> {
         let mut variant = prepared.variant;
@@ -1290,7 +1299,7 @@ impl Request {
             let (receipt, pattern) = design.apply(
                 source,
                 seam_tolerance,
-                design_work,
+                &mut work.design,
                 self.design_fit.as_ref(),
                 fit,
             )?;
@@ -1304,15 +1313,10 @@ impl Request {
                 Some(Err(refusal)) => return Err(refusal.clone()),
                 None => source,
             };
-            if let Some(combinations) = &self.combinations
-                && combinations.interfaces.is_some()
-            {
-                // Resolve actual effective assignments, including untouched pieces, before selecting
-                // exact pair evidence. The ordinary binder validates the selected complete table.
-                let bound = variant.changes.apply(source)?;
-                variant.changes.interfaces = combinations.interfaces_for(&bound)?;
-            }
-            let bound = variant.changes.apply(source)?;
+            let bound = match &work.interfaces {
+                Some(pool) => variant.changes.apply_with_interface_pool(source, pool)?,
+                None => variant.changes.apply(source)?,
+            };
             if let Some(design) = &design {
                 design::treatment::protect_bindings(&design.treatments, &bound)?;
             }
@@ -1459,7 +1463,7 @@ impl Request {
                         ));
                     }
                 }
-                request.evaluate_with_work(&pattern, mass_work)
+                request.evaluate_with_work(&pattern, &mut work.mass)
             })();
             row.assembly_mass = Outcome::from_result(mass);
             row.metrics.assembly_mass_kg =
@@ -1635,7 +1639,10 @@ fn freeze_changes(
     }
     Ok(Changes {
         schema: "ftx-material-bindings/1".into(),
-        default: Some(selection(&pattern["fabric"]["material"])?),
+        default: pattern["fabric"]
+            .get("material")
+            .map(selection)
+            .transpose()?,
         pieces,
         // Only an explicit replacement needs replaying. Inherited raw evidence remains in the
         // same original source; omitting this field preserves existing request/report identities.
