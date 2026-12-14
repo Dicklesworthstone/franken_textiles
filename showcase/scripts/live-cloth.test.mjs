@@ -22,7 +22,7 @@ after(async () => {
 
 test("lagged friction and deep contacts follow the moving form, including outside the rest grid", async () => {
   const { page, errors } = await webGpuPage(browser, base);
-  const { samples, recovery } = await page.evaluate(async () => {
+  const { samples, recovery, cells } = await page.evaluate(async () => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
     const { BodyCollider } = await import("/live/engine/body-gpu.mjs");
     const { readBuffer } = await import("/live/engine/nedo-net.mjs");
@@ -60,6 +60,14 @@ test("lagged friction and deep contacts follow the moving form, including outsid
       }
       start = end;
     }
+    // The square's two triangles have the same swept box. Every occupied
+    // cell must contain both face IDs, even at the first and last offsets.
+    const grid = new Uint32Array(await readBuffer(device, body.grid, body.grid.size));
+    const entries = grid.subarray(body.nCells + 1);
+    const cells = [];
+    for (let j = 0; j < body.nCells; j++) {
+      if (grid[j] !== grid[j + 1]) cells.push([...entries.subarray(grid[j], grid[j + 1])].sort());
+    }
     // Move the cloth without clearing the last contact, as a solver step would.
     // The body stops, then reverses while the sample is deep below the search band.
     const recovery = [];
@@ -80,8 +88,10 @@ test("lagged friction and deep contacts follow the moving form, including outsid
         travel: rows[i * 12 + 10], load: rows[i * 12 + 7] })));
     }
     body.destroy(); sim.destroy(); device.destroy();
-    return { samples: result, recovery };
+    return { samples: result, recovery, cells };
   });
+  assert.ok(cells.length > 1);
+  for (const cell of cells) assert.deepEqual(cell, [0, 1]);
   console.log(samples);
   assert.equal(samples.length, 8);
   for (const s of samples) {

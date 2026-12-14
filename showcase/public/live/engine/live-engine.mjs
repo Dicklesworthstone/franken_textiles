@@ -10,7 +10,7 @@
 
 import { ClothSim } from "./cloth-gpu.mjs";
 import { legacyCompression } from "./cloth-mesh.mjs";
-import { BodyCollider } from "./body-gpu.mjs?contact=2"; // motion.w carries a face index
+import { BodyCollider } from "./body-gpu.mjs?contact=3"; // in-place swept grid
 import { parseFtxnedo } from "./nedo-weights.mjs";
 import { parseRig, forwardKinematics, packTransforms, skin } from "./rig.mjs";
 import { Poser } from "./ik.mjs";

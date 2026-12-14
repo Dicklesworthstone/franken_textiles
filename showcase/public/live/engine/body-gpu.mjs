@@ -133,21 +133,23 @@ const GRID_FILL = GRID_COMMON + /* wgsl */ `
 @group(0) @binding(1) var<uniform> BC: BodyCounts;
 @group(0) @binding(2) var<storage, read> tris: array<u32>;
 @group(0) @binding(3) var<storage, read> body: array<vec4f>;
-@group(0) @binding(5) var<storage, read> offsets: array<u32>;
+// The completed scan occupies [0, cells]. Fill writes only the disjoint
+// tail, so the contact pass can read this same binding without a copy.
+@group(0) @binding(5) var<storage, read_write> grid: array<u32>;
 @group(0) @binding(6) var<storage, read_write> cursor: array<atomic<u32>>;
-@group(0) @binding(7) var<storage, read_write> entries: array<u32>;
 ${TRI_BOX}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let t = gid.x;
   if (t >= BC.nt) { return; }
+  let base = G.dims.x * G.dims.y * G.dims.z + 1u;
   let box = triBox(t);
   let c0 = cellOf(box[0], G);
   let c1 = cellOf(box[1], G);
   for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
     let cell = cellIndex(vec3i(x, y, z), G);
-    let slot = offsets[cell] + atomicAdd(&cursor[cell], 1u);
-    if (slot < G.dims.w) { entries[slot] = t; }
+    let slot = grid[cell] + atomicAdd(&cursor[cell], 1u);
+    if (slot < G.dims.w) { grid[base + slot] = t; }
   } } }
 }`;
 
@@ -343,7 +345,6 @@ export class BodyCollider {
     this.counts = buf(this.nCells * 4); this.cursor = buf(this.nCells * 4);
     this.grid = buf((this.nCells + 1 + this.capacity) * 4);
     this.dropped = buf(16);
-    this.offsetsView = { buffer: this.grid, offset: 0, size: Math.ceil((this.nCells + 1) * 4 / 4) * 4 };
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
@@ -354,12 +355,9 @@ export class BodyCollider {
       skin: group(this.p.skin, [[0, this.countsU], [1, this.rest], [2, this.bones], [3, this.weights], [4, this.mats], [5, this.body], [6, this.firstU]]),
       clear: group(this.p.clear, [[0, this.gridU], [1, this.counts], [2, this.cursor]]),
       count: group(this.p.count, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, this.body], [5, this.counts]]),
-      scan: group(this.p.scan, [[0, this.gridU], [1, this.counts], [2, this.offsetsView], [3, this.dropped]]),
+      scan: group(this.p.scan, [[0, this.gridU], [1, this.counts], [2, this.grid], [3, this.dropped]]),
+      fill: group(this.p.fill, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, this.body], [5, this.grid], [6, this.cursor]]),
     };
-    // grid fill writes entries after the offsets inside the same buffer: needs its own entries buffer view at an
-    // aligned offset, so entries live in a second buffer and are copied after the offsets each frame.
-    this.entries = buf(this.capacity * 4);
-    this.g.fill = group(this.p.fill, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, this.body], [5, this.offsetsView], [6, this.cursor], [7, this.entries]]);
     this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`body GPU setup: ${e.message}`); });
     this.frames = 0;
   }
@@ -413,7 +411,6 @@ export class BodyCollider {
     pass.setPipeline(this.p.scan); pass.setBindGroup(0, this.g.scan); pass.dispatchWorkgroups(1);
     pass.setPipeline(this.p.fill); pass.setBindGroup(0, this.g.fill); pass.dispatchWorkgroups(Math.ceil(this.nt / 64));
     pass.end();
-    encoder.copyBufferToBuffer(this.entries, 0, this.grid, (this.nCells + 1) * 4, this.capacity * 4);
     this.frames++;
   }
 
