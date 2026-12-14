@@ -53,6 +53,7 @@ interface Engine {
   canStep(): boolean;
   readbacksComplete(): boolean;
   strain(positions: Float32Array): Stretch;
+  crossesHand(positions: Float32Array, transforms: Affine[]): boolean;
   step(transforms: Affine[]): boolean;
   settle(frames?: number, freeFrames?: number, checked?: () => boolean): Promise<Float32Array>;
   syncPositions(x3: Float32Array): void;
@@ -136,6 +137,9 @@ const FORM_WORDS: Record<string, string> = {
   trousers: "A child's tailor's form wearing gathered trousers",
 };
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
+// Static engine modules outlive a deployment in the browser cache. A new
+// viewer must not call the hand check on an older, wrist-only engine.
+const engineUrl = (path: string) => path + "?v=" + encodeURIComponent(publishedIntegrity(path));
 const gunzip = async (response: Response) => {
   // SRI admits either the stored gzip or the bytes already decoded by HTTP.
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -306,7 +310,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let raf = 0;
 
     (async () => {
-      const { webGpuAdapter, LiveEngine } = await load<EngineModule>("/live/engine/live-engine.mjs");
+      const { webGpuAdapter, LiveEngine } = await load<EngineModule>(engineUrl("/live/engine/live-engine.mjs"));
       rigModule = await load<RigModule>("/live/engine/rig.mjs");
       const adapter = await webGpuAdapter();
       if (!alive) return;
@@ -413,7 +417,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let meshPoints = new Float32Array(0);
     let capRig: { cap: THREE.Mesh; ring: number[]; top: Float32Array; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
     // The pose frozen for a check; `id` matches the worker's replies to this check (an older one's are ignored).
-    let frozen: { id: number; frame: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
+    let frozen: { id: number; frame: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null;
+      previousRefine?: LiveStatus["refine"] } | null = null;
     let checks = 0;
     let checker: Worker | null = null;
     let clothColour = "#2f5d3a";
@@ -843,7 +848,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     function ensureWorker() {
       if (checker) return checker;
-      const worker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
+      const worker = new Worker(engineUrl("/live/engine/check-worker.mjs"), { type: "module" });
       checker = worker;
       worker.onmessage = (event: MessageEvent) => {
         const reply = event.data;
@@ -873,6 +878,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           const pose = baseline && checkedPose(r, baseline);
           if (!baseline || !pose?.positions || !xforms) {
             status.refine = { phase: "skipped", reason: "The solver could not confirm a settled, contact-checked pose.", seconds: reply.seconds };
+            publish();
+            return;
+          }
+          if (engine.crossesHand(pose.positions, xforms)) {
+            status.refine = { phase: "skipped", reason: "The production result crossed a hand.", seconds: reply.seconds };
             publish();
             return;
           }
@@ -907,6 +917,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             const pose = checkedPose(r, frozen.live);
             if (!pose) {
               status.check = { phase: "error", message: "The solver returned an invalid pose or could not confirm self-contact." };
+              publish();
+              return;
+            }
+            if (pose.positions && engine.crossesHand(pose.positions, frozen.transforms)) {
+              status.check = { phase: "error", message: "The production result crossed a hand. Keeping the live cloth." };
               publish();
               return;
             }
@@ -951,8 +966,13 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       finishDrag();
       const liveNow = (drawnCloth ?? engine.latest.positions).slice();
       const transforms = drawnTransforms ?? history.get(engine.latest.frame) ?? engine.transforms();
-      invalidateRefine(false);
-      frozen = { id: ++checks, frame: drawnCloth ? drawnFrame : engine.latest.frame, live: liveNow, transforms, checked: null };
+      // A comparison runs on a copy. Keep an already synchronized endpoint
+      // asleep, but hide its earlier stretch comparison during this check.
+      const previousRefine = status.refine;
+      if (idleRefined) status.refine = undefined;
+      else invalidateRefine(false);
+      frozen = { id: ++checks, frame: drawnCloth ? drawnFrame : engine.latest.frame, live: liveNow, transforms,
+        checked: null, previousRefine };
       status.clearanceMm = undefined;
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
       status.check = { phase: "running", line: "starting the production solver" };
@@ -966,12 +986,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     function resume() {
       if (!frozen) return;
       if (status.check?.phase === "running") stopChecker();
+      // Switching to GPU only while frozen also clears idleRefined.
+      if (idleRefined) status.refine = frozen.previousRefine;
       frozen = null;
       if (garment) garment.tintAmount.value = 0;
       invalidateView();
       status.check = undefined;
       status.showing = undefined;
-      refineDirty = true;
+      refineDirty = !idleRefined;
       idleSince = performance.now();
       publish();
     }

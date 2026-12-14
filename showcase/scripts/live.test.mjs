@@ -178,7 +178,14 @@ test("only the current settled pose can replace the live cloth", { skip, timeout
   await button("Checked");
   assert.equal(await page.getByRole("button", { name: "Checked", exact: true }).getAttribute("aria-pressed"), "true");
   await button("Back to posing");
+  await page.waitForFunction(() => window.sample().state === "done", null, { timeout: 10_000 });
+  const resumed = await page.evaluate(async () => {
+    for (let i = 0; i < 5; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+    return window.sample();
+  });
+  assert.deepEqual(resumed, synced, "inspecting a settled pose must not restart the simulation");
   await button("GPU only");
+  await page.waitForFunction(frame => window.sample().frame > frame, synced.frame, { timeout: 60_000 });
   await page.evaluate(() => { window.oneStep = true; });
   await button("Check this pose");
   assert.ok((await held("certified")).flags.includes("step_limit"));

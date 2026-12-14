@@ -50,6 +50,36 @@ after(async () => {
   server?.close();
 });
 
+test("a browser-decoded solver and garment session warm up without a second Wasm download", {
+  skip: skip || (!existsSync(new URL("../public/live/engine/wasm/ftx_wasm_bg.wasm.gz", import.meta.url)) && "Wasm not staged"),
+  timeout: 60_000,
+}, async t => {
+  const { page, errors } = await webGpuPage(browser, base);
+  t.after(() => page.close());
+  const requests = [];
+  const compressed = (req, res) => {
+    requests.push(req.url);
+    if (req.url.endsWith(".gz")) res.setHeader("Content-Encoding", "gzip");
+  };
+  server.prependListener("request", compressed);
+  t.after(() => server.off("request", compressed));
+  const reply = await page.evaluate(async garment => {
+    const dir = "/live/" + garment + "/";
+    const { cloths } = await (await fetch(dir + "manifest.json")).json();
+    const worker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
+    try {
+      return await new Promise((resolve, reject) => {
+        worker.onerror = e => reject(Error(e.message));
+        worker.onmessage = e => resolve(e.data.type);
+        worker.postMessage({ type: "warmup", header: dir + cloths[0].header });
+      });
+    } finally { worker.terminate(); }
+  }, GARMENT);
+  assert.equal(reply, "warmed");
+  assert.deepEqual(requests.filter(url => url.includes(".wasm")), ["/live/engine/wasm/ftx_wasm_bg.wasm.gz"]);
+  assert.deepEqual(errors, []);
+});
+
 test("a failed contact search or invalid readback preserves the last usable cloth", { skip, timeout: 300_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const cases = await page.evaluate(async garment => {
@@ -323,7 +353,9 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     // Use the exact submitted pose while the poser is still at this frame.
     function auditFrame(x) {
       const col = engine.rig.surfaces.collision;
-      const body = skin(col, forwardKinematics(engine.rig, engine.poser.deltas()).transforms);
+      const { transforms } = forwardKinematics(engine.rig, engine.poser.deltas());
+      if (engine.crossesHand(x, transforms)) throw Error(`Cloth crossed the hand at frame ${engine.latest.frame}`);
+      const body = skin(col, transforms);
       const T = col.tris.length / 3;
       // Each posed triangle has the same bounds for every query vertex.
       const boxes = new Float64Array(6 * T);

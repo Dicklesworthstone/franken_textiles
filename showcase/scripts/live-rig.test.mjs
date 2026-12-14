@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { parseRig, forwardKinematics, skin, fromRows, rayCrossing } from "../public/live/engine/rig.mjs";
 import { Poser } from "../public/live/engine/ik.mjs";
 import { vertexNormals } from "../public/live/engine/body-gpu.mjs";
+import { handCrossing, sleeveCollider } from "../public/live/engine/live-engine.mjs";
 import { LivePlayback, playbackRate } from "../components/live/playback.ts";
 
 const FORM = new URL("../public/live/bolero/form.json", import.meta.url);
@@ -94,6 +95,64 @@ test("a ray through a shared diagonal counts each surface once in either orienta
       assert.equal(winding(cube, tris.toReversed(), [x, .5, z]), expected ? -1 : 0);
     }
   }
+});
+
+test("the posed hand closes the cuff gap at the right wrist without changing the IPC mesh", { skip }, () => {
+  const rig = load(), poser = new Poser(rig, { maxSpeed: 1 });
+  const { collision, display } = rig.surfaces;
+  const original = collision.tris.slice(), full = sleeveCollider(rig);
+  assert.deepEqual(collision.tris, original);
+  assert.equal(full.tris.length / 3, 19604);
+  const flipped = display.tris.slice();
+  flipped.subarray(7237 * 3, 7238 * 3).reverse();
+  assert.throws(() => sleeveCollider({ ...rig, surfaces: { collision, display: { ...display, tris: flipped } } }),
+    /Inconsistent wrist edge/);
+  // Every undirected edge occurs twice, with opposite directions.
+  const edges = new Set();
+  for (let t = 0; t < full.tris.length; t += 3) {
+    for (let j = 0; j < 3; j++) {
+      const a = full.tris[t+j], b = full.tris[t+(j+1)%3], key = a * full.vertices + b;
+      assert.ok(a !== b && a < full.vertices && !edges.has(key));
+      edges.add(key);
+    }
+  }
+  for (const key of edges) assert.ok(edges.has((key % full.vertices) * full.vertices + Math.floor(key / full.vertices)));
+  // +/- 0.25 mm about the centre of display face 7237 in the 120-frame
+  // cotton sequence. Negative is inside the wrist, beyond the old cap.
+  const probes = new Map([
+    [35, [[-.305627924, -.049251714, .081573610], [-.305842179, -.049664446, .081757313]]],
+    [39, [[-.316188774, -.050589116, .096359643], [-.316387890, -.051003090, .096557073]]],
+  ]);
+  for (let frame = 0; frame <= 39; frame++) {
+    poser.approach(poser.preset(frame < 18 ? "rest" : "arms up"), 5 / 300);
+    if (!probes.has(frame)) continue;
+    const { transforms } = forwardKinematics(rig, poser.deltas());
+    const sides = s => {
+      const body = skin(s, transforms);
+      return probes.get(frame).map(p => winding(body, s.tris, p));
+    };
+    assert.deepEqual(sides(collision), [0, 0]);
+    assert.deepEqual(sides(display), [1, 0]);
+    assert.deepEqual(sides(full), [1, 0]);
+    const [inside, outside] = probes.get(frame);
+    const corner = [outside[0] + .0001, outside[1], outside[2]];
+    const clear = [outside[0], outside[1], outside[2] + .0001];
+    for (const face of [[0, 1, 2], [2, 1, 0]]) {
+      assert.equal(handCrossing(full, transforms, Float32Array.of(...inside, ...outside, ...corner), face), true);
+      assert.equal(handCrossing(full, transforms, Float32Array.of(...clear, ...outside, ...corner), face), false);
+    }
+  }
+});
+
+test("the checked endpoint rejects a hand edge through the interior of a cloth face", () => {
+  const triangle = new Uint32Array([0, 1, 2]);
+  const hand = { handStart: 0, tris: triangle, k: 1, vertices: 3, rows: 3, bones: new Uint32Array(3),
+    weights: Float32Array.of(1,1,1), rest: Float32Array.of(0,0,-1, 0,0,1, .1,0,1) };
+  const cloth = Float32Array.of(-1,-1,0, 1,-1,0, 0,1,0);
+  const pose = x => [fromRows([[1,0,0,x], [0,1,0,0], [0,0,1,0]])];
+  assert.equal(handCrossing(hand, pose(0), cloth, triangle), true);
+  // Still inside the bounding box, clear of the triangle.
+  assert.equal(handCrossing(hand, pose(.75), cloth, triangle), false);
 });
 
 test("the cotton wave stays on the outside of the sharp wrist corner", { skip }, () => {

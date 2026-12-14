@@ -224,7 +224,9 @@ export default function LiveRoom() {
               <div><dt>Body plane gap</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
             </dl>
             {live && <p className="live-note">The GPU samples the gap to the form’s contact planes at cloth vertices
-              and edge midpoints. Folds can come closer than the layer target.</p>}
+              and edge midpoints. Folds can come closer than the layer target.
+              {(garment === "bolero" || garment === "dolman") && <> The GPU includes the hands. The production solver stops
+                at the wrists, so the viewer checks its result for crossings at the hands before showing it.</>}</p>}
             {live && status.shell && (status.shell.reducedVertices > 0 || status.shell.collapsedVertices > 0 || status.shell.unresolvedPairs > 0 || status.shell.unresolvedFormPairs > 0) &&
               <p className="live-note">
                 {status.shell.reducedVertices > 0 && <>The preview narrowed the drawn thickness at {status.shell.reducedVertices} vertices.</>}

@@ -40,7 +40,9 @@ async function fetched(url, identities) {
 
 async function bytes(url, gzipped, identities) {
   const r = await fetched(url, identities);
-  if (gzipped && !identities) {
+  // Stream a bare gzip file (especially the solver). With Content-Encoding
+  // fetch has already decoded one layer, so inspect what actually arrived.
+  if (gzipped && !identities && !r.headers.has("Content-Encoding") && r.headers.get("Content-Type") === "application/gzip") {
     return new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
   }
   const data = new Uint8Array(await r.arrayBuffer());

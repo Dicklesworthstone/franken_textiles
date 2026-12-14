@@ -10,9 +10,9 @@
 
 import { ClothSim } from "./cloth-gpu.mjs";
 import { legacyCompression } from "./cloth-mesh.mjs";
-import { BodyCollider } from "./body-gpu.mjs";
+import { BodyCollider } from "./body-gpu.mjs?contact=2"; // motion.w carries a face index
 import { parseFtxnedo } from "./nedo-weights.mjs";
-import { parseRig, forwardKinematics, packTransforms } from "./rig.mjs";
+import { parseRig, forwardKinematics, packTransforms, skin } from "./rig.mjs";
 import { Poser } from "./ik.mjs";
 
 /**
@@ -230,12 +230,119 @@ function defaultSweeps(model, stats) {
   return 12;
 }
 
+// The saved production mesh stops at a fan across each wrist. For sleeve
+// contact, replace just those fans with the hands already on the posed form
+// (spec 05, Full). Keep the session's original indexing for IPC. The GPU
+// skins the rows directly, including the other caps, as in body-gpu.mjs.
+export function sleeveCollider(rig) {
+  const { collision: col, display } = rig.surfaces;
+  const { k, vertices } = col;
+  const dominant = (s, i) => {
+    let best = i * k;
+    for (let j = best + 1; j < (i + 1) * k; j++) if (s.weights[j] > s.weights[best]) best = j;
+    return s.bones[best];
+  };
+  const caps = new Set(col.derived?.filter(i => rig.bones[dominant(col, i)].name.startsWith("lowerarm")));
+  if (!caps.size) return col;
+  if (caps.size !== 2 || !display || display.k !== k) throw Error("Cannot match the form's two wrist caps");
+
+  // Rows on the same ring must coincide under every pose, not just at rest.
+  const key = (s, i) => [s.rest.subarray(3*i, 3*i+3), s.bones.subarray(k*i, k*i+k), s.weights.subarray(k*i, k*i+k)].join("|");
+  const ring = new Map(), boundary = new Set(), tris = [];
+  for (let t = 0; t < col.tris.length; t += 3) {
+    const a = col.tris[t], b = col.tris[t+1], c = col.tris[t+2];
+    if (caps.has(a) || caps.has(b) || caps.has(c)) {
+      const [u, v] = caps.has(a) ? [b, c] : caps.has(b) ? [c, a] : [a, b];
+      ring.set(key(col, u), u);
+      ring.set(key(col, v), v);
+      boundary.add(u * vertices + v);
+    } else tris.push(a, b, c);
+  }
+  const handBones = new Uint8Array(rig.bones.length);
+  rig.bones.forEach(({ name, parent }, i) => {
+    handBones[i] = name.startsWith("wrist.") ? 1 : handBones[parent] ?? 0;
+  });
+  const hand = new Uint8Array(display.vertices);
+  for (let i = 0; i < hand.length; i++) hand[i] = handBones[dominant(display, i)];
+  const ids = new Map(), added = [], slots = [...caps];
+  const handStart = tris.length;
+  const index = i => {
+    if (ids.has(i)) return ids.get(i);
+    // Reuse the two removed cap centres before appending new rows.
+    const v = hand[i] ? (slots[added.length] ?? vertices + added.length - slots.length) : ring.get(key(display, i));
+    if (v === undefined) throw Error("The hand does not meet the collision wrist");
+    if (hand[i]) added.push(i);
+    ids.set(i, v);
+    return v;
+  };
+  for (let t = 0; t < display.tris.length; t += 3) {
+    const a = display.tris[t], b = display.tris[t+1], c = display.tris[t+2];
+    if (!(hand[a] || hand[b] || hand[c])) continue;
+    tris.push(index(a), index(b), index(c));
+    if (hand[a] + hand[b] + hand[c] === 1) {
+      const [u, v] = hand[a] ? [b, c] : hand[b] ? [c, a] : [a, b];
+      if (!boundary.delete(index(u) * vertices + index(v))) throw Error("Inconsistent wrist edge on the posed hand");
+    }
+  }
+  if (!ring.size || boundary.size) throw Error("Incomplete hand at the collision wrist");
+  const rows = vertices + added.length - slots.length;
+  const extend = (name, stride) => {
+    const out = new col[name].constructor(rows * stride);
+    out.set(col[name].subarray(0, vertices * stride));
+    for (const v of added) out.set(display[name].subarray(v * stride, (v+1) * stride), ids.get(v) * stride);
+    return out;
+  };
+  return { vertices: rows, rows, k, handStart, tris: Uint32Array.from(tris), base: extend("base", 3),
+    rest: extend("rest", 3), bones: extend("bones", k), weights: extend("weights", k) };
+}
+
+// The IPC session still ends at the wrists. Before displaying its result,
+// test both directions of edge/face piercing on the extra skin. This is a
+// discrete intersection check, with no clearance or swept-contact claim.
+export function handCrossing(surface, transforms, cloth, tris) {
+  if (surface.handStart === undefined) return false;
+  function faces(points, indices) {
+    const rows = [];
+    const at = i => points.subarray(3*i, 3*i+3);
+    for (let t = 0; t < indices.length; t += 3) {
+      const a = at(indices[t]), b = at(indices[t+1]), c = at(indices[t+2]);
+      rows.push({ a, b, c, x0: Math.min(a[0],b[0],c[0]), x1: Math.max(a[0],b[0],c[0]),
+        y0: Math.min(a[1],b[1],c[1]), y1: Math.max(a[1],b[1],c[1]),
+        z0: Math.min(a[2],b[2],c[2]), z1: Math.max(a[2],b[2],c[2]) });
+    }
+    return rows.sort((a, b) => a.x0 - b.x0);
+  }
+  function side(a, b, c, p) {
+    const x = b[0]-a[0], y = b[1]-a[1], z = b[2]-a[2];
+    const u = c[0]-a[0], v = c[1]-a[1], w = c[2]-a[2];
+    return (y*w-z*v)*(p[0]-a[0]) + (z*u-x*w)*(p[1]-a[1]) + (x*v-y*u)*(p[2]-a[2]);
+  }
+  function pierces(p, q, { a, b, c }) {
+    const s = side(a,b,c,p), t = side(a,b,c,q);
+    if (s*t > 0 || (s === 0 && t === 0)) return false;
+    const u = side(p,q,a,b), v = side(p,q,b,c), w = side(p,q,c,a);
+    return Math.min(u,v,w) >= 0 || Math.max(u,v,w) <= 0;
+  }
+  const hits = (f, g) => pierces(f.a,f.b,g) || pierces(f.b,f.c,g) || pierces(f.c,f.a,g);
+  const hands = faces(skin(surface, transforms), surface.tris.subarray(surface.handStart));
+  let start = 0;
+  for (const f of faces(cloth, tris)) {
+    while (start < hands.length && hands[start].x1 < f.x0) start++;
+    for (let j = start; j < hands.length && hands[j].x0 <= f.x1; j++) {
+      const g = hands[j];
+      if (g.x1 < f.x0 || g.y1 < f.y0 || g.y0 > f.y1 || g.z1 < f.z0 || g.z0 > f.z1) continue;
+      if (hits(f,g) || hits(g,f)) return true;
+    }
+  }
+  return false;
+}
+
 export class LiveEngine {
   /**
    * @param {GPUAdapter} adapter
    * @param {{weights?: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
    *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, polish?: number, measure?: boolean, substeps?: number,
-   *   selfContact?: object|false|null}} o
+   *   selfContact?: object|false|null, handContact?: boolean}} o
    *   solver: vertex block descent by default; NeDO (weights required) when asked for, guarded and polished by
    *   `polish` block-descent sweeps (cloth-gpu.mjs). Both solve the same incremental potential: the same damping,
    *   friction and cloth-cloth contact.
@@ -297,7 +404,9 @@ export class LiveEngine {
       // any cloth-cloth contact passed cloth through cloth (docs/live-cloth-plan.md, Measurements).
       selfContact: selfContact ? { thickness: contact.self?.thickness_m ?? 1e-3, ...selfContact } : null,
     });
-    const col = this.rig.surfaces.collision;
+    const sleeves = o.garment.header.display?.pieces?.some(p => p.id.includes("sleeve"));
+    const col = (o.handContact ?? sleeves) ? sleeveCollider(this.rig) : this.rig.surfaces.collision;
+    this.contactSurface = col;
     // the collision surface's own rows (the extra source rows only feed derived vertices)
     const rows = col.vertices;
     const rest = col.rest.subarray(0, 3 * rows);
@@ -364,6 +473,10 @@ export class LiveEngine {
 
   /** Called on a checked pose, never on the per-frame path. */
   strain(positions) { return materialStrain(positions, this.model); }
+
+  crossesHand(positions, transforms) {
+    return handCrossing(this.contactSurface, transforms, positions, this.model.tris);
+  }
 
   // Both contact flags travel with the coordinates from the same submission.
   // They persist across substeps and settling frames.

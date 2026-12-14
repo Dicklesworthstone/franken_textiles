@@ -28,6 +28,7 @@ for (const [folder, files, allowDecoded] of [
   ["exhibits/sundress-compare", /^(?:compare\.json|slender\.(?:json|gz))$/, false],
   ["fitted-bodies", /\.(?:gz|json)$/, true],
   ["live", /^nedo-2026-12-05\.ftxnedo$/, false],
+  ["live/engine", /^(?:live-engine|check-worker)\.mjs$/, false],
 ]) {
   const dir = new URL("./public/" + folder + "/", import.meta.url);
   for (const name of readdirSync(dir).filter(name => files.test(name))) {
