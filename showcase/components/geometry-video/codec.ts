@@ -4,7 +4,7 @@
  *
  * Wire-format & determinism parity with Rust `crates/ftx-export/src/geometry_video.rs`:
  * - Exact 48-byte FTGV v2 header + optional `FLAG_EMBED_FLAT_UV (0x08)` quantized flat UVs.
- * - UTF-8 / code-unit sorting (`a < b ? -1 : a > b ? 1 : 0`) matching Rust `String::cmp` / `BTreeMap`.
+ * - UTF-8 byte ordering matching Rust `String::cmp` / `BTreeMap`.
  * - `f32`-snapped bounding box + `roundHalfAway` matching Rust `f64::round()`.
  * - Standard RFC 1950 ZLIB transport (`miniz_oxide::*_zlib` == Node `zlib.deflateSync` == Browser `CompressionStream("deflate")`).
  *
@@ -103,7 +103,7 @@ export interface PatternAtlas {
   skirtBary: Float32Array;
   /** All seam vertex index pairs flattened [a0, b0, a1, b1, ...] in verified sewn orientation. */
   seamPairs: Int32Array;
-  /** Per-seam orientation (`1` = side_b reversed, `0` = forward) in code-unit sorted `mesh.seams` order. */
+  /** Per-seam orientation (`1` = side_b reversed, `0` = forward) in UTF-8 sorted `mesh.seams` order. */
   seamReversed: Uint8Array;
   /** Fraction of atlas texels covered by active garment panels. */
   fillFraction: number;
@@ -205,8 +205,42 @@ export interface WrinkleDiagnosticsReport {
   panels: PanelWrinkleDiagnostics[];
 }
 
-function cmpCodeUnit(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+// UTF-8 preserves scalar order. JS relational comparison orders UTF-16 surrogates
+// before U+E000..U+FFFF, which changes the wire indices of tiles and seam flags.
+function compareUtf8(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length) {
+    const x = a.codePointAt(i)!, y = b.codePointAt(i)!;
+    if (x !== y) return x - y;
+    i += x > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
+function validVertex(index: number, vertices: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < vertices;
+}
+
+function panelRange(mesh: GarmentMeshDescriptor, name: string) {
+  const range = mesh.panels[name];
+  const [lo, hi] = range;
+  if (!validVertex(lo, mesh.vertices) || !Number.isInteger(hi) || hi <= lo || hi > mesh.vertices) {
+    throw new Error(`Invalid panel vertex range [${lo}..${hi}) for panel ${name}`);
+  }
+  return range;
+}
+
+function seamsInWireOrder(mesh: GarmentMeshDescriptor): SeamPairList[] {
+  return Object.keys(mesh.seams).sort(compareUtf8).map(name => {
+    const seam = mesh.seams[name];
+    const len = Math.min(seam.side_a.length, seam.side_b.length);
+    for (let k = 0; k < len; k++) {
+      if (!validVertex(seam.side_a[k], mesh.vertices) || !validVertex(seam.side_b[k], mesh.vertices)) {
+        throw new Error(`Seam '${name}' references vertex index out of range`);
+      }
+    }
+    return seam;
+  });
 }
 
 /** Match Rust `f64::round()` (ties away from zero) identically across JS and Rust. */
@@ -343,6 +377,7 @@ export function computeSequenceBBox(frames: ArrayLike<number>[], vertices: numbe
 
 /** Extract flat 2D `(u, v) = (x, z)` metres array from a frame-0 cutting-board 3D buffer. */
 export function extractFlatUvFromFrame0(flatFrame: ArrayLike<number>, vertices: number): Float32Array {
+  if (flatFrame.length !== vertices * 3) throw new Error("Flat frame length does not match vertex count");
   const flatUv = new Float32Array(vertices * 2);
   for (let v = 0; v < vertices; v++) {
     flatUv[v * 2] = flatFrame[v * 3];
@@ -363,7 +398,12 @@ export function buildPatternAtlasFromUv(
   sewnFrame?: ArrayLike<number>,
 ): PatternAtlas {
   const n = mesh.vertices;
-  if (width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM) {
+  if (!Number.isSafeInteger(n) || n <= 0 || flatUv.length !== n * 2) {
+    throw new Error("flat_uv length does not match mesh.vertices");
+  }
+  if (sewnFrame && sewnFrame.length !== n * 3) throw new Error("Invalid sewn frame length");
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM) {
     throw new Error(`Atlas dimensions ${width}×${height} out of supported range [8..${MAX_ATLAS_DIM}]`);
   }
   const gap = 1;
@@ -371,12 +411,13 @@ export function buildPatternAtlasFromUv(
 
   interface RawPanel { name: string; lo: number; hi: number; uMin: number; uMax: number; vMin: number; vMax: number; du: number; dv: number }
   const rawPanels: RawPanel[] = [];
-  for (const name of Object.keys(mesh.panels).sort(cmpCodeUnit)) {
-    const [lo, hi] = mesh.panels[name];
+  for (const name of Object.keys(mesh.panels)) {
+    const [lo, hi] = panelRange(mesh, name);
     let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
     for (let v = lo; v < hi; v++) {
       const u = flatUv[v * 2];
       const w = flatUv[v * 2 + 1];
+      if (!Number.isFinite(u) || !Number.isFinite(w)) throw new Error("Non-finite flat_uv coordinate");
       if (u < uMin) uMin = u;
       if (u > uMax) uMax = u;
       if (w < vMin) vMin = w;
@@ -384,7 +425,7 @@ export function buildPatternAtlasFromUv(
     }
     rawPanels.push({ name, lo, hi, uMin, uMax, vMin, vMax, du: Math.max(uMax - uMin, 1e-5), dv: Math.max(vMax - vMin, 1e-5) });
   }
-  rawPanels.sort((a, b) => Math.round(b.dv * 1000) - Math.round(a.dv * 1000) || Math.round(b.du * 1000) - Math.round(a.du * 1000) || cmpCodeUnit(a.name, b.name));
+  rawPanels.sort((a, b) => Math.round(b.dv * 1000) - Math.round(a.dv * 1000) || Math.round(b.du * 1000) - Math.round(a.du * 1000) || compareUtf8(a.name, b.name));
 
   const tryPack = (scale: number): PanelRect[] | null => {
     const placed: PanelRect[] = [];
@@ -450,6 +491,9 @@ export function buildPatternAtlasFromUv(
   const tris = mesh.triangles;
   for (let t = 0; t < tris.length; t += 3) {
     const a = tris[t], b = tris[t + 1], c = tris[t + 2];
+    if (!validVertex(a, n) || !validVertex(b, n) || !validVertex(c, n)) {
+      throw new Error("Triangle index out of range");
+    }
     const pi = vertPanel[a];
     if (pi < 0 || vertPanel[b] !== pi || vertPanel[c] !== pi) continue;
     const p = panels[pi];
@@ -556,12 +600,10 @@ export function buildPatternAtlasFromUv(
     }
   }
 
-  // Deterministic code-unit seam key order matching Rust `BTreeMap<String, _>`.
-  const sortedSeamNames = Object.keys(mesh.seams).sort(cmpCodeUnit);
-  const seamReversed = new Uint8Array(sortedSeamNames.length);
+  const seams = seamsInWireOrder(mesh);
+  const seamReversed = new Uint8Array(seams.length);
   const pairBuf: number[] = [];
-  for (let si = 0; si < sortedSeamNames.length; si++) {
-    const seam = mesh.seams[sortedSeamNames[si]];
+  for (const [si, seam] of seams.entries()) {
     const len = Math.min(seam.side_a.length, seam.side_b.length);
     let reverse = true;
     if (sewnFrame && len > 0) {
@@ -573,6 +615,7 @@ export function buildPatternAtlasFromUv(
         fwdSum += Math.hypot(sewnFrame[a] - sewnFrame[bf], sewnFrame[a + 1] - sewnFrame[bf + 1], sewnFrame[a + 2] - sewnFrame[bf + 2]);
         revSum += Math.hypot(sewnFrame[a] - sewnFrame[br], sewnFrame[a + 1] - sewnFrame[br + 1], sewnFrame[a + 2] - sewnFrame[br + 2]);
       }
+      if (!Number.isFinite(fwdSum) || !Number.isFinite(revSum)) throw new Error("Non-finite sewn seam distance");
       reverse = revSum <= fwdSum;
     }
     seamReversed[si] = reverse ? 1 : 0;
@@ -1371,8 +1414,25 @@ function pushEmbeddedFlatUv(out: number[], atlas: PatternAtlas, mesh: GarmentMes
   }
   const spanU = u1 - u0, spanV = v1 - v0;
 
-  const sortedNames = Object.keys(mesh.panels).sort(cmpCodeUnit);
+  const sortedNames = Object.keys(mesh.panels).sort(compareUtf8);
+  const seams = seamsInWireOrder(mesh);
   const seamCount = atlas.seamReversed.length;
+  if (vertices !== mesh.vertices || panels.length !== sortedNames.length || seamCount !== seams.length) {
+    throw new Error("Atlas vertex, panel or seam count does not match mesh");
+  }
+  // A standalone decoder reconstructs the mask order from the supplied cut.
+  let pair = 0;
+  for (const [si, { side_a, side_b }] of seams.entries()) {
+    const len = Math.min(side_a.length, side_b.length);
+    for (let k = 0; k < len; k++) {
+      const b = side_b[atlas.seamReversed[si] ? len - 1 - k : k];
+      if (atlas.seamPairs[pair] !== side_a[k] || atlas.seamPairs[pair + 1] !== b) {
+        throw new Error("Atlas seam pairs do not match mesh");
+      }
+      pair += 2;
+    }
+  }
+  if (pair !== atlas.seamPairs.length) throw new Error("Atlas seam pair count does not match mesh");
   const orientBytes = Math.ceil(seamCount / 8);
   const hdr = new Uint8Array(20 + vertices * 4 + 2 + panels.length * 10 + 2 + orientBytes);
   const view = new DataView(hdr.buffer);
@@ -1391,7 +1451,10 @@ function pushEmbeddedFlatUv(out: number[], atlas: PatternAtlas, mesh: GarmentMes
   view.setUint16(off, panels.length, true);
   off += 2;
   for (const p of panels) {
-    const nameIdx = Math.max(0, sortedNames.indexOf(p.name));
+    const nameIdx = sortedNames.indexOf(p.name);
+    if (nameIdx < 0 || mesh.panels[p.name][0] !== p.lo || mesh.panels[p.name][1] !== p.hi) {
+      throw new Error(`Atlas panel '${p.name}' does not match mesh`);
+    }
     view.setUint16(off, nameIdx, true);
     view.setUint16(off + 2, p.x0, true);
     view.setUint16(off + 4, p.y0, true);
@@ -1469,14 +1532,14 @@ function buildPatternAtlasWithExplicitTiles(
     throw new Error(`Atlas dimensions ${width}×${height} out of supported range [8..${MAX_ATLAS_DIM}]`);
   }
   if (n === 0 || flatUv.length !== n * 2) throw new Error("Embedded flat_uv length does not match mesh.vertices");
-  const sortedNames = Object.keys(mesh.panels).sort(cmpCodeUnit);
+  const sortedNames = Object.keys(mesh.panels).sort(compareUtf8);
   if (tiles.length !== sortedNames.length) throw new Error("Embedded panel count does not match mesh.panels");
   const panels: PanelRect[] = [];
   for (const [nameIdx, x0, y0, w, h] of tiles) {
     const name = sortedNames[nameIdx];
-    if (!name) throw new Error("Embedded panel index out of range");
-    const [lo, hi] = mesh.panels[name];
-    if (w < 2 || h < 2 || x0 + w > width || y0 + h > height || lo >= hi || hi > n) {
+    if (name === undefined) throw new Error("Embedded panel index out of range");
+    const [lo, hi] = panelRange(mesh, name);
+    if (w < 2 || h < 2 || x0 + w > width || y0 + h > height) {
       throw new Error("Embedded panel tile out of atlas bounds");
     }
     let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
@@ -1506,13 +1569,12 @@ function buildPatternAtlasWithExplicitTiles(
   for (let v = 0; v < n; v++) {
     if (vertPanel[v] < 0) throw new Error(`Vertex ${v} is not covered by any panel`);
   }
-  const sortedSeamNames = Object.keys(mesh.seams).sort(cmpCodeUnit);
-  if (seamReversed.length !== sortedSeamNames.length) {
+  const seams = seamsInWireOrder(mesh);
+  if (seamReversed.length !== seams.length) {
     throw new Error("Embedded seam count does not match mesh.seams");
   }
   const pairBuf: number[] = [];
-  for (let si = 0; si < sortedSeamNames.length; si++) {
-    const seam = mesh.seams[sortedSeamNames[si]];
+  for (const [si, seam] of seams.entries()) {
     const len = Math.min(seam.side_a.length, seam.side_b.length);
     const rev = seamReversed[si] !== 0;
     for (let k = 0; k < len; k++) {
