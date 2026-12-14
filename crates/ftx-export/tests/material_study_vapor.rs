@@ -112,7 +112,10 @@ fn default_targets_and_repeated_occurrences_do_not_guess_piece_coverage() {
     request["vapor"]["layers"] = json!([
         {"key":"first","target":{"scope":"default"}},
         {"key":"second","target":{"scope":"default"}}]);
-    let report = run(&request, &pattern());
+    // Neither piece inherits. The explicit default layers still consume the substitution.
+    let mut assigned = pattern().raw().clone();
+    assigned["pieces"][0]["fabric"] = json!({"material":selection("fixed-front", 10.0)});
+    let report = run(&request, &Pattern::new(assigned));
     let result = &row(&report, "a-fast")["vapor"]["result"];
     assert_eq!(result["layers"].as_array().unwrap().len(), 2);
     assert_eq!(result["layer_resistance_m2_pa_w"], 4.0);

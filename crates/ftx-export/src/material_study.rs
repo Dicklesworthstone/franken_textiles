@@ -1317,6 +1317,31 @@ impl Request {
                 Some(pool) => variant.changes.apply_with_interface_pool(source, pool)?,
                 None => variant.changes.apply(source)?,
             };
+            // Outfits can assign every panel explicitly. In a Cartesian product the other
+            // groups can also claim all remaining inheritors. Never score a default choice
+            // that reaches no panel. A separately requested default vapor layer is a real
+            // consumer, and a frozen multi-piece replay can legitimately carry a spare default.
+            let edits = &variant.changes;
+            let default_only = edits.pieces.is_empty()
+                && edits.interfaces.is_none()
+                && edits.elastic_casings.is_empty();
+            if edits.default.is_some()
+                && (default_only || self.combinations.is_some())
+                && !bound["pieces"].as_array().is_some_and(|pieces| {
+                    pieces
+                        .iter()
+                        .any(|piece| piece["inherited_default"] == true)
+                })
+                && !self.vapor.as_ref().is_some_and(|v| {
+                    v.layers
+                        .iter()
+                        .any(|layer| matches!(layer.target, vapor::Target::Default))
+                })
+            {
+                return Err(invalid(
+                    "no source piece inherits the selected default material; target explicit source-piece IDs",
+                ));
+            }
             if let Some(design) = &design {
                 design::treatment::protect_bindings(&design.treatments, &bound)?;
             }

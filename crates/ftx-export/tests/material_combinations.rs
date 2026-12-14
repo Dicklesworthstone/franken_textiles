@@ -406,6 +406,24 @@ fn exact_pair_pool_follows_effective_materials_and_freezes_only_selected_evidenc
 }
 
 #[test]
+fn disjoint_named_group_cannot_silently_erase_the_default_choice() {
+    let mut raw = pattern().raw().clone();
+    raw["pieces"][0]["fabric"] = json!({"material":selection("shell-heavy",0.4)});
+    let mut input = request();
+    input["combinations"]["groups"][0]["target"] = json!({"scope":"default"});
+    // Only the back could inherit, but the lining group replaces it in every variant.
+    let result = evaluate(&input, &Pattern::new(raw));
+    let rows = result["alternatives"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert_eq!(row["binding"]["status"], "refused");
+        assert_eq!(row["assembly_mass"]["status"], "refused");
+        assert!(row["frozen_changes"].is_null());
+    }
+    assert_eq!(result["comparison"]["frontier"], json!([]));
+}
+
+#[test]
 fn explicit_default_preserves_authored_piece_selection_and_named_group_overrides_only_its_target() {
     let mut p = pattern().raw().clone();
     let retained = selection("retained-lining", 0.2);
