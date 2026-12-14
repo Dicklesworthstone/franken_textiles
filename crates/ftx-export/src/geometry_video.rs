@@ -103,8 +103,10 @@ pub struct PatternAtlas {
     pub vertices: usize,
     /// Disjoint packed panel tiles.
     pub panels: Vec<PanelTile>,
-    /// Equivalent square-grid spacing in metres per panel. Empty for decode-only atlases.
+    /// Equivalent square-grid spacing in metres per panel.
     pub mesh_pitch_m: Vec<f64>,
+    // Texel barycentric weights refer to these exact triangle slots and corners.
+    raster_triangles: Vec<[usize; 3]>,
     /// Original flat 2D pattern coordinates `(u, v)` in metres per vertex.
     pub flat_uv: Vec<[f64; 2]>,
     /// Per-vertex continuous atlas u coordinate (strictly inside owning panel texel centers).
@@ -611,6 +613,20 @@ pub fn build_pattern_atlas(
             ))
         })?;
 
+    rasterize_panels(mesh, flat_uv, width, height, panels, sewn_frame, None)
+}
+
+// Preserve the recorded tile order and seam directions on decode. Repacking
+// quantized UVs can swap symmetric pieces with nearly identical bounds.
+fn rasterize_panels(
+    mesh: &GarmentMeshInput,
+    flat_uv: &[[f64; 2]],
+    width: usize,
+    height: usize,
+    panels: Vec<PanelTile>,
+    sewn_frame: Option<&[[f64; 3]]>,
+    recorded: Option<&[bool]>,
+) -> Result<PatternAtlas, GeometryVideoError> {
     let n = mesh.vertices;
     let mut vert_u = vec![0.0_f64; n];
     let mut vert_v = vec![0.0_f64; n];
@@ -791,7 +807,7 @@ pub fn build_pattern_atlas(
                 )));
             }
         }
-        let mut reverse = true;
+        let mut reverse = recorded.is_none_or(|flags| flags[seam_reversed.len()]);
         if let Some(sewn) = sewn_frame {
             if sewn.len() != n {
                 return Err(GeometryVideoError::InvalidDimensions(
@@ -807,6 +823,11 @@ pub fn build_pattern_atlas(
                     let br = sewn[side_b[len - 1 - k]];
                     fwd_sum += dist3(a, bf);
                     rev_sum += dist3(a, br);
+                }
+                if !fwd_sum.is_finite() || !rev_sum.is_finite() {
+                    return Err(GeometryVideoError::InvalidDimensions(format!(
+                        "non-finite sewn distance for seam '{seam_name}'"
+                    )));
                 }
                 reverse = rev_sum <= fwd_sum;
             }
@@ -827,6 +848,7 @@ pub fn build_pattern_atlas(
         height,
         vertices: n,
         panels,
+        raster_triangles: mesh.triangles.clone(),
         mesh_pitch_m: double_area
             .into_iter()
             .zip(face_count)
@@ -891,13 +913,24 @@ fn read_signed_varint(buf: &[u8], pos: &mut usize) -> Result<i64, GeometryVideoE
     Ok(((u >> 1) as i64) ^ -((u & 1) as i64))
 }
 
-fn rasterize_frame(
+fn check_raster_mesh(
     atlas: &PatternAtlas,
     mesh: &GarmentMeshInput,
+) -> Result<(), GeometryVideoError> {
+    if atlas.vertices != mesh.vertices || atlas.raster_triangles != mesh.triangles {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "mesh triangle order does not match atlas".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn rasterize_frame(
+    atlas: &PatternAtlas,
     frame: &[[f64; 3]],
     bbox: Option<BBox3>,
     harmonic_gutter: bool,
-) -> [Vec<f64>; 3] {
+) -> Result<[Vec<f64>; 3], GeometryVideoError> {
     let total = atlas.width * atlas.height;
     let mut ch = [vec![0.0; total], vec![0.0; total], vec![0.0; total]];
     // Transport normalizes each channel. Diagnostics must keep the signed
@@ -915,7 +948,7 @@ fn rasterize_frame(
         if !atlas.texel_mask[i] {
             continue;
         }
-        let [a, b, c] = mesh.triangles[atlas.texel_tri[i] as usize];
+        let [a, b, c] = atlas.raster_triangles[atlas.texel_tri[i] as usize];
         let [w0, w1, w2] = atlas.texel_bary[i];
         for axis in 0..3 {
             let val = w0 * frame[a][axis] + w1 * frame[b][axis] + w2 * frame[c][axis];
@@ -933,7 +966,7 @@ fn rasterize_frame(
                         continue;
                     }
                     if atlas.skirt_mask[idx] {
-                        let [a, b, c] = mesh.triangles[atlas.skirt_tri[idx] as usize];
+                        let [a, b, c] = atlas.raster_triangles[atlas.skirt_tri[idx] as usize];
                         let [w0, w1, w2] = atlas.skirt_bary[idx];
                         for axis in 0..3 {
                             let val =
@@ -992,7 +1025,28 @@ fn rasterize_frame(
             }
         }
     }
-    ch
+    // Flood fill reaches every corner of a sampled tile. If quantization
+    // collapsed the entire cut, only a constant position is representable.
+    for p in &atlas.panels {
+        if atlas.gutter_seed[p.y0 * atlas.width + p.x0] >= 0 {
+            continue;
+        }
+        let point = frame[p.lo];
+        if frame[p.lo..p.hi].iter().any(|v| *v != point) {
+            return Err(GeometryVideoError::InvalidDimensions(format!(
+                "no triangle samples for panel '{}'",
+                p.name
+            )));
+        }
+        for axis in 0..3 {
+            let value = normalize(axis, point[axis]);
+            for y in p.y0..p.y0 + p.h {
+                let start = y * atlas.width + p.x0;
+                ch[axis][start..start + p.w].fill(value);
+            }
+        }
+    }
+    Ok(ch)
 }
 
 fn sample_atlas_to_vertices(
@@ -1373,6 +1427,7 @@ fn build_pattern_atlas_with_explicit_tiles(
         ));
     }
     let mut panels = Vec::with_capacity(explicit_tiles.len());
+    let mut occupied = vec![false; width * height];
     for &(name_idx, x0, y0, w, h) in explicit_tiles {
         let Some(&(name, &(lo, hi))) = sorted_panels.get(name_idx as usize) else {
             return Err(GeometryVideoError::CorruptStream(
@@ -1383,6 +1438,16 @@ fn build_pattern_atlas_with_explicit_tiles(
             return Err(GeometryVideoError::CorruptStream(
                 "embedded panel tile out of atlas bounds".to_string(),
             ));
+        }
+        for y in y0..y0 + h {
+            let start = y * width + x0;
+            let row = &mut occupied[start..start + w];
+            if row.contains(&true) {
+                return Err(GeometryVideoError::CorruptStream(
+                    "overlapping panel tiles".to_string(),
+                ));
+            }
+            row.fill(true);
         }
         let mut u_min = f64::INFINITY;
         let mut u_max = f64::NEG_INFINITY;
@@ -1410,70 +1475,20 @@ fn build_pattern_atlas_with_explicit_tiles(
             scale_y: (h - 1) as f64 / dv,
         });
     }
-    let mut vert_u = vec![0.0_f64; n];
-    let mut vert_v = vec![0.0_f64; n];
-    let mut vert_panel = vec![-1_isize; n];
-    for (pi, p) in panels.iter().enumerate() {
-        for v in p.lo..p.hi {
-            if vert_panel[v] >= 0 {
-                return Err(GeometryVideoError::InvalidDimensions(format!(
-                    "vertex {v} is covered by more than one panel"
-                )));
-            }
-            vert_u[v] = p.x0 as f64 + 0.5 + (flat_uv[v][0] - p.u_min) * p.scale_x;
-            vert_v[v] = p.y0 as f64 + 0.5 + (flat_uv[v][1] - p.v_min) * p.scale_y;
-            vert_panel[v] = pi as isize;
-        }
-    }
-    if let Some((v, _)) = vert_panel.iter().enumerate().find(|(_, p)| **p < 0) {
-        return Err(GeometryVideoError::InvalidDimensions(format!(
-            "vertex {v} is not covered by any panel in mesh.panels"
-        )));
-    }
     if seam_reversed.len() != mesh.seams.len() {
         return Err(GeometryVideoError::CorruptStream(
             "embedded seam count does not match mesh.seams".to_string(),
         ));
     }
-    let mut seam_pairs = Vec::new();
-    for ((seam_name, (side_a, side_b)), &reverse) in mesh.seams.iter().zip(seam_reversed.iter()) {
-        let len = side_a.len().min(side_b.len());
-        for k in 0..len {
-            if side_a[k] >= n || side_b[k] >= n {
-                return Err(GeometryVideoError::InvalidDimensions(format!(
-                    "seam '{seam_name}' references vertex index out of range 0..{n}"
-                )));
-            }
-            let b_idx = if reverse {
-                side_b[len - 1 - k]
-            } else {
-                side_b[k]
-            };
-            seam_pairs.push((side_a[k], b_idx));
-        }
-    }
-    let total = width * height;
-    Ok(PatternAtlas {
+    rasterize_panels(
+        mesh,
+        flat_uv,
         width,
         height,
-        vertices: n,
         panels,
-        mesh_pitch_m: Vec::new(),
-        flat_uv: flat_uv.to_vec(),
-        vert_u,
-        vert_v,
-        vert_panel,
-        texel_mask: vec![false; total],
-        texel_tri: vec![-1; total],
-        texel_bary: vec![[0.0; 3]; total],
-        gutter_seed: vec![-1; total],
-        skirt_mask: vec![false; total],
-        skirt_tri: vec![-1; total],
-        skirt_bary: vec![[0.0; 3]; total],
-        seam_pairs,
-        seam_reversed: seam_reversed.to_vec(),
-        fill_fraction: 0.0,
-    })
+        None,
+        Some(seam_reversed),
+    )
 }
 
 /// Encode a multi-frame cloth sequence into a self-contained `.ftxgv` v2 raw DPCM bitstream.
@@ -1483,6 +1498,7 @@ pub fn encode_sequence(
     frames: &[Vec<[f64; 3]>],
     options: GeometryVideoOptions,
 ) -> Result<(Vec<u8>, f64), GeometryVideoError> {
+    check_raster_mesh(atlas, mesh)?;
     if frames.is_empty() {
         return Err(GeometryVideoError::EmptyInput("frames"));
     }
@@ -1596,7 +1612,7 @@ pub fn encode_sequence(
             }
         }
 
-        let ch = rasterize_frame(atlas, mesh, frame, Some(bbox), options.harmonic_gutter);
+        let ch = rasterize_frame(atlas, frame, Some(bbox), options.harmonic_gutter)?;
         for (pi, p) in atlas.panels.iter().enumerate() {
             let block_len = p.w * p.h;
             let scan = &panel_scans[pi];
@@ -2128,6 +2144,7 @@ pub fn analyze_wrinkle_spectrum(
     frame_index: usize,
     prev_frame_index: Option<usize>,
 ) -> Result<WrinkleDiagnosticsReport, GeometryVideoError> {
+    check_raster_mesh(atlas, mesh)?;
     if frame.len() != atlas.vertices {
         return Err(GeometryVideoError::InvalidDimensions(
             "frame vertex count mismatch".to_string(),
@@ -2143,8 +2160,10 @@ pub fn analyze_wrinkle_spectrum(
     let mut cur = frame.to_vec();
     let mut prev = prev_frame.map(<[_]>::to_vec);
     panel_residuals(atlas, &mut cur, prev.as_deref_mut())?;
-    let ch_cur = rasterize_frame(atlas, mesh, &cur, None, true);
-    let ch_prev = prev.map(|points| rasterize_frame(atlas, mesh, &points, None, true));
+    let ch_cur = rasterize_frame(atlas, &cur, None, true)?;
+    let ch_prev = prev
+        .map(|points| rasterize_frame(atlas, &points, None, true))
+        .transpose()?;
 
     let mut panel_reports = Vec::with_capacity(atlas.panels.len());
     let mut sum_hf = 0.0;
@@ -2324,6 +2343,7 @@ pub fn export_luma3w_y4m_10bit(
     fps: u32,
     y4m_filename: &str,
 ) -> Result<(Vec<u8>, Luma3wSidecar), GeometryVideoError> {
+    check_raster_mesh(atlas, mesh)?;
     if frames.is_empty() {
         return Err(GeometryVideoError::EmptyInput("frames"));
     }
@@ -2350,7 +2370,7 @@ pub fn export_luma3w_y4m_10bit(
 
     for frame in frames {
         y4m.extend_from_slice(b"FRAME\n");
-        let ch = rasterize_frame(atlas, mesh, frame, Some(bbox), true);
+        let ch = rasterize_frame(atlas, frame, Some(bbox), true)?;
         for y in 0..video_h {
             let row = y * atlas.width;
             for plane in &ch {
@@ -2483,6 +2503,58 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0_f64, f64::max);
         assert!(max_err < 1e-12, "max 2D DCT/IDCT error = {max_err}");
+    }
+
+    #[test]
+    fn standalone_raster_preserves_the_cut_for_reencoding_and_diagnostics() {
+        let (mesh, flat_uv, frames) = synthetic_two_panel_garment();
+        let atlas = build_pattern_atlas(&mesh, &flat_uv, 48, 32, None).unwrap();
+        let opts = GeometryVideoOptions::default();
+        let (file, _) = encode_and_verify_sequence(&atlas, &mesh, &frames[..2], opts).unwrap();
+        let (decoded, poses) = decode_standalone_zlib(&mesh, &file).unwrap();
+        let (second, report) = encode_and_verify_sequence(&decoded, &mesh, &poses, opts).unwrap();
+        assert!(report.mean_rms_mm < 1.5, "{report:?}");
+        let (again, _) = decode_standalone_zlib(&mesh, &second).unwrap();
+        assert_eq!(again.seam_pairs, atlas.seam_pairs);
+        let spectrum =
+            analyze_wrinkle_spectrum(&decoded, &mesh, &poses[1], Some(&poses[0]), 1, Some(0))
+                .unwrap();
+        assert_eq!(spectrum.panels.len(), mesh.panels.len());
+        let (video, _) = export_luma3w_y4m_10bit(&decoded, &mesh, &poses, 30, "cut.y4m").unwrap();
+        assert!(video[video.len() - 48 * 32 * 6..].iter().any(|&v| v != 0));
+    }
+
+    #[test]
+    fn raster_consumers_reject_changed_triangles_before_sampling() {
+        let (mut mesh, uv, frames) = synthetic_two_panel_garment();
+        let atlas = build_pattern_atlas(&mesh, &uv, 48, 32, None).unwrap();
+        mesh.triangles.reverse();
+        let opts = GeometryVideoOptions::default();
+        assert!(encode_sequence(&atlas, &mesh, &frames[..1], opts).is_err());
+        assert!(analyze_wrinkle_spectrum(&atlas, &mesh, &frames[0], None, 0, None).is_err());
+        mesh.triangles.clear();
+        assert!(export_luma3w_y4m_10bit(&atlas, &mesh, &frames[..1], 30, "cut.y4m").is_err());
+    }
+
+    #[test]
+    fn unsampled_panel_can_transport_only_a_constant() {
+        let (mesh, _, frames) = synthetic_two_panel_garment();
+        let flat = vec![[1.0, 2.0]; mesh.vertices];
+        let atlas = build_pattern_atlas(&mesh, &flat, 32, 32, None).unwrap();
+        let uniform = vec![[1.0, 2.0, 3.0]; mesh.vertices];
+        for fill in [false, true] {
+            let planes = rasterize_frame(&atlas, &uniform, None, fill).unwrap();
+            for p in &atlas.panels {
+                let i = p.y0 * atlas.width + p.x0;
+                assert_eq!([planes[0][i], planes[1][i], planes[2][i]], uniform[0]);
+            }
+            assert!(rasterize_frame(&atlas, &frames[0], None, fill).is_err());
+        }
+        let tiles = [(0, 0, 0, 4, 4), (1, 3, 3, 4, 4)];
+        assert!(matches!(
+            build_pattern_atlas_with_explicit_tiles(&mesh, &flat, 32, 32, &tiles, &[true]),
+            Err(GeometryVideoError::CorruptStream(_))
+        ));
     }
 
     #[test]

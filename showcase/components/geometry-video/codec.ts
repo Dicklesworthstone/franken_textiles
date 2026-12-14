@@ -78,8 +78,10 @@ export interface PatternAtlas {
   height: number;
   vertices: number;
   panels: PanelRect[];
-  /** Square-grid pitch in metres per panel, unavailable on decode-only tiles. */
+  /** Square-grid pitch in metres per panel. */
   meshPitchM: Float64Array;
+  /** Triangle slots and corner order used to compute the barycentric weights. */
+  readonly rasterTriangles: Uint32Array;
   /** Original flat 2D pattern coordinates [u0, v0, u1, v1, ...] in metres. */
   flatUv: Float32Array;
   /** Per-vertex continuous atlas coordinate strictly inside its panel tile's texel centers. */
@@ -456,9 +458,17 @@ export function buildPatternAtlasFromUv(
   const panels = tryPack(loScale) ?? tryPack(loScale * 0.95);
   if (!panels) throw new Error(`Cannot pack ${rawPanels.length} panels into ${width}×${height} atlas`);
 
-  const flatCopy = new Float32Array(n * 2);
-  for (let i = 0; i < n * 2; i++) flatCopy[i] = flatUv[i];
+  return rasterizePanels(mesh, flatUv, width, height, panels, { sewnFrame });
+}
 
+// Keep embedded tiles in wire order. Repacking quantized UVs can exchange
+// symmetric panels and change which coefficients belong to which piece.
+function rasterizePanels(
+  mesh: GarmentMeshDescriptor, flatUv: ArrayLike<number>, width: number, height: number,
+  panels: PanelRect[], orientation: { sewnFrame?: ArrayLike<number> } | { flags: Uint8Array },
+): PatternAtlas {
+  const n = mesh.vertices;
+  const flatCopy = Float32Array.from(flatUv);
   const vertU = new Float32Array(n);
   const vertV = new Float32Array(n);
   const vertPanel = new Int16Array(n).fill(-1);
@@ -475,7 +485,10 @@ export function buildPatternAtlasFromUv(
     }
     for (let ly = 0; ly < p.h; ly++) {
       const row = (p.y0 + ly) * width + p.x0;
-      for (let lx = 0; lx < p.w; lx++) texelPanel[row + lx] = pi;
+      for (let lx = 0; lx < p.w; lx++) {
+        if (texelPanel[row + lx] !== -1) throw new Error("Overlapping panel tiles");
+        texelPanel[row + lx] = pi;
+      }
     }
   }
   for (let v = 0; v < n; v++) {
@@ -601,11 +614,12 @@ export function buildPatternAtlasFromUv(
   }
 
   const seams = seamsInWireOrder(mesh);
-  const seamReversed = new Uint8Array(seams.length);
+  const sewnFrame = "flags" in orientation ? undefined : orientation.sewnFrame;
+  const seamReversed = "flags" in orientation ? orientation.flags : new Uint8Array(seams.length).fill(1);
+  if (seamReversed.length !== seams.length) throw new Error("Embedded seam count does not match mesh.seams");
   const pairBuf: number[] = [];
   for (const [si, seam] of seams.entries()) {
     const len = Math.min(seam.side_a.length, seam.side_b.length);
-    let reverse = true;
     if (sewnFrame && len > 0) {
       let fwdSum = 0, revSum = 0;
       for (let k = 0; k < len; k++) {
@@ -616,11 +630,10 @@ export function buildPatternAtlasFromUv(
         revSum += Math.hypot(sewnFrame[a] - sewnFrame[br], sewnFrame[a + 1] - sewnFrame[br + 1], sewnFrame[a + 2] - sewnFrame[br + 2]);
       }
       if (!Number.isFinite(fwdSum) || !Number.isFinite(revSum)) throw new Error("Non-finite sewn seam distance");
-      reverse = revSum <= fwdSum;
+      seamReversed[si] = revSum <= fwdSum ? 1 : 0;
     }
-    seamReversed[si] = reverse ? 1 : 0;
     for (let k = 0; k < len; k++) {
-      pairBuf.push(seam.side_a[k], reverse ? seam.side_b[len - 1 - k] : seam.side_b[k]);
+      pairBuf.push(seam.side_a[k], seam.side_b[seamReversed[si] ? len - 1 - k : k]);
     }
   }
 
@@ -629,6 +642,7 @@ export function buildPatternAtlasFromUv(
     height,
     vertices: n,
     panels,
+    rasterTriangles: Uint32Array.from(tris),
     meshPitchM: doubleArea.map((area, i) => faceCount[i] ? Math.sqrt(area / faceCount[i]) : 0),
     flatUv: flatCopy,
     vertU,
@@ -669,6 +683,12 @@ export function rasterizeFrame(
   harmonicGutter: boolean,
 ): [Float32Array, Float32Array, Float32Array] {
   const { width, height, panels, texelMask, texelTri, texelBary, gutterSeed, skirtMask, skirtTri, skirtBary } = atlas;
+  const tris = atlas.rasterTriangles;
+  if (mesh.vertices !== atlas.vertices || frame.length !== atlas.vertices * 3 ||
+      tris.length !== mesh.triangles.length) throw new Error("Frame or triangle count does not match atlas");
+  for (let i = 0; i < tris.length; i++) {
+    if (tris[i] !== mesh.triangles[i]) throw new Error("Triangle order does not match atlas");
+  }
   const total = width * height;
   const chX = new Float32Array(total);
   const chY = new Float32Array(total);
@@ -681,8 +701,6 @@ export function rasterizeFrame(
     chY[i] = bbox ? Math.max(0, Math.min(1, (y - bbox.min[1]) * invY)) : y;
     chZ[i] = bbox ? Math.max(0, Math.min(1, (z - bbox.min[2]) * invZ)) : z;
   }
-  const tris = mesh.triangles;
-
   for (let i = 0; i < total; i++) {
     if (!texelMask[i]) continue;
     const t = texelTri[i];
@@ -739,6 +757,20 @@ export function rasterizeFrame(
           }
         }
       }
+    }
+  }
+  // A seeded tile is flood-filled to every corner. Quantization may leave
+  // no triangle samples, in which case only a constant can be recovered.
+  for (const p of panels) {
+    if (gutterSeed[p.y0 * width + p.x0] >= 0) continue;
+    const i = 3 * p.lo;
+    for (let j = i + 3; j < 3 * p.hi; j += 3) {
+      if (frame[j] !== frame[i] || frame[j + 1] !== frame[i + 1] || frame[j + 2] !== frame[i + 2]) {
+        throw new Error(`No triangle samples for panel '${p.name}'`);
+      }
+    }
+    for (let y = p.y0; y < p.y0 + p.h; y++) {
+      for (let x = p.x0; x < p.x0 + p.w; x++) store(y * width + x, frame[i], frame[i + 1], frame[i + 2]);
     }
   }
   return [chX, chY, chZ];
@@ -1559,56 +1591,7 @@ function buildPatternAtlasWithExplicitTiles(
     const dv = Math.max(vMax - vMin, 1e-5);
     panels.push({ name, lo, hi, x0, y0, w, h, uMin, vMin, scaleX: (w - 1) / du, scaleY: (h - 1) / dv });
   }
-  const vertU = new Float32Array(n);
-  const vertV = new Float32Array(n);
-  const vertPanel = new Int16Array(n).fill(-1);
-  for (let pi = 0; pi < panels.length; pi++) {
-    const p = panels[pi];
-    for (let v = p.lo; v < p.hi; v++) {
-      if (vertPanel[v] >= 0) throw new Error(`Vertex ${v} is covered by more than one panel`);
-      vertU[v] = p.x0 + 0.5 + (flatUv[v * 2] - p.uMin) * p.scaleX;
-      vertV[v] = p.y0 + 0.5 + (flatUv[v * 2 + 1] - p.vMin) * p.scaleY;
-      vertPanel[v] = pi;
-    }
-  }
-  for (let v = 0; v < n; v++) {
-    if (vertPanel[v] < 0) throw new Error(`Vertex ${v} is not covered by any panel`);
-  }
-  const seams = seamsInWireOrder(mesh);
-  if (seamReversed.length !== seams.length) {
-    throw new Error("Embedded seam count does not match mesh.seams");
-  }
-  const pairBuf: number[] = [];
-  for (const [si, seam] of seams.entries()) {
-    const len = Math.min(seam.side_a.length, seam.side_b.length);
-    const rev = seamReversed[si] !== 0;
-    for (let k = 0; k < len; k++) {
-      pairBuf.push(seam.side_a[k], rev ? seam.side_b[len - 1 - k] : seam.side_b[k]);
-    }
-  }
-  const total = width * height;
-  return {
-    width,
-    height,
-    vertices: n,
-    panels,
-    meshPitchM: new Float64Array(panels.length),
-    flatUv,
-    vertU,
-    vertV,
-    vertPanel,
-    texelMask: new Uint8Array(total),
-    texelPanel: new Int16Array(total).fill(-1),
-    texelTri: new Int32Array(total).fill(-1),
-    texelBary: new Float32Array(total * 3),
-    gutterSeed: new Int32Array(total).fill(-1),
-    skirtMask: new Uint8Array(total),
-    skirtTri: new Int32Array(total).fill(-1),
-    skirtBary: new Float32Array(total * 3),
-    seamPairs: new Int32Array(pairBuf),
-    seamReversed,
-    fillFraction: 0,
-  };
+  return rasterizePanels(mesh, flatUv, width, height, panels, { flags: seamReversed });
 }
 
 /** Encode a cloth sequence into a real, decodable `.ftxgv` v2 Per-Panel 2D-DCT + Temporal-DPCM bitstream. */

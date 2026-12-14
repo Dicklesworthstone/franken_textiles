@@ -73,6 +73,11 @@ test("FTGV panel tiles and seam flags follow Rust UTF-8 order across Unicode pla
   const rewired = structuredClone(mesh);
   rewired.seams["edgeＡ"].side_a.reverse();
   assert.throws(() => codec.encodeSequenceStream(atlas, rewired, [flat], settings), /seam/i);
+  // Two valid name indices still cannot own the same texels.
+  const secondTile = 48 + 20 + 4 * mesh.vertices + 2 + 10;
+  const overlap = bytes.slice();
+  overlap.fill(0, secondTile + 2, secondTile + 6);
+  assert.throws(() => codec.decodeStandaloneStream(mesh, overlap), /overlapping/i);
 });
 
 test("FTGV refuses invalid panel, triangle and seam references before typed-array conversion", async () => {
@@ -94,6 +99,41 @@ test("FTGV refuses invalid panel, triangle and seam references before typed-arra
   assert.throws(() => build({ ...meta, triangles: [0, 1, meta.vertices] }), /triangle/i);
   assert.throws(() => codec.buildPatternAtlas(meta, frames[0], 32, 32, frames.at(-1).subarray(3)), /sewn/i);
   assert.throws(() => codec.buildPatternAtlasFromUv(meta, new Float32Array(2)), /flat_uv/i);
+});
+
+test("standalone garment tiles support another compression pass and wrinkle inspection", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const options = { bits: 12, freqCutoff: 1, harmonicGutter: true, simulate420: false, weldSeams: true, embedFlatUv: true };
+  for (const name of ["bolero", "trousers"]) {
+    const { meta } = await loadExhibit(name);
+    const raw = inflateSync(await readFile(join(showcaseRoot, `public/exhibits/${name}.ftxgv`)));
+    const { atlas, frames } = codec.decodeStandaloneStream(meta, raw);
+    const last = frames.at(-1);
+    const { bytes } = codec.encodeSequenceStream(atlas, meta, [last], options);
+    const { atlas: rebuilt, frames: [again] } = codec.decodeStandaloneStream(meta, bytes);
+    const rms = 1000 * Math.sqrt(again.reduce((s, v, i) => s + (v - last[i]) ** 2, 0) / meta.vertices);
+    assert.ok(rms < 1, `${name} lost its shape in a second pass (${rms} mm RMS)`);
+    assert.deepEqual(rebuilt.seamPairs, atlas.seamPairs);
+    const spectrum = codec.analyzeWrinkleSpectrum(atlas, meta, last, frames.at(-2), frames.length-1, frames.length-2);
+    assert.equal(spectrum.panels.length, Object.keys(meta.panels).length);
+    const bounds = codec.computeSequenceBBox([last], meta.vertices);
+    const preview = codec.encodeDecodeFrame(atlas, meta, last, bounds, options);
+    assert.ok(preview.rmsMm < 1);
+  }
+});
+
+test("raster consumers reject in-place triangle edits even at the same vertex count", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const { meta, frames } = await loadExhibit("bolero");
+  const end = frames.at(-1);
+  const atlas = codec.buildPatternAtlas(meta, frames[0], 64, 64, end);
+  const options = { bits: 12, freqCutoff: 1, harmonicGutter: true, simulate420: false, weldSeams: true };
+  const bounds = codec.computeSequenceBBox([end], meta.vertices);
+  meta.triangles.reverse();
+  assert.throws(() => codec.encodeSequenceStream(atlas, meta, [end], options), /triangle/i);
+  assert.throws(() => codec.encodeDecodeFrame(atlas, meta, end, bounds, options), /triangle/i);
+  meta.triangles.length = 0;
+  assert.throws(() => codec.analyzeWrinkleSpectrum(atlas, meta, end, null, 0), /triangle/i);
 });
 
 test("preview coefficient precision matches the encoded stream at each bit depth", async () => {
@@ -1477,6 +1517,13 @@ test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN 
     shiftedUv[v * 2 + 1] = 10_000 + boleroAtlas.flatUv[v * 2 + 1] * 1e-6;
   }
   const shiftedAtlas = codec.buildPatternAtlasFromUv(meta, shiftedUv, 32, 32, shiftedFrames[1]);
+  for (const fill of [false, true]) {
+    const planes = codec.rasterizeFrame(shiftedAtlas, meta, shiftedFrames[0], null, fill);
+    for (const p of shiftedAtlas.panels) {
+      for (const channel of planes) assert.equal(channel[p.y0 * 32 + p.x0], 10_000);
+    }
+    assert.throws(() => codec.rasterizeFrame(shiftedAtlas, meta, frames[0], null, fill), /no triangle samples/i);
+  }
   const encShifted = codec.encodeSequenceStream(shiftedAtlas, meta, shiftedFrames, {
     freqCutoff: 0.7, bits: 12, harmonicGutter: true, simulate420: false, weldSeams: true, embedFlatUv: true,
   });
