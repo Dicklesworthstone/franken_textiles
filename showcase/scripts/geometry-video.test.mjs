@@ -46,12 +46,68 @@ async function loadExhibit(name) {
   return { meta, frames, rawBytes: bin.byteLength };
 }
 
+test("FTGV panel tiles and seam flags follow Rust UTF-8 order across Unicode planes", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  // Fullwidth A sorts before the spool in UTF-8, after its leading UTF-16 surrogate.
+  const mesh = {
+    vertices: 6, triangles: [0, 1, 2, 3, 4, 5],
+    panels: { "cut🧵": [3, 6], "cutＡ": [0, 3] },
+    seams: {
+      "edge🧵": { side_a: [1, 2], side_b: [5, 4] },
+      "edgeＡ": { side_a: [0, 1], side_b: [3, 4] },
+    },
+  };
+  const flat = Float32Array.of(0,0,0, 1,0,0, 0,0,1, 2,0,0, 3,0,0, 2,0,1);
+  const sewn = flat.slice();
+  sewn.set(flat.subarray(0, 9), 9);
+  const atlas = codec.buildPatternAtlas(mesh, flat, 32, 32, sewn);
+  const settings = { bits: 12, freqCutoff: 1, harmonicGutter: true, weldSeams: true, embedFlatUv: true };
+  const { bytes } = codec.encodeSequenceStream(atlas, mesh, [flat, sewn], settings);
+  for (const layout of [atlas, codec.decodeStandaloneStream(mesh, bytes).atlas]) {
+    assert.deepEqual(Array.from(layout.panels, p => p.name), ["cutＡ", "cut🧵"]);
+    assert.deepEqual([...layout.seamReversed], [0, 1]);
+    assert.deepEqual([...layout.seamPairs], [0, 3, 1, 4, 1, 4, 2, 5]);
+  }
+  const renamed = { ...mesh, panels: { back: [0, 3], "cut🧵": [3, 6] } };
+  assert.throws(() => codec.encodeSequenceStream(atlas, renamed, [flat], settings), /panel/i);
+  const rewired = structuredClone(mesh);
+  rewired.seams["edgeＡ"].side_a.reverse();
+  assert.throws(() => codec.encodeSequenceStream(atlas, rewired, [flat], settings), /seam/i);
+});
+
+test("FTGV refuses invalid panel, triangle and seam references before typed-array conversion", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const { meta, frames } = await loadExhibit("bolero");
+  const raw = inflateSync(await readFile(join(showcaseRoot, "public/exhibits/bolero.ftxgv")));
+  const build = mesh => codec.buildPatternAtlas(mesh, frames[0], 32, 32, frames.at(-1));
+  const key = Object.keys(meta.seams)[0];
+  for (const [side, index] of [["side_a", 2 ** 32], ["side_b", -1], ["side_b", 1.5], ["side_a", meta.vertices]]) {
+    const mesh = structuredClone(meta);
+    mesh.seams[key][side][0] = index;
+    assert.throws(() => build(mesh), /seam.*vertex/i);
+    assert.throws(() => codec.decodeStandaloneStream(mesh, raw), /seam.*vertex/i);
+  }
+  const panel = structuredClone(meta);
+  Object.values(panel.panels)[0][0] = -1;
+  assert.throws(() => build(panel), /panel/i);
+  assert.throws(() => codec.decodeStandaloneStream(panel, raw), /panel/i);
+  assert.throws(() => build({ ...meta, triangles: [0, 1, meta.vertices] }), /triangle/i);
+  assert.throws(() => codec.buildPatternAtlas(meta, frames[0], 32, 32, frames.at(-1).subarray(3)), /sewn/i);
+  assert.throws(() => codec.buildPatternAtlasFromUv(meta, new Float32Array(2)), /flat_uv/i);
+});
+
 test("preview coefficient precision matches the encoded stream at each bit depth", async () => {
   const codec = await loadTsModule("components/geometry-video/codec.ts");
   const { meta, frames } = await loadExhibit("bolero");
   const atlas = codec.buildPatternAtlas(meta, frames[0], 64, 64, frames.at(-1));
   const poses = [frames[0], frames.at(-2), frames.at(-1)];
   const box = codec.computeSequenceBBox(poses, meta.vertices);
+  for (const invalid of [{ bits: 7, freqCutoff: .65 }, { bits: 12, freqCutoff: NaN },
+    { bits: 12, freqCutoff: .019 }, { bits: 12, freqCutoff: 1.01 }]) {
+    const expected = invalid.bits === 7 ? /bit depth/ : /freqCutoff/;
+    assert.throws(() => codec.encodeDecodeFrame(atlas, meta, poses[0], box, invalid), expected);
+    assert.throws(() => codec.encodeSequenceStream(atlas, meta, poses, invalid), expected);
+  }
   for (const bits of [8, 10, 12, 16]) {
     const settings = { bits, freqCutoff: .65, harmonicGutter: true, simulate420: false, weldSeams: true };
     const preview = codec.createPreviewDecoder(atlas, meta, poses, box, settings);
