@@ -230,6 +230,73 @@ test("the VBD start limits closing edges at both coarse and fine spacing", async
   assert.deepEqual(errors, []);
 });
 
+test("large-strain energy, gradient and first VBD block agree on a cut triangle", async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  const results = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const l = 1 / 64, area = l * l / 2;
+    const pose = (a, b, c) => [0, 0, 0, a * l, 0, 0, b * l, c * l, 0];
+    const model = buildModel([0, 0, l, 0, 0, l], pose(1, 0, 1), [0, 1, 2],
+      { density: 0.2, material: orthotropic(400, 225, 0, 60), bending: 0 });
+    model.compressionModel = "principal";
+    const results = [];
+    for (const scale of [0, 400]) {
+      const sim = new ClothSim(device, model, {
+        iterations: 1, coarse: false, gravity: [0, 0, 0], strainRegularization: scale,
+      });
+      await sim.ready;
+      const k = scale * 300;
+      const energy = x => {
+        const f = i => [0, 1, 2].map(j => (x[i + j] - x[j]) / l);
+        const dot = (a, b) => a.reduce((v, s, i) => v + s * b[i], 0);
+        const u = (dot(f(3), f(3)) - 1) / 2, v = (dot(f(6), f(6)) - 1) / 2;
+        const shear = dot(f(3), f(6));
+        return area * ((400 * u ** 2 + 225 * v ** 2 + 60 * shear ** 2) / 2
+          + k / 6 * (u ** 2 + v ** 2 + shear ** 2 / 2) ** 3);
+      };
+      for (const [a, b, c] of [[1, 0, 1], [0.75, 0.125, 1.125], [0.875, 0, 1], [1.125, 0, 1]]) {
+        const x = pose(a, b, c);
+        sim.setPositions(x);
+        const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+        sim.encodePasses(pass, sim.passes.gradient);
+        pass.end();
+        device.queue.submit([enc.finish()]);
+        const g = new Float32Array(await readBuffer(device, sim.grad, sim.grad.size));
+        const d = 1e-8;
+        const diff = x.map((_, i) => {
+          const shifted = h => energy(x.map((v, j) => i === j ? v + h : v));
+          return (shifted(d) - shifted(-d)) / (2 * d) - g[i + Math.floor(i / 3)];
+        });
+        let blockError = 0;
+        if (b === 0) {
+          // The right-angle vertex moves first. Invert its in-plane 2×2 block independently.
+          const u = (a * a - 1) / 2, extra = k * u ** 4, s = area * u * (400 + extra);
+          const inertia = model.mass[0] / sim.dt ** 2 + Math.max(0, s) / l ** 2;
+          const shear = 60 + extra / 2;
+          const xx = inertia + (400 + 5 * extra + shear) * a ** 2 / 2;
+          const yy = inertia + (225 + extra + shear) / 2;
+          const xy = shear * a / 2, factor = (a * s / l) / (xx * yy - xy * xy);
+          sim.step();
+          const y = await sim.readPositions();
+          blockError = Math.hypot(y[0] - yy * factor, y[1] + xy * factor, y[2]);
+        }
+        results.push({ scale, a, b, energyError: Math.abs(g[3] + g[7] + g[11] - energy(x)),
+          gradientError: Math.max(...diff.map(Math.abs)), blockError });
+      }
+      sim.destroy();
+    }
+    device.destroy();
+    return results;
+  });
+  assert.deepEqual(errors, []);
+  for (const r of results) {
+    assert.ok(r.energyError < 1e-8 && r.gradientError < 2e-6 && r.blockError < 1e-8, JSON.stringify(r));
+  }
+});
+
 test("Rayleigh references follow the starting stretch and signed fold, including after a pose reset", async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const samples = await page.evaluate(async () => {

@@ -2,6 +2,67 @@
 
 Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-ruyy`). Owner of the GPU path: GoldenFalcon.
 
+## Resisting local panel collapse in motion (ftx-h1l6, ftx-2nny)
+
+The linen bolero lost almost half the length of a back triangle during
+the return from a wave. Restoring full compression resistance reduced the
+peak shortening from 48.08% to 11.00% but increased peak extension from
+16.25% to 19.55%. An intermediate factor of √0.05 still gave 16.93%
+extension. Both used the same opening and discrete hinges.
+
+For cloth given a preview compression factor `c` by `legacyCompression`,
+let `q = E:E = E11² + E22² + γ12²/2` in raw Green strain. The GPU adds
+`A k q³/6` to the energy with cut area `A` and `k = √(Q11 Q22)/c²` in N/m.
+This numerical choice leaves the linear tangent unchanged. Compared with
+the trial `A √(Q11 Q22) q²/(4c)`, the extra stress is smaller by a factor
+of `q/c` when `q < c`. NeDO uses the energy and gradient, and the block solve
+uses the same gradient and its strain Hessian. Damping, the authored
+material fields, the trained weights and production IPC are unchanged.
+This does not guarantee against inversion or establish a textile property.
+
+On the 1,066-vertex bolero, each comparison started at an identical checked
+IPC state for that cloth. Over 120 rest, lift, wave and return frames, the
+following extrema compare `9f3c2eab` with the sixth-order preview. Shortening
+and extension are positive magnitudes relative to cut lengths. The p95
+column is the maximum over time of area-weighted p95 extension.
+
+| Cloth | Shortening % | Extension % | p95 % | Peak speed m/s | Minimum sampled vertex gap mm |
+|---|---:|---:|---:|---:|---:|
+| Linen | 48.08 → 14.23 | 16.25 → 14.83 | 4.90 → 5.01 | 2.111 → 1.863 | 1.928 → 1.944 |
+| Cotton shirting | 26.44 → 12.52 | 16.07 → 14.23 | 4.65 → 4.70 | 1.896 → 1.595 | 1.958 → 1.956 |
+| Silk | 29.61 → 12.21 | 15.65 → 13.80 | 4.34 → 4.42 | 1.947 → 1.624 | 1.702 → 1.899 |
+
+Peak extension fell but p95 rose slightly in all three. At frame 101 the
+linen back triangle 237 retained 96.60% of cut area, up from 53.05%.
+Over linen frames 47–119, the mean of per-frame area-weighted RMS length
+changes across both principal directions fell from 2.49% to 2.10%.
+The mean median angle between adjacent faces stayed at 13.1°. The quartic
+trial brought that angle down to 12.7° and raised silk p95 to 4.82%.
+The sixth-order response kept the median angle closer to the control.
+All three final runs had zero detected self-crossings, inside vertices or
+grid overflows. Swept contact and the drawn shell remain separate checks.
+An 18-frame silk NeDO run also passed. The guard retained improvements
+in 89 of 90 substeps. The dolman had a three-frame smoke check only.
+
+The principal secant reuses its two blend evaluations. Opposite hinge
+corners skip endpoint projections. Independent vertices of each colour
+run in degree order, keeping storage barriers between updates. Only a
+vertex with an inactive self plane needs a second activation scan.
+
+On an 8-vCPU AMD EPYC-Milan guest, Chromium 159.0.8154.6 SwiftShader,
+16 alternating paired trials timed one 1/300 s step with 14 VBD sweeps
+and frame readback after two warm-ups. Each reset linen frame 58 to zero
+velocity on the stationary raised form. Median time went from 478.65 ms
+(455.1–557.2) to 451.05 ms (423.1–501.3). With the extra energy off it
+was 444.15 ms (414.5–471.1), with the same position bytes as the original
+on that step. This is a software adapter benchmark. Physical GPU frame
+rates and NeDO throughput remain unmeasured.
+
+Reproduce from `showcase/` with `LIVE_IPC_START=1 LIVE_CLOTH=linen LIVE_SECONDS=2 LIVE_AUDIT_EVERY_FRAME=1 node --test --test-name-pattern="follows a scripted pose" scripts/live-engine.test.mjs`.
+Repeat with `shirting` and `silk`. Set `LIVE_OPTIONS='{"strainRegularization":0}'`
+for the unregularized control. `LIVE_MOTION_DUMP` saves all audited XYZ
+positions in frame and vertex order as f32 metres to a new file.
+
 ## Drape reality check, 2026-12-11
 
 The most visible replay defect was introduced **after** simulation. The last trouser frame had

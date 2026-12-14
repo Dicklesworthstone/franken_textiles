@@ -14,7 +14,7 @@
 // The incremental potential is the production solver's discretisation (crates/ftx-drape/src/elements.rs:
 // `MembraneElement::local_with_model` gradient with axis-aligned or principal-strain compression softening,
 // `Hinge::local_with_model` gradient, quadratic or Discrete Shells, and `ElasticSegment::local` gradient),
-// in f32, chosen by the export's models.
+// in f32. The optional preview penalty acts on raw membrane strain in TRI and VBD only.
 // Body contact follows upstream NeDO (a plane per vertex and a penalty), not the production IPC barrier: a body
 // that overtakes a vertex within one substep yields a restoring force instead of an infeasible start.
 // No float atomics: elements write their per-vertex forces, vertices gather them through a CSR.
@@ -52,11 +52,11 @@ fn frictionPotential(y: f32, eps: f32) -> f32 { if (y < eps) { return y * y / ep
 // needs the gradient): the C² tanh blend φ applied to the eigenvalues of the 2×2 Green strain through the spectral
 // formula, with its Fréchet derivative from projectors and the first divided difference of φ.
 const PRINCIPAL = /* wgsl */ `
-// φ(e), φ'(e) of the blend (compression.rs scalar)
-fn blend(e: f32, r: f32, delta: f32) -> vec2f {
-  if (e >= 0.0 || r >= 1.0) { return vec2f(e, 1.0); }
+// φ(e), φ'(e) and the negative branch's tanh, reused in the exact secant.
+fn blend(e: f32, r: f32, delta: f32) -> vec3f {
+  if (e >= 0.0 || r >= 1.0) { return vec3f(e, 1.0, 0.0); }
   let t = tanhs(e / delta);
-  return vec2f(r * e + (1.0 - r) * delta * t, r + (1.0 - r) * (1.0 - t * t));
+  return vec3f(r * e + (1.0 - r) * delta * t, r + (1.0 - r) * (1.0 - t * t), t);
 }
 fn gaussPair(node: f32, weight: f32, half: f32, lo: f32, gap: f32, r: f32, delta: f32) -> f32 {
   var s = 0.0;
@@ -69,7 +69,7 @@ fn gaussPair(node: f32, weight: f32, half: f32, lo: f32, gap: f32, r: f32, delta
 }
 // First divided difference (φ(hi) − φ(lo))/(hi − lo), as compression.rs divided()[0]: Gauss quadrature of φ' over
 // the negative part when the eigenvalues are close (or the negative part short), else the exact secant.
-fn slopeOf(mean: f32, radius: f32, r: f32, delta: f32) -> f32 {
+fn slopeOf(mean: f32, radius: f32, r: f32, delta: f32, tl: f32, th: f32) -> f32 {
   let lo = mean - radius; let hi = mean + radius; let gap = 2.0 * radius;
   if (gap <= 0.05 * delta || (hi >= 0.0 && -lo <= 0.05 * delta)) {
     let end = select(1.0, -lo / gap, hi > 0.0);
@@ -80,8 +80,7 @@ fn slopeOf(mean: f32, radius: f32, r: f32, delta: f32) -> f32 {
       + gaussPair(0.9602898564975363, 0.1012285362903763, half, lo, gap, r, delta);
     return s + (1.0 - end) + end * r;
   }
-  let tl = tanhs(lo / delta);
-  if (hi < 0.0) { return r + (1.0 - r) * delta * (tanhs(hi / delta) - tl) / gap; }
+  if (hi < 0.0) { return r + (1.0 - r) * delta * (th - tl) / gap; }
   return r + (1.0 - r) * (hi / gap - (delta / gap) * tl);
 }
 fn voigt2(m: mat2x2f) -> vec3f { return vec3f(m[0][0], m[1][1], m[0][1] + m[1][0]); }
@@ -98,7 +97,7 @@ fn principalSoften(e: vec3f, r: f32, delta: f32) -> Soft {
   let lower = blend(lo, r, delta);
   if (radius == 0.0) { return Soft(vec3f(lower.x, lower.x, 0.0), lower.y * identity); }
   let upper = blend(hi, r, delta);
-  let slope = slopeOf(mean, radius, r, delta);
+  let slope = slopeOf(mean, radius, r, delta, lower.z, upper.z);
   let a = 0.5 * (lower.x + upper.x);
   let u = diff / radius; let v = shear / radius;
   let p1 = mat2x2f(0.5 * (1.0 + u), 0.5 * v, 0.5 * v, 0.5 * (1.0 - u));   // projector on the upper eigenvector
@@ -188,7 +187,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       psi += area * dot(sigD, deff) / 6.0;
     }
     // stress pulled back to the raw strain: Σ_r σ_r ∂Φ_r/∂e_p
-    let sr = area * vec3f(dot(sigTot, soft.jac[0]), dot(sigTot, soft.jac[1]), dot(sigTot, soft.jac[2]));
+    var sr = area * vec3f(dot(sigTot, soft.jac[0]), dot(sigTot, soft.jac[1]), dot(sigTot, soft.jac[2]));
+    // Preview regularization Ak(E:E)³/6 on raw Green strain. e.z is engineering shear.
+    // Each corner contributes one third of the energy to the NeDO objective.
+    if (gb.w > 0.0) {
+      let g = vec3f(e.xy, 0.5 * e.z);
+      let q = dot(e, g);
+      let w = area * gb.w * q * q;
+      sr += w * g;
+      psi += w * q / 18.0;
+    }
     triForce[3u * t] = vec4f(sr.x * g0.x * f1 + sr.y * g0.y * f2 + sr.z * (g0.x * f2 + g0.y * f1), psi);
     triForce[3u * t + 1u] = vec4f(sr.x * g1.x * f1 + sr.y * g1.y * f2 + sr.z * (g1.x * f2 + g1.y * f1), psi);
     triForce[3u * t + 2u] = vec4f(sr.x * g2.x * f1 + sr.y * g2.y * f2 + sr.z * (g2.x * f2 + g2.y * f1), psi);
@@ -617,7 +625,7 @@ fn membrane(t: u32, c: u32) -> Blk {
     let deff = eff - xSnap[C.n + t].xyz;
     sig += rMem * vec3f(dot(m0.xyz, deff), dot(m1.xyz, deff), dot(m2.xyz, deff));
   }
-  let s = area * vec3f(dot(sig, jac[0]), dot(sig, jac[1]), dot(sig, jac[2]));
+  var s = area * vec3f(dot(sig, jac[0]), dot(sig, jac[1]), dot(sig, jac[2]));
   let gc = select(select(g2, g1, c == 1u), g0, c == 0u);
   // ∂e_p/∂x_c for p = 0, 1, 2
   let j0 = gc.x * f1; let j1 = gc.y * f2; let j2 = gc.x * f2 + gc.y * f1;
@@ -625,9 +633,17 @@ fn membrane(t: u32, c: u32) -> Blk {
   let q0 = vec3f(dot(m0.xyz, jac[0]), dot(m1.xyz, jac[0]), dot(m2.xyz, jac[0]));
   let q1 = vec3f(dot(m0.xyz, jac[1]), dot(m1.xyz, jac[1]), dot(m2.xyz, jac[1]));
   let q2 = vec3f(dot(m0.xyz, jac[2]), dot(m1.xyz, jac[2]), dot(m2.xyz, jac[2]));
-  let cs = ((1.0 + rMem) * area) * mat3x3f(vec3f(dot(jac[0], q0), dot(jac[1], q0), dot(jac[2], q0)),
+  var cs = ((1.0 + rMem) * area) * mat3x3f(vec3f(dot(jac[0], q0), dot(jac[1], q0), dot(jac[2], q0)),
                           vec3f(dot(jac[0], q1), dot(jac[1], q1), dot(jac[2], q1)),
                           vec3f(dot(jac[0], q2), dot(jac[1], q2), dot(jac[2], q2)));
+  // Same elastic correction as TRI. Its strain Hessian is PSD and zero at rest.
+  if (gb.w > 0.0) {
+    let g = vec3f(e.xy, 0.5 * e.z);
+    let q = dot(e, g);
+    let akq = area * gb.w * q;
+    s += (akq * q) * g;
+    cs += akq * (q * mat3x3f(I3[0], I3[1], 0.5 * I3[2]) + 4.0 * outer(g, g));
+  }
   let jm = mat3x3f(j0, j1, j2);
   let geo = s.x * gc.x * gc.x + s.y * gc.y * gc.y + 2.0 * s.z * gc.x * gc.y;
   return Blk(s.x * j0 + s.y * j1 + s.z * j2, jm * cs * transpose(jm) + max(geo, 0.0) * I3);
@@ -655,11 +671,12 @@ fn hinge(h: u32, j: u32) -> Blk {
       if (prev.y != 0.0) { dStep = vbdWrapPi(theta - prev.x); rEff = rBend; }
     }
     let gt2 = n0 * (l / a0); let gt3 = n1 * (l / a1);
-    let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
-    var dth = gt3;
-    if (j == 0u) { dth = -(1.0 - t0) * gt2 - (1.0 - t1) * gt3; }
-    else if (j == 1u) { dth = -t0 * gt2 - t1 * gt3; }
-    else if (j == 2u) { dth = gt2; }
+    var dth = select(gt3, gt2, j == 2u);
+    if (j < 2u) {
+      let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
+      if (j == 0u) { dth = -(1.0 - t0) * gt2 - (1.0 - t1) * gt3; }
+      else { dth = -t0 * gt2 - t1 * gt3; }
+    }
     dth = k.y * dth;
     return Blk(k.x * ((theta - k.z) + rEff * dStep) * dth, ((1.0 + rEff) * k.x) * outer(dth, dth));
   }
@@ -752,6 +769,9 @@ fn relax(i: u32) {
   // from colour-start xSnap with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent
   // updates across same-colour colliding layers are race-free.
   let ks = P.c.z; let muS = P.b.w;
+  // Only inactive planes can enter the active set. Most vertices have no
+  // opposing cloth, so avoid walking all their edge slots a second time.
+  var recheckSelf = false;
   if ((C.flags & 4u) != 0u) {
     // The grid fills a point's tightest plane first. A second normal
     // cannot be present after an empty slot, even on a pinched edge.
@@ -762,6 +782,7 @@ fn relax(i: u32) {
       let sr = contact[q + 1u].w;  // per-pair rest-excluded radius
       let sd = dot(sn, xi - selfTriPointSnap(q));
       if (sd < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); }
+      else { recheckSelf = true; }
       let lamS = contact[q + 2u].w;
       if (lamS > 0.0 && muS > 0.0) {
         let uRel = (xi - xPrev[i].xyz) - selfTriDispSnap(q);
@@ -784,6 +805,7 @@ fn relax(i: u32) {
         let w = selfWeight(qe, inc[slot], i);
         let d = dot(pe.xyz, mix(xSnap[o].xyz, xi, w) - selfTriPointSnap(qe));
         if (d < pe.w) { f += w * ks * (pe.w - d) * pe.xyz; H += (2.0 * w * ks) * outer(pe.xyz, pe.xyz); }
+        else { recheckSelf = true; }
         let lamS = contact[qe + 2u].w;
         if (lamS > 0.0 && muS > 0.0) {
           let uRel = mix(xSnap[o].xyz - xPrev[o].xyz, xi - xPrev[i].xyz, w) - selfTriDispSnap(qe);
@@ -805,6 +827,7 @@ fn relax(i: u32) {
       let bi = selfBary(k, i);
       let d = dot(pn.xyz, selfPointSnap(pSlot) - selfTriPointWithI(k, i, xi));
       if (d < pn.w) { f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); }
+      else { recheckSelf = true; }
       let lamS = contact[k + 2u].w;
       if (lamS > 0.0 && muS > 0.0) {
         let uRel = selfPointDispSnap(pSlot) - selfTriDispWithI(k, i, xi);
@@ -830,7 +853,7 @@ fn relax(i: u32) {
     let d = dot(nrm, 0.5 * (xi + x[inc[slot + 1u]].xyz) - ce.xyz);
     if (d >= r && d + 0.5 * dot(nrm, dx) < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); more = true; }
   }
-  if ((C.flags & 4u) != 0u) {
+  if (recheckSelf) {
     for (var sl = 0u; sl < SELF_SLOTS; sl++) {
       let q = selfPlane(SELF_SLOTS * i + sl);
       if (contact[q].w == 0.0) { break; }
@@ -1052,8 +1075,9 @@ fn main(@builtin(local_invocation_index) li: u32) {
       let start = select(r.x, r.z, odd);
       let count = select(r.y, r.w, odd);
       for (var j = li; j < count; j += 256u) { relax(topo[V.colourBase + start + j]); }
+      // These colour updates share only storage buffers. The workgroup
+      // arrays belong to the separate rigid-motion reductions.
       storageBarrier();
-      workgroupBarrier();
       // All same-colour contact reactions have finished reading the old
       // snapshot. Publish exactly those changes for the next colour.
       if (selfContact && (visit + 1u < V.colours || (!coarse && nextSweep))) {
@@ -1062,7 +1086,6 @@ fn main(@builtin(local_invocation_index) li: u32) {
           xSnap[i] = x[i];
         }
         storageBarrier();
-        workgroupBarrier();
       }
     }
     if (coarse) { translate(li, selfContact && nextSweep); }
@@ -1492,7 +1515,9 @@ export function colourVertices(n, tris, hinges, elastics) {
   for (let i = 0; i < n; i++) ranges[colour[i]][1]++;
   for (let c = 1; c < colours; c++) ranges[c][0] = ranges[c - 1][0] + ranges[c - 1][1];
   const fill = ranges.map(r => r[0]), order = new Uint32Array(n);
-  for (let i = 0; i < n; i++) order[fill[colour[i]]++] = i;
+  // Keep lanes with similar numbers of incident elements together within
+  // each independent colour. Neither colour order nor summation changes.
+  for (const i of byDegree) order[fill[colour[i]]++] = i;
   return { order, ranges, colour };
 }
 
@@ -1507,13 +1532,14 @@ export class ClothSim {
    * @param {GPUDevice} device
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
    * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, polish?:number, measure?:boolean, maxStep?:number,
-   *          gravity?:number[], limitPrediction?:boolean,
+   *          gravity?:number[], limitPrediction?:boolean, strainRegularization?:number,
    *          contact?:{radius:number, stiffness:number, friction:number, eps?:number},
    *          nedo?:{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number},
    *          selfContact?:object|null}} o
    *   solver: "vbd" (vertex block descent, the default) or "nedo" (the learned optimizer; needs `nedo` weights);
    *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
    *   limitPrediction: limit the initial VBD guess relative to rigid motion by maxStep and projected edge closure;
+   *   strainRegularization: dimensionless multiple of √(Q₁₁ Q₂₂) for principal materials, zero by default;
    *   polish: NeDO only, block-descent sweeps after the guarded NeDO passes (production's default NeDO hands its
    *   best iterate to a second-order polish; 0 = the neural passes alone); measure: NeDO only, also evaluate G after
    *   the polish (one more gradient pass per substep) so diagnostics() reports what the polish lowered G by;
@@ -1532,6 +1558,19 @@ export class ClothSim {
     }
     this.dt = o.dt ?? 1 / 300;
     this.solver = o.solver ?? "vbd";
+    this.strainRegularization = o.strainRegularization ?? 0;
+    if (this.strainRegularization !== 0) {
+      if (model.compressionModel !== "principal" || !positiveF32(this.strainRegularization)) {
+        throw new RangeError("Strain regularization needs principal compression and a positive finite scale");
+      }
+      this.strainStiffness = model.materials.map(({ q }) => {
+        const k = this.strainRegularization * Math.sqrt(q[0][0] * q[1][1]);
+        if (!positiveF32(q[0][0]) || !positiveF32(q[1][1]) || !positiveF32(k)) {
+          throw new RangeError("Strain regularization needs positive finite membrane stiffness");
+        }
+        return k;
+      });
+    }
     if (this.solver !== "vbd" && this.solver !== "nedo") throw new Error(`unknown cloth solver ${this.solver}`);
     if (this.solver === "nedo" && !o.nedo) throw new Error("the NeDO solver needs its weights (o.nedo)");
     this.iterations = o.iterations ?? (this.solver === "vbd" ? VBD_ITERATIONS : 5);
@@ -1754,6 +1793,7 @@ export class ClothSim {
       tri.set([model.tris[3 * t], model.tris[3 * t + 1], model.tris[3 * t + 2], model.triMat[t]], 4 * t);
       triG.set(model.triG.subarray(6 * t, 6 * t + 6), 8 * t);
       triG[8 * t + 6] = model.triArea[t];
+      if (this.strainStiffness) triG[8 * t + 7] = this.strainStiffness[model.triMat[t]]; // k, N/m
     }
     device.queue.writeBuffer(this.tri, 0, tri);
     device.queue.writeBuffer(this.triG, 0, triG);

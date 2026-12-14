@@ -18,6 +18,7 @@
 //                                                    block descent), LIVE_ITERS=n its passes or block-descent sweeps
 //                                                    per substep; cloth-cloth contact is on for both solvers;
 //                                                    LIVE_DUMP=path saves the final cloth, f32 xyz;
+//                                                    LIVE_MOTION_DUMP=path audits and saves every frame, f32 xyz in frame order;
 //                                                    LIVE_OPTIONS='{...}' engine options as JSON)
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
@@ -230,7 +231,9 @@ test("material strain distinguishes tension, shear, rigid rotation and collapse"
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, shortStart, everyFrame, ipcFrame, ipcStart }) => {
+  const motionPath = process.env.LIVE_MOTION_DUMP;
+  const everyFrame = !!motionPath || process.env.LIVE_AUDIT_EVERY_FRAME === "1";
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, motionDump, shortStart, everyFrame, ipcFrame, ipcStart }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
     const { skin, forwardKinematics, packTransforms, rayCrossing } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -303,6 +306,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const poses = [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
     const holdFrames = Math.ceil(0.15 * frames);
     const log = [];
+    const motion = motionDump ? [] : null;
     let finalAudit;
     let holdDriftMm = null;
     const t0 = performance.now();
@@ -334,6 +338,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         }
         if (engine.failure || engine.lost) throw Error(engine.failure ?? engine.lost.message);
         if (d.nonFinite || !x.every(Number.isFinite)) throw Error(`Nonfinite cloth at frame ${f}`);
+        if (motion) motion.push(Array.from(x));
         const audit = everyFrame || f === frames - 1 || f === ipcFrame ? auditFrame(x) : undefined;
         if (f === frames - 1) finalAudit = audit;
         const row = { frame: f, t: +engine.clothTime.toFixed(6), pose: name,
@@ -358,7 +363,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const saved = dump ? Array.from(await engine.sim.readPositions()) : null;
     const layerOffsetMm = engine.layerOffsetMm;
     engine.destroy();
-    return { log, ...finalAudit, frames, wall, vertices: model.n, overflow, x: saved, cloth: cloth.id,
+    return { log, ...finalAudit, frames, wall, vertices: model.n, overflow, x: saved, motion, cloth: cloth.id,
       layerOffsetMm, self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish };
 
     // Use the exact submitted pose while the poser is still at this frame.
@@ -458,15 +463,16 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
     ipcStart: process.env.LIVE_IPC_START === "1",
     ipcFrame: process.env.LIVE_IPC_FRAME === undefined ? null : Number(process.env.LIVE_IPC_FRAME),
-    everyFrame: process.env.LIVE_AUDIT_EVERY_FRAME === "1",
+    everyFrame, motionDump: !!motionPath,
     shortStart: process.env.LIVE_SHORT_START === "1" });
   assert.ok(!result.error, result.error);
-  if (process.env.LIVE_AUDIT_EVERY_FRAME === "1") {
+  if (everyFrame) {
     assert.equal(result.log.length, result.frames);
     assert.ok(result.log.every((r, i) => r.frame === i && Number.isFinite(r.audit?.minSignedMm)));
   }
   // LIVE_DUMP=path keeps the final cloth (solver vertices, f32 xyz) for a closer look at a failure
   if (process.env.LIVE_DUMP) writeFileSync(process.env.LIVE_DUMP, Buffer.from(Float32Array.from(result.x).buffer));
+  if (motionPath) writeFileSync(motionPath, Buffer.from(Float32Array.from(result.motion.flat()).buffer), { flag: "wx" });
   const gaps = result.log.map(r => r.clearanceMm).filter(Number.isFinite);
   const audited = result.log.filter(r => r.audit);
   console.log(`cloth ${result.cloth}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations${result.polish ? ` + ${result.polish} polish sweeps` : ""}: minimum sampled body plane gap ${gaps.length ? Math.min(...gaps) + " mm" : "unavailable"}; ` +

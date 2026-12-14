@@ -8,7 +8,7 @@
 // (`ftx-posable-body/1` header with `rig`, and its arrays) and the garment (`ftx-live-garment/1` from
 // WebDrapeSession.live_export, plus display topology).
 
-import { ClothSim } from "./cloth-gpu.mjs?prediction=4";
+import { ClothSim } from "./cloth-gpu.mjs?strain=1";
 import { legacyCompression } from "./cloth-mesh.mjs";
 import { BodyCollider } from "./body-gpu.mjs?contact=3"; // in-place swept grid
 import { parseFtxnedo } from "./nedo-weights.mjs";
@@ -346,7 +346,7 @@ export class LiveEngine {
    * @param {GPUAdapter} adapter
    * @param {{weights?: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
    *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, polish?: number, measure?: boolean, substeps?: number,
-   *   selfContact?: object|false|null, handContact?: boolean}} o
+   *   selfContact?: object|false|null, handContact?: boolean, strainRegularization?: number}} o
    *   solver: vertex block descent by default; NeDO (weights required) when asked for, guarded and polished by
    *   `polish` block-descent sweeps (cloth-gpu.mjs). Both solve the same incremental potential: the same damping,
    *   friction and cloth-cloth contact.
@@ -388,7 +388,12 @@ export class LiveEngine {
     const selfContact = o.selfContact === false || o.selfContact === null
       ? null
       : { penaltyRadius: 3e-3, penaltyStiffness: defaultSelfK, ...o.selfContact };
+    // Only counter the softening we introduced for coarse legacy cloth. At
+    // E:E = compression the extra stress reaches the scale of the unsoftened
+    // response. This is a preview choice, never an IPC material parameter.
+    const compression = o.legacyConstitutive === true ? null : legacyCompression(o.garment.header);
     this.sim = new ClothSim(device, this.model, {
+      strainRegularization: o.strainRegularization ?? (compression === null ? 0 : 1 / compression ** 2),
       solver: this.solver, dt: this.dt,
       iterations: o.iterations ?? (this.solver === "vbd" ? sweeps : undefined),
       polish: o.polish ?? (this.solver === "nedo" ? sweeps : undefined),

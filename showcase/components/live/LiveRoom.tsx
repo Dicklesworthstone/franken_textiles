@@ -111,10 +111,8 @@ export default function LiveRoom() {
         <header className="live-heading">
           <p className="live-kicker">Live on your graphics card</p>
           <h1>Pose it. <em>The cloth follows.</em></h1>
-          <p className="live-lead">Grab a hand, an elbow, the neck or the chest and move it. Every frame, your own GPU
-            solves the garment again on the production solver&rsquo;s cloth model: the same stretch, shear and bending,
-            the same lumped masses, the cloth held up and pushed along by the form it hangs on. Nothing leaves your
-            computer.</p>
+          <p className="live-lead">Grab a hand, an elbow, the neck or the chest and move it. Your GPU calculates how
+            the cloth bends, stretches and slides over the moving form. Nothing leaves your computer.</p>
         </header>
 
         <div className="live-bench">
@@ -167,6 +165,7 @@ export default function LiveRoom() {
               <button type="button" aria-pressed={!autoRefine} onClick={() => setAutoRefine(false)}>GPU only</button>
             </div>
             <p className="live-note">During motion, your GPU runs {nedo ? "the guarded NeDO learned optimizer polished by block descent" : "vertex block descent"} with compression softening and Discrete Shells bending.
+              {(garment === "bolero" || garment === "dolman") && " The preview adds resistance where a panel stretches or shortens sharply. The production check omits that extra resistance."}
               {autoRefine ? " At rest, the preview switches to the production result only if the cloth settles and passes contact checks." : " Background production IPC refinement is paused."}</p>
             {status.refine?.phase === "skipped" && <p className="live-note">Keeping the GPU preview. {status.refine.reason}</p>}
 
@@ -241,9 +240,8 @@ export default function LiveRoom() {
                 {status.shell.unresolvedFormPairs > 0 && <> Possible overlap with the form in {status.shell.unresolvedFormPairs} triangle pairs.</>}
                 {!status.shell.formChecked && <> The drawn form hasn’t been checked for this frame.</>}
               </p>}
-            <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy
-              (compression softening, Discrete Shells bending and Rayleigh internal damping), colour by colour, in WebGPU
-              compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024. The neural
+            <p className="live-credit">WebGPU updates groups of independent vertices using Newton steps with Rayleigh
+              internal damping (Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024). The neural
               optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs guarded by the
               same monotone energy check and polished by block descent. The production IPC solver checks stationary poses
               in WebAssembly when refinement is enabled.</p>
