@@ -130,6 +130,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const garments = drapes.filter(d => d.wearer === wearer);
   const [garment, setGarment] = useState(garments[0].garment);
   const [framing, setFraming] = useState({ preset: "Front" });
+  const [portrait, setPortrait] = useState(true);
   const shown = garments.find(d => d.garment === garment) ?? garments[0];
   const look = lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer);
   const cloths = shown.cloths && { ...shown.cloths, finishes,
@@ -146,6 +147,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     (!ensembles[wearer] && shown.garment === outfit.garments[0].id));
   const mount = shown.jacket && !dressed ? 0.5 * shown.stature : undefined;
   const presets = views(shown.stature, mount !== undefined, shown.crown, outfit.id.startsWith("hussar-"));
+  if (dressed && portrait) {
+    presets.Front.yaw = 0;
+    presets.Back.yaw = Math.PI;
+  }
   if (shown.crown && dressed) {
     const elevation = outfit.id === "landsknecht" ? .50 : outfit.id === "renaissance-dress" ? .24 : .12;
     presets.Headwear = { ...presets.Front, yaw: -.27, headwear: true, elevation };
@@ -167,6 +172,8 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       looks={{ [shown.garment]: base }}
       look={shown.garment} cloths={cloths}
       views={presets} view={view} mountAt={mount} wardrobe headless opensFinished
+      portrait={dressed && portrait ? outfit.id : undefined}
+      onRecorded={dressed ? () => setPortrait(false) : undefined}
       buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
       pairedToggles={outfit.id === "hussar-pelisse"}
       pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
@@ -176,6 +183,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       accessories={shown.accessories} pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}
+        {dressed && portrait && " · posed for display"}
         {shown.closed && (outfit.id === "renaissance-dress" ? " · back fastened" : " · front closed")}
         {!ensembles[wearer] && garments.length > 1 ? " · garments draped separately" : ""}
         {dressed && outfit.id === "zouave-turban"
@@ -183,6 +191,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
           : dressed ? " · accessories and trims modelled" : shown.accessories ? " · trim modelled" : ""}</p>
     </SolverDrape>
     <div className="ow-drape-controls">
+      {dressed && <div role="group" aria-label="Stance">
+        <button type="button" aria-pressed={portrait} onClick={() => setPortrait(true)}>Portrait</button>
+        <button type="button" aria-pressed={!portrait} onClick={() => setPortrait(false)}>Recorded pose</button>
+      </div>}
       {sizes.length > 1 && <div role="group" aria-label="Size">{sizes.map(w =>
         <button key={w.id} type="button" aria-pressed={w.id === wearer} onClick={() => {
           if (w.id !== wearer) {
@@ -195,6 +207,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>
         <button key={v} type="button" aria-pressed={view.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
+    {dressed && <p className="ow-rise">Portrait brings the arms and feet closer for display. Recorded pose and playback show the original simulation.</p>}
     {(shown.recording.rise || shown.recording.balance) && <p className="ow-rise" role="status">
       {shown.recording.rise && <>The garment rides up {shown.recording.rise} on the chart form. Check underarm room before cutting.{" "}</>}
       {shown.recording.balance && <>At the hem, the {shown.recording.balance} in this drape.{" "}</>}

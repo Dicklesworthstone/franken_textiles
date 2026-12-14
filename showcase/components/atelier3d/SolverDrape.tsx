@@ -10,6 +10,7 @@ import {cuttingTable,sampleIndex} from "../construction/replay";
 import { dressCloth, unfoldCords, type CuffFinish } from "./garment";
 import { makeTrim, type RecordedTrim } from "./trim";
 import { insetDisplayForm } from "./cloth";
+import { portraitPose } from "./portrait";
 import { MATERIALS } from "../doll/materials";
 import { useCoveredDepth, type Fabric } from "./weave";
 import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
@@ -53,6 +54,9 @@ export interface SolverDrapeProps {
    *  `ftx-outfit-accessories/1` file built from the settled drape (scripts/outfit-accessories.py), shown on the
    *  settled garment only. */
   accessories?: string;
+  /** Outfit id for a display-only stance on the settled frame. */
+  portrait?: string;
+  onRecorded?: () => void;
   /** Wardrobe lighting, sewn-edge refinement and braid shading also apply to garments worn alone. */
   wardrobe?: boolean;
   /** What the canvas is, for a screen reader. */
@@ -288,14 +292,16 @@ function shoeShadows(group: T.Group, soles: T.BufferGeometry, disposables: { dis
 }
 
 /** Turn the modelled pieces upright with the body. */
-function wornPieces(worn: Accessories, disposables: { dispose(): void }[]) {
+function wornPieces(worn: Accessories, disposables: { dispose(): void }[], pose?: ReturnType<typeof portraitPose>) {
   const group = new T.Group(), grain = trimGrain();
   disposables.push(grain);
   for (const part of worn.parts) {
     if (!part.indices.length) continue;
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(part.positions, 3)); g.setIndex(part.indices);
-    g.rotateX(-Math.PI / 2); g.computeVertexNormals();
+    g.rotateX(-Math.PI / 2);
+    pose?.(g.attributes.position.array as Float32Array, part.id);
+    g.computeVertexNormals();
     const m = accessoryMaterial(part.material, part.colour), mesh = new T.Mesh(g, m);
     if (["cloth", "felt", "leather"].includes(part.material)) dressSurface(m, part.material, grain);
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
@@ -429,10 +435,12 @@ export default function SolverDrape(props: SolverDrapeProps) {
   useEffect(() => {
     const selected = props.view !== latest.current.view;
     const view = props.views[props.view.preset];
-    const finish = info && selected && (view?.headwear || view?.footwear || view?.cuffPanel);
+    // A queued playback tick can still arrive after a switch to Portrait.
+    // Keep the display pinned to the endpoint until playback takes ownership.
+    const finish = info && (props.portrait || (selected && (view?.headwear || view?.footwear || view?.cuffPanel)));
     const index = finish ? info.frames - 1 : frame;
     latest.current = { ...props, frame: index, tinted };
-    if (finish) { play(false); setFrame(index); }
+    if (finish && (playing || frame !== index)) { play(false); setFrame(index); }
     apply.current?.();
   });
 
@@ -469,9 +477,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
   function replay() {
     if (!info) return;
     if (playing) { play(false); return; }
+    props.onRecorded?.();
     offered.current = true; setFrame(0); began.current = performance.now(); play(true);
   }
-  function jump(stage: number) { if (!info) return; offered.current = true; play(false); setFrame(stageStart(info, stage)); }
+  function jump(stage: number) { if (!info) return; props.onRecorded?.(); offered.current = true; play(false); setFrame(stageStart(info, stage)); }
 
   useEffect(() => {
     // The error message replaces the canvas without unmounting the wardrobe.
@@ -494,8 +503,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
     if (wardrobe) {
       // Keep the darkest folds readable alongside polished metal and white linen.
       renderer.toneMapping = T.AgXToneMapping;
-      renderer.toneMappingExposure = 1.18;
-      scene.environmentIntensity = .17;
+      renderer.toneMappingExposure = 1.28;
+      scene.environmentIntensity = .30;
       studio.key.intensity = 4.4;
       // Keep the shadows of buttons and braid attached at millimetre scale.
       studio.key.shadow.normalBias = .00055;
@@ -578,7 +587,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       // The solver's frame is z up with the wearer facing −y; the page's is y up, facing +z.
       body.rotateX(-Math.PI / 2); body.computeVertexNormals(); body.computeBoundingBox(); body.computeBoundingSphere();
       studio.frame(body.boundingSphere!.center, body.boundingSphere!.radius);
-      const box = body.boundingBox!;
+      const box = body.boundingBox!.clone();
       stand.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
       const floor = shadowFloor(box.min.y - 0.0005, 0.26); floor.mesh.position.x = stand.x; floor.mesh.position.z = stand.z;
       const mount = new T.Group(); scene.add(mount); mount.add(floor.mesh); disposables.push(floor);
@@ -627,8 +636,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const egg = new T.Mesh(headEgg, form); egg.castShadow = egg.receiveShadow = true; mount.add(egg);
         disposables.push(headEgg);
       }
-      const extras = worn ? wornPieces(worn, disposables) : null;
-      if (extras) { extras.visible = false; mount.add(extras); }
+      const wardrobeParts: { dispose(): void }[] = [];
+      const undress = () => { for (const part of wardrobeParts) part.dispose(); wardrobeParts.length = 0; };
+      disposables.push({ dispose: undress });
+      let extras: T.Group | undefined;
 
       const points = new Float32Array(n * 3);
       const upright = (index: number) => {
@@ -639,21 +650,30 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const topology = { vertices: n, triangles: pack.triangles, seams: Object.values(pack.seams), panels: pack.panels };
       const sewn = Float32Array.from(upright(frameCount - 1));
       const dressedBounds = new T.Box3().setFromArray(sewn).union(box);
-      if (extras) dressedBounds.expandByObject(extras, true);
       const extent = dressedBounds.getSize(new T.Vector3());
       // Frame the visible millinery, including off-centre plumes. The
       // crown height alone misses their projection from a raised camera.
-      const headBounds = headEgg ? new T.Box3().setFromBufferAttribute(
+      const headForm = headEgg ? new T.Box3().setFromBufferAttribute(
         headEgg.getAttribute("position") as T.BufferAttribute) : null;
-      if (extras && headBounds) {
-        const neck = headBounds.min.y, temple = headBounds.max.y - .08;
-        for (const piece of extras.children) {
-          const bounds = new T.Box3().setFromObject(piece);
-          if (bounds.min.y > neck-.035 && bounds.max.y > temple) headBounds.union(bounds);
+      let headBounds = headForm, footBounds: T.Box3 | null = null;
+      function dressForm(pose?: ReturnType<typeof portraitPose>) {
+        if (!worn) return;
+        if (extras) { mount.remove(extras); undress(); }
+        extras = wornPieces(worn, wardrobeParts, pose);
+        mount.add(extras);
+        dressedBounds.setFromArray(pose ? points : sewn).union(body.boundingBox!).expandByObject(extras, true);
+        dressedBounds.getSize(extent);
+        headBounds = headForm?.clone() ?? null;
+        if (headBounds) {
+          const neck = headBounds.min.y, temple = headBounds.max.y - .08;
+          for (const piece of extras.children) {
+            const bounds = new T.Box3().setFromObject(piece);
+            if (bounds.min.y > neck-.035 && bounds.max.y > temple) headBounds.union(bounds);
+          }
         }
+        const feet = extras.children.filter(p => ["sole", "boots", "shoes", "gaiters"].includes(p.name));
+        footBounds = feet.length ? feet.reduce((bounds, p) => bounds.expandByObject(p), new T.Box3()) : null;
       }
-      const feet = extras?.children.filter(p => ["sole", "boots", "shoes", "gaiters"].includes(p.name));
-      const footBounds = feet?.length ? feet.reduce((bounds, p) => bounds.expandByObject(p), new T.Box3()) : null;
       const frameForm = (view:DrapeView) => {
         const sleeve = view.cuffPanel && pack.panels[view.cuffPanel];
         if (sleeve && dressed && garment) {
@@ -827,6 +847,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
       let firstHung = frameCount - 1;
       for (let i = 0; i < frameCount; i++) if (stageOf(drape, i) === 3) { firstHung = i; break; }
       const surface = insetDisplayForm(body, FORM_INSET);
+      const rest = worn ? { points: surface.points.slice(), normals: body.attributes.normal.array.slice() } : null;
+      let stance: string | undefined;
       if (headEgg) insetDisplayForm(headEgg, FORM_INSET);
       let shownTint: boolean | undefined;
       function change() {
@@ -834,7 +856,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const index = Math.max(0, Math.min(frameCount - 1, Math.round(next.frame < 0 ? frameCount - 1 : next.frame)));
         // Loading the sheet and updating playback controls do not alter the
         // 3D scene. A new view object still resets a manually steered camera.
-        if (index === shownFrame && next.look === shownLook && next.view === shownView && next.tinted === shownTint) return;
+        const portrait = index === hung ? next.portrait : undefined;
+        if (index === shownFrame && portrait === stance && next.look === shownLook && next.view === shownView && next.tinted === shownTint) return;
         shownTint = next.tinted;
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
@@ -849,10 +872,28 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const stage = stageOf(drape, index);
         const sourceIndex=sampleIndex(pack.frames,pack.phases,pack.frames[index]);
         const onBoard=pack.frames[sourceIndex]<pack.phases.fold;
-        if (index !== shownFrame) {
+        if (index !== shownFrame || portrait !== stance) {
           // Wrinkles are read off the settled cloth only: while pieces are still travelling they mean nothing.
           garment!.shell.detail = stage === 3 ? 1 : 0;
           upright(sourceIndex);
+          const pose = portrait ? portraitPose(portrait, box.min.y, box.max.y - box.min.y, (box.max.x - box.min.x) / 2, worn?.parts) : undefined;
+          pose?.(points, "cloth");
+          if (rest && (portrait !== stance || !extras)) {
+            if (portrait !== stance) {
+              surface.points.set(rest.points);
+              pose?.(surface.points);
+              body.attributes.position.needsUpdate = true;
+              if (pose) body.computeVertexNormals();
+              else {
+                body.attributes.normal.array.set(rest.normals);
+                body.attributes.normal.needsUpdate = true;
+              }
+              body.computeBoundingBox(); body.computeBoundingSphere();
+            }
+            dressForm(pose);
+            stance = portrait;
+            el.dataset.pose = portrait ? "portrait" : "recorded";
+          }
           if(onBoard)arrange(points);
           mount.visible=!onBoard;
           dressed = wardrobe && index === frameCount - 1;
@@ -907,8 +948,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
     {!failed && <div className="mk-bar">
       <button type="button" className="mk-play" onClick={replay} disabled={!info} aria-label={playing ? "Pause the making" : "Play the making from the flat pattern"}><PlaybackMark playing={playing} /></button>
       <input type="range" min="0" max={info ? info.frames - 1 : 1} value={shown} disabled={!info} aria-label="Sewing replay frame" aria-valuetext={info ? STAGES[stage] : "Loading"}
-        onChange={event => { offered.current = true; play(false); setFrame(Number(event.target.value)); }} />
-      <span>{info ? (shown === info.frames - 1 ? "Final frame" : STAGES[stage]) : "Loading the drape…"}</span>
+        onChange={event => { props.onRecorded?.(); offered.current = true; play(false); setFrame(Number(event.target.value)); }} />
+      <span>{info ? (shown === info.frames - 1 ? props.portrait ? "Portrait" : "Final frame" : STAGES[stage]) : "Loading the drape…"}</span>
     </div>}
     {sheet && <figure className="mk-pattern">
       <svg viewBox={`${sheet.box[0] - 30} ${sheet.box[1] - 30} ${sheet.box[2] - sheet.box[0] + 60} ${sheet.box[3] - sheet.box[1] + 130}`} role="img"

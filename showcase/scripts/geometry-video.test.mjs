@@ -1599,6 +1599,60 @@ test("a stale fastening or failed retry cannot suppress the newest compatible sh
   assert.equal(selectDrape(fastened.solved, [solo]).sim, undefined);
 });
 
+test("portrait articulation carries sleeves and footwear without rescaling the cut or moving the drum", async () => {
+  const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
+  const h = .87, pose = portraitPose("renaissance-dress", 0, h, .347 * h);
+  const at = (point, part) => {
+    const p = Float32Array.from(point, v => v * h);
+    pose(p, part);
+    return p;
+  };
+  const wrist = [.294, .49, .047];
+  const raised = at(wrist, "form");
+  assert.ok(raised[1] > .565 * h && raised[2] > .14 * h);
+  for (const part of ["cloth", "gathered_frill", "frill_edge", "sleeve_panes"]) {
+    assert.deepEqual(at(wrist, part), raised, part);
+  }
+  for (const part of ["drum_head", "drum_rope", "drum_shell_68311c"]) {
+    assert.deepEqual(at(wrist, part), Float32Array.from(wrist, v => v * h), part);
+  }
+  for (const fixed of [[.09, .61, .07], [.17, .18, .02], [.02, .9, 0]]) {
+    assert.deepEqual(at(fixed, "cloth"), Float32Array.from(fixed, v => v * h));
+  }
+  const shoe = [.1, .02, .04], foot = at(shoe, "form");
+  assert.ok(foot[0] > .05 * h && foot[0] < .07 * h);
+  for (const part of ["sole", "shoes", "welt", "heel_counter", "instep_strap", "vamp_stitches"]) {
+    assert.deepEqual(at(shoe, part), foot, part);
+  }
+});
+
+test("floor-standing costume props stay clear of both sizes of shoes", async () => {
+  const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
+  const outfits = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
+  for (const id of ["prussian-tunic", "zouave"]) {
+    for (const [size, { accessories }] of Object.entries(outfits[id])) {
+      const { parts } = JSON.parse(await readFile(join(showcaseRoot, "public", accessories)));
+      const child = size === "child-5y", height = child ? 1.1 : .87, floor = -height / 2;
+      const halfSpan = height * (id === "prussian-tunic" && !child ? .409 : .348);
+      const pose = portraitPose(id, floor, height, halfSpan, parts);
+      const shoe = new THREE.Box3(), prop = new THREE.Box3();
+      const point = new THREE.Vector3();
+      for (const part of parts) {
+        const bounds = part.id === "sole" ? shoe : part.id.startsWith("musket_") ? prop : null;
+        if (!bounds) continue;
+        const xyz = new THREE.Float32BufferAttribute(part.positions, 3);
+        xyz.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+        pose(xyz.array, part.id);
+        for (let i = 0; i < xyz.count; i++) {
+          if (xyz.getY(i) < floor + .045) bounds.expandByPoint(point.fromBufferAttribute(xyz, i));
+        }
+      }
+      assert.ok(Math.abs(prop.min.y - floor) < 1e-6 && !shoe.isEmpty(), accessories);
+      assert.ok(prop.max.x < shoe.min.x, accessories);
+    }
+  }
+});
+
 test("costume replays keep the solved wrap with updated flat markings", async () => {
   const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
   const { source } = data.zouave["child-5y"];
@@ -1643,6 +1697,7 @@ test("TS 2D-DCT satisfies Parseval energy conservation on non-square tiles", asy
 });
 
 test("the wardrobe links to both print sizes and settled recordings of the displayed cuts", async () => {
+  const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
   // Older cuts remain on disk, so a directory scan can pass with a broken stage.
   const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
   const ensembles = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
@@ -1682,7 +1737,19 @@ test("the wardrobe links to both print sizes and settled recordings of the displ
         const gzip = await asset(source + ".gz");
         assert.equal(integrity(gzip), recording.geometryIntegrity, source);
         assert.equal(integrity(await asset(source + ".json")), recording.layoutIntegrity, source);
-        assert.equal(gunzipSync(gzip).readUInt32LE(8), summary.vertices, source);
+        const packed = gunzipSync(gzip);
+        assert.equal(packed.readUInt32LE(8), summary.vertices, source);
+        if (source === ensembles[costume]?.[size]?.source || (costume === "renaissance-dress" && source === pieces.dress?.drape?.source)) {
+          const xyz = new THREE.BufferAttribute(new Float32Array(packed.buffer, packed.byteOffset + 16, 3 * packed.readUInt32LE(0)).slice(), 3);
+          xyz.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+          const before = new THREE.Box3().setFromBufferAttribute(xyz);
+          const height = before.max.y - before.min.y;
+          portraitPose(costume, before.min.y, height, before.max.x)(xyz.array);
+          const after = new THREE.Box3().setFromBufferAttribute(xyz);
+          assert.equal(after.min.y, before.min.y, source);
+          assert.equal(after.max.y, before.max.y, source);
+          assert.ok(after.max.x < before.max.x - .035 * height && after.min.x > before.min.x + .035 * height, source);
+        }
       }
     }
   }

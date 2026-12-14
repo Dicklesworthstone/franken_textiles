@@ -15,7 +15,7 @@ export const WEARERS: { id: Wearer; label: string; basis: string; statureM: numb
  *  3D stage; a short jacket on a jacket mount. `ages`: the sizes it is made in (default: the
  *  outfit's). */
 export type Garment = { id: string; name: string; how: string; lower?: true; long?: true; ages?: Wearer[] };
-export type Outfit = { id: string; card?: string; title: string; detail: string; lead: string; ages: Wearer[]; garments: Garment[] };
+export type Outfit = { id: string; title: string; detail: string; lead: string; ages: Wearer[]; garments: Garment[] };
 
 const BOTH: Wearer[] = ["toddler-2y", "child-5y"];
 
@@ -38,7 +38,6 @@ export const OUTFITS: Outfit[] = [
   },
   {
     id: "zouave-turban",
-    card: "costume-zouave-turban-sleeves",
     title: "The Zouave in a turban",
     detail: "Braided jacket · undershirt · gathered trousers · turban fez · sash · belt · gaiters",
     lead: "The navy jacket falls open over a white undershirt. Red braid follows the curve of the fronts down to the blue sash and tan ring belt. Full red trousers gather above white gaiters, and a blue turban wraps the fez.",
