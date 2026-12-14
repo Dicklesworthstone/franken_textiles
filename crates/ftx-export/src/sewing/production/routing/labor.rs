@@ -24,8 +24,8 @@ pub struct Policy {
     pub model: String,
     /// Full effective cell/recipe/timing locks, including every eligible but unused alternative.
     pub cells: BTreeMap<String, String>,
-    /// One to eight physical workers with nonempty qualified cell domains. Domains are disjoint
-    /// in the exclusive model; the eligible model admits overlapping alternatives per operation.
+    /// One to eight physical workers. Machine domains are nonempty and disjoint in the exclusive
+    /// model; eligible attendance also admits overlapping domains and explicit carrier-only people.
     pub workers: Vec<Worker>,
     /// Evidence for the complete worker assignment, availability and travel protocol.
     pub source: Source,
@@ -49,6 +49,7 @@ pub struct Worker {
     pub id: String,
     /// Exactly the configured cells this person may attend. Exclusive mode assigns each cell to
     /// one worker; eligible mode selects one qualified worker for every complete operation.
+    /// An eligible carrier owner may list no machines when they own a qualified handoff edge.
     pub cells: Vec<String>,
     /// Optional exact original-operation/cell qualification domain for eligible attendance.
     /// Omission qualifies every admitted operation at the listed cells. Explicit maps cover every
@@ -391,7 +392,7 @@ impl Compiled {
                     worker.available_at_milliseconds,
                     worker.available_until_milliseconds,
                 )
-                || owned.is_empty()
+                || (owned.is_empty() && (!policy.eligible() || required.is_empty()))
                 || owned.len() != worker.cells.len()
                 || owned.len() > cells.len()
                 || !required.is_subset(&visited)

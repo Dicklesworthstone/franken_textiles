@@ -1807,11 +1807,20 @@ these full-attendance models.
 
 Set `attending_labor.model` to `eligible_full_operation_attendance/1` to let each operation choose
 one qualified attending worker. Each `workers[].cells` list becomes that person's explicit
-nonempty qualification domain. Domains may overlap, every configured cell must be covered, and
+machine qualification domain. Domains may overlap, every configured cell must be covered, and
 **1–8 workers** are admitted even when there are fewer cells. A person can attend several cells,
 and different qualified people can attend the same cell at different times. The existing labor
 source must qualify those complete domains against the exact cell/recipe/timing locks; names or
 similar machines do not establish interchangeable skills or different worker-specific feed rates.
+
+A dedicated garment carrier may declare `cells: []` in this eligible model when they explicitly
+own at least one qualified source-to-destination handoff edge. Their initial and directed travel
+must cover every endpoint of every carrier they own, using the ownership rules below. This grants
+no machine skills: every admitted operation/cell pair still needs a separately qualified attending
+worker. A dedicated carrier omits `operation_cells`; an empty or nonempty operation map cannot
+substitute for machine qualifications. Ordinary workers without an owned edge and all workers in
+the exclusive model still need a nonempty machine domain. An owned resource with no qualified edges
+does not admit an otherwise unqualified person, even if it declares unused travel observations.
 
 Every person retains their own initial location, complete directed travel domain, outer shift and
 optional nonpreemptive availability windows. The chosen worker is occupied from departure through
