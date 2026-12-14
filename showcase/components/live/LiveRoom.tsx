@@ -67,6 +67,7 @@ export default function LiveRoom() {
   const onStatus = useCallback((next: LiveStatus) => {
     setStatus(next);
     if (next.cloths) setCloths(next.cloths);
+    if (next.grabbing) setPose("");
   }, []);
   // /live/?garment=dolman opens on that garment without first starting the bolero; ?solver=nedo runs NeDO
   useEffect(() => {

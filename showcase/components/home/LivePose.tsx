@@ -17,7 +17,10 @@ export default function LivePose() {
   const [status, setStatus] = useState<LiveStatus>({ phase: "checking" });
   const [pose, setPose] = useState("rest");
   const command = useRef<((c: LiveCommand) => void) | null>(null);
-  const onStatus = useCallback((s: LiveStatus) => setStatus(s), []);
+  const onStatus = useCallback((s: LiveStatus) => {
+    setStatus(s);
+    if (s.grabbing) setPose("");
+  }, []);
   useEffect(() => {
     if (!box.current || typeof navigator === "undefined" || !("gpu" in navigator)) return;
     if (!matchMedia("(pointer: fine) and (min-width: 900px)").matches) { setOffer(true); return; }

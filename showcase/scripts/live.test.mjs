@@ -226,11 +226,43 @@ test("only the current settled pose can replace the live cloth", { skip, timeout
 });
 
 test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, timeout: 1_800_000 }, async () => {
-  const { page, errors } = await open(gpu, "/live/?debug");
+  const { page, errors } = await open(gpu, "/live/?debug", 1440, () => {
+    document.addEventListener("pointerdown", e => { window.grabId = e.pointerId; }, true);
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(job, ...args) {
+      if (job.type === "certify") {
+        const { frame, cloth } = window.__ftxLive.display();
+        window.checkedFrame = frame;
+        window.checkedVisible = cloth.length === job.cloth.length && cloth.every((x, i) => x === job.cloth[i]);
+      }
+      return send.call(this, job, ...args);
+    };
+  });
   await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
   log("live:", await page.textContent(".live-state"));
   const before = await page.evaluate(() => window.__ftxLive.values());
-  const hand = await page.evaluate(() => window.__ftxLive.screenOf("wrist.L"));
+  await page.waitForFunction(() => window.__ftxLive?.display().draws > 0);
+  const wrist = () => page.evaluate(() => window.__ftxLive.screenOf("wrist.L"));
+  const first = await wrist();
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  // Keep all three events in one task. No animation frame can rescue a
+  // target discarded at release, or a grab ended by a second pointer.
+  await page.evaluate(p => {
+    const canvas = document.querySelector(".live-stage canvas");
+    const send = (type, pointerId) => canvas.dispatchEvent(new PointerEvent(type,
+      { clientX: p.x + 35, clientY: p.y - 95, pointerId, bubbles: true }));
+    send("pointerup", window.grabId + 1);
+    send("pointermove", window.grabId);
+    send("pointerup", window.grabId);
+  }, first);
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__ftxLive.values().some(([n, v]) => n.startsWith("shoulderL") && Math.abs(v) > 0),
+    null, { timeout: 90_000 });
+  const quick = await page.evaluate(() => window.__ftxLive.values());
+  assert.ok(quick.every(([, v], i) => Math.abs(v - before[i][1]) <= 5 / 300 + 1e-9), "one speed-limited step");
+  assert.equal(await page.locator('[aria-label="Poses"] [aria-pressed=true]').count(), 0);
+  const hand = await wrist();
   assert.ok(hand, "the left wrist is on screen");
   await page.mouse.move(hand.x, hand.y);
   await page.mouse.down();
@@ -252,6 +284,8 @@ test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, t
   assert.ok(moved.some(n => n.startsWith("shoulderL")) && moved.every(n => /L\./.test(n)), `left arm joints moved: ${moved}`);
   await page.click(".live-check");
   await page.waitForFunction(() => document.querySelector(".live-verdict"), null, { timeout: 900_000 });
+  assert.ok(await page.evaluate(() => window.checkedVisible && window.__ftxLive.display().frame === window.checkedFrame),
+    "the check and the frozen display preserve the last drawn frame");
   assert.match(await page.textContent(".live-readout"), /Body plane gap\s*–/);
   const verdict = (await page.textContent(".live-verdict")).replace(/\s+/g, " ");
   log("check:", verdict);

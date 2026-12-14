@@ -17,14 +17,15 @@ before(async () => {
 after(async () => { await browser?.close(); });
 
 test("a one-finger drag on the forearm poses the arm", { skip, timeout: 900_000 }, async () => {
-  const context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2,
+    userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
   await page.goto(SITE + "/live/?debug", { waitUntil: "load" });
   await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
   await page.locator(".live-figure").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(1000);
+  await page.waitForFunction(() => window.__ftxLive?.display().draws > 0);
   const before = await page.evaluate(() => window.__ftxLive.values());
   // the forearm (the wrist itself sits under the zoom buttons at a phone's edge)
   const hand = await page.evaluate(() => window.__ftxLive.screenOf("lowerarm01.L"));
@@ -33,7 +34,8 @@ test("a one-finger drag on the forearm poses the arm", { skip, timeout: 900_000 
   const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
   await touch("touchStart", hand.x, hand.y);
   for (let k = 1; k <= 25; k++) { await touch("touchMove", hand.x + k, hand.y - 4 * k); await page.waitForTimeout(150); }
-  await page.waitForTimeout(4000);
+  await page.waitForFunction(start => window.__ftxLive.values().some(([name, v], i) =>
+    name.startsWith("shoulderL") && Math.abs(v - start[i][1]) > .05), before, { timeout: 300_000 });
   const help = await page.textContent(".live-help");
   await touch("touchEnd", 0, 0);
   const after = await page.evaluate(() => window.__ftxLive.values());

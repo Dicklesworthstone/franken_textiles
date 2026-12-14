@@ -379,7 +379,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
             if (!engine || !rigModule) return null;
             const j = engine.rig.bones.findIndex(b => b.name === name);
             if (j < 0) return null;
-            const t = engine.transforms()[j];
+            const t = (drawnTransforms ?? engine.transforms())[j];
             // the bone's head in the posed world: T_j applied to its rest head (rest translation)
             const rest = engine.rig.bones[j].rest.t;
             const m = t.m;
@@ -411,7 +411,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let meshPoints = new Float32Array(0);
     let capRig: { cap: THREE.Mesh; ring: number[]; top: Float32Array; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
     // The pose frozen for a check; `id` matches the worker's replies to this check (an older one's are ignored).
-    let frozen: { id: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
+    let frozen: { id: number; frame: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
     let checks = 0;
     let checker: Worker | null = null;
     let clothColour = "#2f5d3a";
@@ -426,6 +426,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let refineTransforms: Affine[] | null = null;
     let hasPosed = false;
     let drawnTransforms: Affine[] | undefined;
+    let drawnSource: Float32Array | undefined;
     let drawnCloth: Float32Array | undefined;
     let displayedForm: FormSurface | undefined;
     let drawnFrame = -2;
@@ -692,7 +693,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     // ---- posing -------------------------------------------------------------------------------------------------
     const pointer = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane();
-    let drag: { target: Vec } | null = null;
+    let drag: { id: number; x: number; y: number; target: Vec; pending: boolean; released: boolean } | null = null;
     const toFtx = (p: THREE.Vector3): Vec => [p.x, -p.z, p.y];
     const aim = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
@@ -715,7 +716,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       return { bone, name, point: hit.point.clone() };
     };
     const down = (event: PointerEvent) => {
-      if (event.button !== 0 || !engine) return;
+      if (event.button !== 0 || !event.isPrimary || !engine || (drag && !drag.released)) return;
       const g = grabbable(event);
       if (!g) return;
       event.preventDefault();
@@ -727,38 +728,59 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       invalidateRefine(true);
       plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), g.point);
       engine.poser.grab(g.bone, toFtx(g.point));
-      drag = { target: toFtx(g.point) };
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, target: toFtx(g.point), pending: false, released: false };
       status.grabbing = partName(g.name);
       publish();
     };
     const move = (event: PointerEvent) => {
-      if (!drag) {
+      if (!drag || drag.released) {
         canvas.style.cursor = grabbable(event) ? "grab" : "";
         return;
       }
+      if (drag.id !== event.pointerId || (drag.x === event.clientX && drag.y === event.clientY)) return;
       aim(event);
       const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
-      if (p) drag.target = toFtx(p);
+      if (p) {
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        drag.target = toFtx(p);
+        drag.pending = true;
+      }
       canvas.style.cursor = "grabbing";
     };
-    const up = (event: PointerEvent) => {
+    function finishDrag(keepPending = false) {
       if (!drag) return;
-      drag = null;
-      engine?.poser.release();
+      const { id, released } = drag;
+      if (keepPending && drag.pending) drag.released = true;
+      else {
+        drag = null;
+        engine?.poser.release();
+      }
+      if (released) return;
       orbit.enabled = true;
       idleSince = performance.now();
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      canvas.style.cursor = "";
       status.grabbing = undefined;
       publish();
+    }
+    const up = (event: PointerEvent) => {
+      if (!drag || drag.released || drag.id !== event.pointerId) return;
+      // A whole flick can land between two free GPU slots. Keep only the
+      // last unsolved point for one speed-limited step, never a cancelled grab.
+      if (event.type === "pointerup") move(event);
+      finishDrag(event.type === "pointerup");
     };
     canvas.addEventListener("pointerdown", down, { capture: true });
     canvas.addEventListener("pointermove", move);
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("lostpointercapture", up);
 
     command.current = (c: LiveCommand) => {
       if (!engine) return;
       if (c.kind === "preset" || c.kind === "reset") {
+        finishDrag();
         resume();
         hasPosed = true;
         invalidateRefine(true);
@@ -917,10 +939,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
     function check() {
       if (!engine || !rigModule || !sessionUrl || frozen || engine.failure || engine.lost) return;
-      const liveNow = engine.latest.positions.slice();
-      const transforms = history.get(engine.latest.frame) ?? engine.transforms();
+      finishDrag();
+      const liveNow = (drawnCloth ?? engine.latest.positions).slice();
+      const transforms = drawnTransforms ?? history.get(engine.latest.frame) ?? engine.transforms();
       invalidateRefine(false);
-      frozen = { id: ++checks, live: liveNow, transforms, checked: null };
+      frozen = { id: ++checks, frame: drawnCloth ? drawnFrame : engine.latest.frame, live: liveNow, transforms, checked: null };
       status.clearanceMm = undefined;
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
       status.check = { phase: "running", line: "starting the production solver" };
@@ -971,6 +994,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         if (drag || goal) lastPoseFrame = engine.frame;
         if (drag) {
           engine.poser.solve(drag.target, clothDt);
+          drag.pending = false;
+          if (drag.released) finishDrag();
           idleSince = now;
         } else if (goal) {
           if (engine.poser.approach(goal, clothDt)) { goal = null; idleSince = now; }
@@ -985,7 +1010,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }
       const frame = engine.frame - 1;
       // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
-      const shown = engine.latest.frame;
+      const shown = frozen?.frame ?? engine.latest.frame;
       const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame) ?? engine.transforms();
       if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
       const poseChanged = transforms !== drawnTransforms;
@@ -1014,11 +1039,15 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // changes the surface. Turning the camera and waiting on the GPU do not.
       const cloth = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live)
         : engine.latest.positions;
-      if (garment && (poseChanged || cloth !== drawnCloth || (!frozen && shown !== drawnFrame))) {
+      if (garment && (poseChanged || cloth !== drawnSource || shown !== drawnFrame)) {
         invalidateSurface();
-        writeClothPoints(cloth);
-        drawnCloth = cloth;
+        // A readback mutates its buffer between draws. Keep the cloth that
+        // actually reached the canvas paired with its bone transforms.
+        drawnSource = cloth;
+        drawnCloth ??= new Float32Array(cloth.length);
+        drawnCloth.set(cloth);
         drawnFrame = shown;
+        writeClothPoints(drawnCloth);
       }
       orbit.update();
       // No new readback or camera movement means the cloth, shadows and
@@ -1062,6 +1091,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointercancel", up);
+      canvas.removeEventListener("lostpointercapture", up);
       observer.disconnect();
       seen.disconnect();
       document.removeEventListener("visibilitychange", wake);
