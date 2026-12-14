@@ -246,16 +246,18 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     canvas.style.touchAction = "none";
     // The garment's box (three.js frame) once dressed: the home view fits it across and down the canvas.
     let fitBox: THREE.Box3 | null = null;
+    let fullForm: { centreY: number; height: number; width: number } | undefined;
     let viewMoved = false;
     orbit.addEventListener("start", () => { viewMoved = true; });
     const fitHome = () => {
       if (!fitBox) return;
       const size = fitBox.getSize(new THREE.Vector3());
       const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect;
-      const tall = Math.max(size.y * 1.9, 0.55) / 2 / tanV, wide = (size.x * 1.25) / 2 / tanH;
+      const tall = Math.max(size.y * 1.9, (fullForm?.height ?? 0) * 1.25, 0.55) / 2 / tanV;
+      const wide = Math.max(size.x * 1.25, (fullForm?.width ?? 0) * 1.12) / 2 / tanH;
       homeOffset.set(0.55, 0.1, 1.75).normalize().multiplyScalar(Math.max(tall, wide));
       homeTarget.copy(fitBox.getCenter(new THREE.Vector3()));
-      homeTarget.y -= size.y * 0.15;
+      homeTarget.y = fullForm?.centreY ?? homeTarget.y - size.y * 0.15;
       look.retarget(homeTarget);
       // A view the visitor has moved stays put, and keeps measuring its reach from the garment, not from where it is.
       if (!viewMoved) { home(); look.setHome(); }
@@ -640,7 +642,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         if (status.refine?.stretch) for (const s of Object.values(status.refine.stretch)) s.piece = pieceAt(s.peak.triangle);
       }
       meshPoints = new Float32Array(3 * m);
-      const material = LIVE_GARMENTS[garmentId]?.look ?? MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
+      const material = garmentId === "sundress" && clothIdNow === "shirting"
+        ? { look: fabrics.sprigCotton, edge: "hem" as const }
+        : LIVE_GARMENTS[garmentId]?.look ?? MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
       clothColour = material.look.colour;
       const sewn = toThree(meshXyz);
       const pattern = Float32Array.from(flat, v => v / 1000);
@@ -687,6 +691,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       writeClothPoints(settled);
       // Frame the settled garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).
       fitBox = new THREE.Box3().setFromArray(meshPoints);
+      // The waist is a poor centre for a full figure. Keep the neck cap,
+      // feet and hands inside the stage and clear of its controls.
+      if (garmentId === "sundress" || garmentId === "trousers") {
+        fullForm = { centreY: (floorY + neckY) / 2, height: neckY - floorY, width: box.max.x - box.min.x };
+      }
       fitHome();
       scene.add(garment.mesh);
     }

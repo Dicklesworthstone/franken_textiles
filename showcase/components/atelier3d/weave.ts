@@ -206,6 +206,9 @@ export interface Fabric {
 }
 
 export const fabrics = {
+  // The Garden sundress's face print follows the flat pattern through the gathers.
+  sprigCotton: { colour: "#0e6766", lining: "#0b5352", sheen: "#7fc4b4", weave: "plain", yarnPitchMm: 0.7,
+    thickness: 0.0012, nap: 0.3, wrinkleMm: 14, print: "sprig" },
   // The blue 1761 exhibit, including its pale linen reverse. Appearance only.
   dolmanBlue: { colour: "#111a31", lining: "#b7aa90", sheen: "#46587f", weave: "plain", yarnPitchMm: 0.9, thickness: 0.0022, nap: 0.8, wrinkleMm: 16 },
   greenWool: { colour: "#124038", lining: "#0f2a27", sheen: "#4f8f7c", weave: "twill", yarnPitchMm: 1.5, thickness: 0.002 },

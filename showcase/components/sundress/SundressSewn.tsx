@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useState } from "react";
 import type { DrapeLook, DrapeView } from "../atelier3d/SolverDrape";
+import { fabrics } from "../atelier3d/weave";
 import gathered from "../../public/exhibits/sundress/dress-summary.json";
 import gatheredSection from "../../public/exhibits/sundress/dress-section.json";
 import gatheredPattern from "../../public/exhibits/sundress/dress-pattern.json";
@@ -49,7 +50,7 @@ const Making = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false,
 // are in the note below.
 // The other cloths are drawn in the posing room's colours for them; the shape is always the solver's.
 export const looks: Record<string, DrapeLook> = {
-  cotton: { fabric: { colour: "#0e6766", lining: "#0b5352", sheen: "#7fc4b4", weave: "plain", yarnPitchMm: 0.7, thickness: 0.0012, nap: 0.3, wrinkleMm: 14, print: "sprig" }, edge: "hem" },
+  cotton: { fabric: fabrics.sprigCotton, edge: "hem" },
   ...Object.fromEntries(MATERIALS.map(m => [m.id, { fabric: m.look, edge: "hem" as const }])),
 };
 const cameras = ["Full length", "Bodice", "Waist profile", "Back"] as const;

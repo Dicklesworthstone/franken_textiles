@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
+import sharp from "sharp";
 
 const SITE = process.env.LIVE_SITE;
 const userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0";
@@ -322,13 +323,25 @@ test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, t
 });
 
 test("/live/?garment=sundress puts the sundress on the woman's form", { skip, timeout: 900_000 }, async () => {
-  const { page, errors } = await open(gpu, "/live/?garment=sundress");
+  const { page, errors } = await open(gpu, "/live/?garment=sundress&debug");
   await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 600_000 });  // SwiftShader settles 3,300+ vertices in 4-5 min
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("sundress:", readout);
   assert.match(readout, /3,306/);
   assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /sundress/i);
   assert.equal(await page.locator(".live-panel [aria-label=Cloth] button").count(), 3);
+  await page.waitForFunction(() => window.__ftxLive?.display().draws > 0);
+  assert.equal(await page.evaluate(() => window.__ftxLive.display().clothId), "shirting");
+  // The wardrobe's sprig cotton has both a teal ground and warm petals.
+  // A plain twill or a lost print sampler can pass every geometry check.
+  const pixels = await sharp(await page.locator(".live-stage").screenshot()).removeAlpha().raw().toBuffer();
+  let teal = 0, petals = 0;
+  for (let i = 0; i < pixels.length; i += 3) {
+    const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+    if (g - r > 32 && b - r > 28 && Math.abs(g - b) < 24) teal++;
+    if (r > 160 && r - g > 28 && g - b > 12) petals++;
+  }
+  assert.ok(teal > pixels.length / 300 && petals > 10, `sprig print: ${teal} ground and ${petals} petal pixels`);
   assert.deepEqual(errors, []);
   await page.close();
 });
