@@ -1107,6 +1107,30 @@ fn write_embedded_flat_uv(
     let seam_count = u16::try_from(atlas.seam_reversed.len()).map_err(|_| {
         GeometryVideoError::InvalidDimensions("seam count exceeds u16::MAX".to_string())
     })?;
+    if mesh.vertices != atlas.vertices
+        || flat_uv.len() != mesh.vertices
+        || mesh.panels.len() != atlas.panels.len()
+        || mesh.seams.len() != atlas.seam_reversed.len()
+    {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "atlas vertex, panel or seam count does not match mesh".to_string(),
+        ));
+    }
+    // The decoder rebuilds mask positions from the cut and orientation bits.
+    // Equal seam counts alone can still weld the wrong vertices.
+    let pairs = mesh
+        .seams
+        .values()
+        .zip(&atlas.seam_reversed)
+        .flat_map(|((a, b), &reverse)| {
+            let len = a.len().min(b.len());
+            (0..len).map(move |k| (a[k], b[if reverse { len - 1 - k } else { k }]))
+        });
+    if pairs.ne(atlas.seam_pairs.iter().copied()) {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "atlas seam pairs do not match mesh".to_string(),
+        ));
+    }
 
     let mut u_min = f64::INFINITY;
     let mut u_max = f64::NEG_INFINITY;
@@ -1174,8 +1198,17 @@ fn write_embedded_flat_uv(
     let sorted_names: Vec<&String> = mesh.panels.keys().collect();
     out.extend_from_slice(&panel_count.to_le_bytes());
     for p in &atlas.panels {
-        let name_idx = sorted_names.iter().position(|k| **k == p.name).unwrap_or(0) as u16;
-        out.extend_from_slice(&name_idx.to_le_bytes());
+        let name_idx = sorted_names
+            .binary_search(&&p.name)
+            .ok()
+            .filter(|_| mesh.panels.get(&p.name) == Some(&(p.lo, p.hi)))
+            .ok_or_else(|| {
+                GeometryVideoError::InvalidDimensions(format!(
+                    "atlas panel '{}' does not match mesh",
+                    p.name
+                ))
+            })?;
+        out.extend_from_slice(&(name_idx as u16).to_le_bytes());
         out.extend_from_slice(&(p.x0 as u16).to_le_bytes());
         out.extend_from_slice(&(p.y0 as u16).to_le_bytes());
         out.extend_from_slice(&(p.w as u16).to_le_bytes());
@@ -2450,6 +2483,25 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0_f64, f64::max);
         assert!(max_err < 1e-12, "max 2D DCT/IDCT error = {max_err}");
+    }
+
+    #[test]
+    fn standalone_writer_rejects_a_different_cut_with_the_same_counts() {
+        let (mesh, flat_uv, frames) = synthetic_two_panel_garment();
+        let atlas =
+            build_pattern_atlas(&mesh, &flat_uv, 48, 32, frames.last().map(Vec::as_slice)).unwrap();
+        let mut renamed = mesh.clone();
+        let back = renamed.panels.remove("back").unwrap();
+        renamed.panels.insert("lining".into(), back);
+        let mut rewired = mesh.clone();
+        rewired.seams.get_mut("side_seam").unwrap().0.swap(0, 1);
+        let opts = GeometryVideoOptions::default();
+        for other in [renamed, rewired] {
+            assert!(matches!(
+                encode_sequence(&atlas, &other, &frames[..1], opts),
+                Err(GeometryVideoError::InvalidDimensions(_))
+            ));
+        }
     }
 
     #[test]
