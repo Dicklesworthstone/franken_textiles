@@ -208,10 +208,15 @@ fn trio_targets_explicit_shell_pieces_and_refuses_inert_substitutions() {
     let pieces = source["pieces"].as_array().unwrap();
     let ids: Vec<_> = pieces.iter().map(|p| p["id"].as_str().unwrap()).collect();
     assert!(ids.len() >= 3);
-    let active: Vec<_> = pieces.iter().filter(|p| p["sim"] != false)
-        .map(|p| p["id"].as_str().unwrap()).take(2).collect();
+    let active: Vec<_> = pieces
+        .iter()
+        .filter(|p| p["sim"] != false)
+        .map(|p| p["id"].as_str().unwrap())
+        .take(2)
+        .collect();
     assert_eq!(active.len(), 2);
     std::fs::write(&pat_path, serde_json::to_vec(&source).unwrap()).unwrap();
+    let pool_path = work.join("interfaces.json");
     let run = |standalone: bool, target: Option<&str>, out: &std::path::Path| {
         let mut command = if standalone {
             Command::new(ftx_materials_bin())
@@ -220,18 +225,31 @@ fn trio_targets_explicit_shell_pieces_and_refuses_inert_substitutions() {
             command.args(["materials", "--json"]);
             command
         };
-        command.arg("bench-ingest-trio").arg(&work)
-            .arg("--pattern").arg(&pat_path)
-            .arg("--measurements").arg(&meas_path)
-            .arg("--out").arg(out);
+        command
+            .arg("bench-ingest-trio")
+            .arg(&work)
+            .arg("--pattern")
+            .arg(&pat_path)
+            .arg("--measurements")
+            .arg(&meas_path)
+            .arg("--out")
+            .arg(out);
         if let Some(target) = target {
             command.args(["--pieces", target]);
+        }
+        if pool_path.exists() {
+            command.arg("--interface-pool").arg(&pool_path);
         }
         command.output().unwrap()
     };
     let refused = work.join("refused");
     let duplicate = serde_json::to_string(&[ids[0], ids[0]]).unwrap();
-    for target in [None, Some("[]"), Some(&duplicate[..]), Some(r#"["unknown"]"#)] {
+    for target in [
+        None,
+        Some("[]"),
+        Some(&duplicate[..]),
+        Some(r#"["unknown"]"#),
+    ] {
         let output = run(true, target, &refused);
         assert!(!output.status.success(), "accepted {target:?}");
         assert!(!refused.exists());
@@ -240,13 +258,22 @@ fn trio_targets_explicit_shell_pieces_and_refuses_inert_substitutions() {
     for standalone in [false, true] {
         let out = work.join(format!("shell-{standalone}"));
         let output = run(standalone, Some(&targets), &out);
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let read = |path: &str| -> Value {
             serde_json::from_slice(&std::fs::read(out.join(path)).unwrap()).unwrap()
         };
         let summary = read("trio_ingest_report.json");
         assert_eq!(summary["target_piece_ids"], serde_json::json!(active));
-        assert_eq!(summary["simulated_target_piece_ids"], summary["target_piece_ids"]);
+        assert_eq!(summary["all_self_contact_ready"], false);
+        assert_eq!(summary["interface_scope"], "preserve_original");
+        assert_eq!(
+            summary["simulated_target_piece_ids"],
+            summary["target_piece_ids"]
+        );
         let study = read("study_request.json");
         for variant in &study["variants"].as_array().unwrap()[1..] {
             let arch = variant["key"].as_str().unwrap();
@@ -261,14 +288,19 @@ fn trio_targets_explicit_shell_pieces_and_refuses_inert_substitutions() {
             assert_eq!(bound, expected);
             let changes: ftx_pattern::material_binding::Changes =
                 serde_json::from_value(variant["changes"].clone()).unwrap();
-            let replay = changes.apply(&ftx_pattern::Pattern::new(source.clone())).unwrap();
+            let replay = changes
+                .apply(&ftx_pattern::Pattern::new(source.clone()))
+                .unwrap();
             assert_eq!(replay["pattern"], bound);
         }
     }
 
     // An excluded piece inheriting the default cannot turn a no-op into a simulated swap.
     let mut excluded = source.clone();
-    excluded["pieces"][0].as_object_mut().unwrap().remove("fabric");
+    excluded["pieces"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("fabric");
     excluded["pieces"][0]["sim"] = Value::Bool(false);
     std::fs::write(&pat_path, serde_json::to_vec(&excluded).unwrap()).unwrap();
     let trim = serde_json::to_string(&[ids[0]]).unwrap();
@@ -276,6 +308,89 @@ fn trio_targets_explicit_shell_pieces_and_refuses_inert_substitutions() {
         let output = run(true, target, &refused);
         assert!(!output.status.success());
         assert!(!refused.exists());
+    }
+
+    // The original sleeve stays linen. The two other shell choices each require an
+    // independent observation, while linen on linen uses its own diagonal coefficient.
+    let mut assigned = source.clone();
+    assigned.as_object_mut().unwrap().remove("fabric");
+    std::fs::write(&pat_path, serde_json::to_vec(&assigned).unwrap()).unwrap();
+    let pair = |name: &str| {
+        let other = ftx_pattern::material_bench_kit::ingest_bench_observations(
+            &make_synthetic_observations(name, true),
+        )
+        .unwrap();
+        serde_json::json!({"materials":[original.material_sha256, other.material_sha256],
+            "friction":{"value":0.33,"unit":"1","source":"pair","evidence":"estimate",
+                "method":"Synthetic pair for a software regression"},
+            "sources":{"pair":{"reference":"test:trio","accessed_on":"2026-10-14",
+                "note":"Synthetic only"}},"allow_estimates":true})
+    };
+    let leather = pair("bovine_leather");
+    let knit = pair("performance_knit");
+    let mut duplicate = leather.clone();
+    duplicate["materials"].as_array_mut().unwrap().reverse();
+    std::fs::write(
+        &pool_path,
+        serde_json::json!([leather, duplicate]).to_string(),
+    )
+    .unwrap();
+    assert!(!run(true, Some(&targets), &refused).status.success());
+    assert!(!refused.exists());
+    for (tag, pool, complete) in [
+        ("empty", serde_json::json!([]), false),
+        ("partial", serde_json::json!([leather]), false),
+        ("full", serde_json::json!([knit, leather]), true),
+    ] {
+        let raw = format!(" {pool}\n");
+        std::fs::write(&pool_path, &raw).unwrap();
+        for standalone in [false, true] {
+            let out = work.join(format!("pool-{tag}-{standalone}"));
+            let output = run(standalone, Some(&targets), &out);
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let read = |path: &str| -> Value {
+                serde_json::from_slice(&std::fs::read(out.join(path)).unwrap()).unwrap()
+            };
+            let summary = read("trio_ingest_report.json");
+            assert_eq!(summary["all_self_contact_ready"], complete);
+            assert_eq!(summary["all_simulation_ready"], true);
+            assert_eq!(summary["interface_pool_sha256"], sha256_hex(raw.as_bytes()));
+            assert_eq!(
+                std::fs::read_to_string(out.join("interface_pool.json")).unwrap(),
+                raw
+            );
+            let study = read("study_request.json");
+            assert!(study["variants"][0]["changes"].get("interfaces").is_none());
+            for (row, variant) in summary["archetypes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(&study["variants"].as_array().unwrap()[1..])
+            {
+                let arch = row["archetype"].as_str().unwrap();
+                let expected = match arch {
+                    "bovine_leather" if tag != "empty" => serde_json::json!([leather]),
+                    "performance_knit" if complete => serde_json::json!([knit]),
+                    _ => serde_json::json!([]),
+                };
+                let count = expected.as_array().unwrap().len();
+                let ready = arch == "woven_linen" || count > 0;
+                assert_eq!(row["self_contact_ready"], ready, "{row}");
+                assert_eq!(row["self_contact_refusal"].is_null(), ready);
+                assert_eq!(row["matched_interface_count"], count);
+                assert_eq!(variant["changes"]["interfaces"], expected);
+                let edits: ftx_pattern::material_binding::Changes =
+                    serde_json::from_value(variant["changes"].clone()).unwrap();
+                let replay = edits
+                    .apply(&ftx_pattern::Pattern::new(assigned.clone()))
+                    .unwrap();
+                assert_eq!(replay, read(&format!("{arch}/binding_report.json")));
+            }
+        }
     }
 }
 
@@ -328,14 +443,21 @@ fn trio_executes_the_declared_consumers_and_preserves_replay_and_unknowns() {
         settings["assembly_mass"]["inventory_complete"] = Value::Bool(complete);
         let out = work.join(format!("mass-{complete}"));
         let result = run(complete, &settings, &out);
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         let bytes = std::fs::read(out.join("material_study.json")).unwrap();
         let report: Value = serde_json::from_slice(&bytes).unwrap();
-        let summary: Value = serde_json::from_slice(
-            &std::fs::read(out.join("trio_ingest_report.json")).unwrap(),
-        ).unwrap();
+        let summary: Value =
+            serde_json::from_slice(&std::fs::read(out.join("trio_ingest_report.json")).unwrap())
+                .unwrap();
         assert_eq!(summary["simulation"]["status"], "not_requested");
-        assert_eq!(summary["manufacturing"]["report_sha256"], sha256_hex(&bytes));
+        assert_eq!(
+            summary["manufacturing"]["report_sha256"],
+            sha256_hex(&bytes)
+        );
         let rows = report["alternatives"].as_array().unwrap();
         assert_eq!(rows.len(), 4);
         for row in rows {
@@ -360,7 +482,10 @@ fn trio_executes_the_declared_consumers_and_preserves_replay_and_unknowns() {
             .output()
             .unwrap();
         assert!(replay.status.success());
-        assert_eq!(serde_json::from_slice::<Value>(&replay.stdout).unwrap(), report);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&replay.stdout).unwrap(),
+            report
+        );
     }
     for key in ["variants", "designs", "combinations", "screened", "unknown"] {
         let mut bad = settings.clone();

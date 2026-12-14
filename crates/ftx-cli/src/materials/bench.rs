@@ -14,7 +14,7 @@ use ftx_pattern::material_bench_kit::{
     BENCH_TRIO_BINDER_SCHEMA, BenchKitRequest, BenchObservations, GRAVITY_M_S2,
     PLAN_25_TRIO_PRESET, generate_bench_kit, ingest_bench_observations, plan_25_trio_specs,
 };
-use ftx_pattern::material_binding::Changes;
+use ftx_pattern::material_binding::{Changes, InterfacePool};
 use ftx_pattern::textile_import::catalog;
 use serde_json::{Value, json};
 
@@ -248,6 +248,7 @@ fn find_archetype_observations(dir: &Path, archetype: &str) -> Result<String, Re
 #[derive(Default)]
 pub(super) struct TrioOptions<'a> {
     pub(super) pieces: Option<&'a str>,
+    pub(super) interface_pool: Option<&'a str>,
     pub(super) study_options: Option<&'a str>,
     pub(super) scenario: Option<&'a str>,
     pub(super) model: Option<&'a str>,
@@ -315,6 +316,7 @@ pub(super) fn bench_ingest_trio(
 ) -> Result<Value, Refusal> {
     let TrioOptions {
         pieces,
+        interface_pool,
         study_options,
         scenario: scenario_path,
         model: model_path,
@@ -347,6 +349,14 @@ pub(super) fn bench_ingest_trio(
         .map(|raw| serde_json::from_str::<Vec<String>>(raw).map_err(invalid))
         .transpose()?;
     let (target_ids, simulated_ids) = substitution_targets(&pattern, requested.as_deref())?;
+    let pool_text = interface_pool
+        .map(|path| read_with_budget(path, &mut remaining))
+        .transpose()?;
+    let pairs = pool_text
+        .as_deref()
+        .map(|text| serde_json::from_str::<Vec<Value>>(text).map_err(invalid))
+        .transpose()?;
+    let pool = pairs.as_deref().map(InterfacePool::new).transpose()?;
 
     let meas_raw_text = read_with_budget(measurements_path, &mut remaining)?;
     let measurements_sha256 = sha256_hex(meas_raw_text.as_bytes());
@@ -391,14 +401,22 @@ pub(super) fn bench_ingest_trio(
         let mechanics = report
             .material
             .mechanics(report.selection.allow_estimates)?;
-        let copies = if requested.is_some() { target_ids.len() } else { 1 };
-        let bytes = serde_json::to_vec(&report.selection).map_err(invalid)?.len();
+        let copies = if requested.is_some() {
+            target_ids.len()
+        } else {
+            1
+        };
+        let bytes = serde_json::to_vec(&report.selection)
+            .map_err(invalid)?
+            .len();
         selection_budget = selection_budget
             .checked_sub(bytes.saturating_mul(copies))
-            .ok_or_else(|| Refusal::new(
-                RefusalCode::BudgetExceeded,
-                "expanded bench selections exceed 16 MiB",
-            ))?;
+            .ok_or_else(|| {
+                Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "expanded bench selections exceed 16 MiB",
+                )
+            })?;
         let mut changes = Changes {
             schema: "ftx-material-bindings/1".into(),
             ..Changes::default()
@@ -412,12 +430,28 @@ pub(super) fn bench_ingest_trio(
             changes.default = Some(report.selection.clone());
         }
         // Validate untouched linings and cuffs through the same binding as the final study.
-        let binding = changes.apply(&pattern)?;
+        let binding = match &pool {
+            Some(pool) => changes.apply_with_interface_pool(&pattern, pool)?,
+            None => changes.apply(&pattern)?,
+        };
+        if let Some(selected) = &changes.interfaces {
+            selection_budget = selection_budget
+                .checked_sub(serde_json::to_vec(selected).map_err(invalid)?.len())
+                .ok_or_else(|| {
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "expanded bench selections and interfaces exceed 16 MiB",
+                    )
+                })?;
+        }
         let bound = Pattern::new(binding["pattern"].clone());
-        let readiness = material_readiness.and_then(|()| {
-            ftx_drape::material::resolve(&bound, &ftx_drape::run::DrapeOptions::default())
-                .map(|_| ())
-        });
+        let mut opts = ftx_drape::run::DrapeOptions::default();
+        let readiness = material_readiness
+            .clone()
+            .and_then(|()| ftx_drape::material::resolve(&bound, &opts).map(|_| ()));
+        opts.self_contact = Some(opts.contact);
+        let self_contact = material_readiness
+            .and_then(|()| ftx_drape::material::resolve(&bound, &opts).map(|_| ()));
         variants.push(Variant {
             key: spec.archetype.clone(),
             changes,
@@ -430,6 +464,7 @@ pub(super) fn bench_ingest_trio(
             raw,
             report,
             readiness,
+            self_contact,
             mechanics,
             peirce_bending_length_mm,
             binding,
@@ -443,9 +478,16 @@ pub(super) fn bench_ingest_trio(
         let input: Value = serde_json::from_str(&raw).map_err(invalid)?;
         if input["schema"] != "ftx-material-study/1"
             || [
-                "variants", "screened", "combinations", "designs", "design_fit",
-                "design_grid", "design_adaptive",
-            ].iter().any(|field| input.get(*field).is_some())
+                "variants",
+                "screened",
+                "combinations",
+                "designs",
+                "design_fit",
+                "design_grid",
+                "design_adaptive",
+            ]
+            .iter()
+            .any(|field| input.get(*field).is_some())
         {
             return Err(invalid(
                 "--study-options needs ftx-material-study/1 consumer settings without variants, screening, combinations or designs",
@@ -456,6 +498,16 @@ pub(super) fn bench_ingest_trio(
         json!({"schema":"ftx-material-study/1"})
     };
     study_input["variants"] = serde_json::to_value(variants).map_err(invalid)?;
+    if serde_json::to_vec(&study_input["variants"])
+        .map_err(invalid)?
+        .len()
+        > 16 * 1024 * 1024
+    {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "expanded bench variants exceed 16 MiB",
+        ));
+    }
     let request: StudyRequest = serde_json::from_value(study_input.clone()).map_err(invalid)?;
     let mut manufacturing = None;
     let mut simulation = json!({"status":"not_requested"});
@@ -506,14 +558,25 @@ pub(super) fn bench_ingest_trio(
     }
     let mut rows = Vec::with_capacity(ingested.len());
     let mut all_simulation_ready = true;
+    let mut all_self_contact_ready = true;
     let mut all_real_specimen_qualified = true;
     let mut any_synthetic_lab_only = false;
 
-    for (archetype, obs_path, obs_raw, report, readiness, mechanics, peirce_len_mm, binding) in
-        ingested
+    for (
+        archetype,
+        obs_path,
+        obs_raw,
+        report,
+        readiness,
+        self_contact,
+        mechanics,
+        peirce_len_mm,
+        binding,
+    ) in ingested
     {
         let sim_ready = readiness.is_ok();
         all_simulation_ready &= sim_ready;
+        all_self_contact_ready &= self_contact.is_ok();
         all_real_specimen_qualified &= report.real_specimen_qualified;
         any_synthetic_lab_only |= report.synthetic_lab_only;
 
@@ -544,6 +607,9 @@ pub(super) fn bench_ingest_trio(
             "geometry_changed": false,
             "simulation_ready": sim_ready,
             "mechanics_refusal": readiness.err(),
+            "self_contact_ready": self_contact.is_ok(),
+            "self_contact_refusal": self_contact.err(),
+            "matched_interface_count": pool.as_ref().map(|_| binding["pattern"]["fabric"]["interfaces"].as_array().map_or(0, Vec::len)),
             "synthetic_lab_only": report.synthetic_lab_only,
             "real_specimen_qualified": report.real_specimen_qualified,
             "mechanics": {
@@ -591,20 +657,27 @@ pub(super) fn bench_ingest_trio(
             "study_request_json": "study_request.json"
         },
         "substitution_scope": if requested.is_some() {
-            "named_pieces; default, other source selections and pair-friction evidence are retained"
+            "named_pieces; the default and other source selections are retained"
         } else {
-            "default_material; explicit piece selections and pair-friction evidence are retained"
+            "default_material; explicit piece selections are retained"
         },
+        "interface_scope": if pool.is_some() { "replace_with_matching_pairs_except_baseline" } else { "preserve_original" },
         "target_piece_ids": target_ids,
         "simulated_target_piece_ids": simulated_ids,
-        "simulation_readiness_basis": "complete bound-pattern mechanical admission with default numerical options; actual scenario outcomes are reported separately",
+        "simulation_readiness_basis": "Bound-pattern material admission without self-contact. self_contact_ready additionally checks pair coverage with self-contact enabled. Scenario outcomes are separate.",
         "all_simulation_ready": all_simulation_ready,
+        "all_self_contact_ready": all_self_contact_ready,
         "all_real_specimen_qualified": all_real_specimen_qualified,
         "any_synthetic_lab_only": any_synthetic_lab_only,
         "fit_claim": false,
         "empirical_validation_claim": false,
         "hardware_execution_authorized": false
     });
+    if let Some(raw) = pool_text {
+        let digest = write_bytes(&root.join("interface_pool.json"), raw.as_bytes())?;
+        summary["files"]["interface_pool_json"] = json!("interface_pool.json");
+        summary["interface_pool_sha256"] = json!(digest);
+    }
     if let Some(result) = manufacturing {
         let digest = write_pretty_json(&root.join("material_study.json"), &result)?;
         summary["manufacturing"] = json!({

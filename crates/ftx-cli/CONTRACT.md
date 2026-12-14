@@ -36,13 +36,23 @@ the mass of the complete garment unknown until the full inventory is declared.
 
 By default each substitution changes the pattern default. For an explicitly assigned shell,
 pass e.g. `--pieces '["front","back"]'` to replace exactly those source IDs through
-`ftx-material-bindings/1` while retaining the original default. A named edit needs a
-source-bearing default. Empty, repeated or unknown IDs refuse. At least one targeted piece
+`ftx-material-bindings/1` while retaining the original default if present. Every piece
+must have a source-bearing selection or inherit one. Empty, repeated or unknown IDs
+refuse. At least one targeted piece
 must participate in simulation, even in default mode. The report lists all targeted IDs and
-the simulated subset in source order. Untargeted selections and pair-friction evidence are
-preserved and validated by
-the same binding and mechanical authorities as ordinary studies. `simulation_ready`
-describes complete bound-pattern mechanical admission under default numerical options;
+the simulated subset in source order. Untargeted selections stay intact.
+
+For a mixed shell and lining, `--interface-pool PAIRS.json` accepts an array of up to
+2,016 full `fabric.interfaces` observations, each keyed by two distinct lowercase
+material snapshot SHA-256 hashes. Each substitution replaces its interface table with
+the observations matching both assigned sheets. The original baseline keeps its own
+table. Omitting the option preserves the authored table for every row. An empty array
+explicitly clears the three alternatives. The output includes the original bytes in
+`interface_pool.json` and the selected tables in `study_request.json`. Malformed or
+duplicate observations refuse the operation, including reversed duplicates. Missing
+pairs leave the affected row's `self_contact_ready` false with a `self_contact_refusal`.
+
+`simulation_ready` describes bound-pattern mechanical admission without self-contact and
 the requested scenario has its own recorded outcomes. The new output directory retains
 exact source pattern, body input and observation bytes, the generated `study_request.json`,
 each frozen selection/binding report/bound pattern, and, when requested, `scenario.json`
