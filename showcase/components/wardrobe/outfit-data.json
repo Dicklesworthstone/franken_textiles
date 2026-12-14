@@ -1997,7 +1997,7 @@
    "pluderhose": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 348/348 checks",
@@ -2017,10 +2017,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/pluderhose/drape-c201f522018d",
+     "source": "/exhibits/outfits/landsknecht/child-5y/pluderhose/drape-89d4a124c3d5",
      "recording": {
       "sourcePc2Sha256": "f07274633ab363cb5adc4dd05b3a4be9866c9f71864197d3e9a76afc5dbdf580",
-      "layoutIntegrity": "sha256-fZeD3QiZPck8IQtG5h6BB8Cs3eq0ZjlU5y2xRS0vszw=",
+      "layoutIntegrity": "sha256-nLuAZpUrrir6J7PBvsnlpU3uWEwjED87LIIpk/qFj3k=",
       "geometryIntegrity": "sha256-b5QcgJJNJSis+X4VFcmHKGMGYTFHmFs8GJmkqd8Hl2Q="
      },
      "cloths": {
@@ -2034,7 +2034,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-8b0b2d02b0f0.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/pluderhose/accessories-63bcee63c39b.json"
     }
    },
    "stockings": {

@@ -103,7 +103,7 @@ export const CLOTH_COLOURS = {
   "yellow wool": "#eab20a", "pink wool": "#dc5a8e", "white wool": "#ece6d6", "white linen": "#ece6d6",
   "white cotton": "#f3efe6", "natural linen": "#d9ceb4", "buckram": "#e6dcc4",
   // leather, fur, metal-look
-  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "rust-brown leather": "#6e4428", "black leather": "#232121", "suede": "#4f3a28",
+  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "rust-brown leather": "#6e4428", "black leather": "#232121", "suede": "#33271c",
   "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#2a1d16", "black fur": "#1d1a18",
   "grey wolf fur": "#9a8f80", "pewter vinyl": "#6e6c68", "bronze vinyl": "#8a6a3c", "horn-coloured felt": "#d8ccb0",
   // lace and braid as cloth (a lace belt, a lace-covered collar, a sabretache face)

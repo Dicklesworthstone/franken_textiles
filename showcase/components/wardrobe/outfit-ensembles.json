@@ -451,10 +451,10 @@
  },
  "landsknecht": {
   "child-5y": {
-   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-305cd23f0db0",
+   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-528c379da1c2",
    "recording": {
     "sourcePc2Sha256": "7fb2e944f2ffb2c5f0216dfa533e740cacc565cd40855d2ed0f5260bee3b1cfd",
-    "layoutIntegrity": "sha256-8oJKDrZPd42ok0vIQ3eltsSriHiD6KknF5bFYloYvlk=",
+    "layoutIntegrity": "sha256-3SuwPkFK6Q9cb2xhvKkpERVXBl5DF8R2xE5L+gxH2EE=",
     "geometryIntegrity": "sha256-EoqRICxmp6H+65gE7TO+bQZGatMT+3PcZIirBsUzs5E=",
     "rise": "31 mm with arms at 35°"
    },
@@ -463,9 +463,6 @@
     "doublet"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-60d29766111a.json",
-   "head": "smooth",
-   "crown": 1.165,
    "cloths": {
     "colours": {
      "blue wool": "#142a6e",
@@ -477,7 +474,10 @@
      "soutache": "#d9b45a",
      "embroidery": "#d9b45a"
     }
-   }
+   },
+   "head": "smooth",
+   "crown": 1.165,
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-fc1b7c6129c8.json"
   }
  },
  "renaissance-dress": {},
@@ -494,7 +494,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-55e0a1233378.json",
+   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-3de5e1380b1c.json",
    "head": "smooth",
    "crown": 1.136,
    "cloths": {
@@ -527,7 +527,7 @@
     "colours": {
      "dark brown leather": "#3e2a1c",
      "dark brown wool": "#4a3628",
-     "suede": "#4f3a28"
+     "suede": "#33271c"
     },
     "trims": {
      "soutache": "#3a2a1e",
