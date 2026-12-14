@@ -1,8 +1,8 @@
 // Cloth-cloth contact for the live cloth on WebGPU (cloth-gpu.mjs), two parts:
 //
 //  - Divide-and-Truncate (DAT, a port of crates/ftx-drape/src/nedo/dat.rs after zhojyu/nedo
-//    nedo/collision/{dat,separators}.py, Apache-2.0): every proposed displacement (the inertial predictor, then each
-//    NeDO update) is cut, per vertex, to a fraction that keeps every nearby vertex-triangle and edge-edge pair on its
+//    nedo/collision/{dat,separators}.py, Apache-2.0): each displacement (VBD result or NeDO predictor, updates
+//    and final polish) is cut, per vertex, to a fraction that keeps every nearby vertex-triangle and edge-edge pair on its
 //    own side of a certified separating plane with the cloth's half thickness to spare (dat.rs vt_division_plane,
 //    ee_division_plane, plane_truncation_t; fractions combined by atomicMin on the f32 bits, which order like the
 //    numbers for t in [0, 1]).
@@ -10,10 +10,9 @@
 //    at the substep's start, with equal and opposite reactions on the two primitives.
 //
 // Candidate pairs come from a hashed grid built every substep from each cloth triangle's box swept from its position
-// at the substep's start to its inertial prediction. Penalty queries sweep the edge over the same interval.
-// Only DAT adds extra padding for midpoint lookup. Its completeness argument (dat.rs budget sphere): a vertex
-// may end each step at most R = ½·γ·q from its own swept segment, so two primitives farther apart than q in their
-// swept boxes cannot meet within the substep. Unlike a sphere around the start, the segment lets cloth carried by a
+// at the substep's start to its inertial prediction. Queries sweep the whole edge over the same interval.
+// DAT allows each vertex to move up to R = ½·γ·q from its own swept segment, so the grid covers both budgets
+// plus the two half-gaps. Unlike a sphere around the start, the segment lets cloth carried by a
 // moving arm keep its speed.
 //
 // Buffers: `grid` = [bucket offsets (H + 1) | entries]; trunc (n fractions, atomicMin as u32 bits); applied (n vec4,
@@ -154,17 +153,32 @@ fn featureCross(u: vec3f, v: vec3f) -> vec3f {
   if (c2 <= 1e-8 * u2 * v2) { return vec3f(0.0); }
   return c / sqrt(c2);
 }
-fn closestOnTri(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
+// Carry the interpolation weights that produced the closest point. A
+// second solve using the Gram determinant can lose an entire coordinate
+// on a thin fold, or apply an edge reaction to the opposite corner.
+struct Closest { point: vec3f, weights: vec3f }
+fn edgeWeights(i: u32, t: f32) -> vec3f {
+  var w = vec3f(0.0);
+  w[i] = 1.0 - t;
+  w[(i + 1u) % 3u] = t;
+  return w;
+}
+fn closestOnTri(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> Closest {
   let ab = b - a; let ac = c - a; let nrm = cross(ab, ac); let area2 = dot(nrm, nrm);
   if (area2 > 0.0) {
     let v = dot(cross(p - a, ac), nrm) / area2; let w = dot(cross(ab, p - a), nrm) / area2;
-    if (min(min(1.0 - v - w, v), w) >= 0.0) { return a + ab * v + ac * w; }
+    if (min(min(1.0 - v - w, v), w) >= 0.0) { return Closest(a + ab * v + ac * w, vec3f(1.0 - v - w, v, w)); }
   }
-  var best = a; var bd = dot(p - a, p - a);
+  var best = Closest(a, vec3f(1.0, 0.0, 0.0)); var bd = dot(p - a, p - a);
   let vs = array<vec3f, 3>(a, b, c);
   for (var i = 0u; i < 3u; i++) {
     let s = vs[i]; let e = vs[(i + 1u) % 3u] - s; let l2 = dot(e, e);
-    if (l2 > 0.0) { let q = s + e * clamp(dot(p - s, e) / l2, 0.0, 1.0); let d = dot(p - q, p - q); if (d < bd) { bd = d; best = q; } }
+    if (l2 > 0.0) {
+      let t = clamp(dot(p - s, e) / l2, 0.0, 1.0);
+      let q = s + e * t;
+      let d = dot(p - q, p - q);
+      if (d < bd) { bd = d; best = Closest(q, edgeWeights(i, t)); }
+    }
   }
   return best;
 }
@@ -203,6 +217,27 @@ const DAT_BINDINGS = /* wgsl */ `
 @group(0) @binding(5) var<storage, read> tri: array<vec4u>;
 @group(0) @binding(6) var<storage, read> grid: array<u32>;
 @group(0) @binding(7) var<storage, read_write> trunc: array<atomic<u32>>;
+${SWEPT}
+// An endpoint-only query can skip a sheet between the two cells. Scan
+// the whole swept box, including the actual span of a stretched edge.
+// Only the first cell common to both boxes needs the narrow phase.
+fn visit(a: u32, b: u32) {
+  let lo = min(min(xPrev[a].xyz, xPrev[b].xyz), min(xt[a].xyz, xt[b].xyz));
+  let hi = max(max(xPrev[a].xyz, xPrev[b].xyz), max(xt[a].xyz, xt[b].xyz));
+  let c0 = cellOf(lo, S.cell); let c1 = cellOf(hi, S.cell);
+  for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var u = c0.x; u <= c1.x; u++) {
+    let cell = vec3i(u, y, z);
+    let h = bucket(cell, S.mask);
+    let end = min(grid[h + 1u], S.capacity);
+    for (var j = grid[h]; j < end; j++) {
+      let t = grid[S.mask + 2u + j];
+      let box = sweptBox(t);
+      if (any(box[1] < lo) || any(box[0] > hi)) { continue; }
+      if (any(max(c0, cellOf(box[0], S.cell)) != cell)) { continue; }
+      checkPair(a, b, tri[t].xyz);
+    }
+  } } }
+}
 fn clip(v: u32, n: vec3f, plane: vec3f) {
   let t = truncT(x[v].xyz, dx[v].xyz, n, plane, S.gamma, S.margin);
   if (t < 1.0) { atomicMin(&trunc[v], bitcast<u32>(t)); }
@@ -215,10 +250,9 @@ fn apart(lo0: vec3f, hi0: vec3f, lo1: vec3f, hi1: vec3f) -> bool {
 }
 `;
 
-// Vertex against cloth triangle: one thread per vertex, the triangles of the buckets of its swept segment's ends.
+// Vertex against cloth triangle. The query segment has two identical endpoints.
 const VT = DAT_COMMON + DAT_BINDINGS + /* wgsl */ `
-fn vtPair(i: u32, t: u32) {
-  let v = tri[t].xyz;
+fn checkPair(i: u32, unused: u32, v: vec3u) {
   if (v.x == i || v.y == i || v.z == i) { return; }
   let p = x[i].xyz; let dp = dx[i].xyz;
   let a = x[v.x].xyz; let b = x[v.y].xyz; let c = x[v.z].xyz;
@@ -228,7 +262,7 @@ fn vtPair(i: u32, t: u32) {
   if (apart(p - vec3f(mp), p + vec3f(mp), min(min(a, b), c) - vec3f(mt), max(max(a, b), c) + vec3f(mt))) { return; }
   let pos = array<vec3f, 3>(p, p, p);
   let neg = array<vec3f, 3>(a, b, c);
-  var best = certifyEither(p - closestOnTri(a, b, c, p), pos, 1u, neg, 3u);
+  var best = certifyEither(p - closestOnTri(a, b, c, p).point, pos, 1u, neg, 3u);
   if (!(best.ok && best.gap >= 2.0 * S.margin)) {
     let fnorm = featureCross(b - a, c - a);
     best = better(best, certifyEither(fnorm, pos, 1u, neg, 3u));
@@ -239,26 +273,22 @@ fn vtPair(i: u32, t: u32) {
   if (!best.ok) { return; }
   let posApproach = max(-dot(best.n, dp), 0.0);
   let negApproach = max(max(max(dot(best.n, da), dot(best.n, db)), dot(best.n, dc)), 0.0);
+  // A separating gap sufficient for every fraction of both steps needs
+  // no plane. Placing one exactly at the margin can pin a tangential
+  // vertex when one approach is only floating-point noise.
+  if (best.gap >= 2.0 * S.margin + posApproach + negApproach) { return; }
   let plane = divisionPoint(best, posApproach, negApproach, S.margin);
   clip(i, best.n, plane);
   clip(v.x, -best.n, plane); clip(v.y, -best.n, plane); clip(v.z, -best.n, plane);
-}
-fn visit(i: u32, b: u32) {
-  let base = S.mask + 2u;
-  let j1 = min(grid[b + 1u], S.capacity);
-  for (var j = grid[b]; j < j1; j++) { vtPair(i, grid[base + j]); }
 }
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= S.n) { return; }
-  let b0 = bucket(cellOf(xPrev[i].xyz, S.cell), S.mask);
-  let b1 = bucket(cellOf(xt[i].xyz, S.cell), S.mask);
-  visit(i, b0);
-  if (b1 != b0) { visit(i, b1); }
+  visit(i, i);
 }`;
 
-// Edge against edge: one thread per cloth edge, the edges of the triangles in the buckets of its swept midpoint; each
+// Edge against edge: one thread per cloth edge, the edges of the triangles in its swept box. Each
 // unordered pair is handled by the edge with the smaller (lo, hi) key.
 const EE = DAT_COMMON + DAT_BINDINGS + /* wgsl */ `
 @group(0) @binding(8) var<storage, read> edges: array<u32>;   // the cloth's inc buffer: edge endpoints at S.edgeList
@@ -304,27 +334,20 @@ fn eePair(a0i: u32, a1i: u32, b0i: u32, b1i: u32) {
   if (!best.ok) { return; }
   let posApproach = max(max(-dot(best.n, da0), -dot(best.n, da1)), 0.0);
   let negApproach = max(max(dot(best.n, db0), dot(best.n, db1)), 0.0);
+  if (best.gap >= 2.0 * S.margin + posApproach + negApproach) { return; }
   let plane = divisionPoint(best, posApproach, negApproach, S.margin);
   clip(a0i, best.n, plane); clip(a1i, best.n, plane);
   clip(b0i, -best.n, plane); clip(b1i, -best.n, plane);
 }
-fn visit(a0i: u32, a1i: u32, b: u32) {
-  let base = S.mask + 2u;
-  let j1 = min(grid[b + 1u], S.capacity);
-  for (var j = grid[b]; j < j1; j++) {
-    let v = tri[grid[base + j]].xyz;
-    eePair(a0i, a1i, v.x, v.y); eePair(a0i, a1i, v.y, v.z); eePair(a0i, a1i, v.z, v.x);
-  }
+fn checkPair(a0i: u32, a1i: u32, v: vec3u) {
+  eePair(a0i, a1i, v.x, v.y); eePair(a0i, a1i, v.y, v.z); eePair(a0i, a1i, v.z, v.x);
 }
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let e = gid.x;
   if (e >= S.E) { return; }
   let a0i = edges[S.edgeList + 2u * e]; let a1i = edges[S.edgeList + 2u * e + 1u];
-  let b0 = bucket(cellOf(0.5 * (xPrev[a0i].xyz + xPrev[a1i].xyz), S.cell), S.mask);
-  let b1 = bucket(cellOf(0.5 * (xt[a0i].xyz + xt[a1i].xyz), S.cell), S.mask);
-  visit(a0i, a1i, b0);
-  if (b1 != b0) { visit(a0i, a1i, b1); }
+  visit(a0i, a1i);
 }`;
 
 const RESET = COMMON + /* wgsl */ `
@@ -375,10 +398,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   applied[i] = vec4f(out, 0.0);
 }`;
 
-// Block descent's solved step: x goes back to the substep's start and the whole displacement x − x_prev goes through
-// DAT (then APPLY_PREDICT moves the cloth by what survives), so every substep ends free of new crossings.
+// Rewind to the start of block descent (the previous position for standalone
+// VBD, the guarded iterate for NeDO polish). DAT limits just that displacement.
 const SOLVED = /* wgsl */ `
-@group(0) @binding(0) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(0) var<storage, read> origin: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> pred: array<vec4f>;
 @group(0) @binding(4) var<uniform> n: vec4u;
@@ -386,7 +409,7 @@ const SOLVED = /* wgsl */ `
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= n.x) { return; }
-  let p = xPrev[i];
+  let p = origin[i];
   pred[i] = vec4f(x[i].xyz - p.xyz, 0.0);
   x[i] = vec4f(p.xyz, x[i].w);
 }`;
@@ -473,23 +496,28 @@ fn coherentNormal(p: vec3f, cq: vec3f, d: f32, fnorm: vec3f, v: vec3u,
   }
   return nrm;
 }
-// barycentric coordinates of a point on the triangle (a, b, c)
-fn baryOf(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
-  let v0 = b - a; let v1 = c - a; let v2 = p - a;
-  let d00 = dot(v0, v0); let d01 = dot(v0, v1); let d11 = dot(v1, v1); let d20 = dot(v2, v0); let d21 = dot(v2, v1);
+// The midpoint covers a face and each interior skew pair supplies a
+// possible closer edge sample. Endpoints have their own vertex queries.
+struct SamplePair { p: vec3f, q: vec3f, alpha: f32, d: f32, weights: vec3f }
+// Keep the reaction collocated with the rounded world-space point used
+// by the plane. If the Gram solve risks losing half the f32 significand
+// or more, use the original feature coordinates instead. The squared
+// trace bounds the square of the largest eigenvalue.
+fn reactionWeights(a: vec3f, b: vec3f, c: vec3f, pair: SamplePair) -> vec3f {
+  let v0 = b - a; let v1 = c - a; let v2 = pair.q - a;
+  let d00 = dot(v0, v0); let d01 = dot(v0, v1); let d11 = dot(v1, v1);
   let den = d00 * d11 - d01 * d01;
-  if (!(den > 0.0)) { return vec3f(1.0 / 3.0); }
+  let trace = d00 + d11;
+  if (!(den > trace * trace / 4096.0)) { return pair.weights; }
+  let d20 = dot(v2, v0); let d21 = dot(v2, v1);
   let v = (d11 * d20 - d01 * d21) / den; let w = (d00 * d21 - d01 * d20) / den;
   let l = max(vec3f(1.0 - v - w, v, w), vec3f(0.0));
   return l / (l.x + l.y + l.z);
 }
-// The midpoint covers a face and each interior skew pair supplies a
-// possible closer edge sample. Endpoints have their own vertex queries.
-struct SamplePair { p: vec3f, q: vec3f, alpha: f32, d: f32 }
 fn samplePair(start: vec3f, finish: vec3f, edge: bool, a: vec3f, b: vec3f, c: vec3f, reach: f32) -> SamplePair {
   let p = 0.5 * (start + finish);
   let cq = closestOnTri(a, b, c, p);
-  var best = SamplePair(p, cq, select(1.0, 0.5, edge), length(p - cq));
+  var best = SamplePair(p, cq.point, select(1.0, 0.5, edge), length(p - cq.point), cq.weights);
   let u = finish - start;
   let uu = dot(u, u);
   if (!edge || best.d >= reach + 0.5 * sqrt(uu)) { return best; }
@@ -505,7 +533,7 @@ fn samplePair(start: vec3f, finish: vec3f, edge: bool, a: vec3f, b: vec3f, c: ve
     if (min(s, t) <= 0.0 || max(s, t) >= 1.0) { continue; }
     let pa = start + s * u; let pb = q + t * w;
     let gap = length(pa - pb);
-    if (gap < best.d) { best = SamplePair(pa, pb, s, gap); }
+    if (gap < best.d) { best = SamplePair(pa, pb, s, gap, edgeWeights(side, t)); }
   }
   return best;
 }
@@ -572,7 +600,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let d = pair.d;
     if (d >= reach) { continue; }
     var alpha = pair.alpha;
-    var weights = baryOf(a, bb, c, pair.q);
+    var weights = reactionWeights(a, bb, c, pair);
     var rankD = d;
     if (d >= S.penaltyR && d < travel + S.penaltyR) {
       let end = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
@@ -589,7 +617,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             ea != eb, at, bt, ct, S.penaltyR);
           if (hit.d >= S.penaltyR) { continue; }
           alpha = hit.alpha;
-          weights = baryOf(at, bt, ct, hit.q);
+          weights = reactionWeights(at, bt, ct, hit);
           let next = mix(xt[ea].xyz, xt[eb].xyz, alpha) - (weights.x * ta + weights.y * tb + weights.z * tc);
           rankD = dot(delta, next) / d;
           if (rankD >= S.penaltyR) { continue; }
@@ -600,7 +628,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
     let rest = mix(xRest[ea].xyz, xRest[eb].xyz, alpha);
-    let dRest = length(rest - closestOnTri(ra, rb, rc, rest));
+    let dRest = length(rest - closestOnTri(ra, rb, rc, rest).point);
     let rPair = clamp(dRest, S.thickness, S.penaltyR);
     let fnorm = featureCross(bb - a, c - a);
     let candN = coherentNormal(pair.p, pair.q, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
@@ -708,7 +736,12 @@ export function selfContactOptions(o) {
     throw new RangeError("Self-contact requires 0 < thickness <= penalty radius <= query distance (metres)");
   }
   if (!positive(penaltyStiffness)) throw new RangeError("Self-contact needs positive finite penalty stiffness (N/m)");
-  return { ...o, thickness, query, penaltyRadius, penaltyStiffness };
+  const gamma = o.gamma ?? 0.85;
+  if (!positive(gamma) || gamma > 1) throw new RangeError("DAT requires 0 < gamma <= 1");
+  if (o.bodyBand != null && !(Number.isFinite(o.bodyBand) && o.bodyBand >= 0 && Number.isFinite(Math.fround(o.bodyBand)))) {
+    throw new RangeError("DAT needs a finite nonnegative body band in metres");
+  }
+  return { ...o, thickness, query, penaltyRadius, penaltyStiffness, gamma };
 }
 
 export class SelfContact {
@@ -718,18 +751,17 @@ export class SelfContact {
    *   penalty planes; with `truncate` its NeDO runs split: propose, truncate, apply)
    * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number,
    *   bodyBand?:number, edgePlanes?:boolean, truncate?:boolean}} o
-   *   cloth thickness (m, default 1 mm), DAT query radius q (m, default 5 mm: a vertex may stray R = ½γq ≈ 2 mm per
-   *   substep from its inertial path, far more than any acceleration needs in 1/300 s), damping γ (0.85), penalty r (m, 2 mm)
-   *   and k (N/m, 1000; upstream NeDO's), and the body band (m, default the body contact radius + 2 mm) within which
-   *   a step away from the form is never truncated; edgePlanes (default true) adds a penalty plane per edge midpoint
+   *   Cloth thickness defaults to 1 mm. The 5 mm query and γ = 0.85 give DAT a 2.125 mm allowance
+   *   from the inertial path per substep. Within the body band (body contact radius + 2 mm by default)
+   *   the outward normal component can exceed that allowance. Penalty defaults here are 2 mm and
+   *   1000 N/m. edgePlanes (default true) also checks edge anchors for nearby surfaces.
    */
   constructor(device, sim, o = {}) {
-    const { thickness, query, penaltyRadius: penaltyR, penaltyStiffness: penaltyK } = selfContactOptions(o);
-    const gamma = o.gamma ?? 0.85;
+    const { thickness, query, penaltyRadius: penaltyR, penaltyStiffness: penaltyK, gamma } = selfContactOptions(o);
     this.device = device;
     this.sim = sim;
-    // rely on the penalty planes alone (both solvers), or also cut the solved substep (block descent) or each proposed
-    // update (NeDO) back with DAT (o.truncate)
+    // Both solvers use penalty planes. DAT also guards the VBD result
+    // or the individual NeDO stages, including any VBD polish.
     this.truncate = o.truncate ?? false;
     device.pushErrorScope("validation");
     const n = sim.n, T = sim.T, E = sim.E;
@@ -737,8 +769,7 @@ export class SelfContact {
     const buf = (size, usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC) => {
       const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b;
     };
-    // The longest cloth edge (in the exported state) decides the grid pad: an edge's midpoint must find the triangles
-    // within q of the edge. The pad allows it 25 % stretch, beyond any the live cloth reaches.
+    // The longest exported edge affects cell size only.
     let longest = 0;
     const x = sim.model.x;
     for (let e = 0; e < E; e++) {
@@ -746,20 +777,21 @@ export class SelfContact {
       longest = Math.max(longest, Math.hypot(x[3 * a] - x[3 * b], x[3 * a + 1] - x[3 * b + 1], x[3 * a + 2] - x[3 * b + 2]));
     }
     const margin = 0.5 * thickness + 1e-6;
-    // The penalty kernel walks the swept edge's cells. Only DAT
-    // needs the extra reach to search from a single midpoint.
-    const pad = query + (this.truncate ? 0.5 * 1.25 * longest : 0) + margin;
+    // DAT can move both primitives off their inertial paths by one
+    // budget each. Leave room for both half-gaps as well.
+    const budget = 0.5 * gamma * query;
+    const pad = this.truncate ? Math.max(query + margin, 2 * (budget + margin)) : query + margin;
     const cell = Math.max(1.5 * pad, 0.6 * longest);
     const H = nextPow2(4 * T);
     this.H = H;
     this.capacity = T * 64;
-    this.params = { thickness, gamma, query, margin, pad, cell, budget: 0.5 * gamma * query, longest };
+    this.params = { thickness, gamma, query, margin, pad, cell, budget, longest };
     // Keep the exact layer offset separate from DAT's padded half-gap.
     const u = new ArrayBuffer(80);
     this.uniform = buf(u.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const points = o.edgePlanes === false ? n : n + E;  // penalty planes: the vertices, then the edges' midpoints
     new Uint32Array(u, 0, 8).set([n, T, E, H - 1, this.capacity, sim.edgeListBase, 0, points]);
-    new Float32Array(u, 32, 8).set([cell, pad, query, 0.5 * gamma * query, margin, gamma, penaltyR, penaltyK]);
+    new Float32Array(u, 32, 8).set([cell, pad, query, budget, margin, gamma, penaltyR, penaltyK]);
     new Float32Array(u, 64, 1).set([thickness]);
     const band = o.bodyBand ?? sim.contact.radius + 2e-3;
     new Float32Array(u, 24, 1).set([band]);
@@ -827,10 +859,12 @@ export class SelfContact {
       // A polished NeDO simulation also uses VBD alone during static settle.
       if (sim.passes.vbd) {
         const solved = pipe(SOLVED, "self-solved");
-        this.solvedPasses = [
-          { p: solved, g: group(solved, [[0, sim.xPrev], [2, sim.x], [3, pred], [4, nU]]), n: nv },
+        const from = origin => [
+          { p: solved, g: group(solved, [[0, origin], [2, sim.x], [3, pred], [4, nU]]), n: nv },
           ...limit, applyPass,
         ];
+        this.solvedPasses = from(sim.xPrev);
+        if (sim.net) this.polishPasses = from(sim.xBest);
       }
     }
     this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`cloth self-contact GPU setup: ${e.message}`); });
@@ -845,8 +879,8 @@ export class SelfContact {
   /** Block descent, before its sweeps: the grid of swept triangles and the penalty planes. */
   encodeGrid(pass) { this.sim.encodePasses(pass, this.gridPasses); }
 
-  /** Block descent, after its sweeps: the substep's whole displacement through DAT. */
-  encodeSolved(pass) { this.sim.encodePasses(pass, this.solvedPasses); }
+  /** Limit the sweeps before measuring energy and deriving velocity. */
+  encodeSolved(pass, polish = false) { this.sim.encodePasses(pass, polish ? this.polishPasses : this.solvedPasses); }
 
   /** Between NeDO's proposal and its apply pass: the per-vertex truncation of the proposed update. */
   encodeTruncation(pass) { this.sim.encodePasses(pass, this.updatePasses); }

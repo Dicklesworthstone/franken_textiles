@@ -8,11 +8,11 @@
 // (`ftx-posable-body/1` header with `rig`, and its arrays) and the garment (`ftx-live-garment/1` from
 // WebDrapeSession.live_export, plus display topology).
 
-import { ClothSim } from "./cloth-gpu.mjs?prediction=3";
+import { ClothSim } from "./cloth-gpu.mjs?prediction=4";
 import { legacyCompression } from "./cloth-mesh.mjs";
 import { BodyCollider } from "./body-gpu.mjs?contact=3"; // in-place swept grid
 import { parseFtxnedo } from "./nedo-weights.mjs";
-import { parseRig, forwardKinematics, packTransforms, skin } from "./rig.mjs";
+import { parseRig, forwardKinematics, liveArrayReader, packTransforms, skin } from "./rig.mjs?views=2";
 import { Poser } from "./ik.mjs";
 
 /**
@@ -98,11 +98,10 @@ export function fabricMetrics(model) {
 export function reconstructDiscreteShells(header, blob, model) {
   const H = model.hinges ? model.hinges.length / 4 : 0;
   if (H === 0) return null;
-  const bytes = blob.byteOffset % 4 === 0 ? blob : blob.slice();
-  const mt = header.arrays?.mesh_triangles, fp = header.arrays?.mesh_pattern_mm;
-  if (!mt || !fp) return null;
-  const meshTris = new Uint32Array(bytes.buffer, bytes.byteOffset + mt.offset, mt.count);
-  const flatMm = new Float32Array(bytes.buffer, bytes.byteOffset + fp.offset, fp.count);
+  if (!header.arrays?.mesh_triangles || !header.arrays.mesh_pattern_mm) return null;
+  const view = liveArrayReader(blob, header.arrays);
+  const meshTris = view("mesh_triangles", Uint32Array);
+  const flatMm = view("mesh_pattern_mm", Float32Array);
   const weld = model.weld;
   const nVerts = Math.max(1, model.n);
   // Map unordered welded edge (lo * nVerts + hi) -> incident flat-pattern triangles { s0, s1, opp, len, area, cross }
@@ -186,12 +185,7 @@ export function upgradeLegacyClothModel(header, blob, model) {
 
 /** Typed views of an `ftx-live-garment/1` export (header JSON + little-endian blob). */
 export function garmentModel(header, blob) {
-  const bytes = blob.byteOffset % 4 === 0 ? blob : blob.slice();
-  const arr = (name, Type) => {
-    const a = header.arrays[name];
-    if (!a) return null;
-    return new Type(bytes.buffer, bytes.byteOffset + a.offset, a.count);
-  };
+  const arr = liveArrayReader(blob, header.arrays);
   const f = name => arr(name, Float32Array);
   const u = name => arr(name, Uint32Array);
   const n = header.counts?.vertices ?? f("x").length / 3;

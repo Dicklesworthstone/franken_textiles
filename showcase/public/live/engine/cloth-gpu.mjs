@@ -21,7 +21,7 @@
 
 import { NedoNet, buildGraph, readBuffer } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
-import { SelfContact, selfContactOptions, SELF_LIST_CAP, SELF_SLOTS } from "./self-gpu.mjs";
+import { SelfContact, selfContactOptions, SELF_LIST_CAP, SELF_SLOTS } from "./self-gpu.mjs?sweep=2";
 
 /** Block-descent sweeps per substep by default (docs/live-cloth-plan.md, "Why block descent"). */
 export const VBD_ITERATIONS = 14;
@@ -1856,6 +1856,7 @@ export class ClothSim {
         }
         if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
         this.encodePasses(pass, this.passes.vbd);
+        if (this.self?.truncate) this.self.encodeSolved(pass, true);
       }
       if (this.passes.measure) { this.encodePasses(pass, this.passes.gradient); this.encodePasses(pass, this.passes.measure); }
     }

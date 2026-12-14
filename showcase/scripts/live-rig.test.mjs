@@ -11,13 +11,33 @@ import { test } from "node:test";
 import { parseRig, forwardKinematics, skin, fromRows, rayCrossing } from "../public/live/engine/rig.mjs";
 import { Poser } from "../public/live/engine/ik.mjs";
 import { vertexNormals } from "../public/live/engine/body-gpu.mjs";
-import { handCrossing, sleeveCollider } from "../public/live/engine/live-engine.mjs";
+import { garmentModel, handCrossing, reconstructDiscreteShells, sleeveCollider } from "../public/live/engine/live-engine.mjs";
 import { LivePlayback, playbackRate } from "../components/live/playback.ts";
 
 const FORM = new URL("../public/live/bolero/form.json", import.meta.url);
 const skip = !existsSync(FORM) && "rigged form not baked (scripts/bake-live-garment.mjs)";
 const load = () => parseRig(JSON.parse(readFileSync(FORM, "utf8")),
   new Uint8Array(gunzipSync(readFileSync(new URL("../public/live/bolero/form.bin.gz", import.meta.url)))));
+
+test("rig, cloth and bend readers stay within the supplied bolero bytes", { skip }, () => {
+  const form = JSON.parse(readFileSync(FORM, "utf8"));
+  const body = gunzipSync(readFileSync(new URL("form.bin.gz", FORM)));
+  const garment = JSON.parse(readFileSync(new URL("garment@linen.json", FORM), "utf8"));
+  const cloth = readFileSync(new URL("garment@linen.bin", FORM));
+  const model = garmentModel(garment, cloth);
+  assert.equal(model.x.buffer, cloth.buffer);
+  for (const [bytes, read] of [
+    [body, b => parseRig(form, b).surfaces.collision.rest],
+    [cloth, b => garmentModel(garment, b).x],
+    [cloth, b => reconstructDiscreteShells(garment, b, model).hingeDihedralWeight],
+  ]) {
+    const packed = Buffer.concat([Buffer.alloc(4), bytes]);
+    const odd = Buffer.concat([Buffer.alloc(1), bytes]).subarray(1);
+    assert.deepEqual(read(odd), read(bytes));
+    assert.deepEqual(read(packed.subarray(4)), read(bytes));
+    assert.throws(() => read(packed.subarray(4, 8)), /Invalid live array range/);
+  }
+});
 
 test("the same half-second arm lift advances the same pose on high refresh displays", { skip }, () => {
   const rig = load(), dt = 5 / 300;

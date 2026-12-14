@@ -844,17 +844,17 @@ Decisions and reasons:
   body's motion there; energy `½·k·max(0, r − d)²` plus smoothed lagged Coulomb friction. A moving body
   that overtakes a vertex inside one substep produces a negative distance and a restoring force instead
   of an infeasible barrier start. This is the contact model the checkpoint was trained with.
-- **Cloth-cloth contact (stage 2b, `self-gpu.mjs`)** uses DAT, a port of `crates/ftx-drape/src/nedo/dat.rs`:
-  every proposed displacement (the inertial predictor, then each NeDO update) is cut per vertex so that every
-  nearby vertex-triangle and edge-edge pair stays on its side of a certified separating plane with the cloth's
-  thickness between them; fractions combine with `atomicMin` on non-negative f32 bit patterns. NeDO's update pass is
-  split (propose, truncate, apply) so the history records the applied update. Candidates come from a hashed grid
-  rebuilt every substep from each triangle's box swept from its start to its inertial prediction, grown by the
-  query radius q = 5 mm and half the longest edge; completeness holds because a vertex may end each step at most
-  R = ½·γ·q from its own swept segment (a segment, not dat.rs's sphere around the start, so cloth carried by a
-  fast arm keeps its speed). A lagged penalty plane per vertex (closest other triangle, k = 1000 N/m, r = 2 mm,
-  upstream NeDO's) lets the optimizer see the contact instead of only being truncated at it. Without contact a
-  sleeve folded by a bent elbow, or a skirt over a raised knee, can pass through itself.
+- **Cloth-cloth contact (stage 2b, `self-gpu.mjs`)** uses lagged penalty planes on vertices and edge anchors.
+  The opposite reaction uses the projected contact point. Thin folds retain the closest feature's
+  weights when recovering them from that point would be ill-conditioned. The two slots
+  can represent opposing walls of a fold. A finite penalty can still allow penetration.
+  With `truncate: true`, Divide-and-Truncate (DAT, ported from `crates/ftx-drape/src/nedo/dat.rs`) also
+  limits VBD's solved displacement or NeDO's predictor, each neural update and the final polish. The polish
+  starts at the guarded iterate. Velocity and the optional energy measurement use the admitted result.
+  Each vertex or edge queries the cells of its entire swept box. The triangle grid covers two motion
+  allowances of R = ½·γ·q from the inertial paths plus both half-gaps. The default query radius q is 5 mm
+  and γ is 0.85. Nearby pairs use separating planes, combining per-vertex fractions with `atomicMin`.
+  The kinematic body's outward push can override this limit in a squeeze.
 - **Frames.** Our scenes are z up; the checkpoint is y up. Gradients are rotated `R(x,y,z) = (x,z,−y)`
   before the network and updates rotated back, exactly as `AxisFrame::YUpCanonical` does on the CPU.
 - **Network kernels.** Weights are re-packed at load as `vec4` along the input dimension, laid out so

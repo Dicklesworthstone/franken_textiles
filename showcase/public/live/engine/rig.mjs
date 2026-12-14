@@ -43,31 +43,40 @@ export function axisAngle(axis, angle) {
     z * x * k - y * s, z * y * k + x * s, c + z * z * k]);
 }
 
-function view(bin, arrays, name, Type) {
-  const a = arrays[name];
-  if (!a) return null;
-  return new Type(bin.buffer, bin.byteOffset + a.offset, a.count);
+// Live exports store 32-bit words relative to the supplied byte range.
+// Buffer.slice() aliases the original storage, even at an unaligned offset.
+export function liveArrayReader(bin, arrays) {
+  const bytes = bin.byteOffset % 4 === 0 ? bin : new Uint8Array(bin);
+  return (name, Type) => {
+    const a = arrays[name];
+    if (!a) return null;
+    const { offset, count } = a;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset % Type.BYTES_PER_ELEMENT !== 0 ||
+        !Number.isSafeInteger(count) || count < 0 || count > (bytes.byteLength - offset) / Type.BYTES_PER_ELEMENT) {
+      throw new RangeError(`Invalid live array range for ${name}`);
+    }
+    return new Type(bytes.buffer, bytes.byteOffset + offset, count);
+  };
 }
 
 /** Parse a rigged posable body (header object, binary Uint8Array). */
 export function parseRig(header, bin) {
   const rig = header.rig;
   if (!rig || rig.schema !== "ftx-live-rig/1") throw new Error("body has no ftx-live-rig/1 rig");
-  const bytes = bin.byteOffset % 4 === 0 ? bin : bin.slice();
-  const A = header.arrays;
+  const view = liveArrayReader(bin, header.arrays);
   const bones = rig.bones.map(b => ({ name: b.name, parent: b.parent, rest: fromRows(b.rest) }));
   const surfaces = {};
   for (const name of Object.keys(rig.surfaces)) {
     surfaces[name] = {
-      base: view(bytes, A, `${name}_vertices`, Float32Array),
-      tris: view(bytes, A, `${name}_triangles`, Uint32Array),
-      rest: view(bytes, A, `rig_${name}_rest_xyz`, Float32Array),
-      bones: view(bytes, A, `rig_${name}_bones`, Uint32Array),
-      weights: view(bytes, A, `rig_${name}_weights`, Float32Array),
-      derived: view(bytes, A, `rig_${name}_derived`, Uint32Array),
-      derivedPtr: view(bytes, A, `rig_${name}_derived_ptr`, Uint32Array),
-      derivedSrc: view(bytes, A, `rig_${name}_derived_src`, Uint32Array),
-      derivedCoef: view(bytes, A, `rig_${name}_derived_coef`, Float32Array),
+      base: view(`${name}_vertices`, Float32Array),
+      tris: view(`${name}_triangles`, Uint32Array),
+      rest: view(`rig_${name}_rest_xyz`, Float32Array),
+      bones: view(`rig_${name}_bones`, Uint32Array),
+      weights: view(`rig_${name}_weights`, Float32Array),
+      derived: view(`rig_${name}_derived`, Uint32Array),
+      derivedPtr: view(`rig_${name}_derived_ptr`, Uint32Array),
+      derivedSrc: view(`rig_${name}_derived_src`, Uint32Array),
+      derivedCoef: view(`rig_${name}_derived_coef`, Float32Array),
       vertices: rig.surfaces[name].vertices,
       rows: rig.surfaces[name].rows,
       k: rig.k,

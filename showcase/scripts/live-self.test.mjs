@@ -16,6 +16,7 @@ test("self-contact rejects unsupported layer offsets and invalid GPU parameters"
   for (const options of [
     { thickness: 0 }, { thickness: 1e-60 }, { thickness: NaN }, { thickness: .003 },
     { penaltyRadius: .006 }, { query: Infinity }, { penaltyStiffness: -1 }, { penaltyStiffness: 1e40 },
+    { gamma: 0 }, { gamma: 1.01 }, { gamma: NaN }, { bodyBand: -1 }, { bodyBand: Infinity },
   ]) assert.throws(() => selfContactOptions(options), RangeError);
   assert.equal(selfContactOptions({ thickness: .002, query: .002 }).penaltyRadius, .002);
 });
@@ -136,6 +137,107 @@ test("contact buckets and fold reactions recover mesh order after reversed atomi
   assert.equal(sizes.overflow, 0);
   assert.deepEqual(errors, []);
   await page.close();
+});
+
+test("thin folds keep the closest point's reaction weights, including a collapsed edge", async t => {
+  const { page, errors } = await webGpuPage(browser, base);
+  t.after(() => page.close());
+  const rows = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const metres = mm => mm.map(x => x / 1000);
+    const uv = metres([0,0, 10,0, 0,10, 0,0, 10,0, 0,10]);
+    const rest = metres([7.5,0,3, 7.5,-10,3, 17.5,0,3, 0,0,0, 10,0,0, 0,10,0]);
+    const model = buildModel(uv, rest, [0,1,2,3,4,5], {
+      density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+    const sim = new ClothSim(device, model, { selfContact: { penaltyRadius: .003 } });
+    await sim.ready;
+    const rows = [];
+    for (const h of [.1, .002, .001, 0]) {
+      // The contact is 75% along x and halfway up the 10 mm face's short side.
+      sim.setPositions(metres([7.5,h/2,1, 7.5,-10,1, 17.5,0,1, 0,0,0, 10,0,0, 10,h,0]));
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+      sim.encodePasses(pass, sim.passes.begin);
+      sim.self.encodeGrid(pass);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      const at = 12 * (sim.n + sim.E);
+      const planes = new Float32Array(await readBuffer(device, sim.contactBuf, sim.selfLists.offset));
+      rows.push({ h, weights: Array.from(planes.slice(at, at + 3)), load: planes[at + 11] });
+    }
+    sim.destroy();
+    device.destroy();
+    return rows;
+  });
+  for (const { h, weights: [a, b, c], load } of rows) {
+    assert.ok(Math.abs(a - .25) < 1e-6 && Math.abs(b + c - .75) < 1e-6);
+    if (h) assert.ok(Math.abs(c - .5) < 1e-6);
+    assert.ok(Math.abs(load - 2) < 1e-5);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("DAT finds opposing edges and faces between the first and last cells of a fast step", async t => {
+  const { page, errors } = await webGpuPage(browser, base);
+  t.after(() => page.close());
+  const rows = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const uv = [], x = [], tris = [];
+    // Two perpendicular edges 16 mm apart. Distant faces give enough
+    // buckets to avoid accidentally finding the target by a hash collision.
+    for (let i = 0; i < 10; i++) {
+      const u = i < 2 ? 5 : 5 + 100 * i;
+      uv.push(-1,0, 1,0, 0,1);
+      if (i === 0) x.push(4,5,16, 6,5,16, 5,5,17);
+      else if (i === 2) x.push(u-1,4,0, u+1,4,0, u,6,0);
+      else x.push(u,4,0, u,6,0, u,5,-1);
+      tris.push(3*i, 3*i+1, 3*i+2);
+    }
+    // A free probe above face 2 has no incident triangle to trigger
+    // a reverse query. Only its own vertex search can arrest it.
+    const probe = x.length / 3;
+    x.push(205,5,16);
+    uv.push(0,0);
+    const model = buildModel(uv.map(v => v/1000), x.map(v => v/1000), tris, {
+      density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+    const sim = new ClothSim(device, model, { dt: 1/60, iterations: 0, gravity: [0,0,0], selfContact: { truncate: true } });
+    await sim.ready;
+    const velocity = new Float32Array(4 * model.n);
+    for (let j = 0; j < 3; j++) velocity[4*j + 2] = -.032 / sim.dt;
+    velocity[4*probe + 2] = -.032 / sim.dt;
+    const rows = [];
+    // A reverse vertex query can mask a missed edge. Exercise each
+    // narrow phase alone and the full solver with both enabled.
+    for (const omit of ["self-vt", "self-ee", null]) {
+      sim.setPositions(model.x);
+      device.queue.writeBuffer(sim.v, 0, velocity);
+      if (omit) {
+        const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+        sim.encodePasses(pass, sim.passes.begin);
+        sim.self.encodeGrid(pass);
+        sim.encodePasses(pass, sim.self.solvedPasses.filter(({ p }) => p.label !== omit));
+        pass.end();
+        device.queue.submit([enc.finish()]);
+      } else sim.step();
+      const y = await sim.readPositions();
+      rows.push({ omit, gap: (y[2] + y[5] - y[11] - y[14]) / 2, height: y[3*probe + 2],
+        overflow: await sim.self.overflowCount() });
+    }
+    sim.destroy();
+    device.destroy();
+    return rows;
+  });
+  for (const { omit, gap, height, overflow } of rows) {
+    assert.ok(gap >= .001 && gap < .005, `expected forward travel with separation, got ${gap}`);
+    if (omit === "self-vt") assert.ok(Math.abs(height + .016) < 1e-6);
+    else assert.ok(height >= .001 && height < .005, `vertex missed the face at ${height}`);
+    assert.equal(overflow, 0);
+  }
+  assert.deepEqual(errors, []);
 });
 
 test("skew cloth edges receive contact at the quarter point even when their midpoints miss", async () => {
@@ -279,6 +381,26 @@ for (const solver of ["vbd", "nedo"]) test(`fast opposing edges slide and pinch 
           if (!(Math.abs(p[k] - expected) < 1e-6)) throw Error(`DAT rigid motion at ${k}: ${p[k]} vs ${expected}`);
         }
         dat.destroy();
+        // Free fall of a coplanar patch. A 1/60 s step asks for 2.725 mm
+        // beyond the inertial segment. DAT must limit the final sweep too,
+        // without pinning a corner on a spurious tangential plane.
+        const { sheet } = await import("/live/engine/cloth-mesh.mjs");
+        const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+        const s = sheet(3, 3, .01);
+        const flat = buildModel(s.uv, s.x, s.tris, {
+          density: .2, material: orthotropic(300, 300, .3, 40, .1), bending: 2e-5 });
+        const fall = new ClothSim(device, flat, { solver, nedo, dt: 1/60, polish: 10, measure: true,
+          selfContact: { truncate: true } });
+        await fall.ready;
+        fall.step();
+        const y = await fall.readPositions();
+        const v = new Float32Array(await readBuffer(device, fall.v, 16 * flat.n));
+        for (let j = 0; j < flat.n; j++) {
+          const dz = y[3*j + 2];
+          if (!(Math.abs(dz + fall.self.params.budget) < 1e-6 &&
+                Math.abs(v[4*j + 2] * fall.dt - dz) < 1e-8)) throw Error(`DAT fall at ${j}: ${dz}`);
+        }
+        fall.destroy();
       }
     }
     device.destroy();
