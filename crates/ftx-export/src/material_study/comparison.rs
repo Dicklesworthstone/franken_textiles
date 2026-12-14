@@ -2320,9 +2320,7 @@ impl Policy {
                 .and_then(|parallel| parallel.shared_operator.as_ref())
                 .is_some_and(|operator| operator.uses_operator_pool())
         };
-        if consumers.contains(&Consumer::Sewing) || thread {
-            keys.insert("thickness");
-        }
+        let sewing_clearance = consumers.contains(&Consumer::Sewing) || thread;
         if self.metrics().iter().any(|m| {
             matches!(
                 m,
@@ -2420,6 +2418,15 @@ impl Policy {
                 .as_ref()
                 .ok_or_else(|| invalid("frozen source record unavailable"))?;
             let mut relevant = keys.clone();
+            // Match sewing::sheet per piece. Drape may also need ordinary contact thickness
+            // even when sewing uses a separate unloaded observation.
+            if sewing_clearance {
+                relevant.insert(if material.properties.contains_key("unloaded_thickness") {
+                    "unloaded_thickness"
+                } else {
+                    "thickness"
+                });
+            }
             if mass && material.structure.contains_key("mechanical_mass_model") {
                 relevant.insert("retained_liquid_areal_density");
             }
@@ -2468,10 +2475,18 @@ impl Policy {
                         || (mass && key.as_str() == "mechanical_mass_model")
                 })
                 .collect();
-            protocols.insert(id, json!({"properties":profile, "constitutive_models":models,
+            let mut protocol = json!({"properties":profile, "constitutive_models":models,
                 "membrane_response":if mechanics { serde_json::to_value(&material.membrane_response).map_err(|e| invalid(e.to_string()))? } else { Value::Null },
                 "membrane_relaxation":if mechanics { serde_json::to_value(&material.membrane_relaxation).map_err(|e| invalid(e.to_string()))? } else { Value::Null },
-                "thermal_response":if thermal { serde_json::to_value(&material.thermal_response).map_err(|e| invalid(e.to_string()))? } else { Value::Null }}));
+                "thermal_response":if thermal { serde_json::to_value(&material.thermal_response).map_err(|e| invalid(e.to_string()))? } else { Value::Null }});
+            if mechanics
+                && piece["sim"] != false
+                && let Some(knit) = &material.knit_response
+            {
+                protocol["knit_response"] =
+                    serde_json::to_value(knit).map_err(|e| invalid(e.to_string()))?;
+            }
+            protocols.insert(id, protocol);
         }
         let mut base = hash(&(
             protocols,
