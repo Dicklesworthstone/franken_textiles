@@ -14,6 +14,7 @@ import { extendFormNeck, insetDisplayForm, type FormSurface } from "../atelier3d
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import { fabrics, useCoveredDepth, type Fabric } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
+import { LivePlayback } from "./playback";
 
 const FORM_INSET = 0.0025;
 
@@ -73,6 +74,7 @@ export type LiveStatus = {
   solver?: "vbd" | "nedo";
   /** Cloth seconds per wall-clock second over the last second (1 = real time). */
   speed?: number;
+  /** Distinct simulated frames shown per wall-clock second. */
   fps?: number;
   vertices?: number;
   /** Minimum sampled signed gap to active GPU body planes (mm). */
@@ -263,10 +265,20 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     };
     // Nothing is solved or drawn while the figure is off screen or the tab is hidden (a page can hold it below the fold).
     let onScreen = true;
+    const playback = new LivePlayback();
+    function pausePlayback() {
+      playback.reset();
+      if (status.speed !== undefined) {
+        status.speed = status.fps = undefined;
+        publish();
+      }
+    }
     const seen = new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
     seen.observe(surface);
     const wake = () => {
-      if (alive && engine && raf === 0 && onScreen && !document.hidden && status.phase === "live") raf = requestAnimationFrame(tick);
+      if (!alive) return;
+      if (!onScreen || document.hidden) return pausePlayback();
+      if (engine && raf === 0 && status.phase === "live") raf = requestAnimationFrame(tick);
     };
     document.addEventListener("visibilitychange", wake);
     const observer = new ResizeObserver(resize);
@@ -912,7 +924,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     }
 
     // ---- the frame loop -----------------------------------------------------------------------------------------
-    let statsFrom = performance.now(), framesSince = 0, clothFrom = 0, diagBusy = false;
+    let diagBusy = false;
     function tick(now: number) {
       raf = 0;
       // A failed figure (device lost, or the cloth went unstable) stops: nothing is solved or drawn after it.
@@ -932,8 +944,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const stepping = !frozen && !idleRefined && !refinePending;
       const refining = stepping && !drag && !goal && autoRefineRef.current && sessionUrl && rigModule
         && engine.latest.frame >= lastPoseFrame && refineDirty && now - idleSince >= settleWaitMs;
-      if (stepping && !refining && engine.canStep()) {
-        const clothDt = engine.substeps * engine.dt;
+      const active = stepping && !refining;
+      const clothDt = engine.substeps * engine.dt;
+      if (active && engine.canStep() && playback.take(now, clothDt)) {
         if (drag || goal) lastPoseFrame = engine.frame;
         if (drag) {
           engine.poser.solve(drag.target, clothDt);
@@ -991,17 +1004,16 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // lighting are unchanged, even if the browser ticks at 120 Hz.
       if (redraw) {
         renderer.render(scene, camera);
-        framesSince++;
         redraw = false;
       }
-      if (now - statsFrom > 1000) {
-        const cloth = engine.latest.time;
-        status.fps = Math.round((framesSince * 1000) / (now - statsFrom));
-        status.speed = stepping ? (cloth - clothFrom) / ((now - statsFrom) / 1000) : undefined;
-        clothFrom = cloth;
-        statsFrom = now;
-        framesSince = 0;
-        if (!diagBusy && stepping) {
+      if (!active) {
+        pausePlayback();
+        return;
+      }
+      const delivery = playback.present(now, engine.latest.time);
+      if (delivery) {
+        Object.assign(status, delivery);
+        if (!diagBusy) {
           diagBusy = true;
           const epoch = refineEpoch;
           engine.diagnostics().then(d => {

@@ -6,6 +6,7 @@ import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
 import type { LiveCloth, LiveCommand, LiveStatus } from "./LiveFigure";
+import { playbackRate } from "./playback";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import "./live.css";
 
@@ -44,8 +45,9 @@ function stateLine(s: LiveStatus, garment: string) {
         const diff = s.refine.differenceMm !== undefined ? `Δ ${s.refine.differenceMm.toFixed(1)} mm` : "";
         return [`Live on ${s.adapter ?? "your GPU"}`, "refined (production IPC)", diff].filter(Boolean).join(" · ");
       }
-      const speed = s.speed === undefined ? "" : s.speed >= 0.95 ? "real time" : `${s.speed.toFixed(2)}× real time`;
-      return [`Live on ${s.adapter ?? "your GPU"}`, speed, s.fps ? `${s.fps} fps` : ""].filter(Boolean).join(" · ");
+      const speed = s.speed === undefined ? "" : s.speed >= 0.95 && s.speed <= 1.05 ? "real time" : `${playbackRate(s.speed, 2)}× real time`;
+      const frames = s.fps === undefined ? "" : `${playbackRate(s.fps, 0)} cloth fps`;
+      return [`Live on ${s.adapter ?? "your GPU"}`, speed, frames].filter(Boolean).join(" · ");
     }
     case "unsupported": return "This browser has no WebGPU";
     default: return "The live figure could not start";

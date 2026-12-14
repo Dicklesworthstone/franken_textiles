@@ -11,11 +11,73 @@ import { test } from "node:test";
 import { parseRig, forwardKinematics, skin, fromRows, rayCrossing } from "../public/live/engine/rig.mjs";
 import { Poser } from "../public/live/engine/ik.mjs";
 import { vertexNormals } from "../public/live/engine/body-gpu.mjs";
+import { LivePlayback, playbackRate } from "../components/live/playback.ts";
 
 const FORM = new URL("../public/live/bolero/form.json", import.meta.url);
 const skip = !existsSync(FORM) && "rigged form not baked (scripts/bake-live-garment.mjs)";
 const load = () => parseRig(JSON.parse(readFileSync(FORM, "utf8")),
   new Uint8Array(gunzipSync(readFileSync(new URL("../public/live/bolero/form.bin.gz", import.meta.url)))));
+
+test("the same half-second arm lift advances the same pose on high refresh displays", { skip }, () => {
+  const rig = load(), dt = 5 / 300;
+  const lift = hz => {
+    const poser = new Poser(rig, { maxSpeed: 1 }), goal = poser.preset("arms up");
+    const clock = new LivePlayback();
+    let submitted = 0;
+    for (let i = 0; i < hz / 2; i++) {
+      if (!clock.take(Math.round(i * 10000 / hz) / 10, dt)) continue;
+      poser.approach(goal, dt);
+      submitted++;
+    }
+    assert.equal(submitted, 30, `${hz} Hz`);
+    return poser.dofs.map(d => d.value);
+  };
+  const arm = lift(60);
+  assert.ok(arm.some(angle => Math.abs(angle) > 0.4));
+  for (const hz of [90, 120, 144, 240]) assert.deepEqual(lift(hz), arm);
+});
+
+test("a delayed GPU never builds a backlog and camera-only draws do not add cloth fps", () => {
+  const clock = new LivePlayback();
+  assert.ok(clock.take(0, 0.02));
+  assert.ok(!clock.take(17, 0.02));
+  assert.ok(clock.take(155, 0.02));
+  assert.ok(!clock.take(161, 0.02));
+  assert.ok(clock.take(175, 0.02));
+  assert.equal(clock.present(0, 4), undefined);
+  clock.present(250, 4.25);
+  clock.present(500, 4.25);
+  assert.deepEqual(clock.present(1000, 4.5), { fps: 2, speed: 0.5 });
+  assert.deepEqual(clock.present(2000, 4.5), { fps: 0, speed: 0 });
+  clock.reset();
+  assert.equal(clock.present(20000, 4.5), undefined);
+  assert.deepEqual(clock.present(21000, 5.5), { fps: 1, speed: 1 });
+});
+
+test("the clock preserves fractional refresh intervals and never doubles up on slow displays", () => {
+  for (const hz of [30, 50, 60, 75, 144, 165]) {
+    const clock = new LivePlayback();
+    let frames = 0;
+    for (let i = 0; i < 10 * hz; i++) {
+      const now = 731.2 + Math.round(i * 10000 / hz) / 10;
+      if (clock.take(now, 5 / 300)) frames++;
+      assert.ok(!clock.take(now, 5 / 300));
+    }
+    assert.equal(frames, 10 * Math.min(hz, 60), `${hz} Hz`);
+  }
+});
+
+test("a single late cloth readback is distinguishable from a stalled solver", () => {
+  const clock = new LivePlayback();
+  clock.present(100, 0);
+  const { fps, speed } = clock.present(4100, 1 / 60);
+  assert.equal(fps, 0.25);
+  assert.equal(playbackRate(fps, 0), "0.25");
+  assert.equal(playbackRate(speed, 2), "0.0042");
+  assert.equal(playbackRate(0, 0), "0");
+  assert.equal(playbackRate(59.94, 0), "60");
+  assert.equal(playbackRate(0.812, 2), "0.81");
+});
 
 function winding(body, tris, p) {
   let sum = 0;
