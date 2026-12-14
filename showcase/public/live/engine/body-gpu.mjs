@@ -52,8 +52,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 const GRID_COMMON = /* wgsl */ `
 struct Grid { origin: vec4f, dims: vec4u, info: vec4f };   // origin.xyz, cell size in origin.w; dims.xyz, capacity in dims.w; info.x = margin
 struct BodyCounts { nv: u32, nt: u32, nb: u32, k: u32 };
-fn cellOf(p: vec3f, G: Grid) -> vec3i { return vec3i(floor((p - G.origin.xyz) / G.origin.w)); }
-fn inGrid(c: vec3i, G: Grid) -> bool { return all(c >= vec3i(0)) && all(c < vec3i(G.dims.xyz)); }
+// A bent torso plus outstretched hands can leave the rest grid. Share the
+// outer bins for those addresses. All distance tests use the real positions.
+fn cellOf(p: vec3f, G: Grid) -> vec3i {
+  return clamp(vec3i(floor((p - G.origin.xyz) / G.origin.w)), vec3i(0), vec3i(G.dims.xyz) - vec3i(1));
+}
 fn cellIndex(c: vec3i, G: Grid) -> u32 { return (u32(c.z) * G.dims.y + u32(c.y)) * G.dims.x + u32(c.x); }
 `;
 
@@ -90,8 +93,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let t = gid.x;
   if (t >= BC.nt) { return; }
   let box = triBox(t);
-  let c0 = max(cellOf(box[0], G), vec3i(0));
-  let c1 = min(cellOf(box[1], G), vec3i(G.dims.xyz) - vec3i(1));
+  let c0 = cellOf(box[0], G);
+  let c1 = cellOf(box[1], G);
   for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
     atomicAdd(&counts[cellIndex(vec3i(x, y, z), G)], 1u);
   } } }
@@ -139,8 +142,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let t = gid.x;
   if (t >= BC.nt) { return; }
   let box = triBox(t);
-  let c0 = max(cellOf(box[0], G), vec3i(0));
-  let c1 = min(cellOf(box[1], G), vec3i(G.dims.xyz) - vec3i(1));
+  let c0 = cellOf(box[0], G);
+  let c1 = cellOf(box[1], G);
   for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
     let cell = cellIndex(vec3i(x, y, z), G);
     let slot = offsets[cell] + atomicAdd(&cursor[cell], 1u);
@@ -149,8 +152,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }`;
 
 // Per cloth vertex, at the start of a substep: closest point on the body at the substep's end, sign from the posed
-// face or the blended corner normals at its boundary. Keeps a penetrating vertex's previous plane (moved with the
-// body) when its cell has no candidate, so a vertex that ends up deep inside is still pushed out.
+// face or the blended corner normals at its boundary. On a miss, re-evaluate the last face at the new pose
+// so a deep penetration still gets an outward push without extrapolating last substep's motion.
 const CONTACT = GRID_COMMON + /* wgsl */ `
 struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 struct Sub { alpha0: f32, alpha1: f32, nCloth: u32, nEdges: u32, edgeList: u32, pad0: u32, pad1: u32, pad2: u32 };
@@ -185,6 +188,11 @@ fn closestBary(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> vec3f {
   let v = vb * denom; let w = vc * denom;
   return vec3f(1.0 - v - w, v, w);
 }
+fn clearContact(i: u32) {
+  contact[3u * i] = vec4f(0.0);
+  contact[3u * i + 1u] = vec4f(0.0, 0.0, 1.0, 0.0);
+  contact[3u * i + 2u] = vec4f(0.0);
+}
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
@@ -197,43 +205,33 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     p = 0.5 * (xPrev[clothInc[S.edgeList + 2u * e]].xyz + xPrev[clothInc[S.edgeList + 2u * e + 1u]].xyz);
   }
   let cell = cellOf(p, G);
-  var best = 1e30;
+  // Opposite ends of a shared outer bin may be arbitrarily far apart.
+  let border = any(cell == vec3i(0)) || any(cell == vec3i(G.dims.xyz) - vec3i(1));
+  var best = select(1e30, G.info.x, border);
   var bestBary = vec3f(0.0);
   var bestTri = 0xffffffffu;
-  if (inGrid(cell, G)) {
-    let nCells = G.dims.x * G.dims.y * G.dims.z;
-    let ci = cellIndex(cell, G);
-    let j0 = grid[ci];
-    let j1 = min(grid[ci + 1u], G.dims.w);
-    for (var j = j0; j < j1; j++) {
-      let t = grid[nCells + 1u + j];
-      let a = bodyAt(tris[3u * t], S.alpha1); let b = bodyAt(tris[3u * t + 1u], S.alpha1); let c = bodyAt(tris[3u * t + 2u], S.alpha1);
-      let w = closestBary(p, a, b, c);
-      let q = w.x * a + w.y * b + w.z * c;
-      let d = length(p - q);
-      if (d < best || (d == best && t < bestTri)) { best = d; bestBary = w; bestTri = t; }
-    }
+  let nCells = G.dims.x * G.dims.y * G.dims.z;
+  let ci = cellIndex(cell, G);
+  let j0 = grid[ci];
+  let j1 = min(grid[ci + 1u], G.dims.w);
+  for (var j = j0; j < j1; j++) {
+    let t = grid[nCells + 1u + j];
+    let a = bodyAt(tris[3u * t], S.alpha1); let b = bodyAt(tris[3u * t + 1u], S.alpha1); let c = bodyAt(tris[3u * t + 2u], S.alpha1);
+    let w = closestBary(p, a, b, c);
+    let q = w.x * a + w.y * b + w.z * c;
+    let d = length(p - q);
+    if (d < best || (d == best && t < bestTri)) { best = d; bestBary = w; bestTri = t; }
   }
-  let old0 = contact[3u * i];
-  let old1 = contact[3u * i + 1u];
-  let old2 = contact[3u * i + 2u];
-  if (bestTri == 0xffffffffu) {
-    // Nothing near: keep a penetrating vertex's last plane, moved with the body; otherwise no contact.
-    let qMoved = old0.xyz + old2.xyz;
-    let oldD = dot(old1.xyz, p - qMoved);
-    if (old0.w != 0.0 && oldD < 0.0) {
-      let lam = P.a.w * max(0.0, P.a.z - dot(old1.xyz, p - old0.xyz));
-      contact[3u * i] = vec4f(qMoved, 1.0);
-      contact[3u * i + 1u] = vec4f(old1.xyz, lam);
-    } else {
-      contact[3u * i] = vec4f(0.0);
-      contact[3u * i + 1u] = vec4f(0.0, 0.0, 1.0, 0.0);
-      contact[3u * i + 2u] = vec4f(0.0);
-    }
-    return;
+  let recovering = bestTri == 0xffffffffu;
+  if (recovering) {
+    // motion.w holds a one-based face index (zero on reset or analytic contact).
+    let last = u32(contact[3u * i + 2u].w);
+    if (last == 0u || last > BC.nt) { clearContact(i); return; }
+    bestTri = last - 1u;
   }
   let va = tris[3u * bestTri]; let vb = tris[3u * bestTri + 1u]; let vc = tris[3u * bestTri + 2u];
   let a1 = bodyAt(va, S.alpha1); let b1 = bodyAt(vb, S.alpha1); let c1 = bodyAt(vc, S.alpha1);
+  if (recovering) { bestBary = closestBary(p, a1, b1, c1); }
   let q1 = bestBary.x * a1 + bestBary.y * b1 + bestBary.z * c1;
   let q0 = bestBary.x * bodyAt(va, S.alpha0) + bestBary.y * bodyAt(vb, S.alpha0) + bestBary.z * bodyAt(vc, S.alpha0);
   var outward = cross(b1 - a1, c1 - a1);
@@ -245,6 +243,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let dist = length(rel);
   var nrm = select(vec3f(0.0, 0.0, 1.0), outward / len, len > 1e-12);
   var signedD = dot(rel, nrm);
+  if (recovering) {
+    // A sample sliding past a limb must not stay pinned to its tangent plane.
+    let lateral = rel - signedD * nrm;
+    if (signedD >= 0.0 || dot(lateral, lateral) > G.info.x * G.info.x) { clearContact(i); return; }
+  }
   if (dist > 1e-6) {
     let s = select(-1.0, 1.0, signedD >= 0.0);
     nrm = s * rel / dist;
@@ -257,7 +260,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let lam = P.a.w * max(0.0, P.a.z - startD);
   contact[3u * i] = vec4f(q1, 1.0);
   contact[3u * i + 1u] = vec4f(nrm, lam);
-  contact[3u * i + 2u] = vec4f(q1 - q0, 0.0);
+  contact[3u * i + 2u] = vec4f(q1 - q0, f32(bestTri + 1u));
 }`;
 
 /** Corner-angle weighted contact normals. A long thin neighbour can dominate an
@@ -295,7 +298,7 @@ export class BodyCollider {
    * @param {{rest:Float32Array, tris:Uint32Array, bones:Uint32Array, weights:Float32Array, k:number, boneCount:number}} body
    *   collision surface in its rest pose (m) with K bone weights per vertex
    * @param {{cell?:number, margin?:number, bounds:{lo:number[], hi:number[]}}} o grid cell size and query margin (m),
-   *   and the box the body can reach (the grid covers it)
+   *   and the typical pose bounds (exceptional reaches share the outermost bins)
    */
   constructor(device, body, o) {
     this.device = device;

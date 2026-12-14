@@ -20,9 +20,9 @@ after(async () => {
   server?.close();
 });
 
-test("lagged friction uses the starting gap while the normal plane follows the moving form", async () => {
+test("lagged friction and deep contacts follow the moving form, including outside the rest grid", async () => {
   const { page, errors } = await webGpuPage(browser, base);
-  const samples = await page.evaluate(async () => {
+  const { samples, recovery } = await page.evaluate(async () => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
     const { BodyCollider } = await import("/live/engine/body-gpu.mjs");
     const { readBuffer } = await import("/live/engine/nedo-net.mjs");
@@ -60,8 +60,27 @@ test("lagged friction uses the starting gap while the normal plane follows the m
       }
       start = end;
     }
+    // Move the cloth without clearing the last contact, as a solver step would.
+    // The body stops, then reverses while the sample is deep below the search band.
+    const recovery = [];
+    for (const [height, z, dx] of [[0.0005, -0.05, 0], [0, -0.05, 0], [0, -0.05, 0.2],
+      [0.15, 0.151, 0], [0.15, 0.4, 0], [-0.15, -0.149, 0]]) {
+      const x = new Float32Array(4 * sim.n);
+      for (let i = 0; i < sim.n; i++) x.set([s.x[3 * i] + dx, s.x[3 * i + 1], z, 1], 4 * i);
+      device.queue.writeBuffer(sim.xPrev, 0, x);
+      body.setPose(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, height]), 1);
+      const enc = device.createCommandEncoder();
+      body.encodeFrame(enc);
+      const pass = enc.beginComputePass();
+      sim.encodePasses(pass, sim.colliderPassFor(0));
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      const rows = new Float32Array(await readBuffer(device, sim.contactBuf, (sim.n + sim.E) * 48));
+      recovery.push([4, sim.n].map(i => ({ active: rows[i * 12 + 3], plane: rows[i * 12 + 2],
+        travel: rows[i * 12 + 10], load: rows[i * 12 + 7] })));
+    }
     body.destroy(); sim.destroy(); device.destroy();
-    return result;
+    return { samples: result, recovery };
   });
   console.log(samples);
   assert.equal(samples.length, 8);
@@ -69,6 +88,14 @@ test("lagged friction uses the starting gap while the normal plane follows the m
     const expected = 20000 * Math.max(0, 0.002 - s.gap);
     assert.ok(Math.abs(s.plane - s.end) < 1e-7 && Math.abs(s.travel - s.dz) < 1e-7);
     assert.ok(Math.abs(s.min - expected) < 1e-4 && Math.abs(s.max - expected) < 1e-4, JSON.stringify(s));
+  }
+  console.log(recovery);
+  for (const [step, [height, dz]] of [[0.0005, 0], [0, -0.0005], [null], [0.15, 0.15], [null], [-0.15, -0.3]].entries()) {
+    for (const row of recovery[step]) {
+      assert.equal(row.active, height === null ? 0 : 1, JSON.stringify(row));
+      assert.ok(Math.abs(row.plane - (height ?? 0)) < 1e-7 && Math.abs(row.travel - (dz ?? 0)) < 1e-7, JSON.stringify(row));
+      if (step <= 1) assert.ok(Math.abs(row.load - 1050) < 1e-3);
+    }
   }
   assert.deepEqual(errors, []);
   await page.close();
