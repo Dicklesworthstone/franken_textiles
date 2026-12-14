@@ -115,7 +115,7 @@ export interface BBox3 {
 }
 
 export interface EncodeOptions {
-  /** Fraction of 2D-DCT spatial frequencies kept in [0.04, 1.0] (normalized radial cutoff). */
+  /** Normalized radial cutoff in [0.02, 1.0], matching the native encoder. */
   freqCutoff: number;
   /** Quantization bit depth: 8, 10, 12, or 16 bits per channel. */
   bits: 8 | 10 | 12 | 16;
@@ -997,13 +997,20 @@ export function createPreviewDecoder(
   };
 }
 
-function coefficientStep(options: EncodeOptions): number {
-  const step = options.dctQuantStep;
-  if (step === undefined || step === 0) return 2 / ((1 << options.bits) - 1);
-  if (!Number.isFinite(step) || step < 1e-12) {
-    throw new Error(`dctQuantStep must be finite and >= 1e-12, got ${step}`);
+function checkedDctOptions({ bits, freqCutoff, dctQuantStep }: EncodeOptions) {
+  if (bits !== 8 && bits !== 10 && bits !== 12 && bits !== 16) {
+    throw new Error(`Unsupported FTGV bit depth ${bits}`);
   }
-  return step;
+  if (!Number.isFinite(freqCutoff) || freqCutoff < 0.02 || freqCutoff > 1) {
+    throw new Error(`freqCutoff must lie in [0.02, 1], got ${freqCutoff}`);
+  }
+  const levels = (1 << bits) - 1;
+  const qStep = dctQuantStep === undefined || dctQuantStep === 0 ? 2 / levels : dctQuantStep;
+  if (!Number.isFinite(qStep) || qStep < 1e-12) {
+    throw new Error(`dctQuantStep must be finite and >= 1e-12, got ${qStep}`);
+  }
+  const cutoffSq = freqCutoff >= 0.9999 ? Infinity : 2 * freqCutoff * freqCutoff;
+  return { levels, cutoffSq, qStep };
 }
 
 /** Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT.
@@ -1026,15 +1033,13 @@ export function encodeDecodeFrame(
       throw new RangeError("Non-finite frame or reference coordinate");
     }
   }
+  const { levels, cutoffSq, qStep: streamStep } = checkedDctOptions(options);
   const total = width * height;
   const [chX, chY, chZ] = rasterizeFrame(atlas, mesh, frame, bbox, options.harmonicGutter);
   const srcChannels = [chX, chY, chZ];
   const decodedChannels = [new Float32Array(total), new Float32Array(total), new Float32Array(total)];
-  const levels = (1 << options.bits) - 1;
   const invLevels = 1 / levels;
-  const cutoff = Math.max(0.02, Math.min(1, options.freqCutoff));
-  const cutoffSq = cutoff >= 0.9999 ? Infinity : 2 * cutoff * cutoff;
-  const qStep = options.dctQuantStep === 0 ? 0 : coefficientStep(options);
+  const qStep = options.dctQuantStep === 0 ? 0 : streamStep;
 
   const spectrumLog = new Float32Array(total);
   let maxLog = 1e-9;
@@ -1615,16 +1620,8 @@ export function encodeSequenceStream(
 ): EncodedSequenceStream {
   const { width, height, vertices, panels } = atlas;
   if (frames.length === 0) throw new Error("encodeSequenceStream requires at least one frame");
-  if (options.bits !== 8 && options.bits !== 10 && options.bits !== 12 && options.bits !== 16) {
-    throw new Error(`Unsupported FTGV bit depth ${options.bits}`);
-  }
-  if (!Number.isFinite(options.freqCutoff)) {
-    throw new Error(`Non-finite freqCutoff ${options.freqCutoff}`);
-  }
+  const { cutoffSq, qStep } = checkedDctOptions(options);
   const bbox = computeSequenceBBox(frames, vertices);
-  const cutoff = Math.max(0.02, Math.min(1, options.freqCutoff));
-  const cutoffSq = cutoff >= 0.9999 ? Infinity : 2 * cutoff * cutoff;
-  const qStep = coefficientStep(options);
   const embedFlatUv = options.embedFlatUv ?? false;
   const panelScans = panels.map(p => buildZigzagOrder(p.w, p.h));
 
