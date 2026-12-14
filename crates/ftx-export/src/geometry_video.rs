@@ -9,19 +9,18 @@
 //! - **Exploits sewing-pattern structure:** flat 2D sewing panels pack into disjoint `(w, h)` tiles
 //!   inside a single `W × H` Geometry Video atlas. Running an orthonormal 2D-DCT per panel tile
 //!   eliminates cross-panel step cliffs, while panel-private 1-ring tangent-plane extrapolation +
-//!   harmonic silhouette fill prevents Gibbs ringing along curved hems and armholes.
+//!   harmonic silhouette fill reduces ringing along curved hems and armholes.
 //! - **Self-contained standalone decoding (`FLAG_EMBED_FLAT_UV = 0x08`):** embeds quantized flat
-//!   2D pattern coordinates (`u16` per axis, ~0.01 mm precision) inside the ZLIB-wrapped `.ftxgv`
+//!   2D pattern coordinates (`u16` per axis, precision depends on the cut's extent) inside the ZLIB-wrapped `.ftxgv`
 //!   v2 stream so browsers and viewers can decode every frame from topology JSON + `.ftxgv` alone,
 //!   with zero `.bin` download required.
 //! - **Canonical seam welding (`FLAG_WELD_SEAMS = 0x02`):** active sewn seam vertex pairs are
 //!   XOR-delta bitset encoded per frame so standalone decoding collapses every sewn seam connected
 //!   component to one canonical 3D coordinate (`0.0 mm` hairline seam crack).
-//! - **Cross-language wire parity:** uses RFC 1950 ZLIB (`miniz_oxide::*_zlib`), UTF-8/code-unit
-//!   panel & seam sorting, `f32`-snapped bbox, and deterministic `ftx_core::det::cos` + IEEE-754
-//!   `f64::sqrt` so Rust native, `wasm32`, Node, and browser `DecompressionStream("deflate")`
-//!   interoperate byte-for-byte.
-//! - **Units:** 3D frames and flat 2D coordinates are in metres; error and wavelength metrics are in mm.
+//! - **Interoperability.** Rust and TypeScript use RFC 1950 ZLIB, UTF-8 byte order for panel
+//!   and seam names, and `f32` bounds. The decoders share a wire format. Floating-point
+//!   rasterization and coefficient rounding can differ between encoders.
+//! - **Units.** 3D frames and flat 2D coordinates are in metres. Errors and wavelengths are in mm.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -140,7 +139,7 @@ pub struct PatternAtlas {
 /// Encoding options for `.ftxgv` v2 compression.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct GeometryVideoOptions {
-    /// Normalized radial 2D-DCT frequency cutoff in `[0.04, 1.0]` (`1.0` keeps 100% of modes).
+    /// Normalized radial 2D-DCT frequency cutoff in `[0.02, 1.0]` (`1.0` keeps 100% of modes).
     pub freq_cutoff: f64,
     /// Target framebuffer bit depth (`8`, `10`, `12`, or `16`).
     pub bits: u8,
@@ -150,7 +149,8 @@ pub struct GeometryVideoOptions {
     pub weld_seams: bool,
     /// Embed quantized flat 2D pattern UVs so the `.ftxgv` archive decodes without frame 0 `.bin`/`.pc2`.
     pub embed_flat_uv: bool,
-    /// Optional explicit DCT quantization step (`None` derives `2.0 / ((1 << bits) - 1)`).
+    /// The library preset uses a fixed step of 0.008. Choose `None` to derive the step
+    /// from `2.0 / ((1 << bits) - 1)`, as the CLI does when `--gv-qstep` is absent.
     pub dct_quant_step: Option<f64>,
 }
 

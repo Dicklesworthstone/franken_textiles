@@ -1455,21 +1455,25 @@ wrinkle and ringing diagnostics (`analyze_wrinkle_spectrum`).
 - Wrinkle bands use the lower of the raster and estimated mesh sampling limits on each axis.
   The equivalent grid pitch is the square root of twice the mean flat triangle area per panel.
   This estimate assumes roughly isotropic sampling. Narrow panels, coarse tiles and nonuniform
-  meshes can still alias. The diagnostic requires a rasterized mesh atlas. The stream and
-  compression cutoff continue to use the video grid.
+  meshes can still alias. Standalone decoding reconstructs the raster for diagnostics and
+  re-encoding using the recorded tile layout and the supplied mesh. The same triangle
+  slots and corner order must be used when sampling that atlas. The stream and compression
+  cutoff continue to use the video grid.
 - **Wire format (`.ftxgv` v2):** RFC 1950 ZLIB (`miniz_oxide::*_zlib`) wrapping a fixed 48-byte
   little-endian header (`magic = "FTGV"`, `version = 2`, flags mask `KNOWN_FLAGS_MASK = 0x01 | 0x02 | 0x04 | 0x08`:
   `FLAG_HARMONIC_GUTTER`, `FLAG_WELD_SEAMS`, `FLAG_SIMULATE_420`, `FLAG_EMBED_FLAT_UV`, atlas `(W, H)`,
-  frame/vertex/panel/seam counts, `f32`-snapped `BBox3`, DCT quantization step), followed by optional
-  quantized flat 2D UVs (`u16` per axis) when `FLAG_EMBED_FLAT_UV` is set, panel tile descriptors,
-  XOR-delta active seam bitsets (`FLAG_WELD_SEAMS`), and zigzag-ordered temporal-DPCM DCT blocks.
+  bit depth, frame count, `f32`-snapped `BBox3`, `f64` DCT quantization step). With
+  `FLAG_EMBED_FLAT_UV`, the next section contains the vertex count, UV bounds, quantized
+  flat coordinates (`u16` per axis), panel count and tile descriptors, seam count and
+  orientation bits. The garment topology is supplied separately. Each frame carries
+  optional XOR-delta active seam bits (`FLAG_WELD_SEAMS`) and zigzag-ordered temporal-DPCM DCT blocks.
 - **Bounds & fail-closed admission:** Decoders refuse ZLIB decompression bombs expanding past
   `MAX_FTGV_RAW_BYTES` (`64 MiB`), atlas dimensions `0` or `> MAX_ATLAS_DIM` (`2048`), unknown flag
   bits outside `KNOWN_FLAGS_MASK`, mismatched magic/version, truncated headers/UV/seam bitsets, and
   out-of-range vertex/panel indices with structured `GeometryVideoError` (never panicking or OOMing).
 - **Numerical invariants & cross-language parity:** Orthonormal 2D-DCT uses `ftx_core::det::cos`
   (zero platform `libm` calls, satisfying Parseval's theorem within `< 1e-12` relative energy error);
-  panels and seams sort in canonical UTF-8/code-unit order (`BTreeMap`); union-find seam welding
+  panels and seams sort in canonical UTF-8 byte order (`BTreeMap`). Union-find seam welding
   projects every active sewn seam connected component to one canonical 3D coordinate (`0.0000 mm`
   hairline crack) identically in Rust (`geometry_video.rs`), `wasm32`, and browser TypeScript
   (`showcase/components/geometry-video/codec.ts`).
