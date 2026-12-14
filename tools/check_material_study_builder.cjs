@@ -220,6 +220,32 @@ test('saved configurations own their targets and preserve omitted, null and empt
   assert.throws(()=>build({...input,target:{scope:'pieces',ids:[]},candidates:[...candidates,...state().candidates]}),/Selected source pieces/);
 });
 
+test('saved configurations retain frozen finished bands for exact authored casing instances', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  const band=selection('finished-band','e',true),other=selection('other-band','f');
+  const bands=' {"waist_L":'+band+',"waist_R":'+other+'}\r\n';
+  const changes=' {"schema":"ftx-material-bindings/1","elastic_casings":'+bands+'}\r\n';
+  const input={...state(),elasticCasingIds:['waist_L','waist_R'],candidates:[{key:'two-bands',changes}]};
+  delete input.target;
+  const before=JSON.stringify(input),raw=build(input),result=JSON.parse(raw);
+  assert.equal(JSON.stringify(input),before);
+  assert.deepEqual(result.variants[1].changes,{schema:'ftx-material-bindings/1',elastic_casings:{waist_L:JSON.parse(band),waist_R:JSON.parse(other)}});
+  assert.deepEqual(result.variants[0].changes,{schema:'ftx-material-bindings/1'});
+  for(const fragment of [changes,bands,band,other])assert.ok(raw.includes(fragment));
+  assert.match(raw,/18446744073709551615/);assert.match(raw,/"x":-0\.0/);assert.match(raw,/"value":1\.0/);
+  assert.equal(Object.hasOwn(result.variants[1].changes,'default'),false);
+  assert.equal(Object.hasOwn(result.variants[1].changes,'pieces'),false);
+  for(const elasticCasingIds of [undefined,null,'',{},[],['waist_L'],['waist_L','waist_L'],Array.from({length:65},(_,i)=>'casing-'+i)]) {
+    const invalid={...input,elasticCasingIds};
+    if(elasticCasingIds===undefined)delete invalid.elasticCasingIds;
+    assert.throws(()=>build(invalid),/casing/i);
+  }
+  for(const elastic_casings of [null,[],{}, {front:JSON.parse(band)}, {waist_L:{id:'finished-band'}},
+    {waist_L:{...JSON.parse(band),expected_sha256:'stale'}}]) {
+    assert.throws(()=>build({...input,candidates:[{key:'invalid',changes:JSON.stringify({schema:'ftx-material-bindings/1',elastic_casings})}]}));
+  }
+});
+
 test('saved configurations refuse ambiguous entries, stale piece names, unfrozen sources and incomplete replacements', async () => {
   const {buildMaterialStudyRequest:build}=await modulePromise;
   const valid='{"schema":"ftx-material-bindings/1","default":'+selection()+'}';

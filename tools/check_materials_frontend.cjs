@@ -1760,7 +1760,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
   const ids = [...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'materials.html must not contain duplicate element IDs');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
-  for(const id of ['studyPieces','benchTrioPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials'])
+  for(const id of ['studyPieces','benchTrioPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials','elasticInstances'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
   e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
@@ -8490,6 +8490,187 @@ function saveGuidedConfiguration(p,key) {
 const guidedConfigurationPairs = ' [{"materials":["'+'a'.repeat(64)+'","'+'b'.repeat(64)+'"],'+
   '"friction":{"value":0.3,"bounds":[-0.0,1.0],"unit":"1","evidence":"estimate","source":"pair"},'+
   '"sources":{"pair":{"reference":"local:synthetic-pair","note":"é 🧵","sequence":18446744073709551615}},"allow_estimates":true}]\r\n';
+
+// These doubles exercise the real browser transport; the native casing tests qualify topology and band laws.
+const finishedBandSelection = ' {"id":"<finished band>","expected_sha256":"'+'e'.repeat(64)+'","allow_estimates":true,'+
+  '"record":{"id":"<finished band>","sample":18446744073709551615,"value":1.0,"signed":-0.0,"note":"café 🧵"}}\r\n';
+const finishedBandCasings = ' {"waist_L":'+finishedBandSelection+',"waist_R":'+finishedBandSelection+'}\r\n';
+const finishedBandStage = casings => ({schema:'ftx-staged-material-elastic/1',geometry_changed:false,
+  elastic_casings_json:casings,changes_json:'{"schema":"ftx-material-bindings/1","elastic_casings":'+casings+'}',
+  binding:{geometry_changed:false,frozen_elastic_casings:JSON.parse(casings)}});
+async function inspectFinishedBand(p,raw=finishedBandSelection) {
+  p.e.selection.value=raw;p.e.selection.handlers.input();await p.e.inspect.onclick();
+  const selection=JSON.parse(raw);p.emit({selection,selection_json:raw,snapshot:selection.record,capabilities:{}});
+}
+async function listFinishedBandTargets(p,instances=['waist_L','waist_R']) {
+  await p.e.elasticTargets.onclick();
+  p.emit({schema:'ftx-material-elastic-targets/1',source_pattern_sha256:'source-lock',targets:instances.map(instance=>({instance}))});
+  for(const option of p.e.elasticInstances.children)option.selected=true;
+  p.e.elasticInstances.handlers.change();
+}
+
+test('finished elastic bands stage exact physical casings and survive binding, configuration snapshots and saved replay',async()=>{
+  const p=await pageModule(),original=' {"schema":"fabric-pattern/1","pieces":[{"id":"front"},{"id":"lining"}],"source":{"sample":18446744073709551615,"value":1.0,"signed":-0.0}}\r\n';
+  p.select('patternFile',original);await p.e.patternFile.onchange();guidedControls(p);
+  const shell=guidedSelection('a','shell'),lining=guidedSelection('b','lining');
+  await assignGuidedMaterial(p,shell);await assignGuidedMaterial(p,lining,'lining');
+  p.select('interfacesFile',guidedConfigurationPairs);await p.e.interfacesFile.onchange();
+  const assigned='{"schema":"ftx-material-bindings/1","default":'+shell+',"pieces":{"lining":'+lining+'},"interfaces":'+guidedConfigurationPairs+'}';
+  const retained=assigned.slice(0,-1)+',"elastic_casings":'+finishedBandCasings+'}';
+  const w=await workerModule({bindings:{default:async()=>{},
+    material_elastic_targets:pattern=>{assert.equal(pattern,original);return JSON.stringify({schema:'ftx-material-elastic-targets/1',
+      source_pattern_sha256:'source-lock',targets:[{instance:'waist_L'},{instance:'waist_R'}]});},
+    material_stage_elastic:(pattern,changes,selection,targets)=>{
+      assert.equal(pattern,original);assert.equal(changes,assigned);assert.equal(selection,finishedBandSelection);
+      assert.deepEqual(JSON.parse(targets),['waist_L','waist_R']);
+      return JSON.stringify({...finishedBandStage(finishedBandCasings),changes_json:retained});
+    },material_bind:(pattern,changes)=>{assert.equal(pattern,original);assert.equal(changes,retained);
+      return JSON.stringify({pattern:JSON.parse(pattern),pattern_json:pattern,pieces:[],pattern_sha256:'bound-lock',
+        geometry_changed:false,frozen_elastic_casings:JSON.parse(finishedBandCasings)});},
+    material_study:(pattern,request)=>{assert.equal(pattern,original);assert.ok(request.includes(retained));
+      return JSON.stringify(studyReport([studyRow('baseline'),studyRow('bands and lining')]));}
+  }});
+  assert.equal(p.e.stageElastic.disabled,true);await p.e.elasticTargets.onclick();
+  let response=await w.send(p.current().messages.at(-1));assert.equal(response.type,'result',response.message);p.current().emit(response);
+  assert.deepEqual(p.e.elasticInstances.children.map(option=>option.value),['waist_L','waist_R']);
+  assert.equal(p.e.stageElastic.disabled,true,'Native inventory does not automatically select every casing');
+  await inspectFinishedBand(p);for(const option of p.e.elasticInstances.children)option.selected=true;
+  p.e.elasticInstances.handlers.change();assert.equal(p.e.stageElastic.disabled,false);
+  await p.e.stageElastic.onclick();assert.equal(p.e.addStudyConfiguration.disabled,true);
+  response=await w.send(p.current().messages.at(-1));assert.equal(response.type,'result',response.message);p.current().emit(response);
+  assert.match(p.e.elasticSummary.textContent,/Staged frozen bands for 2/);assert.equal(p.e.selection.value,finishedBandSelection);
+  await p.e.bind.onclick();response=await w.send(p.current().messages.at(-1));p.current().emit(response);
+  const binding=descendants(p.e.bindFiles).find(node=>node.download==='material-changes.json');assert.ok(binding);
+  assert.equal(await p.blobs.get(binding.href).text(),retained);
+  assert.match(visibleText(p.e.boundSummary),/waist_L/);
+  saveGuidedConfiguration(p,'bands and lining');assert.match(visibleText(p.e.studyCandidates),/band waist_L: <finished band>/);
+  p.e.reset.onclick();assert.equal(Object.hasOwn(JSON.parse(p.e.edits.textContent),'elastic_casings'),false);
+  assert.equal(p.e.elasticInstances.children.length,2,'Clearing pending substitutions retains authored topology');
+  const {raw,bundle}=await savedStudyDownload(p);assert.equal(bundle.request.pattern,original);assert.ok(bundle.request.studyRequest.includes(retained));
+  assert.deepEqual(JSON.parse(bundle.request.studyRequest).variants[0].changes,{schema:'ftx-material-bindings/1'});
+  for(const source of [finishedBandCasings,finishedBandSelection,shell,lining,guidedConfigurationPairs])assert.ok(bundle.request.studyRequest.includes(source));
+  const q=await pageModule();await reopenSavedStudy(q,raw);await q.e.runSavedStudy.onclick();
+  assert.deepEqual(savedMessageInputs(q.current().messages.at(-1)),bundle.request);
+  response=await w.send(q.current().messages.at(-1));assert.equal(response.type,'result',response.message);q.current().emit(response);
+  const report=section(q,'Fixed-pattern manufacturing alternatives');
+  const replay=descendants(report).find(node=>node.download==='study-request.json');
+  assert.equal(await q.blobs.get(replay.href).text(),bundle.request.studyRequest);
+  assert.equal(descendants(p.e.elasticInstances).some(node=>'innerHTML' in node),false);
+});
+
+test('finished elastic band refusals preserve staged bands, cloth assignments, saved configurations and current binding',async()=>{
+  const p=await pageModule();await p.load();guidedControls(p);
+  await assignGuidedMaterial(p,guidedSelection());await listFinishedBandTargets(p);await inspectFinishedBand(p);
+  await p.e.stageElastic.onclick();p.emit(finishedBandStage(finishedBandCasings));saveGuidedConfiguration(p,'retained bands');
+  await p.bind();const edits=p.e.edits.textContent,bound=visibleText(p.e.boundSummary),links=[...p.live];
+  await inspectFinishedBand(p,guidedSelection('f','unqualified band'));await p.e.stageElastic.onclick();
+  const w=await workerModule({bindings:{default:async()=>{},material_stage_elastic:()=>{throw Error('Finished band is missing its source-qualified force law.');}}});
+  const response=await w.send(p.current().messages.at(-1));assert.equal(response.type,'error');p.current().emit(response);
+  assert.match(p.e.error.textContent,/source-qualified force law/);assert.equal(p.e.edits.textContent,edits);
+  assert.equal(visibleText(p.e.boundSummary),bound);assert.deepEqual([...p.live],links);
+  assert.match(visibleText(p.e.studyCandidates),/retained bands/);assert.equal(p.e.clearElastic.disabled,false);
+  p.e.clearElastic.onclick();assert.equal(Object.hasOwn(JSON.parse(p.e.edits.textContent),'elastic_casings'),false);
+  assert.ok(JSON.parse(p.e.edits.textContent).default);assert.match(visibleText(p.e.studyCandidates),/retained bands/);
+  await p.e.study.onclick();assert.ok(p.current().messages.at(-1).studyRequest.includes(finishedBandCasings));
+});
+
+test('finished elastic band staging rejects late success after target, selection, pattern and pending assignment changes',async()=>{
+  for(const edit of ['target','selection','catalog','selectionFile','pattern','interfaces','clear','reset','cancel']) {
+    const p=await pageModule();await p.load();await listFinishedBandTargets(p);await inspectFinishedBand(p);
+    await p.e.stageElastic.onclick();const old=p.current(),request=old.messages.at(-1).request;
+    if(edit==='target'){p.e.elasticInstances.children[0].selected=false;p.e.elasticInstances.handlers.change();}
+    else if(edit==='selection'){p.e.selection.value=guidedSelection();p.e.selection.handlers.input();}
+    else if(edit==='catalog'){p.e.catalog.value='different material';p.e.catalog.onchange();}
+    else if(edit==='selectionFile'){p.select('selectionFile',guidedSelection());await p.e.selectionFile.onchange();}
+    else if(edit==='pattern')await p.load();
+    else if(edit==='interfaces'){p.select('interfacesFile','[]');await p.e.interfacesFile.onchange();}
+    else p.e[edit==='clear'?'clearElastic':edit].onclick();
+    const retained=p.e.edits.textContent;assert.equal(old.dead,true,edit);
+    old.emit({type:'result',request,result:finishedBandStage(finishedBandCasings),files:[]});
+    assert.equal(p.e.edits.textContent,retained,edit);assert.equal(Object.hasOwn(JSON.parse(retained),'elastic_casings'),false,edit);
+    p.ready();assert.equal(p.e.clearElastic.disabled,true,edit);
+    if(edit==='pattern')assert.equal(p.e.elasticInstances.children.length,0);
+  }
+  const p=await pageModule();await p.load();await p.e.elasticTargets.onclick();const old=p.current(),request=old.messages.at(-1).request;
+  await p.load();old.emit({type:'result',request,result:{targets:[{instance:'obsolete'}]},files:[]});
+  assert.equal(p.e.elasticInstances.children.length,0,'A replaced pattern cannot receive the previous pattern\'s inventory');
+});
+
+test('finished elastic band browser refuses absent or malformed native bridges and never invents casing targets',async()=>{
+  const p=await pageModule();await p.load();await inspectFinishedBand(p);await listFinishedBandTargets(p,[]);
+  assert.match(p.e.elasticSummary.textContent,/no authored physical elastic casings/);assert.equal(p.e.stageElastic.disabled,true);
+  const before=p.current().messages.length;await p.e.stageElastic.onclick();assert.equal(p.current().messages.length,before);
+  assert.match(p.e.error.textContent,/authored physical casing/);
+  for(const type of ['elasticTargets','stageElastic']) {
+    const absent=await workerModule({bindings:{default:async()=>{}}});
+    const response=await absent.send({type,request:1,pattern:'{}',changes:'{}',selection:finishedBandSelection,targets:'["waist_L"]'});
+    assert.equal(response.type,'error');assert.match(response.message,/Rebuild web\/pkg/);
+  }
+  for(const targets of [[{instance:'waist_L'},{instance:'waist_L'}],[{instance:''}],Array(65).fill({instance:'waist_L'})]) {
+    const w=await workerModule({bindings:{default:async()=>{},material_elastic_targets:()=>JSON.stringify({schema:'ftx-material-elastic-targets/1',targets})}});
+    const response=await w.send({type:'elasticTargets',request:1,pattern:'{}'});assert.equal(response.type,'error');assert.match(response.message,/inventory/);
+  }
+  const w=await workerModule({bindings:{default:async()=>{},material_stage_elastic:()=>JSON.stringify({schema:'ftx-staged-material-elastic/1',elastic_casings_json:'{}'})}});
+  const response=await w.send({type:'stageElastic',request:1,pattern:'{}',changes:'{}',selection:finishedBandSelection,targets:'["waist_L"]'});
+  assert.equal(response.type,'error');assert.match(response.message,/incomplete staged elastic/);
+});
+
+test('compiled WASM finished elastic bands inventory, stage, bind and replay frozen comparison configurations',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const imported=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    const ftx=typeof imported.default==='object'?{...imported.default,default:async()=>{}}:imported;
+    if(typeof ftx.initSync==='function')ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const fixture=name=>JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials',name),'utf8'));
+    const pattern=fixture('synthetic-sewing-pattern.json'),band=fixture('synthetic-elastic-band.json');
+    for(const piece of pattern.pieces)piece.placement={part:'torso',radius_mm:40};
+    pattern.fabric.material.record.properties.width={value:1,unit:'m',source:'test',evidence:'estimate',method:'Synthetic stock width'};
+    pattern.meta.solved={elastic_casings:[
+      {instance:'front',relaxed_m:0.08,load_instances:['front'],elastic_material:band},
+      {instance:'back',relaxed_m:0.09,load_instances:['back'],elastic_material:band}]};
+    const source=' '+JSON.stringify(pattern)+'\r\n',firm=plain(band);firm.record.properties.axial_stiffness.value=30;
+    const p=await pageModule(),w=await workerModule({bindings:ftx});
+    p.select('patternFile',source);await p.e.patternFile.onchange();guidedControls(p);
+    p.e.guidedEdge.value='0';p.e.guidedEnd.value='0';
+    p.e.selection.value=JSON.stringify(firm);p.e.selection.handlers.input();await p.e.inspect.onclick();
+    const inspected=await w.send(p.current().messages.at(-1));assert.equal(inspected.type,'result',inspected.message);p.current().emit(inspected);
+    await p.e.elasticTargets.onclick();const inventory=await w.send(p.current().messages.at(-1));
+    assert.equal(inventory.type,'result',inventory.message);p.current().emit(inventory);
+    assert.deepEqual(plain(inventory.result.targets),[{instance:'back'},{instance:'front'}]);
+    for(const option of p.e.elasticInstances.children)option.selected=option.value==='front';p.e.elasticInstances.handlers.change();
+    await p.e.stageElastic.onclick();const staged=await w.send(p.current().messages.at(-1));
+    assert.equal(staged.type,'result',staged.message);p.current().emit(staged);
+    const casings=JSON.parse(staged.result.elastic_casings_json);
+    assert.deepEqual(Object.keys(casings),['back','front']);
+    assert.equal(casings.front.record.properties.axial_stiffness.value,30);assert.equal(casings.back.record.properties.axial_stiffness.value,15);
+    assert.ok(Object.values(casings).every(selection=>/^[0-9a-f]{64}$/.test(selection.expected_sha256)&&selection.allow_estimates===true));
+    await p.e.bind.onclick();const binding=await w.send(p.current().messages.at(-1));
+    assert.equal(binding.type,'result',binding.message);p.current().emit(binding);
+    assert.deepEqual(plain(binding.result),plain(staged.result.binding));
+    assert.deepEqual(plain(binding.result.pattern.pieces),pattern.pieces);assert.deepEqual(plain(binding.result.pattern.seams),pattern.seams);
+    assert.deepEqual(plain(binding.result.pattern.meta.solved.elastic_casings.map(({instance,relaxed_m,load_instances})=>({instance,relaxed_m,load_instances}))),
+      pattern.meta.solved.elastic_casings.map(({instance,relaxed_m,load_instances})=>({instance,relaxed_m,load_instances})));
+    saveGuidedConfiguration(p,'firm band');p.e.clearElastic.onclick();
+    const {raw,bundle}=await savedStudyDownload(p);
+    assert.equal(bundle.request.pattern,source);assert.ok(bundle.request.studyRequest.includes(staged.result.elastic_casings_json));
+    const q=await pageModule();await reopenSavedStudy(q,raw);await q.e.runSavedStudy.onclick();
+    assert.deepEqual(savedMessageInputs(q.current().messages.at(-1)),bundle.request);
+    const replay=await w.send(q.current().messages.at(-1));assert.equal(replay.type,'result',replay.message);q.current().emit(replay);
+    assert.deepEqual(plain(replay.result),JSON.parse(ftx.material_study(source,bundle.request.studyRequest)));
+    const changed=replay.result.alternatives.find(row=>row.key==='firm band'),baseline=replay.result.alternatives.find(row=>row.key==='baseline');
+    for(const row of [baseline,changed]){assert.equal(row.binding.status,'available');assert.equal(row.cutting.status,'available');}
+    assert.deepEqual(plain(changed.binding.result.pattern.pieces),pattern.pieces);
+    assert.equal(changed.frozen_changes.elastic_casings.front.record.properties.axial_stiffness.value,30);
+    assert.deepEqual(plain(changed.cutting.result.rolls),plain(baseline.cutting.result.rolls));
+    assert.deepEqual(JSON.parse(ftx.material_bind(source,JSON.stringify(changed.frozen_changes))).pattern,
+      JSON.parse(binding.result.pattern_json));
+    const denied={...firm,allow_estimates:false};
+    for(const [selection,targets] of [[JSON.stringify(denied),'["front"]'],[inspected.result.selection_json,'["missing"]']]) {
+      const refused=await w.send({type:'stageElastic',request:9001,pattern:source,changes:staged.result.changes_json,selection,targets});
+      assert.equal(refused.type,'error');assert.equal(refused.files,undefined);
+    }
+    assert.equal(source,' '+JSON.stringify(pattern)+'\r\n','The native staging workflow never rewrites its source');
+  });
 
 test('guided configurations preserve exact heterogeneous assignments beside individual choices and original baseline downloads',async()=>{
   const p=await pageModule();await p.load();guidedControls(p);

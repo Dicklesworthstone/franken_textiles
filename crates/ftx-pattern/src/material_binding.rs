@@ -12,6 +12,26 @@ use crate::{Pattern, textile_import};
 
 mod elastic;
 
+/// Exact authored physical casing targets, including the single legacy waistband convention.
+/// Discovery does not require cloth mechanics or promote an unqualified existing band.
+///
+/// # Errors
+/// Invalid pattern, ambiguous casing declarations, unknown or inactive physical instances.
+pub fn elastic_casing_targets(pattern: &Pattern) -> Result<Vec<String>, Refusal> {
+    let errors = pattern.structure_errors();
+    if !errors.is_empty() {
+        return Err(invalid(errors.join("; ")));
+    }
+    let solved = &pattern.raw()["meta"]["solved"];
+    if ["elastic_casings", "elastic_cut_mm", "elastic_material"]
+        .iter()
+        .all(|key| solved.get(*key).is_none())
+    {
+        return Ok(Vec::new());
+    }
+    Ok(elastic::targets(pattern)?.into_keys().collect())
+}
+
 /// Explicit edits against the original pattern; omitted pieces retain their existing selections.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +127,43 @@ impl<'a> InterfacePool<'a> {
 }
 
 impl Changes {
+    /// Stage one qualified band on exact authored casings while retaining other pending edits.
+    /// Resolve all retained and replaced bands atomically and freeze their complete selections.
+    ///
+    /// # Errors
+    /// Missing, duplicate or unknown targets, unsupported band evidence, or ordinary binding refusal.
+    pub fn with_elastic_casings(
+        &self,
+        pattern: &Pattern,
+        selection: &Selection,
+        targets: &[String],
+    ) -> Result<Self, Refusal> {
+        if targets.is_empty() || targets.len() > 64 {
+            return Err(invalid("choose 1..64 existing physical casings"));
+        }
+        let available: BTreeSet<_> = elastic_casing_targets(pattern)?.into_iter().collect();
+        let mut unique = BTreeSet::new();
+        for id in targets {
+            if !unique.insert(id) || !available.contains(id) {
+                return Err(invalid(format!(
+                    "duplicate or unknown physical casing target {id}"
+                )));
+            }
+        }
+        let band =
+            crate::material_elastic::ElasticBand::resolve(&textile_import::catalog()?, selection)?;
+        let mut staged = self.clone();
+        for id in targets {
+            staged
+                .elastic_casings
+                .insert(id.clone(), band.frozen_selection());
+        }
+        let bound = staged.apply(pattern)?;
+        staged.elastic_casings = serde_json::from_value(bound["frozen_elastic_casings"].clone())
+            .map_err(|e| invalid(e.to_string()))?;
+        Ok(staged)
+    }
+
     /// Stage one exact material pair while retaining every other effective interface observation.
     /// A supplied pending table takes precedence over the original pattern table, including an
     /// explicitly empty table. Existing pairs require separate replacement consent. Raw JSON

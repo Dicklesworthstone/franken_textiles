@@ -24,6 +24,32 @@ fn shared_adapters_preserve_independent_bands_and_exact_frozen_study_replay() {
     firm["record"]["properties"]["axial_stiffness"]["value"] = json!(30.0);
     let changes = json!({"schema":"ftx-material-bindings/1","elastic_casings":{"front":firm}});
     let pattern = serde_json::to_string(&raw).unwrap();
+    let inventory: Value =
+        serde_json::from_str(&ftx_wasm::materials::elastic_targets(&pattern).unwrap()).unwrap();
+    assert_eq!(
+        inventory["targets"],
+        json!([{"instance":"back"},{"instance":"front"}])
+    );
+    let staged: Value = serde_json::from_str(
+        &ftx_wasm::materials::stage_elastic(
+            &pattern,
+            r#"{"schema":"ftx-material-bindings/1"}"#,
+            &changes["elastic_casings"]["front"].to_string(),
+            r#"["front"]"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let staged_changes: Value =
+        serde_json::from_str(staged["changes_json"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(staged["elastic_casings_json"].as_str().unwrap()).unwrap(),
+        staged_changes["elastic_casings"]
+    );
+    assert_eq!(
+        staged_changes["elastic_casings"].as_object().unwrap().len(),
+        2
+    );
     let bound: Value =
         serde_json::from_str(&ftx_wasm::materials::bind(&pattern, &changes.to_string()).unwrap())
             .unwrap();
@@ -32,6 +58,12 @@ fn shared_adapters_preserve_independent_bands_and_exact_frozen_study_replay() {
         .apply(&Pattern::new(raw.clone()))
         .unwrap();
     assert_eq!(bound["pattern_json"], native["pattern_json"]);
+    assert_eq!(staged["binding"], bound);
+    let staged_replay: Value = serde_json::from_str(
+        &ftx_wasm::materials::bind(&pattern, staged["changes_json"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(staged_replay, bound);
     let parsed = Pattern::new(bound["pattern"].clone());
     let bands = ftx_drape::scene::elastic_casings(&parsed, 1.0).unwrap();
     assert_eq!(bands[0].ea, 30.0);
@@ -52,4 +84,13 @@ fn shared_adapters_preserve_independent_bands_and_exact_frozen_study_replay() {
     let mut denied = changes;
     denied["elastic_casings"]["front"]["allow_estimates"] = json!(false);
     assert!(ftx_wasm::materials::bind(&pattern, &denied.to_string()).is_err());
+    assert!(
+        ftx_wasm::materials::stage_elastic(
+            &pattern,
+            staged["changes_json"].as_str().unwrap(),
+            &denied["elastic_casings"]["front"].to_string(),
+            r#"["front"]"#
+        )
+        .is_err()
+    );
 }

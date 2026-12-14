@@ -301,8 +301,8 @@ function frozenStudySelection(value) {
   }
   return selection;
 }
-function configurationChanges(raw, pieces) {
-  const changes = object(parse(raw, "Saved material assignments"), ["schema", "default", "pieces", "interfaces"],
+function configurationChanges(raw, pieces, casings) {
+  const changes = object(parse(raw, "Saved material assignments"), ["schema", "default", "pieces", "interfaces", "elastic_casings"],
     ["schema"], "Saved material assignments");
   if (changes.schema !== "ftx-material-bindings/1") throw Error("Saved material assignments need ftx-material-bindings/1.");
   if (changes.default != null) frozenStudySelection(changes.default);
@@ -313,6 +313,17 @@ function configurationChanges(raw, pieces) {
     }
     for (const [id, selection] of Object.entries(changes.pieces)) {
       if (!pieces.has(id)) throw Error("Saved material assignments name a missing source piece.");
+      frozenStudySelection(selection); count++;
+    }
+  }
+  if (own(changes, "elastic_casings")) {
+    const bands = changes.elastic_casings;
+    if (!bands || typeof bands !== "object" || Array.isArray(bands) ||
+        !Object.keys(bands).length || Object.keys(bands).length > 64) {
+      throw Error("Saved elastic assignments need 1–64 authored physical casing instances.");
+    }
+    for (const [id, selection] of Object.entries(bands)) {
+      if (!casings.has(id)) throw Error("Saved elastic assignments name a missing authored physical casing instance.");
       frozenStudySelection(selection); count++;
     }
   }
@@ -2199,6 +2210,8 @@ function matrixContext(value) {
 /**
  * Author an unchanged baseline and 1–7 frozen choices, optionally with linked grid/adaptive discovery.
  * `pieceIds` are the current pattern's source IDs. `target` is default or named pieces.
+ * `elasticCasingIds` come from the native authored-casing inventory; saved configurations may
+ * bind finished bands to those physical instances independently of cloth source-piece targets.
  * `cutting` uses authored numeric roll options or an exact original policy file. Optional
  * `finiteStock` and `cuttingJob` retain original inventory/job JSON instead of roll cutting.
  * sewing/selection and purchasing inputs always retain their original JSON texts.
@@ -2244,10 +2257,15 @@ export function buildMaterialStudyRequest(state, scenario) {
       }
     }
   }
-  object(state, ["candidates", "target", "pieceIds", "seamIds", "cutting", "finiteStock", "cuttingJob", "assemblyMass", "objectives", "basis",
+  object(state, ["candidates", "target", "pieceIds", "elasticCasingIds", "seamIds", "cutting", "finiteStock", "cuttingJob", "assemblyMass", "objectives", "basis",
     "sewing", "sewingSelection", "purchasing", "cutAndSewPurchasing", "constraints", "requiredConsumers", "allowMixedProtocols", "design"],
     ["candidates", "pieceIds", "objectives", "basis"], "Guided study");
   const pieces = uniqueNames(state.pieceIds, "Pattern source pieces", 4096);
+  if (own(state, "elasticCasingIds") && !Array.isArray(state.elasticCasingIds)) {
+    throw Error("Authored physical casing instances must be the native inventory's IDs.");
+  }
+  const casings = state.elasticCasingIds?.length ?
+    uniqueNames(state.elasticCasingIds, "Authored physical casing instances", 64) : new Set();
   if (!Array.isArray(state.candidates) || (!state.candidates.length && !own(state, "design")) ||
     state.candidates.length > MAX_GUIDED_STUDY_CANDIDATES) {
     throw Error("Add 1–7 material choices, or enable linked alterations to search with the original materials; the unchanged baseline is included separately.");
@@ -2463,7 +2481,7 @@ export function buildMaterialStudyRequest(state, scenario) {
     if (keys.has(candidate.key)) throw Error("Material choice names must be unique; baseline is reserved.");
     keys.add(candidate.key);
     if (own(candidate, "changes")) {
-      configurationChanges(candidate.changes, pieces);
+      configurationChanges(candidate.changes, pieces, casings);
       if (configurations.has(candidate.changes)) throw Error("This exact saved configuration is already included.");
       configurations.add(candidate.changes);
       append(`,{"key":${JSON.stringify(candidate.key)},"changes":`); append(candidate.changes); append("}");

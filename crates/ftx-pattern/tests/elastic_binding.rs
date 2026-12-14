@@ -35,6 +35,81 @@ fn apply(raw: &Value, bands: Value) -> Result<Value, ftx_core::Refusal> {
 }
 
 #[test]
+fn discover_and_stage_physical_bands_atomically_with_existing_material_edits() {
+    use ftx_pattern::material_binding::elastic_casing_targets;
+    let source = Pattern::new(pattern());
+    assert_eq!(elastic_casing_targets(&source).unwrap(), ["back", "front"]);
+    let pending: Changes = serde_json::from_value(json!({
+        "schema":"ftx-material-bindings/1",
+        "pieces":{"front":source.raw()["fabric"]["material"]},
+        "interfaces":[]
+    }))
+    .unwrap();
+    let before = serde_json::to_value(&pending).unwrap();
+    let replacement = serde_json::from_value(band(30.)).unwrap();
+    let staged = pending
+        .with_elastic_casings(&source, &replacement, &["front".into()])
+        .unwrap();
+    assert_eq!(staged.elastic_casings.len(), 2);
+    assert_eq!(serde_json::to_value(&pending).unwrap(), before);
+    assert_eq!(
+        serde_json::to_value(&staged).unwrap()["pieces"],
+        before["pieces"]
+    );
+    assert_eq!(staged.interfaces, Some(vec![]));
+    let bound = staged.apply(&source).unwrap();
+    assert_eq!(
+        bound["pattern"]["meta"]["solved"]["elastic_casings"][0]["relaxed_m"],
+        0.08
+    );
+    assert_eq!(
+        bound["pattern"]["meta"]["solved"]["elastic_casings"][1]["elastic_material"]["record"]["properties"]
+            ["axial_stiffness"]["value"],
+        9.
+    );
+    for ids in [
+        vec![],
+        vec!["missing".into()],
+        vec!["front".into(), "front".into()],
+    ] {
+        assert!(
+            pending
+                .with_elastic_casings(&source, &replacement, &ids)
+                .is_err()
+        );
+    }
+    let mut unsupported = replacement.clone();
+    unsupported.allow_estimates = false;
+    assert!(
+        pending
+            .with_elastic_casings(&source, &unsupported, &["front".into()])
+            .is_err()
+    );
+    let mut stale = staged.elastic_casings["front"].clone();
+    stale.expected_sha256 = Some("0".repeat(64));
+    assert!(
+        pending
+            .with_elastic_casings(&source, &stale, &["front".into()])
+            .is_err()
+    );
+    let mut raw = pattern();
+    raw["meta"]["solved"] = json!({});
+    assert!(
+        elastic_casing_targets(&Pattern::new(raw.clone()))
+            .unwrap()
+            .is_empty()
+    );
+    raw["meta"]["solved"] = json!({"elastic_cut_mm":90.0});
+    raw["pieces"][0]["role"] = json!("waistband");
+    assert_eq!(
+        elastic_casing_targets(&Pattern::new(raw.clone())).unwrap(),
+        ["front"]
+    );
+    raw["pieces"][0]["sim"] = json!(false);
+    assert!(elastic_casing_targets(&Pattern::new(raw)).is_err());
+}
+
+#[test]
 fn independent_bands_freeze_without_changing_cloth_geometry_lengths_or_loads() {
     let raw = pattern();
     let before = raw.clone();

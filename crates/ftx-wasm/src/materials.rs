@@ -764,6 +764,78 @@ fn binding_readiness(mut result: Value) -> Result<String, Refusal> {
     serde_json::to_string(&result).map_err(invalid)
 }
 
+/// List the source pattern's exact casing instances before choosing a finished band.
+///
+/// # Errors
+/// Oversized or invalid pattern, ambiguous declarations or inactive casing targets.
+pub fn elastic_targets(pattern: &str) -> Result<String, Refusal> {
+    budget(&[pattern])?;
+    let pattern = Pattern::from_json(pattern).map_err(invalid)?;
+    let targets = ftx_pattern::material_binding::elastic_casing_targets(&pattern)?;
+    let source = serde_json::to_vec(pattern.raw()).map_err(invalid)?;
+    serde_json::to_string(&json!({
+        "schema":"ftx-material-elastic-targets/1",
+        "source_pattern_sha256":ftx_core::receipt::sha256_hex(&source),
+        "targets":targets.iter().map(|id| json!({"instance":id})).collect::<Vec<_>>(),
+    }))
+    .map_err(invalid)
+}
+
+/// Stage and freeze a finished band on declared physical casings through the shared binder.
+/// The original pattern and other pending material, friction and band selections remain the inputs.
+///
+/// # Errors
+/// Oversized inputs, invalid target list, unsupported band evidence or ordinary binding refusal.
+pub fn stage_elastic(
+    pattern: &str,
+    changes: &str,
+    selection: &str,
+    targets: &str,
+) -> Result<String, Refusal> {
+    budget(&[pattern, changes, selection, targets])?;
+    let pattern = Pattern::from_json(pattern).map_err(invalid)?;
+    let changes: Changes = serde_json::from_str(changes).map_err(invalid)?;
+    let selection: Selection = serde_json::from_str(selection).map_err(invalid)?;
+    let targets: Vec<String> = serde_json::from_str(targets).map_err(invalid)?;
+    let staged = changes.with_elastic_casings(&pattern, &selection, &targets)?;
+    let binding: Value =
+        serde_json::from_str(&binding_readiness(staged.apply(&pattern)?)?).map_err(invalid)?;
+    serde_json::to_string(&json!({
+        "schema":"ftx-staged-material-elastic/1",
+        "changes_json":serde_json::to_string(&staged).map_err(invalid)?,
+        "elastic_casings_json":serde_json::to_string(&staged.elastic_casings).map_err(invalid)?,
+        "binding":binding,
+        "geometry_changed":false,
+    }))
+    .map_err(invalid)
+}
+
+/// Browser discovery of authored casing targets through [`elastic_targets`].
+///
+/// # Errors
+/// Same refusals as [`elastic_targets`].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn material_elastic_targets(pattern: &str) -> Result<String, wasm_bindgen::JsError> {
+    elastic_targets(pattern).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
+}
+
+/// Browser staging through [`stage_elastic`], preserving frozen numeric source representation.
+///
+/// # Errors
+/// Same refusals as [`stage_elastic`].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn material_stage_elastic(
+    pattern: &str,
+    changes: &str,
+    selection: &str,
+    targets: &str,
+) -> Result<String, wasm_bindgen::JsError> {
+    stage_elastic(pattern, changes, selection, targets)
+        .map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
+}
+
 /// Stage one measured contact pair without reconstructing source-bound numbers in JavaScript.
 /// The canonical binding authority preserves other effective pairs and checks final assignments.
 ///
