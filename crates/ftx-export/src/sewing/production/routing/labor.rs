@@ -60,7 +60,9 @@ pub struct Worker {
     /// Optional inclusive end, covering travel, waiting, owned handoffs and complete machine attendance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available_until_milliseconds: Option<u64>,
-    /// Explicit travel to every qualified cell, or every configured cell for any carrier owner.
+    /// Exact travel domain. Carrier owners must include their attended cells and every endpoint
+    /// of their owned carriers; additional configured cells need complete qualified travel too.
+    /// Non-carriers name exactly their attended cells.
     pub initial_arrival_milliseconds: BTreeMap<String, u32>,
     /// Every directed pair in that travel domain; remaining at a cell requires no travel.
     pub transfers: Vec<Transfer>,
@@ -211,8 +213,6 @@ pub(super) struct Arrival {
 pub(super) struct Compiled {
     policy: Policy,
     cell_ids: Vec<String>,
-    /// Authored worker order within each admitted cell domain; compiled once before search.
-    cell_workers: Vec<Vec<usize>>,
     /// Original operation identities, independent of copy-scoped execution IDs.
     operation_indices: BTreeMap<String, usize>,
     /// Authored workers for each exact route-operation/cell pair, including unused alternatives.
@@ -221,8 +221,8 @@ pub(super) struct Compiled {
     transfers: Vec<Option<OwnedTransfer>>,
     pooled: bool,
     qualified_pool: bool,
-    initial: Vec<Vec<u64>>,
-    travel: Vec<Vec<Vec<u64>>>,
+    initial: Vec<Vec<Option<u64>>>,
+    travel: Vec<Vec<Vec<Option<u64>>>>,
     calendars: Vec<Option<Vec<calendars::Window>>>,
 }
 
@@ -332,7 +332,6 @@ impl Compiled {
         let mut compiled = Self {
             policy: policy.clone(),
             cell_ids: route.cells.iter().map(|cell| cell.id.clone()).collect(),
-            cell_workers: vec![Vec::new(); cells.len()],
             operation_indices: route
                 .route
                 .iter()
@@ -347,8 +346,8 @@ impl Compiled {
             transfers,
             pooled: route.transfer_pool.is_some(),
             qualified_pool: route.qualified_transfer_pool(),
-            initial: vec![vec![0; cells.len()]; policy.workers.len()],
-            travel: vec![vec![vec![0; cells.len()]; cells.len()]; policy.workers.len()],
+            initial: vec![vec![None; cells.len()]; policy.workers.len()],
+            travel: vec![vec![vec![None; cells.len()]; cells.len()]; policy.workers.len()],
             calendars: policy
                 .workers
                 .iter()
@@ -364,10 +363,24 @@ impl Compiled {
         for (index, worker) in policy.workers.iter().enumerate() {
             let owned: BTreeSet<_> = worker.cells.iter().map(String::as_str).collect();
             let visited = if compiled.owns_transfer(index) {
-                cells.keys().copied().collect::<BTreeSet<_>>()
+                worker
+                    .initial_arrival_milliseconds
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<_>>()
             } else {
                 owned.clone()
             };
+            let mut required = owned.clone();
+            for carrier in route
+                .transfer_resources()
+                .filter(|carrier| carrier.attending_worker.as_deref() == Some(worker.id.as_str()))
+            {
+                for transfer in &carrier.transfers {
+                    required.insert(transfer.from.as_str());
+                    required.insert(transfer.to.as_str());
+                }
+            }
             if !qualified_text(&worker.id)
                 || !workers.insert(worker.id.as_str())
                 || cells.contains_key(worker.id.as_str())
@@ -381,6 +394,8 @@ impl Compiled {
                 || owned.is_empty()
                 || owned.len() != worker.cells.len()
                 || owned.len() > cells.len()
+                || !required.is_subset(&visited)
+                || visited.iter().any(|id| !cells.contains_key(id))
                 || worker.initial_arrival_milliseconds.len() != visited.len()
                 || worker.transfers.len() != visited.len() * visited.len().saturating_sub(1)
             {
@@ -389,13 +404,9 @@ impl Compiled {
                 ));
             }
             for &id in &owned {
-                let Some(&cell) = cells.get(id) else {
-                    return Err(bad("routed worker names an unknown physical cell"));
-                };
                 if !assigned.insert(id) && !policy.eligible() {
                     return Err(bad("routed cells need exactly one attending worker"));
                 }
-                compiled.cell_workers[cell].push(index);
             }
             if let Some(operations) = &worker.operation_cells {
                 if !policy.eligible()
@@ -449,7 +460,9 @@ impl Compiled {
                 if arrival > 86_400_000 {
                     return Err(bad("routed initial worker travel exceeds one day"));
                 }
-                compiled.initial[index][cells[id]] = u64::from(arrival);
+                let cell = cells[id];
+                compiled.initial[index][cell] = Some(u64::from(arrival));
+                compiled.travel[index][cell][cell] = Some(0);
             }
             let mut seen = BTreeSet::new();
             for transfer in &worker.transfers {
@@ -464,7 +477,7 @@ impl Compiled {
                     ));
                 }
                 compiled.travel[index][cells[transfer.from.as_str()]]
-                    [cells[transfer.to.as_str()]] = u64::from(transfer.milliseconds);
+                    [cells[transfer.to.as_str()]] = Some(u64::from(transfer.milliseconds));
             }
         }
         if assigned.len() != cells.len() {
@@ -550,9 +563,11 @@ impl Compiled {
     ) -> Result<Option<Arrival>, Refusal> {
         let from = state.last[worker];
         let departure = state.ready[worker];
-        let duration = from.map_or(self.initial[worker][cell], |from| {
-            self.travel[worker][from][cell]
-        });
+        let duration = from
+            .map_or(self.initial[worker][cell], |from| {
+                self.travel[worker][from][cell]
+            })
+            .ok_or_else(|| bad("routed worker visit lacks qualified initial or directed travel"))?;
         if duration > MAX_EXACT_MILLISECONDS - departure {
             return Ok(None);
         }
@@ -614,11 +629,8 @@ impl Compiled {
         // qualified cell, including an unused alternative; this is only a relaxed work bound.
         let travel = self.initial[worker]
             .iter()
-            .enumerate()
-            .filter(|&(cell, _)| {
-                self.owns_transfer(worker) || self.cell_workers[cell].contains(&worker)
-            })
-            .map(|(_, &arrival)| arrival)
+            .flatten()
+            .copied()
             .min()
             .expect("nonempty worker visit domain");
         add(

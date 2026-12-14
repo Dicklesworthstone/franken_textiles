@@ -1936,10 +1936,21 @@ qualified for the requested model. This structural example uses invented softwar
 
 With common fixture pools, use
 `shared_attending_workers_workholding_and_worker_owned_transfer_resource/1`. The transfer owner's
-`initial_arrival_milliseconds` must cover **every configured cell**, and their `transfers` must cover
-every directed pair of distinct configured cells, including eligible alternatives not selected.
-Their `cells` still lists only machines they attend. Other workers retain their owned-cell travel
-domains. Separate workers may supply different observed travel durations for the same directed edge.
+`initial_arrival_milliseconds` declares their exact travel domain. It must include the machines they
+attend and both endpoints of **every qualified edge on every carrier they own**, including unused
+eligible alternatives. Their `transfers` must cover every directed pair of distinct cells in that
+domain. A worker who attends A and carries only A→B therefore needs qualified travel at A and B;
+another worker can attend B and carry only B→C with a B/C travel domain. Neither needs observations
+for an unrelated zone. If one person owns both carriers, their domain must include A, B and C,
+including empty return travel between those zones.
+
+The initial-arrival table may include additional configured cells when all initial and directed
+travel observations for that complete declared domain are qualified. Existing full-factory tables
+therefore remain valid. Unknown cells, missing carrier endpoints, partial directed tables and
+duplicate trips refuse; a missing observation never becomes zero travel. Their `cells` still lists
+only machines they attend, and carrier ownership does not qualify sewing at an endpoint. Workers
+without a carrier retain their exact attended-cell travel domains. Separate workers may supply
+different observed travel durations for the same directed edge.
 
 For each actual move, the owner first travels empty from their previous operation or handoff endpoint
 to the garment's source. They remain occupied while waiting for full source unloading and transfer

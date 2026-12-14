@@ -99,6 +99,339 @@ fn partitioned_pool(copies: usize) -> (ftx_pattern::Pattern, Value) {
     (pattern, raw)
 }
 
+fn zoned_owned_pool(copies: usize) -> (ftx_pattern::Pattern, Value) {
+    let (pattern, raw) = partitioned_pool(copies);
+    let mut raw = worker_owned_transfer(
+        attending_labor(raw, &[&["cell-a"], &["cell-b"], &["cell-c"]], 0),
+        0,
+        0,
+    );
+    let route = &mut raw["production"]["routing"];
+    let extra = &mut route["transfer_pool"]["additional_resources"][0];
+    extra["model"] = json!("attended_source_to_destination_handoffs/1");
+    extra["attending_worker"] = json!("worker-1");
+    extra["method"] = json!(
+        "Synthetic source pickup through destination deposit inside the second worker's qualified zone"
+    );
+    let workers = &mut route["attending_labor"]["workers"];
+    workers[0]["initial_arrival_milliseconds"] = json!({"cell-a":50,"cell-b":100});
+    workers[0]["transfers"] = json!([
+        {"from":"cell-a","to":"cell-b","milliseconds":125},
+        {"from":"cell-b","to":"cell-a","milliseconds":175}
+    ]);
+    workers[1]["initial_arrival_milliseconds"] = json!({"cell-b":80,"cell-c":120});
+    workers[1]["transfers"] = json!([
+        {"from":"cell-b","to":"cell-c","milliseconds":225},
+        {"from":"cell-c","to":"cell-b","milliseconds":275}
+    ]);
+    (pattern, qualified(raw))
+}
+
+#[test]
+fn zoned_owned_carriers_keep_exact_qualified_visits_and_replay_complete_stitches() {
+    let (pattern, raw) = zoned_owned_pool(1);
+    let program = SewProgram::build(&pattern, &serde_json::from_value(raw).unwrap())
+        .expect("each carrier owner qualifies the complete union of their actual visit endpoints");
+    let route = program
+        .plan
+        .production
+        .as_ref()
+        .unwrap()
+        .routing
+        .as_ref()
+        .unwrap();
+    let labor = route.attending_labor.as_ref().unwrap();
+    // The first worker reaches A at 50. Complete A work is 5300, A->B carrying 700,
+    // B work 2800, B->C carrying 900 and C work 2800. The carriers already stand
+    // at their pickup cells; empty A->B/B->C travel is not charged a second time.
+    assert_eq!(route.selected.makespan_milliseconds, 12550);
+    assert_eq!(route.baseline.makespan_milliseconds, 12550);
+    assert_eq!(labor.selected.attended_milliseconds, 10900);
+    assert_eq!(labor.selected.transfer_milliseconds, Some(1600));
+    assert_eq!(labor.selected.travel_milliseconds, 130);
+    assert_eq!(
+        labor
+            .selected
+            .transfers
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|step| (
+                step.worker.as_str(),
+                step.source_cell.as_str(),
+                step.destination_cell.as_str(),
+                step.start_milliseconds,
+                step.finish_milliseconds
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("worker-0", "cell-a", "cell-b", 5350, 6050),
+            ("worker-1", "cell-b", "cell-c", 8850, 9750)
+        ]
+    );
+    assert_eq!(
+        labor.policy.workers[0].initial_arrival_milliseconds.len(),
+        2
+    );
+    assert_eq!(
+        labor.policy.workers[1].initial_arrival_milliseconds.len(),
+        2
+    );
+    assert_eq!(program.stitches.len(), 80);
+    assert!(!labor.physical_labor_validated && !program.plan.hardware_execution_authorized);
+    assert_eq!(
+        serde_json::to_value(&program).unwrap(),
+        serde_json::to_value(SewProgram::build(&pattern, &program.plan.options).unwrap()).unwrap()
+    );
+    capture_routed_fixture("zoned-owned-carriers-pattern.json", pattern.raw());
+    capture_routed_fixture("zoned-owned-carriers-options.json", &program.plan.options);
+    capture_routed_fixture("zoned-owned-carriers-program.json", &program);
+}
+
+#[test]
+fn zoned_owned_carriers_preserve_return_trips_and_legacy_complete_travel_tables() {
+    let (pattern, raw) = zoned_owned_pool(2);
+    let plan = build(&pattern, raw.clone()).unwrap();
+    let route = plan.production.as_ref().unwrap().routing.as_ref().unwrap();
+    let labor = route.attending_labor.as_ref().unwrap();
+    for (worker, from, to, milliseconds) in [
+        ("worker-0", "cell-b", "cell-a", 175),
+        ("worker-1", "cell-c", "cell-b", 275),
+    ] {
+        let step = labor
+            .selected
+            .steps
+            .iter()
+            .find(|step| {
+                step.worker == worker && step.from_cell.as_deref() == Some(from) && step.cell == to
+            })
+            .expect("the next garment needs the worker's qualified empty return trip");
+        assert_eq!(
+            step.arrival_milliseconds - step.departure_milliseconds,
+            milliseconds
+        );
+        let mut occupied: Vec<_> = labor
+            .selected
+            .steps
+            .iter()
+            .filter(|step| step.worker == worker)
+            .map(|step| (step.departure_milliseconds, step.finish_milliseconds))
+            .chain(
+                labor
+                    .selected
+                    .transfers
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .filter(|step| step.worker == worker)
+                    .map(|step| (step.departure_milliseconds, step.finish_milliseconds)),
+            )
+            .collect();
+        occupied.sort_unstable();
+        assert!(occupied.windows(2).all(|pair| pair[0].1 <= pair[1].0));
+    }
+    let mut complete = raw;
+    for (index, extra) in [(0, "cell-c"), (1, "cell-a")] {
+        let worker = &mut complete["production"]["routing"]["attending_labor"]["workers"][index];
+        worker["initial_arrival_milliseconds"][extra] = json!(900);
+        for cell in ["cell-a", "cell-b", "cell-c"]
+            .into_iter()
+            .filter(|cell| *cell != extra)
+        {
+            worker["transfers"].as_array_mut().unwrap().extend([
+                json!({"from":extra,"to":cell,"milliseconds":900}),
+                json!({"from":cell,"to":extra,"milliseconds":900}),
+            ]);
+        }
+    }
+    let legacy = build(&pattern, complete).unwrap();
+    let legacy = legacy
+        .production
+        .as_ref()
+        .unwrap()
+        .routing
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&route.selected).unwrap(),
+        serde_json::to_value(&legacy.selected).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&route.baseline).unwrap(),
+        serde_json::to_value(&legacy.baseline).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&labor.selected).unwrap(),
+        serde_json::to_value(&legacy.attending_labor.as_ref().unwrap().selected).unwrap()
+    );
+    assert_eq!(
+        route.lower_bound_makespan_milliseconds,
+        legacy.lower_bound_makespan_milliseconds
+    );
+}
+
+#[test]
+fn zoned_owned_carriers_require_every_owned_endpoint_and_complete_declared_travel() {
+    let (pattern, raw) = zoned_owned_pool(1);
+    for (path, value) in [
+        (
+            "/production/routing/attending_labor/workers/0/cells",
+            json!(["unknown-cell"]),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/initial_arrival_milliseconds",
+            json!({"cell-a":50}),
+        ),
+        (
+            "/production/routing/attending_labor/workers/1/initial_arrival_milliseconds",
+            json!({"cell-c":120}),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/initial_arrival_milliseconds",
+            json!({"cell-a":50,"unknown-cell":100}),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/cells",
+            json!(["cell-a", "cell-a"]),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/transfers",
+            json!([{"from":"cell-a","to":"cell-b","milliseconds":125}]),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/transfers",
+            json!([
+                {"from":"cell-a","to":"cell-b","milliseconds":125},
+                {"from":"cell-a","to":"cell-b","milliseconds":175}
+            ]),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/transfers/1/from",
+            json!("cell-c"),
+        ),
+        (
+            "/production/routing/attending_labor/workers/0/transfers/1/milliseconds",
+            json!(86_400_001),
+        ),
+        // A worker owning both carriers must also qualify C, even though their machine stays at A.
+        (
+            "/production/routing/transfer_pool/additional_resources/0/attending_worker",
+            json!("worker-0"),
+        ),
+        (
+            "/production/routing/transfer_pool/additional_resources/0/attending_worker",
+            json!("unknown-worker"),
+        ),
+        (
+            "/production/routing/attending_labor/allow_estimates",
+            json!(false),
+        ),
+        (
+            "/production/routing/attending_labor/source/reference",
+            json!(""),
+        ),
+    ] {
+        let mut invalid = raw.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        assert_eq!(
+            build(&pattern, invalid).unwrap_err().code,
+            RefusalCode::InvalidDocument,
+            "{path}"
+        );
+    }
+    let mut incomplete_superset = raw.clone();
+    incomplete_superset["production"]["routing"]["attending_labor"]["workers"][0]["initial_arrival_milliseconds"]
+        ["cell-c"] = json!(900);
+    assert_eq!(
+        build(&pattern, incomplete_superset).unwrap_err().code,
+        RefusalCode::InvalidDocument
+    );
+    // Non-carriers retain their original exact machine-cell travel domain.
+    let mut unrelated = raw;
+    unrelated["production"]["routing"]["attending_labor"]["workers"][2]["initial_arrival_milliseconds"]
+        ["cell-a"] = json!(0);
+    assert_eq!(
+        build(&pattern, unrelated).unwrap_err().code,
+        RefusalCode::InvalidDocument
+    );
+}
+
+#[test]
+fn zoned_owned_carriers_retain_inclusive_shifts_calendars_and_finite_staging() {
+    let (pattern, mut raw) = zoned_owned_pool(1);
+    for (worker, end) in [(0, 6050), (1, 9750), (2, 12550)] {
+        raw["production"]["routing"]["attending_labor"]["workers"][worker]["available_until_milliseconds"] =
+            json!(end);
+    }
+    let raw = availability_calendars(
+        bounded(raw, 1),
+        json!({
+            "worker-0":[{"start_milliseconds":0,"end_milliseconds":6050}],
+            "worker-1":[{"start_milliseconds":0,"end_milliseconds":9750}],
+            "worker-2":[{"start_milliseconds":0,"end_milliseconds":12550}]
+        }),
+    );
+    let plan = build(&pattern, raw.clone()).unwrap();
+    let route = plan.production.as_ref().unwrap().routing.as_ref().unwrap();
+    assert_eq!(route.selected.makespan_milliseconds, 12550);
+    let staging = &route.bounded_staging.as_ref().unwrap().selected;
+    for cell in ["cell-a", "cell-b", "cell-c"] {
+        assert!(staging.peak_reserved_slots[cell] <= 1);
+        assert_eq!(staging.final_reserved_slots[cell], 0);
+    }
+    let mut too_short = raw;
+    too_short["production"]["routing"]["attending_labor"]["workers"][0]["available_until_milliseconds"] =
+        json!(6049);
+    too_short["production"]["routing"]["availability_calendars"]["resources"]["worker-0"][0]["end_milliseconds"] =
+        json!(6049);
+    assert_eq!(
+        build(&pattern, too_short).unwrap_err().code,
+        RefusalCode::NotConverged
+    );
+}
+
+#[test]
+fn zoned_owned_carriers_union_all_edges_owned_by_the_same_person() {
+    let (pattern, mut raw) = zoned_owned_pool(1);
+    let route = &mut raw["production"]["routing"];
+    route["transfer_pool"]["additional_resources"][0]["attending_worker"] = json!("worker-0");
+    // The second person no longer owns a carrier; retain only their qualified machine travel.
+    let workers = &mut route["attending_labor"]["workers"];
+    workers[1]["initial_arrival_milliseconds"] = json!({"cell-b":80});
+    workers[1]["transfers"] = json!([]);
+    assert_eq!(
+        build(&pattern, raw.clone()).unwrap_err().code,
+        RefusalCode::InvalidDocument
+    );
+
+    let owner = &mut raw["production"]["routing"]["attending_labor"]["workers"][0];
+    owner["initial_arrival_milliseconds"]["cell-c"] = json!(900);
+    owner["transfers"].as_array_mut().unwrap().extend([
+        json!({"from":"cell-a","to":"cell-c","milliseconds":900}),
+        json!({"from":"cell-c","to":"cell-a","milliseconds":900}),
+        json!({"from":"cell-b","to":"cell-c","milliseconds":900}),
+        json!({"from":"cell-c","to":"cell-b","milliseconds":900}),
+    ]);
+    let plan = build(&pattern, raw).unwrap();
+    let route = plan.production.as_ref().unwrap().routing.as_ref().unwrap();
+    let labor = route.attending_labor.as_ref().unwrap();
+    assert_eq!(route.selected.makespan_milliseconds, 12550);
+    assert!(
+        labor
+            .selected
+            .transfers
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|step| step.worker == "worker-0")
+    );
+    assert_eq!(labor.policy.workers[0].cells, ["cell-a"]);
+    assert_eq!(
+        labor.policy.workers[0].initial_arrival_milliseconds.len(),
+        3
+    );
+}
+
 #[test]
 fn partitioned_carriers_jointly_cover_three_specialists_without_a_universal_mover() {
     let (pattern, raw) = partitioned_pool(1);
