@@ -19,7 +19,7 @@
     "colours": {
      "brown leather": "#6b4226",
      "madder red wool": "#761618",
-     "royal blue wool": "#19264c"
+     "royal blue wool": "#1a2346"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -146,11 +146,11 @@
    "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-4f6dd2d5216c.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-93ec7032d696",
+   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-a7d2bf15273d",
    "recording": {
-    "sourcePc2Sha256": "8cd1bb01fc411d1b6d8d99e4469991dbce1f1ca1dd5a45704da527ba7d06f6e3",
-    "layoutIntegrity": "sha256-T1noP4yJXYPPDYXZI5QhhtJ0DkTvjkbI0+yA9sqr6yk=",
-    "geometryIntegrity": "sha256-/vP35sVZjx2PgHuRDWNAmGqZcG3hKFOhKc566+amrUo="
+    "sourcePc2Sha256": "37be78572e218ca688037cef2c56745bd193e678cbd43c244528e998140ad693",
+    "layoutIntegrity": "sha256-JGqXlyb6eA5B1+gNdQTB/OsGnB+nlVKCdx9Sky3lr3I=",
+    "geometryIntegrity": "sha256-R87mg9ZGoSmKiYlNDUw241OQIhYp2JwoUHQrvt0FBBI="
    },
    "garments": [
     "breeches",
@@ -179,7 +179,7 @@
    },
    "head": "smooth",
    "crown": 1.211,
-   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-adf363350893.json"
+   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-1ce9c5f614f4.json"
   }
  },
  "hussar-pelisse": {
