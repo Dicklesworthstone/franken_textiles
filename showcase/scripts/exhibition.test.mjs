@@ -18,6 +18,33 @@ before(async () => {
 after(async () => { await browser?.close(); });
 const opts = { userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0", viewport: { width: 1120, height: 820 } };
 
+async function checkSewingFrame(page, garment) {
+  const source = new URL(`../public/exhibits/${garment}.json`, import.meta.url);
+  const { frames, phases } = JSON.parse(await readFile(source, "utf8"));
+  const index = Number(await page.locator("#gv-frame").inputValue());
+  assert.equal(frames[index], phases.fold + phases.zip, garment);
+}
+
+test("geometry lab refuses substituted garment bytes and recovers on reselection", async () => {
+  const page = await browser.newPage(opts);
+  try {
+    const bytes = await readFile(new URL("../public/exhibits/trousers.bin", import.meta.url));
+    bytes[0] ^= 1; // Same dimensions and plausible coordinates, different recording.
+    await page.route("**/exhibits/trousers.bin*", route =>
+      route.fulfill({ body: bytes, contentType: "application/octet-stream" }));
+    await page.goto(site + "/experiments/geometry-video/");
+    const metric = page.locator(".gv-metric strong").first();
+    await metric.filter({ hasText: /mm/ }).waitFor();
+    await page.getByRole("button", { name: /Toddler trousers/ }).click();
+    await page.getByText(/Failed to load exhibit/).waitFor();
+    assert.equal(await metric.innerText(), "—");
+    assert.equal(await page.locator(".gv-viewport-3d canvas").count(), 0);
+    await page.getByRole("button", { name: /Zouave bolero/ }).click();
+    await metric.filter({ hasText: /mm/ }).waitFor();
+    assert.equal(await page.getByText(/Failed to load exhibit/).count(), 0);
+  } finally { await page.close(); }
+});
+
 test("wrinkle diagnostics distinguish the decoded cuffs from the unchanged input", async () => {
   const page = await browser.newPage(opts);
   try {
@@ -42,6 +69,8 @@ test("wrinkle diagnostics distinguish the decoded cuffs from the unchanged input
     assert.equal(await cuff.innerText(), input);
     await page.getByRole("button", { name: "Flat", exact: true }).click();
     assert.equal(await cuff.locator("td").nth(3).innerText(), "–");
+    await page.getByRole("button", { name: "Sewing", exact: true }).click();
+    await checkSewingFrame(page, "trousers");
   } finally { await page.close(); }
 });
 
@@ -69,6 +98,7 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
     const button = name => page.getByRole("button", { name, exact: true }).click();
     await page.waitForFunction(() => window.clothDraws > 0);
     await nextDraw(() => button("Sewing"));
+    await checkSewingFrame(page, "bolero");
     const atlas = page.locator('canvas[aria-label="Normalized Geometry Video position atlas"]');
     const frame = await page.locator("#gv-frame").inputValue();
     const originalCanvas = await page.locator(".gv-viewport-3d canvas").elementHandle();

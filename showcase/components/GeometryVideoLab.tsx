@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { dressCloth } from "./atelier3d/garment";
 import { fabrics } from "./atelier3d/weave";
+import type { SewingPhases } from "./construction/replay";
+import { publishedGeometry } from "./replayAsset";
 import SiteHeader from "./site/SiteHeader";
 import SiteFooter from "./site/SiteFooter";
 import Crumbs from "./site/Crumbs";
@@ -36,7 +38,8 @@ type GarmentId = "bolero" | "trousers";
 type PreviewFrame = DecodedFrameResult & { viewBounds: BBox3 };
 
 interface ExhibitMeta extends GarmentMeshDescriptor {
-  frames: number[];
+  frames: number[] | number;
+  phases?: SewingPhases;
   units: string;
   summary?: string;
 }
@@ -44,6 +47,7 @@ interface ExhibitMeta extends GarmentMeshDescriptor {
 interface LoadedExhibit {
   id: GarmentId;
   meta: ExhibitMeta;
+  sewingIndex: number;
   frames: Float32Array[];
   rawBytes: number;
   bbox: BBox3;
@@ -599,15 +603,10 @@ export default function GeometryVideoLab() {
     setLoadError(null);
     setExhibit(null);
     setPlaying(false);
+    const asset = async (ext: string) => publishedGeometry(`/exhibits/${garment}.${ext}`, controller.signal);
     Promise.all([
-      fetch(`/exhibits/${garment}.json`, { signal: controller.signal }).then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} loading ${garment}.json`);
-        return r.json() as Promise<ExhibitMeta>;
-      }),
-      fetch(`/exhibits/${garment}.bin`, { signal: controller.signal }).then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} loading ${garment}.bin`);
-        return r.arrayBuffer();
-      }),
+      asset("json").then(r => r.json() as Promise<ExhibitMeta>),
+      asset("bin").then(r => r.arrayBuffer()),
     ])
       .then(([meta, buf]) => {
         if (controller.signal.aborted) return;
@@ -621,7 +620,14 @@ export default function GeometryVideoLab() {
         const frames: Float32Array[] = [];
         for (let f = 0; f < count; f++) frames.push(f32.subarray(f * stride, (f + 1) * stride));
         const bbox = computeSequenceBBox(frames, meta.vertices);
-        setExhibit({ id: garment, meta, frames, rawBytes: buf.byteLength, bbox });
+        // Samples are irregularly spaced and the settling tail varies by garment.
+        const { phases, frames: samples } = meta;
+        let sewingIndex = -1;
+        if (phases && Array.isArray(samples)) {
+          const start = phases.fold + phases.zip;
+          sewingIndex = samples.findIndex(f => f >= start && f < start + phases.sew);
+        }
+        setExhibit({ id: garment, meta, sewingIndex, frames, rawBytes: buf.byteLength, bbox });
         setFrameIdx(frames.length - 1);
       })
       .catch(err => {
@@ -907,7 +913,8 @@ export default function GeometryVideoLab() {
             <button
               type="button"
               className="gv-btn"
-              onClick={() => { setPlaying(false); setFrameIdx(exhibit ? Math.floor(exhibit.frames.length * 0.45) : 0); }}
+              disabled={!exhibit || exhibit.sewingIndex < 0}
+              onClick={() => { setPlaying(false); if (exhibit) setFrameIdx(exhibit.sewingIndex); }}
             >
               Sewing
             </button>
