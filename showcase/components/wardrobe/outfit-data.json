@@ -32,7 +32,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#1b2f62"
+       "royal blue wool": "#19264c"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -79,7 +79,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#1b2f62"
+       "royal blue wool": "#19264c"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1082,7 +1082,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "011",
+     "round": "012",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -1102,10 +1102,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-57fbb581967f",
+     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-2e0944285da9",
      "recording": {
       "sourcePc2Sha256": "ff6891a2ca725b3d950c5b06d0abf729fa86cfaee86af49331ac9cabfd73c954",
-      "layoutIntegrity": "sha256-rJATJ1URldD9EobQFunh6A3PYVTyIL7BFIdijnUz9aM=",
+      "layoutIntegrity": "sha256-PWSkfYc1GPxy8XwFZTSDYVzjl3rqqAalplmVQmdlSEQ=",
       "geometryIntegrity": "sha256-UFom7aDiSMT8rtLHSBtX9y0Ygb0q7jFdmlfZstlQYTU=",
       "balance": "front hangs 13 mm higher than the back"
      },
@@ -1131,7 +1131,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "010",
+     "round": "015",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1167,7 +1167,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/trousers/accessories-88dd38e628b8.json"
+     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/trousers/accessories-409133b43537.json"
     }
    }
   },
@@ -1224,7 +1224,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "012",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1242,24 +1242,7 @@
      "fit": "/exhibits/outfits/hussar-pelisse/child-5y/trousers/fit.json",
      "preview": "/exhibits/outfits/hussar-pelisse/child-5y/trousers/preview.svg"
     },
-    "drape": {
-     "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/child-5y/trousers/drape-7e95d0587eee",
-     "recording": {
-      "sourcePc2Sha256": "6eec59e4ac7fa34fd485fa3956d3413dec61731a4e250f35ee2395305a7abec1",
-      "layoutIntegrity": "sha256-Xp9MVguDDEZZapqPGZcjBRpg9u6AIT+asFtj5l1+7w8=",
-      "geometryIntegrity": "sha256-YmpXo/msv8HRgXF0vUV8viA5sU2l+T3HSZ5HWWB+htw="
-     },
-     "cloths": {
-      "colours": {
-       "dark blue wool": "#1a2140"
-      },
-      "trims": {
-       "soutache": "#d9b45a",
-       "embroidery": "#d9b45a"
-      }
-     }
-    }
+    "drape": null
    },
    "gear": {
     "program": null,
@@ -1334,7 +1317,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-a0f696bb210f.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-3a14c78a9795.json"
     }
    },
    "trousers": {
@@ -1454,7 +1437,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-146a4053533c.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-03445f8f9e68.json"
     }
    },
    "trousers": {
@@ -1791,7 +1774,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "008",
+     "round": "014",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -1884,7 +1867,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "008",
+     "round": "010",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",

@@ -19,7 +19,7 @@
     "colours": {
      "brown leather": "#6b4226",
      "madder red wool": "#761618",
-     "royal blue wool": "#1b2f62"
+     "royal blue wool": "#19264c"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -184,10 +184,10 @@
  },
  "hussar-pelisse": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-d98ac51ca532",
+   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-adf846772837",
    "recording": {
     "sourcePc2Sha256": "41fe6494a969a8ac44f5abc776ac80a016df02751ca8769903deb8e23b91e4a9",
-    "layoutIntegrity": "sha256-0yVWwi+ZE13kNQaLg5oXKTx7QfVlDqGGDUT/Mb8F668=",
+    "layoutIntegrity": "sha256-S3uEOdQHabsjv4YJEOjQK8VWiwWjfAv7sOi3XqL1Zqk=",
     "geometryIntegrity": "sha256-SCeCxd1nWcvKbZksEQzNwVXACDIuZK/Ik7vvF7CsmKs=",
     "rise": "26 mm with arms at 35°"
    },
@@ -196,7 +196,6 @@
     "pelisse"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-0942d858b21a.json",
    "cloths": {
     "colours": {
      "dark blue wool": "#1a2140",
@@ -213,22 +212,21 @@
       0
      ]
     }
-   }
+   },
+   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-56ca93b67d12.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-fb9db37897b2",
+   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-4026ccc37c77",
    "recording": {
-    "sourcePc2Sha256": "35bf91f0467ce3211d80e60fc7727ca7e9aa4063846ceaf089fb2424dd238055",
-    "layoutIntegrity": "sha256-j5AFlQ4gCvTi5CYGpSfYUa5p14RT3EVwRvUebD6D7ew=",
-    "geometryIntegrity": "sha256-AvN4bm5jInR/zcgvup8WonhttQoJAUzemWYflgxpBms=",
-    "rise": "26 mm with arms at 35°"
+    "sourcePc2Sha256": "b75c1a129fb1ae4d4d19c1045d93677fc57ef2887f18f47b47e1ed25b7ce7da5",
+    "layoutIntegrity": "sha256-tZAqE8DAqdGN6C+Uhmwydp5PBHiielQszcBiYo+jZkk=",
+    "geometryIntegrity": "sha256-wQzZKLajJnlXIh6PwQcWKpRNb+OdroeZeypVIL5VHUI="
    },
    "garments": [
     "trousers",
     "pelisse"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/accessories-a563bf62efc4.json",
    "cloths": {
     "colours": {
      "brown fur": "#7a5a3c",
@@ -245,7 +243,8 @@
       0
      ]
     }
-   }
+   },
+   "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/accessories-d7292bc37019.json"
   }
  },
  "prussian-tunic": {
@@ -262,9 +261,9 @@
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-9e5d3a795451.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-0827ee004e8a.json",
    "head": "smooth",
-   "crown": 1.098,
+   "crown": 1.115,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -295,9 +294,9 @@
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-907135d2a6c0.json",
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-bd52a58609e1.json",
    "head": "smooth",
-   "crown": 1.031,
+   "crown": 1.046,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -385,10 +384,10 @@
  },
  "dress-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/drape-0f85cd47b023",
+   "source": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/drape-cf24e85e9495",
    "recording": {
     "sourcePc2Sha256": "41a805a3cae7126f97180e3bfad92e0d08c74d9a6775b524fbee709a5cb83a1e",
-    "layoutIntegrity": "sha256-Vxo6Q78vXez2NRGtVfNNsaA5fwOUD3TOobjvCdSkfN8=",
+    "layoutIntegrity": "sha256-/iKL+KyyNJVJ2GLg+2WDZOa8XbWluzeRttXWQYqJMus=",
     "geometryIntegrity": "sha256-5GUjE92tfRc6NBVXJI474D3oqUzSLa9/Vstgi13Z3tc=",
     "rise": "25 mm with arms at 35°"
    },
@@ -396,7 +395,6 @@
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-5299ca043760.json",
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -415,20 +413,20 @@
       0
      ]
     }
-   }
+   },
+   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-5299ca043760.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-904722375bd0",
+   "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-129fb5abb380",
    "recording": {
-    "sourcePc2Sha256": "a68bc5fcb7eedec760709587f5eaeed73ca7c755bf33ca9fc471b06b50a71ebb",
-    "layoutIntegrity": "sha256-r/f4JB/Z0Pp/7GECsJZ/ugj1p/W2jxa2VAn3HxhpxDk=",
-    "geometryIntegrity": "sha256-TTO3ycbAL4e23ZifLZhwRsjG4mBbTGyGtPJ9xxZw/6E="
+    "sourcePc2Sha256": "1ba2e484e844b3bab566972c873efe53b29362d785f796f018c549641ac511ff",
+    "layoutIntegrity": "sha256-mxvY0Y7+8BfD3Vpl6i4VlHeMriHTIhrDoDS9vhUaA70=",
+    "geometryIntegrity": "sha256-yeTJvfTsMeORM0j+KuBUNo0Cl2c/fggG3iUm0du901Y="
    },
    "garments": [
     "trousers",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-7754f95349db.json",
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -446,7 +444,8 @@
       0
      ]
     }
-   }
+   },
+   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-0946f5e2acd8.json"
   }
  },
  "landsknecht": {
