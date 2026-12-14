@@ -538,6 +538,27 @@ self.onmessage = async ({ data: msg }) => {
           file("calibration-input.json", msg.calibrationRequest)];
         break;
       }
+      case "elasticTargets": {
+        if (typeof ftx.material_elastic_targets !== "function") throw Error("Rebuild web/pkg: missing authored elastic casing inventory.");
+        raw = ftx.material_elastic_targets(msg.pattern); result = json(raw);
+        if (result.schema !== "ftx-material-elastic-targets/1" || !Array.isArray(result.targets) ||
+            result.targets.length > 64 || result.targets.some(target => typeof target.instance !== "string" || !target.instance.trim()) ||
+            new Set(result.targets.map(target => target.instance)).size !== result.targets.length) {
+          throw Error("Rebuild web/pkg: incomplete authored elastic casing inventory.");
+        }
+        break;
+      }
+      case "stageElastic": {
+        if (typeof ftx.material_stage_elastic !== "function") throw Error("Rebuild web/pkg: missing finished elastic band staging.");
+        raw = ftx.material_stage_elastic(msg.pattern, msg.changes, msg.selection, msg.targets); result = json(raw);
+        const casings = typeof result.elastic_casings_json === "string" ? json(result.elastic_casings_json) : null;
+        if (result.schema !== "ftx-staged-material-elastic/1" || typeof result.changes_json !== "string" ||
+            !casings || typeof casings !== "object" || Array.isArray(casings) ||
+            !Object.keys(casings).length || Object.keys(casings).length > 64 || !result.binding || result.geometry_changed !== false) {
+          throw Error("Rebuild web/pkg: incomplete staged elastic band result.");
+        }
+        break;
+      }
       case "stageInterface": {
         if (typeof ftx.material_stage_interface !== "function") throw Error("Rebuild web/pkg: missing source-bound interface staging.");
         if (typeof msg.replaceExisting !== "boolean") throw Error("Declare replacement of an existing contact pair explicitly.");

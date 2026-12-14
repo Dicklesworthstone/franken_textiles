@@ -47,6 +47,7 @@ let roundRead = 0, roundToken = sourceQuery.get(traceImport ? "traceImport" : "r
 const roundFiles = new Map();
 let photoEvidence = null, photoTransfer = null, photoProblem = null;
 let interfaceChange = null, interfaceRead = 0, interfaceReady = true;
+let elasticChange = null, elasticTargetIds = [];
 let calibratedPair = null;
 let sewingPreviewSource = null;
 let selectedStockRequest = null;
@@ -361,12 +362,16 @@ function controls() {
   $("openPatternWorkbench").disabled = !ready || !!pending || !bound;
   $("sew").textContent = $("sewOptimize").checked ? "Choose recipes & evaluate stitch paths" : "Evaluate sewing & stitch paths";
   $("assign").disabled = !!pending || !source || !inspected;
+  $("elasticTargets").disabled ||= !source;
+  $("elasticInstances").disabled = !!pending || !source || !elasticTargetIds.length;
+  $("stageElastic").disabled ||= !source || !inspected || !interfaceReady || !$("elasticInstances").selectedOptions.length;
+  $("clearElastic").disabled = !!pending || elasticChange === null;
   $("reset").disabled = !!pending || !source;
   $("addCombination").disabled = !!pending || !source || !inspected;
   $("clearCombinations").disabled = !!pending || !combinationGroups.size;
   $("addStudyCandidate").disabled = !ready || !!pending || !source || !inspected || studyCandidates.length >= 7;
   $("addStudyConfiguration").disabled = !ready || !!pending || !source || !interfaceReady || studyCandidates.length >= 7 ||
-    (defaultChange === null && !pieceChanges.size && interfaceChange === null);
+    (defaultChange === null && !pieceChanges.size && interfaceChange === null && elasticChange === null);
   $("clearStudyCandidates").disabled = !studyCandidates.length;
   $("guidedStudy").hidden = !guided;
   $("studyFileControls").hidden = guided;
@@ -5687,9 +5692,25 @@ function show(op, msg, request) {
   } else if (op === "bind") {
     bound = r;
     const pre = document.createElement("pre"); pre.textContent = text({ pattern_sha256: r.pattern_sha256, geometry_changed: r.geometry_changed,
-      pieces: r.pieces, material_resolution: { without_self_contact: r.drape_materials_without_self_contact, with_self_contact: r.drape_materials_with_self_contact } });
+      pieces: r.pieces, elastic_casings: r.frozen_elastic_casings,
+      material_resolution: { without_self_contact: r.drape_materials_without_self_contact, with_self_contact: r.drape_materials_with_self_contact } });
     $("boundSummary").replaceChildren(pre);
     for (const f of msg.files) link(op, $("bindFiles"), f);
+  } else if (op === "elasticTargets") {
+    const selected = new Set(Array.from($("elasticInstances").selectedOptions, option => option.value));
+    elasticTargetIds = r.targets.map(target => target.instance);
+    $("elasticInstances").replaceChildren();
+    for (const instance of elasticTargetIds) {
+      const option = document.createElement("option"); option.value = instance; option.textContent = instance;
+      option.selected = selected.has(instance); $("elasticInstances").append(option);
+    }
+    $("elasticSummary").textContent = elasticTargetIds.length ?
+      `${elasticTargetIds.length} authored physical casing instance(s). Select casings and stage an inspected finished band.` :
+      "This pattern has no authored physical elastic casings. Author the casing geometry and relaxed lengths in the pattern before substituting bands.";
+  } else if (op === "stageElastic") {
+    elasticChange = r.elastic_casings_json;
+    edits(); clear(["bind", ...boundOperations]);
+    $("elasticSummary").textContent = `Staged frozen bands for ${Object.keys(JSON.parse(elasticChange)).length} physical casing instance(s). Save this configuration to compare, or freeze selections & bind to apply.`;
   } else if (op === "stageInterface") {
     ++interfaceRead; interfaceChange = r.interfaces_json; interfaceReady = true;
     $("interfacesFile").value = "";
@@ -6926,7 +6947,8 @@ function circularArcAnnotations() {
 function changes() {
   const pieces = [...pieceChanges].map(([id, selection]) => `${JSON.stringify(id)}:${selection}`).join(",");
   const interfaces = interfaceChange === null ? "" : `,"interfaces":${interfaceChange}`;
-  return `{"schema":"ftx-material-bindings/1","default":${defaultChange || "null"},"pieces":{${pieces}}${interfaces}}`;
+  const elastic = elasticChange === null ? "" : `,"elastic_casings":${elasticChange}`;
+  return `{"schema":"ftx-material-bindings/1","default":${defaultChange || "null"},"pieces":{${pieces}}${interfaces}${elastic}}`;
 }
 function edits() { $("edits").textContent = text(JSON.parse(changes())); }
 function studyNeedsTarget() { return studyCandidates.some(candidate => Object.hasOwn(candidate, "selection")); }
@@ -7006,7 +7028,8 @@ function showStudyCandidates() {
     const configuration = Object.hasOwn(candidate, "changes") ? JSON.parse(candidate.changes) : null;
     if (configuration) {
       const assignments = [configuration.default ? `default: ${configuration.default.id}` : "original default",
-        ...Object.entries(configuration.pieces || {}).map(([id, selection]) => `${id}: ${selection.id}`)];
+        ...Object.entries(configuration.pieces || {}).map(([id, selection]) => `${id}: ${selection.id}`),
+        ...Object.entries(configuration.elastic_casings || {}).map(([id, selection]) => `band ${id}: ${selection.id}`)];
       const interfaces = configuration.interfaces == null ? "original interfaces" :
         configuration.interfaces.length ? `${configuration.interfaces.length} supplied contact pairs` : "all original interfaces removed";
       label.textContent = `${candidate.key}: saved configuration; ${assignments.slice(0,6).join("; ")}` +
@@ -7023,7 +7046,7 @@ function showStudyCandidates() {
       if (guidedStudyMode()) invalidate(["study", "scenario"], true); else controls();
     };
     row.append(label, remove); parent.append(row);
-    if (configuration) detail(parent, `Saved assignments and interface evidence: ${candidate.key}`, configuration);
+    if (configuration) detail(parent, `Saved assignments, bands and interface evidence: ${candidate.key}`, configuration);
   }
   $("studyCandidateCount").textContent = studyCandidates.length ?
     `${studyCandidates.length} saved alternative${studyCandidates.length === 1 ? "" : "s"} plus the original baseline; limit seven. Single materials use the shared target; configurations retain their own assignments.` :
@@ -7300,7 +7323,8 @@ async function guidedStudyInput(scenarioRead) {
   // Freeze controls AND files before any read. execute() rejects an obsolete request after edits;
   // original UTF-8 fragments reach Rust without JS number reserialization or BOM replacement.
   const input = { candidates, ...(target ? { target } : {}),
-    pieceIds: source.pieces.map(p => p.id), ...(cutting ? { cutting } : {}), ...guidedComparisonInput(number, stockMode) };
+    pieceIds: source.pieces.map(p => p.id), elasticCasingIds: [...elasticTargetIds],
+    ...(cutting ? { cutting } : {}), ...guidedComparisonInput(number, stockMode) };
   if (linkedDesignActive()) {
     input.design = guidedDesignInput(number, !!scenarioRead);
     if (guidedDesignAfter.length) input.seamIds = guidedDesignSeamIds();
@@ -8336,6 +8360,11 @@ function resetInterfaces() {
   $("interfacesFile").value = "";
   $("interfacesSummary").textContent = "Keep the original pattern's interface evidence.";
 }
+function resetElastic() {
+  elasticChange = null;
+  $("elasticSummary").textContent = elasticTargetIds.length ? "Keep the original pattern's finished elastic bands." :
+    "List authored casings before staging a finished band.";
+}
 async function prepareStudyMessage(msg, id) {
   if (!sourceText) throw Error("Load the original pattern first.");
   // Saving and running share one request assembly; alternatives start at the original pattern.
@@ -8528,6 +8557,18 @@ async function execute(op, studio = null) {
     else if (op === "bind") {
       if (!interfaceReady) throw Error("Load a valid replacement interface list or choose Keep original interfaces.");
       msg.pattern = sourceText; msg.changes = changes();
+    }
+    else if (op === "elasticTargets") {
+      if (!sourceText) throw Error("Load the original pattern before listing its authored elastic casings.");
+      msg.pattern = sourceText;
+    }
+    else if (op === "stageElastic") {
+      if (!sourceText || !inspected || !interfaceReady) throw Error("Load the garment, inspect a finished band and retain valid pending assignments first.");
+      const targets = Array.from($("elasticInstances").selectedOptions, option => option.value);
+      if (!targets.length || targets.some(instance => !elasticTargetIds.includes(instance))) {
+        throw Error("Select at least one authored physical casing instance from the current pattern.");
+      }
+      msg.pattern = sourceText; msg.changes = changes(); msg.selection = inspected; msg.targets = JSON.stringify(targets);
     }
     else if (op === "stageInterface") {
       if (!sourceText || !interfaceReady || !calibratedPair) throw Error("Load the garment, retain valid interface edits and identify a current contact pair first.");
@@ -8749,8 +8790,8 @@ $("addStudyConfiguration").onclick = () => {
   if (!source || pending) return;
   try {
     if (!interfaceReady) throw Error("Wait for the complete interface replacement, or clear unavailable evidence before saving.");
-    if (defaultChange === null && !pieceChanges.size && interfaceChange === null) {
-      throw Error("Assign a material or supply an explicit interface replacement before saving a configuration.");
+    if (defaultChange === null && !pieceChanges.size && interfaceChange === null && elasticChange === null) {
+      throw Error("Assign a material, stage a finished band or supply an explicit interface replacement before saving a configuration.");
     }
     if (studyCandidates.length >= 7) throw Error("Keep at most seven alternatives plus the original baseline.");
     let key = $("studyConfigurationName").value.trim();
@@ -9147,7 +9188,7 @@ $("catalog").onchange = () => {
   invalidateThermalPoint();
   resetOriginSource();
   ++selectionRead;
-  if (selectionOperations.includes(pending?.op)) start();
+  if (selectionOperations.includes(pending?.op) || pending?.op === "stageElastic") start();
   $("selection").value = text({ id: $("catalog").value, allow_estimates: false });
   preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren(); controls();
 };
@@ -9156,13 +9197,13 @@ $("selection").addEventListener("input", () => {
   resetOriginSource();
   ++selectionRead;
   preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren();
-  if (selectionOperations.includes(pending?.op)) start(); controls();
+  if (selectionOperations.includes(pending?.op) || pending?.op === "stageElastic") start(); controls();
 });
 $("selectionFile").onchange = async () => {
   invalidateThermalPoint();
   resetOriginSource();
   const rev = ++selectionRead; preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren();
-  if (selectionOperations.includes(pending?.op)) start(); controls();
+  if (selectionOperations.includes(pending?.op) || pending?.op === "stageElastic") start(); controls();
   try { const data = await read("selectionFile"); if (rev !== selectionRead) return;
     invalidateThermalPoint(); $("selection").value = data; controls(); }
   catch (e) { if (rev === selectionRead) error(String(e.message || e)); }
@@ -9710,7 +9751,8 @@ function resetPatternInput(keepImport = false, keepFitTargets = false) {
   forgetSavedStudy();
   ++patternRead; source = null; sourceText = null; outfit = null; adoptedImport = false;
   $("bodyFitConsent").checked = false;
-  defaultChange = null; pieceChanges.clear(); resetInterfaces(); edits();
+  defaultChange = null; pieceChanges.clear(); resetInterfaces();
+  elasticTargetIds = []; $("elasticInstances").replaceChildren(); resetElastic(); edits();
   outfitTargets.clear();
   combinationGroups.clear(); showCombinations(); $("combinationPieces").replaceChildren();
   studyCandidates.length = 0; studyCandidateSequence = 0; showStudyCandidates(); $("studyPieces").replaceChildren();
@@ -9745,7 +9787,9 @@ $("assign").onclick = () => {
   else pieceChanges.set(target, inspected);
   edits(); invalidate(["bind", ...boundOperations]);
 };
-$("reset").onclick = () => { defaultChange = null; pieceChanges.clear(); resetInterfaces(); edits(); invalidate(["bind", ...boundOperations]); };
+$("reset").onclick = () => { defaultChange = null; pieceChanges.clear(); resetInterfaces(); resetElastic(); edits(); invalidate(["bind", ...boundOperations]); };
+$("elasticInstances").addEventListener("change", () => invalidate(["stageElastic"], true));
+$("clearElastic").onclick = () => { resetElastic(); edits(); invalidate(["stageElastic", "bind", ...boundOperations]); };
 $("useTreatment").onclick = () => {
   if (!ready || !preparedTreatment || pending) return;
   try {

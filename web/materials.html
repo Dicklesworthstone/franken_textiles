@@ -477,6 +477,17 @@ scenario requests must also supply <code>options.self_contact</code>. Placements
 <pre id="edits">No pending substitutions.</pre>
 <p class="note">Source-piece assignments affect all mirrored/cut instances of that piece. Roles, grain and seams stay fixed.
 When swapping contacting textiles, supply the matching measured or explicitly admitted fitted interface evidence below.</p>
+<details><summary>Substitute finished elastic bands</summary>
+<p>List the physical casings already authored in this pattern, inspect a finished elastic band in section 1,
+then select the casing instances that should receive it. Each casing keeps its authored relaxed length and load attachments.</p>
+<button id="elasticTargets" data-command="elasticTargets" disabled>List authored elastic casings</button>
+<label>Physical casing instances <select id="elasticInstances" multiple size="4" disabled></select></label>
+<button id="stageElastic" data-command="stageElastic" disabled>Stage inspected band for selected casings</button>
+<button id="clearElastic" type="button" disabled>Keep original elastic bands</button>
+<p id="elasticSummary" role="status">List authored casings before staging a finished band.</p>
+<p class="note">Native staging checks the finished band's force law, sources and estimate consent against the existing casing topology.
+Save different band assignments as comparison alternatives, or freeze and bind to evaluate the garment with the staged bands.</p>
+</details>
 <label>Replacement material-pair friction evidence (optional JSON list)
 <input id="interfacesFile" type="file" accept=".json,application/json"></label>
 <p class="note">A supplied list replaces the complete interface table in the same operation as the material assignments.
@@ -491,7 +502,7 @@ An empty list <code>[]</code> explicitly removes all pairs; omitting a replaceme
 It does not replace the inspected material selection. Freeze selections &amp; bind to use the staged pair with the current garment.</p>
 <label>Optional configuration name <input id="studyConfigurationName" type="text" maxlength="128" placeholder="e.g. shell with breathable lining"></label>
 <button id="addStudyConfiguration" type="button" disabled>Save current assignments to comparison</button>
-<p class="note">Save the current default, piece assignments and interface choice together as one alternative.
+<p class="note">Save the current default, piece assignments, finished elastic bands and interface choice together as one alternative.
 Later draft edits leave saved configurations unchanged. Add up to seven alternatives, including individual materials,
 then <a href="#materialComparison">compare them below</a>. The unchanged original pattern remains the baseline;
 saving does not certify material or contact readiness.</p>
