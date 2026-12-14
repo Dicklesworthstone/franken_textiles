@@ -14,7 +14,7 @@ use crate::{
 use super::invalid;
 
 // None locates the single legacy selector; Some(i) locates an existing explicit declaration.
-fn targets(pattern: &Pattern) -> Result<BTreeMap<String, Option<usize>>, Refusal> {
+pub(super) fn targets(pattern: &Pattern) -> Result<BTreeMap<String, Option<usize>>, Refusal> {
     let solved = &pattern.raw()["meta"]["solved"];
     let mut targets = BTreeMap::new();
     if let Some(raw) = solved.get("elastic_casings") {
