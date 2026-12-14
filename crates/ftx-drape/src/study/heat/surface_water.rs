@@ -874,6 +874,7 @@ impl Water {
             old,
             positions,
             interval,
+            0.,
             maximum_seconds,
             &mut || Ok(()),
         )
@@ -886,6 +887,7 @@ impl Water {
         old: &SurfaceState,
         positions: &[Vec3],
         interval: usize,
+        elapsed_seconds: f64,
         maximum_seconds: f64,
         charge_trial: &mut impl FnMut() -> Result<(), Refusal>,
     ) -> Result<Plan, Refusal> {
@@ -931,6 +933,7 @@ impl Water {
                         old,
                         positions,
                         interval,
+                        elapsed_seconds,
                         maximum_seconds,
                         outside,
                         false,
@@ -963,6 +966,7 @@ impl Water {
             old,
             positions,
             interval,
+            elapsed_seconds,
             maximum_seconds,
             outside,
             true,
@@ -977,6 +981,7 @@ impl Water {
         old: &SurfaceState,
         positions: &[Vec3],
         interval: usize,
+        elapsed_seconds: f64,
         maximum_seconds: f64,
         outside: f64,
         qualify_loading: bool,
@@ -1155,13 +1160,14 @@ impl Water {
                 .as_ref()
                 .map_or(supply_rate * seconds, |masses| masses[i]);
             let condensed = condensation_rate * seconds;
-            // Geometry and inventory arithmetic can put coincident patch dryouts a few ulps
-            // apart, including pure evaporation. Reconcile only that event with the complete
-            // inventory booked to outflow; a genuinely later event retains its liquid.
-            // Leaving roundoff stock here can make its capacity unrepresentable beside dry Cp.
-            let at_dryout = dry_times[i] == seconds
-                || (dry_times[i].is_finite()
-                    && dry_times[i] - seconds <= 64. * f64::EPSILON * dry_times[i].max(seconds));
+            // Compare event times on the accepted mechanical interval's clock. Prior thermal
+            // steps or earlier patch dryouts subtract nearly all the inventory and amplify
+            // relative error in the last short duration. Keep the difference local to avoid
+            // cancellation, but scale roundoff by the full event time. The entire inventory
+            // of a coincident dryout goes to outflow, including latent and sensible heat.
+            let dry_time = dry_times[i];
+            let at_dryout = dry_time.is_finite()
+                && dry_time - seconds <= 64. * f64::EPSILON * (elapsed_seconds + dry_time);
             let (evaporated, drained) = if drainage_rate > 0. {
                 let available = self.remaining[i] + (supplied + condensed);
                 if at_dryout

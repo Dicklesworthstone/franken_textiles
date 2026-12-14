@@ -1098,6 +1098,7 @@ impl SurfaceHistory {
                         &self.state,
                         positions,
                         interval,
+                        elapsed,
                         proposed_dt,
                         &mut || {
                             if self.cell_steps + thermal_work + cells > maximum_work {
