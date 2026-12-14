@@ -235,6 +235,9 @@ from JSON reports and `DrapeOptions` / `FoldSettings` when at its legacy default
   area, ignore preferred-curvature offsets, and dissipate no rigid translation or rotation.
   Replaced scalar hinges are not counted again. Internal rates use endpoint backward differences
   under both integrators; this is not a second-order Kelvin–Voigt discretization under GeneralizedAlpha.
+  Colored SubspaceVBD vertex sweeps include the same source-panel rate forces and projected
+  tangent blocks as the full and coarse assemblies. Isolated flattening and single-coordinate
+  response tests cover both panel laws, including the endpoint rate scaling under both integrators.
   `AirDrag.air_velocity_m_s` optionally prescribes one finite world-space `[x, y, z]` air velocity
   in m/s (z up). Both the variational drag terms and consistent initial acceleration use cloth
   velocity relative to that air. Omission or an all-zero vector preserves the original still-air
