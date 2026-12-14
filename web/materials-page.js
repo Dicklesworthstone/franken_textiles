@@ -374,6 +374,7 @@ function controls() {
   $("benchTrioControls").hidden = !benchTrioMode();
   const namedPieces = $("benchTrioTarget").value === "pieces";
   $("benchTrioPieces").disabled = !source || !namedPieces;
+  $("clearBenchTrioInterfaces").disabled = !has("benchTrioInterfaces");
   $("benchTrio").disabled ||= !benchTrioMode() || !source || !Object.values(benchTrioFiles).every(has) ||
     (namedPieces && !$("benchTrioPieces").selectedOptions.length);
   $("guidedScenario").hidden = !guidedScenarioMode();
@@ -837,22 +838,30 @@ async function prepareBenchTrio(msg) {
     if (!file || file.size > MAX_BENCH_OBSERVATION_BYTES) throw Error("Choose three observation files of at most 4 MiB each.");
     total += file.size;
   }
-  if (total > 64 * 1024 * 1024) throw Error("Pattern and observations exceed 64 MiB combined.");
-  msg.benchInputs = Object.fromEntries(await Promise.all(Object.entries(benchTrioFiles).map(
-    async ([key, id]) => [key, await read(id)])));
+  const pool = $("benchTrioInterfaces").files[0];
+  if (total + (pool?.size ?? 0) > 64 * 1024 * 1024) throw Error("Pattern and observations exceed 64 MiB combined.");
+  const [inputs, pairs] = await Promise.all([
+    Promise.all(Object.entries(benchTrioFiles).map(async ([key, id]) => [key, await read(id)])),
+    pool ? read("benchTrioInterfaces") : undefined,
+  ]);
+  msg.benchInputs = Object.fromEntries(inputs);
+  if (pool) msg.benchInterfacePool = pairs;
 }
 function benchTrioResult(result) {
   const rows = result.archetypes, targets = result.target_piece_ids, simulated = result.simulated_target_piece_ids;
+  const replaced = has("benchTrioInterfaces");
   if (result.schema !== "ftx-bench-trio-study/1" || rows?.length !== 3 ||
       !Object.keys(benchTrioFiles).every((key, i) => rows[i]?.archetype === key && typeof rows[i].changes_json === "string") ||
+      (replaced && !rows.every(row => Number.isInteger(row.matched_interface_count) && row.matched_interface_count >= 0)) ||
       !targets?.length || !simulated?.length) {
     error("The three-material preparation is incomplete. Reload the workbench before trying again.");
     return { available: false };
   }
-  const review = table($("benchTrioReview"), "Prepared materials", ["Material", "Evidence", "Sheet mechanics", "Bound pattern with self-contact"]);
+  const review = table($("benchTrioReview"), "Prepared materials", ["Material", "Evidence", "Sheet mechanics", "Friction pairs", "Bound pattern with self-contact"]);
   for (const row of rows) cells(review, [row.material_id, row.synthetic_lab_only ? "Synthetic" :
     row.real_specimen_qualified ? "Bench observations" : "Unqualified",
     row.simulation_ready ? "Ready" : row.mechanics_refusal?.message || "Unavailable",
+    replaced ? `${row.matched_interface_count} matched` : "Original table",
     row.drape_materials_with_self_contact?.ready ? "Ready" : row.drape_materials_with_self_contact?.refusal?.message || "Unavailable"]);
   // The same guided builder supplies the original baseline, goals and process inputs. Preserve
   // the exact frozen changes because reserializing the selections in JS can change source hashes.
@@ -8767,9 +8776,13 @@ $("studyMode").addEventListener("change", () => {
   invalidate(["study", "scenario", ...(pending?.op === "benchTrio" ? ["benchTrio"] : []),
     ...($("guidedScenarioPolicySource").value === "snapshot" ? ["scenarioDraft"] : [])], true);
 });
-for (const id of [...Object.values(benchTrioFiles), "benchTrioTarget", "benchTrioPieces"]) {
-  $(id).addEventListener("change", () => invalidate(["benchTrio", ...(benchTrioMode() ? ["study", "scenario"] : [])], true));
+function benchTrioChanged() {
+  invalidate(["benchTrio", ...(benchTrioMode() ? ["study", "scenario"] : [])], true);
 }
+for (const id of [...Object.values(benchTrioFiles), "benchTrioTarget", "benchTrioPieces", "benchTrioInterfaces"]) {
+  $(id).addEventListener("change", benchTrioChanged);
+}
+$("clearBenchTrioInterfaces").onclick = () => { $("benchTrioInterfaces").value = ""; benchTrioChanged(); };
 $("guidedDesignRestartAdd").onclick = () => saveGuidedDesignRestart();
 $("guidedDesignRestartClear").onclick = () => { guidedDesignRestarts.length = 0; changedGuidedDesignRestarts(); };
 $("guidedDesignAfterAdd").onclick = () => saveGuidedDesignAfter();

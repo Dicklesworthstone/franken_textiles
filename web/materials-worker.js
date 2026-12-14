@@ -177,9 +177,18 @@ function budget(msg) {
 
 // Keep Rust's frozen JSON verbatim. Re-encoding selection numbers in JS can invalidate
 // a material digest. Every variant starts from the original pattern, including its lining.
-function benchTrio({ pattern, benchInputs, benchPieces = [] }) {
-  if (typeof ftx.material_bench_ingest !== "function" || typeof ftx.material_bind !== "function") {
+function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool }) {
+  const replacePairs = benchInterfacePool !== undefined;
+  if (typeof ftx.material_bench_ingest !== "function" || (!replacePairs && typeof ftx.material_bind !== "function")) {
     throw Error("Rebuild web/pkg: bench ingestion and material binding are required.");
+  }
+  if (replacePairs) {
+    if (typeof benchInterfacePool !== "string" || !Array.isArray(json(benchInterfacePool))) {
+      throw Error("Bench friction observations must be a JSON array.");
+    }
+    if (typeof ftx.material_bind_with_interface_pool !== "function") {
+      throw Error("Rebuild web/pkg: the selected friction observations require material_bind_with_interface_pool.");
+    }
   }
   const forms = { woven_linen: "woven", bovine_leather: "hide", performance_knit: "knit" };
   const size = text => new TextEncoder().encode(text).byteLength;
@@ -203,6 +212,7 @@ function benchTrio({ pattern, benchInputs, benchPieces = [] }) {
   const schema = '"schema":"ftx-material-bindings/1"';
   const variants = [`{"key":"baseline","changes":{${schema}}}`];
   const files = [file("original-pattern.json", pattern)], archetypes = [];
+  if (replacePairs) files.push(file("bench-interface-pool.json", benchInterfacePool));
   const limit = 16 * 1024 * 1024;
   let bytes = 0;
   for (const [archetype, form] of Object.entries(forms)) {
@@ -223,11 +233,23 @@ function benchTrio({ pattern, benchInputs, benchPieces = [] }) {
       const edit = selected.size
         ? `"pieces":{${targets.map(p => JSON.stringify(p.id) + ":" + selection).join(",")}}`
         : `"default":${selection}`;
-      const changes = `{${schema},${edit}}`;
+      const proposed = `{${schema},${edit}}`;
+      if (bytes + size(proposed) > limit) throw Error("Bench study request exceeds 16 MiB.");
+      const binding = replacePairs
+        ? ftx.material_bind_with_interface_pool(pattern, proposed, benchInterfacePool)
+        : ftx.material_bind(pattern, proposed);
+      const bound = json(binding);
+      // Only Rust matches observations to the final sheet hashes. Replay its complete
+      // table, including an explicit empty replacement, without rewriting any numbers.
+      const changes = replacePairs ? bound.changes_json : proposed;
+      if (typeof changes !== "string") throw Error("Missing frozen bench changes for the supplied friction observations.");
       bytes += size(changes);
       if (bytes > limit) throw Error("Bench study request exceeds 16 MiB.");
-      const binding = ftx.material_bind(pattern, changes);
-      const bound = json(binding);
+      const pairs = replacePairs ? json(changes)?.interfaces : null;
+      if (replacePairs && (!Array.isArray(pairs) || !Array.isArray(bound.pattern?.fabric?.interfaces) ||
+          pairs.length !== bound.pattern.fabric.interfaces.length)) {
+        throw Error("Missing or inconsistent friction table in the bench binding.");
+      }
       const assignments = new Map(bound.pieces.map(p => [p.piece_id, p]));
       if (bound.geometry_changed !== false || targets.some(p =>
           assignments.get(p.id)?.material_sha256 !== report.material_sha256 ||
@@ -236,6 +258,7 @@ function benchTrio({ pattern, benchInputs, benchPieces = [] }) {
       }
       const status = ({ ready, refusal }) => ({ ready, refusal });
       archetypes.push({ archetype, changes_json: changes, material_id: report.material.id,
+        ...(replacePairs ? { matched_interface_count: pairs.length } : {}),
         material_sha256: report.material_sha256, synthetic_lab_only: report.synthetic_lab_only,
         real_specimen_qualified: report.real_specimen_qualified,
         simulation_ready: mechanics.ready, mechanics_refusal: mechanics.refusal ?? null,

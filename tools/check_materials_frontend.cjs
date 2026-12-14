@@ -373,7 +373,7 @@ function benchTrioWorkerBindings(calls) {
     const id=JSON.parse(input).form,hash=({woven:'01',hide:'02',knit:'03'})[id].repeat(32);
     return JSON.stringify({report:{schema:'ftx-bench-ingest-report/1',material:{id},material_sha256:hash,
       synthetic_lab_only:true,real_specimen_qualified:false},material:{capabilities:{mechanical_coefficients:{ready:true}}},
-      selection_json:`{"id":"${id}","expected_sha256":"${hash}","record":{"x":-0.0,"y":1.0}}`});
+      selection_json:`{"id":"${id}","expected_sha256":"${hash}","record":{"id":"${id}","x":-0.0,"y":1.0}}`});
   },material_bind:(pattern,changes)=>{
     calls.push([pattern,changes]);
     const c=JSON.parse(changes);
@@ -429,6 +429,34 @@ test('bench trio worker refuses inactive, misidentified, oversized and partially
     assert.equal(r.type,'error');assert.match(r.message,reason);assert.equal(r.files,undefined);
     assert.equal(w.sent.some(x=>x.type==='result'),false);
   }
+});
+
+test('bench trio worker requires an explicit replay table when given a friction pool, including []',async()=>{
+  const msg={...benchTrioWorkerInputs(),benchInterfacePool:' []\n'};
+  for(const [pool,reply,reason] of [
+    ['{}',undefined,/JSON array/],
+    ['[]',undefined,/material_bind_with_interface_pool/],
+    ['[]',()=> '{}',/Missing frozen bench changes/],
+    ['[]',()=> '{"changes_json":"{}"}',/friction table/],
+    ['[]',()=>{throw Error('duplicate pair');},/woven_linen: duplicate pair/],
+  ]){
+    const bindings=benchTrioWorkerBindings([]);
+    if(reply)bindings.material_bind_with_interface_pool=reply;
+    const w=await workerModule({bindings}),r=await w.send({...msg,benchInterfacePool:pool});
+    assert.equal(r.type,'error');assert.match(r.message,reason);assert.equal(r.files,undefined);
+  }
+  const bindings=benchTrioWorkerBindings([]);
+  bindings.material_bind_with_interface_pool=(pattern,changes,pool)=>{
+    assert.equal(pool,msg.benchInterfacePool);
+    return JSON.stringify({...JSON.parse(bindings.material_bind(pattern,changes)),pattern:{fabric:{interfaces:[]}},
+      changes_json:changes.slice(0,-1)+',"interfaces":[]}'});
+  };
+  const r=await (await workerModule({bindings})).send(msg);
+  assert.equal(r.type,'result',r.message);
+  const [baseline,...edited]=JSON.parse(r.result.study_request_json).variants;
+  assert.equal(Object.hasOwn(baseline.changes,'interfaces'),false);
+  assert.deepEqual(edited.map(v=>v.changes.interfaces),[[],[],[]]);
+  assert.deepEqual(plain(r.result.archetypes.map(a=>a.matched_interface_count)),[0,0,0]);
 });
 
 test('complete bench binder worker preserves all three exact worksheets, certificates and one ZIP',async()=>{
@@ -9157,10 +9185,49 @@ test('bench trio page carries exact configurations into manufacturing and body s
   }
 });
 
+test('bench trio page and worker replay only the native matched pairs, preserving original pool bytes and baseline',async()=>{
+  const p=await pageModule(); await p.load(); guidedControls(p); selectTrioFiles(p,'pieces');
+  p.e.benchTrioPieces.children[0].selected=true; p.e.benchTrioPieces.handlers.change();
+  for(const [id,key] of Object.entries(trioInputs))p.select(id,benchTrioWorkerInputs().benchInputs[key]);
+  const pair=`{"materials":["${'01'.repeat(32)}","${'ab'.repeat(32)}"],"friction":{"value":1.0,"unit":"1"}}`;
+  const pool=` [ ${pair} ]\r\n`;
+  p.select('benchTrioInterfaces',pool); p.e.benchTrioInterfaces.handlers.change();
+  assert.equal(p.e.clearBenchTrioInterfaces.disabled,false);
+  await p.e.benchTrio.onclick(); const msg=p.current().messages.at(-1);
+  assert.equal(msg.benchInterfacePool,pool);
+  const bindings=benchTrioWorkerBindings([]),calls=[];
+  bindings.material_bind_with_interface_pool=(pattern,changes,raw)=>{
+    calls.push(raw);assert.equal(pattern,msg.pattern);
+    const bound=JSON.parse(bindings.material_bind(pattern,changes));
+    const matched=JSON.parse(changes).pieces.front.id==='woven'?`[${pair}]`:'[]';
+    return JSON.stringify({...bound,pattern:{fabric:{interfaces:JSON.parse(matched)}},
+      changes_json:changes.slice(0,-1)+',"interfaces":'+matched+'}'});
+  };
+  const w=await workerModule({bindings}),r=await w.send(msg); assert.equal(r.type,'result',r.message);
+  assert.deepEqual(calls,[pool,pool,pool]);
+  assert.deepEqual(plain(r.files.filter(f=>f.name==='bench-interface-pool.json').map(f=>f.text)),[pool]);
+  const download=r.files.find(f=>f.name==='study-request.json').text;
+  assert.ok(download.includes(pair)); assert.deepEqual(plain(r.result.archetypes.map(a=>a.matched_interface_count)),[1,0,0]);
+  p.emit(r.result,r.files);
+  const review=descendants(p.e.benchTrioReview).map(x=>x.textContent);
+  for(const cell of ['1 matched','0 matched','missing unlike-sheet friction'])assert.ok(review.includes(cell));
+  await p.e.study.onclick();const study=p.current().messages.at(-1);
+  assert.equal(study.type,'study',p.e.error.textContent);
+  assert.deepEqual(JSON.parse(study.studyRequest).variants,JSON.parse(download).variants);
+  for(const row of r.result.archetypes)assert.ok(study.studyRequest.includes(row.changes_json));
+  const pending=p.current();p.e.clearBenchTrioInterfaces.onclick();
+  assert.equal(pending.dead,true);assert.equal(p.e.study.disabled,true);assert.equal(p.live.size,0);
+  assert.equal(p.e.benchTrioReview.children.length,0);
+});
+
 test('bench trio page checks file budgets before reading and cancels pending preparation after a target or pattern edit',async()=>{
   const p=await pageModule(); await p.load(); guidedControls(p); selectTrioFiles(p,'default');
   let reads=0; p.e.benchLinen.files=[{size:4194305,arrayBuffer:async()=>{reads++;}}];
   await p.e.benchTrio.onclick(); assert.equal(reads,0); assert.match(p.e.error.textContent,/4 MiB/);
+  p.e.benchLinen.files=[{size:2,arrayBuffer:async()=>{reads++;}}];
+  p.e.benchTrioInterfaces.files=[{size:64*1024*1024,arrayBuffer:async()=>{reads++;}}];
+  await p.e.benchTrio.onclick(); assert.equal(reads,0); assert.match(p.e.error.textContent,/64 MiB/);
+  p.e.benchTrioInterfaces.files=[]; p.e.benchTrioInterfaces.handlers.change();
   const wait=deferred(),old=p.current();
   p.e.benchLinen.files=[{size:2,arrayBuffer:()=>wait.promise}]; p.e.benchLinen.handlers.change();
   const pending=p.e.benchTrio.onclick(); p.e.benchTrioTarget.value='all'; p.e.benchTrioTarget.handlers.change();

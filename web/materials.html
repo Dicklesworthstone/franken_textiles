@@ -956,8 +956,13 @@ The original materials stay in the comparison as the baseline. Your separate sho
 <option value="all">All source pieces, including explicit assignments</option>
 </select></label>
 <label>Source pieces <select id="benchTrioPieces" multiple size="4" disabled></select></label>
-<p class="note">Choose specific shell pieces to keep a separate lining. Include at least one simulated piece.
-Existing friction observations stay tied to their original material pairs.</p>
+<p class="note">Choose specific shell pieces to keep a separate lining. Include at least one simulated piece.</p>
+<label>Replacement friction observations for all three alternatives (optional JSON array)
+<input id="benchTrioInterfaces" type="file" accept=".json,application/json"></label>
+<p class="note">Each alternative uses only the pairs whose two material hashes match its assigned fabrics.
+Include all needed pairs, including those between unchanged fabrics. An empty array <code>[]</code> clears
+the alternatives’ contact tables. Leave the file blank to keep the original tables. The baseline always retains its own evidence.</p>
+<button id="clearBenchTrioInterfaces" type="button" disabled>Keep original friction observations</button>
 <button id="benchTrio" data-command="benchTrio" disabled>Prepare three alternatives</button>
 <p id="benchTrioStatus" role="status">Prepare the alternatives before running or saving a comparison.</p>
 <div id="benchTrioReview" class="comparison"></div>
