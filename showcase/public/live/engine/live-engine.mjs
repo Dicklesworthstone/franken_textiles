@@ -8,7 +8,7 @@
 // (`ftx-posable-body/1` header with `rig`, and its arrays) and the garment (`ftx-live-garment/1` from
 // WebDrapeSession.live_export, plus display topology).
 
-import { ClothSim } from "./cloth-gpu.mjs";
+import { ClothSim } from "./cloth-gpu.mjs?prediction=2";
 import { legacyCompression } from "./cloth-mesh.mjs";
 import { BodyCollider } from "./body-gpu.mjs?contact=3"; // in-place swept grid
 import { parseFtxnedo } from "./nedo-weights.mjs";
@@ -24,6 +24,7 @@ import { Poser } from "./ik.mjs";
 export function materialStrain(x, { tris, triG, triArea }) {
   const samples = [];
   let totalArea = 0, peak = null;
+  let minorMin = Infinity, minorTriangle = -1;
   for (let t = 0; t < tris.length / 3; t++) {
     const a = tris[3 * t], b = tris[3 * t + 1], c = tris[3 * t + 2];
     const g = 6 * t;
@@ -42,6 +43,10 @@ export function materialStrain(x, { tris, triG, triArea }) {
     }
     const gap = Math.hypot(uu - vv, 2 * uv);
     const major = Math.sqrt(0.5 * (uu + vv + gap));
+    // The smallest principal length can be on a different panel. Recover
+    // it from the area ratio rather than subtracting nearly equal roots.
+    const minor = Math.sqrt(det) / major;
+    if (minor < minorMin) { minorMin = minor; minorTriangle = t; }
     samples.push({ value: major - 1, area });
     totalArea += area;
     if (!peak || major > peak.major) {
@@ -58,6 +63,7 @@ export function materialStrain(x, { tris, triG, triArea }) {
   let area = 0;
   const area95 = samples.find(el => (area += el.area) >= 0.95 * totalArea);
   return { p50: at(0.5), p95: at(0.95), areaP95: pct(area95.value), max: pct(peak.major - 1),
+    minimum: { change: pct(minorMin - 1), triangle: minorTriangle },
     peak: { triangle: peak.triangle, vertices: peak.vertices, warp: pct(peak.warp), weft: pct(peak.weft),
       logPrincipal: peak.logPrincipal, angleFromWarpDeg: peak.angleFromWarpDeg, shearCos: +peak.shearCos.toFixed(5) } };
 }
@@ -388,7 +394,7 @@ export class LiveEngine {
       solver: this.solver, dt: this.dt,
       iterations: o.iterations ?? (this.solver === "vbd" ? sweeps : undefined),
       polish: o.polish ?? (this.solver === "nedo" ? sweeps : undefined),
-      measure: o.measure, maxStep: o.maxStep, coarse: o.coarse,
+      measure: o.measure, maxStep: o.maxStep, coarse: o.coarse, limitPrediction: true,
       damping: o.damping ?? defaults.damping,
       rayleighMem: o.rayleighMem ?? defaults.rayleighMem,
       rayleighBend: o.rayleighBend ?? defaults.rayleighBend,

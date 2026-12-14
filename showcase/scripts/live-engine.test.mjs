@@ -205,8 +205,11 @@ test("material strain distinguishes tension, shear, rigid rotation and collapse"
     return row.peak;
   };
   assert.equal(check(1, 0, 1, 0, 0, 0, 0).angleFromWarpDeg, null);
+  assert.deepEqual(measure(1, 0, 1).minimum, { change: 0, triangle: 0 });
   assert.equal(check(1.1, 0, 1, 10, 0, 0, 10).angleFromWarpDeg, 0);
   check(1.2, 0, 1.2, 20, 20, 0, 20);
+  assert.equal(measure(1.2, 0, 1.2).minimum.change, 20);
+  assert.equal(measure(1, 0.5, Math.sqrt(0.75)).minimum.change, -29.29);
   const bias = check(1, 0.5, Math.sqrt(0.75), 0, 0, 0.5, 22.47);
   assert.ok(Math.abs(bias.angleFromWarpDeg - 45) < 1e-12);
   for (const [i, value] of [1.5, .5].entries()) assert.ok(Math.abs(bias.logPrincipal[i] - .5 * Math.log(value)) < 1e-12);
@@ -214,6 +217,9 @@ test("material strain distinguishes tension, shear, rigid rotation and collapse"
   const split = materialStrain([0,0,0, 1,0,0, 0,1,0, .125,0,0, 0,.0625,0],
     { tris: [0,1,2, 0,3,4], triArea: [.5, .5 / 256], triG: [...tri.triG, -16,-16, 16,0, 0,16] });
   assert.deepEqual([split.areaP95, split.p95, split.max, split.peak.triangle], [0, 100, 100, 1]);
+  const folded = materialStrain([0,0,0, 1,0,0, 0,.4,0, 1.1,0,0, 0,1,0],
+    { tris: [0,1,2, 0,3,4], triArea: [.5, .5], triG: [...tri.triG, ...tri.triG] });
+  assert.deepEqual([folded.max, folded.peak.triangle, folded.minimum], [10, 1, { change: -60, triangle: 0 }]);
 });
 
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {

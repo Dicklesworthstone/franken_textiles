@@ -28,8 +28,7 @@ export const VBD_ITERATIONS = 14;
 
 // flags: 1 = principal-strain compression softening (CompressionModel::Principal), 2 = Discrete Shells hinges
 // (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs), 8 = vertex block descent (the step starts
-// from free flight); otherwise the production defaults (axis-aligned softening, quadratic hinges, no cloth-cloth
-// contact) and NeDO.
+// from free flight), 16 = rigid translation correction, 32 = bound the deforming part of the initial VBD guess.
 const STRUCTS = /* wgsl */ `
 // eList: the edge endpoint pairs in inc; selfLists: the cloth-cloth pair lists' first vec4 in the contact buffer
 struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, eList: u32, flags: u32, S: u32, selfLists: u32, pad2: u32, pad3: u32 };
@@ -914,9 +913,57 @@ fn exterior(i: u32) -> Blk {
   }
   return Blk(f, H);
 }
-var<workgroup> wF: array<vec3f, 256>;
+var<workgroup> wF: array<vec4f, 256>;
 var<workgroup> wD: array<vec3f, 256>;
 var<workgroup> wO: array<vec3f, 256>;
+// Fit the mass-weighted rigid velocity field over one time step. A fast
+// loose hem can extrapolate through a fold before the first sweep, but a
+// common translation or spin should pass through unchanged. The angular
+// increment solves I w = sum m r × (dx - shift) about the centre of mass.
+struct RigidStep { centre: vec3f, shift: vec3f, spin: vec3f };
+fn rigidStep(li: u32) -> RigidStep {
+  var total = vec4f(0.0);
+  var moment = vec3f(0.0);
+  // Accumulate differences, so a uniform drift along one axis cannot
+  // introduce a tiny out-of-plane kick when the other axes are limited.
+  let reference = xt[0].xyz - xPrev[0].xyz;
+  for (var j = li; j < C.n; j += 256u) {
+    let mass = xt[j].w;
+    total += vec4f(mass * ((x[j].xyz - xPrev[j].xyz) - reference), mass);
+    moment += mass * xPrev[j].xyz;
+  }
+  wF[li] = total; wD[li] = moment;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (li < s) { wF[li] += wF[li + s]; wD[li] += wD[li + s]; }
+    workgroupBarrier();
+  }
+  let shift = reference + wF[0].xyz / wF[0].w;
+  let centre = wD[0] / wF[0].w;
+  var angular = vec3f(0.0);
+  var inertia = mat3x3f();
+  for (var j = li; j < C.n; j += 256u) {
+    let mass = xt[j].w;
+    let r = xPrev[j].xyz - centre;
+    angular += mass * cross(r, (x[j].xyz - xPrev[j].xyz) - shift);
+    inertia += mass * (dot(r, r) * I3 - outer(r, r));
+  }
+  workgroupBarrier();
+  let spin = reducedStep(li, angular, vec3f(inertia[0][0], inertia[1][1], inertia[2][2]),
+    vec3f(inertia[1][0], inertia[2][0], inertia[2][1]));
+  return RigidStep(centre, shift, spin);
+}
+// Sum a symmetric 3x3 system in fixed order, sharing the sweep's scratch.
+fn reducedStep(li: u32, f: vec3f, d: vec3f, o: vec3f) -> vec3f {
+  wF[li] = vec4f(f, 0.0); wD[li] = d; wO[li] = o;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (li < s) { wF[li] += wF[li + s]; wD[li] += wD[li + s]; wO[li] += wO[li + s]; }
+    workgroupBarrier();
+  }
+  let hd = wD[0]; let ho = wO[0];
+  return solve3(mat3x3f(hd.x, ho.x, ho.y, ho.x, hd.y, ho.z, ho.y, ho.z, hd.z), wF[0].xyz);
+}
 // Coarse correction: the Newton step of G restricted to a rigid translation of the whole cloth (Σ of the external
 // blocks), at most a tenth of the vertex step cap. Gauss–Seidel carries a garment's support from its contacts to the
 // far cloth slowly; without this a garment hung from an elastic waistband slid down as a whole between sweeps.
@@ -928,14 +975,7 @@ fn translate(li: u32, snapshot: bool) {
     d += vec3f(b.h[0][0], b.h[1][1], b.h[2][2]);
     o += vec3f(b.h[1][0], b.h[2][0], b.h[2][1]);
   }
-  wF[li] = f; wD[li] = d; wO[li] = o;
-  workgroupBarrier();
-  for (var s = 128u; s > 0u; s >>= 1u) {
-    if (li < s) { wF[li] += wF[li + s]; wD[li] += wD[li + s]; wO[li] += wO[li + s]; }
-    workgroupBarrier();
-  }
-  let hd = wD[0]; let ho = wO[0];
-  var dx = solve3(mat3x3f(hd.x, ho.x, ho.y, ho.x, hd.y, ho.z, ho.y, ho.z, hd.z), wF[0]);
+  var dx = reducedStep(li, f, d, o);
   let len = length(dx);
   let cap = 0.1 * P.c.w;
   if (len > cap) { dx *= cap / len; }
@@ -963,8 +1003,25 @@ fn main(@builtin(local_invocation_index) li: u32) {
   }
   // Initialise once. Translation already visits every vertex, so it can
   // publish the next sweep's snapshot without another full mesh read.
-  if (selfContact) {
-    for (var j = li; j < C.n; j += 256u) { xSnap[j] = x[j]; }
+  let limitStart = (C.flags & 32u) != 0u;
+  if (selfContact || limitStart) {
+    var motion: RigidStep;
+    if (limitStart) { motion = rigidStep(li); }
+    for (var j = li; j < C.n; j += 256u) {
+      var p = x[j];
+      if (limitStart) {
+        // Only the initial iterate changes. Inertia, swept contact and
+        // the solved velocity all use the unmodified physical inputs.
+        let shift = motion.shift + cross(motion.spin, xPrev[j].xyz - motion.centre);
+        let delta = (p.xyz - xPrev[j].xyz) - shift;
+        let len = length(delta);
+        if (len > P.c.w) {
+          p = vec4f(xPrev[j].xyz + shift + delta * (P.c.w / len), p.w);
+          x[j] = p;
+        }
+      }
+      if (selfContact) { xSnap[j] = p; }
+    }
     storageBarrier();
     workgroupBarrier();
   }
@@ -1431,12 +1488,13 @@ export class ClothSim {
    * @param {GPUDevice} device
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
    * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, polish?:number, measure?:boolean, maxStep?:number,
-   *          gravity?:number[],
+   *          gravity?:number[], limitPrediction?:boolean,
    *          contact?:{radius:number, stiffness:number, friction:number, eps?:number},
    *          nedo?:{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number},
    *          selfContact?:object|null}} o
    *   solver: "vbd" (vertex block descent, the default) or "nedo" (the learned optimizer; needs `nedo` weights);
    *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
+   *   limitPrediction: apply that radius to the VBD starting guess relative to the garment's rigid motion;
    *   polish: NeDO only, block-descent sweeps after the guarded NeDO passes (production's default NeDO hands its
    *   best iterate to a second-order polish; 0 = the neural passes alone); measure: NeDO only, also evaluate G after
    *   the polish (one more gradient pass per substep) so diagnostics() reports what the polish lowered G by;
@@ -1462,6 +1520,14 @@ export class ClothSim {
     // block-descent sweeps run for the block-descent solver and for NeDO's polish
     const sweeping = this.solver === "vbd" || this.polish > 0;
     this.maxStep = o.maxStep ?? 0.005;
+    const radius = Math.fround(this.maxStep);
+    if (!Number.isFinite(this.maxStep) || !(radius > 0 && Number.isFinite(radius))) {
+      throw new RangeError("VBD needs a positive finite step radius in metres");
+    }
+    if (this.solver === "vbd" && o.limitPrediction && !(n > 0 && model.mass?.length === n &&
+      model.mass.every(m => m > 0 && Number.isFinite(m)))) {
+      throw new RangeError("A moving garment needs a positive finite mass at each vertex");
+    }
     // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction;
     // internal Rayleigh damping (s) dissipates membrane stretch-rate and dihedral bend-rate vibrations with zero drag on rigid motion
     this.damping = o.damping ?? 0;
@@ -1508,7 +1574,8 @@ export class ClothSim {
     this.edgeListBase = incVertex.length + incEdge.length;
     // the production models of this garment (live_export header compression_model / bending_model)
     this.flags = (model.compressionModel === "principal" ? 1 : 0) | (model.bendingModel === "discrete_shells" ? 2 : 0)
-      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0) | (sweeping && o.coarse !== false ? 16 : 0);
+      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0) | (sweeping && o.coarse !== false ? 16 : 0)
+      | (this.solver === "vbd" && o.limitPrediction ? 32 : 0);
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
     }

@@ -40,7 +40,9 @@ interface Poser {
   chainFor(bone: number): Dof[];
 }
 interface Diagnostics { minDistance: number; maxSpeed: number; nonFinite: number; logScale: number[] | null; time: number }
-type Stretch = { max: number; areaP95: number; peak: { triangle: number; warp: number; weft: number }; piece?: string };
+type StrainLocation = { triangle: number; piece?: string };
+type Stretch = { max: number; areaP95: number; peak: StrainLocation & { warp: number; weft: number };
+  minimum: StrainLocation & { change: number } };
 type Comparison = { live: Stretch; checked: Stretch };
 interface Engine {
   rig: Rig; poser: Poser; substeps: number; dt: number; clothTime: number; frame: number;
@@ -439,12 +441,17 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let drawnFrame = -2;
     let pieceAt = (_triangle: number): string | undefined => undefined;
 
+    function locateStrain(s: Stretch) {
+      s.peak.piece = pieceAt(s.peak.triangle);
+      s.minimum.piece = pieceAt(s.minimum.triangle);
+    }
+
     function compare(live: Float32Array, checked: Float32Array): Comparison | undefined {
       if (!engine) return;
       try {
         const before = engine.strain(live), after = engine.strain(checked);
-        before.piece = pieceAt(before.peak.triangle);
-        after.piece = pieceAt(after.peak.triangle);
+        locateStrain(before);
+        locateStrain(after);
         return { live: before, checked: after };
       } catch {
         // A collapsed face cannot have a finite pair of principal log strains.
@@ -644,7 +651,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           const v = meshTris[3 * triangle];
           return garmentHeader.display.pieces.find(p => v >= p.first && v < p.end)?.id;
         };
-        if (status.refine?.stretch) for (const s of Object.values(status.refine.stretch)) s.piece = pieceAt(s.peak.triangle);
+        if (status.refine?.stretch) for (const s of Object.values(status.refine.stretch)) locateStrain(s);
       }
       meshPoints = new Float32Array(3 * m);
       const material = garmentId === "sundress" && clothIdNow === "shirting"

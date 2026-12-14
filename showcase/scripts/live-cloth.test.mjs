@@ -111,6 +111,59 @@ test("lagged friction and deep contacts follow the moving form, including outsid
   await page.close();
 });
 
+test("the VBD start keeps rigid motion and the inertial target when a fast fold would crush a panel", async t => {
+  const { page, errors } = await webGpuPage(browser, base);
+  t.after(() => page.close());
+  const [plain, guarded] = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { materialStrain } = await import("/live/engine/live-engine.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const s = sheet(5, 5, .012);
+    // Synthetic impact using the bolero shirting export and preview compression assumption.
+    const model = buildModel(s.uv, s.x, s.tris, {
+      density: .12, material: orthotropic(8542, 8542, 0, 1708.4, .04), bending: 4.42e-6,
+    });
+    model.compressionModel = "principal";
+    const runs = [];
+    for (const limitPrediction of [false, true]) {
+      const sim = new ClothSim(device, model, {
+        limitPrediction, iterations: 14, dt: 1 / 300, gravity: [0, 0, 0], rayleighMem: .0018,
+      });
+      await sim.ready;
+      const sample = async (spin, impact, drift) => {
+        sim.setPositions(s.x);
+        const v = new Float32Array(sim.n * 4);
+        for (let i = 0; i < sim.n; i++) {
+          v[4*i] = -spin * s.x[3*i+1] + (i === 12 ? impact : 0);
+          v[4*i+1] = spin * s.x[3*i];
+          v[4*i+2] = drift;
+        }
+        device.queue.writeBuffer(sim.v, 0, v);
+        sim.step();
+        const x = await sim.readPositions();
+        const target = new Float32Array(await readBuffer(device, sim.xt, sim.n * 16));
+        for (let i = 0; i < sim.n; i++) for (let k = 0; k < 3; k++) {
+          const expected = s.x[3*i+k] + sim.dt * v[4*i+k];
+          if (!(Math.abs(target[4*i+k] - expected) < 1e-8)) throw Error("changed inertial target");
+        }
+        return { x: Array.from(x), change: materialStrain(x, model).minimum.change };
+      };
+      // The rigid motion alone exceeds 5 mm per step. The impact sends
+      // the central vertex 30 mm across two 12 mm edges in free flight.
+      runs.push({ spin: await sample(120, 0, 3), hit: await sample(0, 9, 0), moving: await sample(0, 9, 3) });
+      sim.destroy();
+    }
+    device.destroy();
+    return runs;
+  });
+  assert.deepEqual(guarded.spin.x, plain.spin.x);
+  assert.ok(guarded.hit.change > -10 && guarded.hit.change > plain.hit.change, "local shortening in the impact");
+  guarded.hit.x.forEach((v, i) => assert.ok(Math.abs(guarded.moving.x[i] - v - (i % 3 === 2 ? .01 : 0)) < 1e-6));
+  assert.deepEqual(errors, []);
+});
+
 test("Rayleigh references follow the starting stretch and signed fold, including after a pose reset", async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const samples = await page.evaluate(async () => {

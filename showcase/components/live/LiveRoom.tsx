@@ -33,6 +33,11 @@ const clothName = (garment: GarmentId, c: LiveCloth) => garment === "bolero"
   ? (c.id === "default" ? DEFAULT_MATERIAL : MATERIALS.find(m => m.id === c.id))?.name ?? c.id
   : c.name.replace(/^./, l => l.toUpperCase());
 
+function strainLocation({ piece, triangle }: { piece?: string; triangle: number }) {
+  const panel = piece?.replace(/_/g, " ").replace(/(.+)\.L$/, "left $1").replace(/(.+)\.R$/, "right $1");
+  return panel ? `on the ${panel}` : `at triangle ${triangle}`;
+}
+
 function stateLine(s: LiveStatus, garment: string) {
   switch (s.phase) {
     case "checking": return "Looking for a graphics card";
@@ -194,10 +199,10 @@ export default function LiveRoom() {
               <summary>Stretch from the flat pattern</summary>
               {(["live", "checked"] as const).map(which => {
                 const s = stretch[which];
-                const panel = s.piece?.replace(/_/g, " ").replace(/(.+)\.L$/, "left $1").replace(/(.+)\.R$/, "right $1");
                 return <p key={which}><b>{which === "checked" ? "Checked" : status.refine?.fromBake ? "Saved pose" : "Live"}</b> · 95% of the cloth area stretched
-                  by {s.areaP95.toFixed(2)}% or less. The peak was {s.max.toFixed(2)}% {panel ? `on the ${panel}` : `at triangle ${s.peak.triangle}`}.
-                  {" "}At that point the warp changed by {s.peak.warp.toFixed(2)}% and the weft by {s.peak.weft.toFixed(2)}%.</p>;
+                  by {s.areaP95.toFixed(2)}% or less. The peak was {s.max.toFixed(2)}% {strainLocation(s.peak)}.
+                  {" "}At that point the warp changed by {s.peak.warp.toFixed(2)}% and the weft by {s.peak.weft.toFixed(2)}%.
+                  {s.minimum.change < 0 && <> The largest local shortening was {(-s.minimum.change).toFixed(2)}% {strainLocation(s.minimum)}.</>}</p>;
               })}
               <p>The peak can run diagonally across the yarns. These are simulated changes in length. Fabric limits and fit need separate measurements.</p>
             </details>}

@@ -134,7 +134,9 @@ test("only the current settled pose can replace the live cloth", { skip, timeout
       return pose?.alive && pose.clothId === id && pose.cloth && window.sample().state === "done";
     }, cloth, { timeout: 500_000 });
     const result = await page.evaluate(() => window.sample());
-    log("opening", result, await page.textContent("details.live-note"));
+    const detail = await page.textContent("details.live-note");
+    log("opening", result, detail);
+    assert.equal(detail.match(/largest local shortening was [\d.]+% on the /g)?.length, 2, "both endpoints name the compressed panel");
     return result;
   };
   await opening("default");
