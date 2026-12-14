@@ -1053,13 +1053,15 @@ def parade_belt(mesh, fig, *, silver):
                p + direction(0)*(.004 if radius > .4 else .006), [1,0,0], [0,0,1], [0,-1,0])
 
 
-def brocade(mesh, fig, centre, gold):
-    belt = waistband(mesh, fig, "brocade_belt", "cloth", "#78252c", centre=centre, width=.05, lift=.003)
+def brocade(mesh, fig, centre, gold, field="#93404a", plate_theta=0.1):
+    """A brocade ribbon belt as in the photo: a rose-red field with gold flowers between broad gold borders, closed by
+    a plain rectangular gilt plate just to the wearer's left of centre (`plate_theta`, radians, + the wearer's left)."""
+    belt = waistband(mesh, fig, "brocade_belt", "cloth", field, centre=centre, width=.05, lift=.003)
     r = belt[3]
     for sign in (-1, 1):
-        for offset in (.021, .016):
+        for offset in (.0215, .0185, .0155):  # each border three gold cords wide, so it reads as a gold band
             line = ring(fig.axis, belt[3+sign*2]+.003, centre+offset*sign)
-            mesh.add("brocade_lace", "bullion", gold, *tube(np.vstack([line, line[0]]), .0014, 5))
+            mesh.add("brocade_lace", "bullion", gold, *tube(np.vstack([line, line[0]]), .0017, 5))
         # A scrolling repeat laid into the belt, with leaves either side of its stem.
         t = np.linspace(0, TAU, 481)
         for shift in (0, .005):
@@ -1073,10 +1075,12 @@ def brocade(mesh, fig, centre, gold):
             nxt = (1-u)*belt[i+1, a] + u*belt[i+1, b]
             line = ring(fig.axis, (base + (s-i)*(nxt-base) + .0038)[:-1], (centre+h)[:-1])
             mesh.add("brocade_lace", "bullion", gold, *tube(np.vstack([line, line[0]]), .0011, 5))
-    p = np.r_[fig.axis, centre] + direction(0)*(r[0]+.007)
-    _place(mesh, "gilt_plate", "brass", gold, box((.056, .008, .041)), p, [1, 0, 0], [0, 1, 0], [0, 0, 1])
-    v, f = sphere(.013, 8, 16)
-    mesh.add("gilt_boss", "bullion", "#faf0af", v*[1, .4, 1]+p+[0, -.005, 0], f)
+    k = int(round(np.mod(plate_theta, TAU) / TAU * len(r))) % len(r)
+    d = direction(plate_theta)
+    p = np.r_[fig.axis, centre] + d*(r[k]+.006)
+    side = np.cross([0.0, 0.0, 1.0], d)
+    _place(mesh, "gilt_plate", "brass", gold, box((.036, .046, .006)), p, side, [0.0, 0.0, 1.0], d)
+    _place(mesh, "gilt_plate_face", "bullion", gold, box((.028, .038, .003)), p + d*.0035, side, [0.0, 0.0, 1.0], d)
 
 
 def sabretache(mesh, fig, *, colour, lace, slings, centre, straps=3):
