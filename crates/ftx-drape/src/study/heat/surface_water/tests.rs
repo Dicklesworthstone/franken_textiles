@@ -3090,8 +3090,7 @@ fn explicit_temperature_evaporation_balances_dry_and_liquid_sensible_plus_vapor_
     );
 }
 
-#[test]
-fn coincident_evaporation_dryouts_conserve_complete_inventory_and_heat() {
+fn coincident_dryout_fixture() -> (SurfaceHistory, [Vec3; 6]) {
     let base = fixture(5e-8, 1e-4);
     let record = water_material(&base);
     let model = Surface::new(
@@ -3131,6 +3130,12 @@ fn coincident_evaporation_dryouts_conserve_complete_inventory_and_heat() {
         Vec3::new(1. - f64::EPSILON, 0., 1.),
         Vec3::new(0., 1., 1.),
     ];
+    (history, positions)
+}
+
+#[test]
+fn coincident_evaporation_dryouts_conserve_complete_inventory_and_heat() {
+    let (mut history, positions) = coincident_dryout_fixture();
     // Each reference patch owns 2.5e-8 kg. Constant pressure gives .015 kg/s on the
     // first patch; the second's area differs by one epsilon, separating dryout by
     // two time ulps. Subtracting rate*seconds leaves ~6.6e-24 kg whose positive Cp
@@ -3262,16 +3267,58 @@ fn a_positive_film_below_the_capacity_resolution_still_refuses() {
 }
 
 #[test]
-fn evaporation_dryout_roundoff_keeps_a_genuinely_later_event_wet() {
-    let mut history = fixture(0.015 + 1e-8, 0.125);
-    fixed_pressure(&mut history, 1000.);
-    advance(&mut history, 0.5, 0.5).unwrap();
+fn coincident_evaporation_dryouts_survive_earlier_thermal_subdivision() {
+    let (mut history, positions) = coincident_dryout_fixture();
+    // With 99% of the lifetime already spent, the final durations differ by ~120 eps
+    // relative to that last 1%, but the two dryout times are within 2 eps. A comparison
+    // against the final durations alone strands ~6.7e-24 kg on the second patch.
+    let step = 0.99 * (2.5e-8 / 0.015);
+    history.request.max_step_s = step;
+    history.water.as_mut().unwrap().begin_mechanical_interval();
+    history
+        .advance(&positions, 2. * step, 0, 0, None, None, None)
+        .unwrap();
     let water = history.water.as_ref().unwrap();
-    assert!((water.remaining[0] - 5e-9).abs() < 1e-16);
-    assert_eq!(water.dryout_events, 0);
-    assert!(water.remaining[0] > 0.);
-    near(water.evaporated[0], 0.0075);
+    assert_eq!(history.thermal_steps, 3);
+    assert_eq!(water.dryout_events, 2);
+    assert_eq!(water.remaining, vec![0., 0.]);
+    assert_eq!(water.evaporated, water.initial);
+    assert_eq!(
+        water.mechanical_flow.as_ref().unwrap().outgoing,
+        water.initial
+    );
+    near(water.latent_j, 5e-4);
+    near(water.liquid_stored_j + water.exported_sensible_j, 0.);
     near(history.balance_error_j(), 0.);
+}
+
+#[test]
+fn unrepresentable_positive_liquid_capacity_without_depletion_still_refuses() {
+    let mut history = fixture(1e-20, 1.);
+    fixed_pressure(&mut history, 4000.);
+    let err = advance(&mut history, 0.5, 1.).unwrap_err();
+    assert!(err.message.contains("liquid heat capacity is lost"));
+    let water = history.water.as_ref().unwrap();
+    assert_eq!(water.remaining, water.initial);
+    assert_eq!(water.evaporated, vec![0.]);
+    assert_eq!(water.dryout_events, 0);
+    assert_eq!(history.thermal_steps, 0);
+}
+
+#[test]
+fn evaporation_dryout_roundoff_keeps_a_genuinely_later_event_wet() {
+    // The second case lies just outside the 64-epsilon event window after four steps.
+    for excess in [1e-8, 0.015 * 128. * f64::EPSILON] {
+        let mut history = fixture(0.015 + excess, 0.125);
+        fixed_pressure(&mut history, 1000.);
+        advance(&mut history, 0.5, 0.5).unwrap();
+        let water = history.water.as_ref().unwrap();
+        assert!((water.remaining[0] - 0.5 * excess).abs() < 1e-17);
+        assert_eq!(water.dryout_events, 0);
+        assert!(water.remaining[0] > 0.);
+        near(water.evaporated[0], 0.0075);
+        near(history.balance_error_j(), 0.);
+    }
 }
 
 #[test]

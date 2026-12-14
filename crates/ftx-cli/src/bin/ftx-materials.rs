@@ -97,7 +97,7 @@ ftx-materials calibrate-friction SLIDING.json [--allow-estimates]
 ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]
 ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR
 ftx-materials bench-ingest OBSERVATIONS.json [--out NEW.json]
-ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--study-options OPTIONS.json] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]
+ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--interface-pool PAIRS.json] [--study-options OPTIONS.json] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]
 ftx-materials thermal-transient STACK.json
 ftx-materials thermal-compression HISTORY.json
 ftx-materials thermal-vapor STACK.json
@@ -547,7 +547,8 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                         out = Some(v);
                         i += 2;
                     }
-                    "--pieces" | "--study-options" | "--scenario" | "--model" | "--nedo-weights" => {
+                    "--pieces" | "--interface-pool" | "--study-options" | "--scenario"
+                    | "--model" | "--nedo-weights" => {
                         let Some(v) = rest.get(i + 1).filter(|v| !v.starts_with("--")) else {
                             return Err(invalid(format!(
                                 "bench-ingest-trio {} requires a value",
@@ -556,6 +557,7 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                         };
                         let slot = match rest[i] {
                             "--pieces" => &mut options.pieces,
+                            "--interface-pool" => &mut options.interface_pool,
                             "--study-options" => &mut options.study_options,
                             "--scenario" => &mut options.scenario,
                             "--model" => &mut options.model,
@@ -584,7 +586,7 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                 (dir, pattern, measurements, out)
             else {
                 return Err(invalid(
-                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--study-options OPTIONS.json] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]",
+                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--pieces JSON_ARRAY] [--interface-pool PAIRS.json] [--study-options OPTIONS.json] [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]",
                 ));
             };
             bench::bench_ingest_trio(dir, pattern, measurements, out, options)

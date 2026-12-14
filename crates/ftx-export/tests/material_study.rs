@@ -365,6 +365,40 @@ fn explicit_pair_evidence_reaches_manufacturing_and_frozen_variant_replay_withou
 }
 
 #[test]
+fn an_outfit_with_all_pieces_assigned_cannot_score_a_phantom_default_swap() {
+    let mut raw: Value = serde_json::from_str(PATTERN).unwrap();
+    let fabric = json!({"material":selection("wide", 0.1, 0.4)});
+    for piece in raw["pieces"].as_array_mut().unwrap() {
+        piece["fabric"] = fabric.clone();
+    }
+    let p = Pattern::new(raw);
+    let mut r = request();
+    r.variants.truncate(2);
+    r.variants[0].changes.default = None;
+    let report = evaluate(&r, &p);
+    assert_eq!(row(&report, "wide")["cutting"]["status"], "available");
+    let blocked = row(&report, "narrow");
+    for consumer in ["binding", "cutting", "sewing", "purchasing"] {
+        assert_eq!(blocked[consumer]["status"], "refused");
+    }
+    assert!(
+        blocked["binding"]["refusal"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no source piece inherits")
+    );
+    let changes = &mut r.variants[1].changes;
+    changes
+        .pieces
+        .insert("front".into(), changes.default.take().unwrap());
+    let targeted = evaluate(&r, &p);
+    assert_eq!(
+        row(&targeted, "narrow")["binding"]["result"]["pieces"][0]["material_id"],
+        "narrow"
+    );
+}
+
+#[test]
 fn screening_bridge_does_not_prune_manufacturing_alternatives_without_consent() {
     let mut r = request();
     let a = selection("a", 0.06, 0.4);

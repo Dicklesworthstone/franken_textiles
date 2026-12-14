@@ -62,27 +62,48 @@ fn put(fabric: &mut Value, selection: &Selection) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn validate_interfaces(pairs: &[Value], assigned: &BTreeSet<String>) -> Result<(), Refusal> {
-    let mut seen = BTreeSet::new();
-    for raw in pairs {
-        let interface = Interface::parse(raw)?;
-        interface.validate_observation()?;
-        let mut materials = interface.materials;
-        for hash in &materials {
-            if !assigned.contains(hash) {
-                return Err(invalid(format!(
-                    "interface names unassigned or stale material snapshot {hash}"
-                )));
-            }
-        }
-        materials.sort();
-        if materials[0] == materials[1] || !seen.insert(materials) {
-            return Err(invalid(
-                "duplicate or same-sheet interface; diagonals belong to the sheet record",
+/// A validated pool of unordered, exact-snapshot observations shared across substitutions.
+/// Keep the original records in input order so replay preserves numbers and omitted defaults.
+pub struct InterfacePool<'a> {
+    entries: Vec<([String; 2], &'a Value)>,
+}
+
+impl<'a> InterfacePool<'a> {
+    /// Validate the entire pool, even observations that no candidate ends up using.
+    /// Permission for estimates and coverage of the active sheets remain consumer checks.
+    ///
+    /// # Errors
+    /// Oversized pool, malformed observation, invalid digest, duplicate or same-sheet pair.
+    pub fn new(pairs: &'a [Value]) -> Result<Self, Refusal> {
+        if pairs.len() > 2016 {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                "material interface pool exceeds 2016 pairs",
             ));
         }
+        let mut seen = BTreeSet::new();
+        let mut entries = Vec::with_capacity(pairs.len());
+        for raw in pairs {
+            let interface = Interface::parse(raw)?;
+            interface.validate_observation()?;
+            let mut materials = interface.materials;
+            if materials.iter().any(|h| {
+                h.len() != 64 || !h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            }) {
+                return Err(invalid(
+                    "interfaces need exact lowercase SHA-256 snapshot identities",
+                ));
+            }
+            materials.sort();
+            if materials[0] == materials[1] || !seen.insert(materials.clone()) {
+                return Err(invalid(
+                    "duplicate or same-sheet interface; diagonals belong to the sheet record",
+                ));
+            }
+            entries.push((materials, raw));
+        }
+        Ok(Self { entries })
     }
-    Ok(())
 }
 
 impl Changes {
@@ -162,6 +183,36 @@ impl Changes {
     /// source-piece/interface budgets. Estimate admission and pair coverage remain consumer checks.
     /// Inputs are never mutated.
     pub fn apply(&self, pattern: &Pattern) -> Result<Value, Refusal> {
+        self.bind(pattern, None).map(|(report, _)| report)
+    }
+
+    /// Replace the interface table with all and only the supplied observations whose endpoints
+    /// are both assigned to source pieces after substitution. On success the changes contain the
+    /// exact selected table (including an explicit empty table) for ordinary standalone replay.
+    ///
+    /// # Errors
+    /// Refuses competing replacement tables or any error from [`Self::apply`]. On failure the
+    /// changes and original pattern are left untouched.
+    pub fn apply_with_interface_pool(
+        &mut self,
+        pattern: &Pattern,
+        pool: &InterfacePool<'_>,
+    ) -> Result<Value, Refusal> {
+        if self.interfaces.is_some() {
+            return Err(invalid(
+                "choose either an interface pool or an explicit interface table",
+            ));
+        }
+        let (report, selected) = self.bind(pattern, Some(pool))?;
+        self.interfaces = selected;
+        Ok(report)
+    }
+
+    fn bind(
+        &self,
+        pattern: &Pattern,
+        pool: Option<&InterfacePool<'_>>,
+    ) -> Result<(Value, Option<Vec<Value>>), Refusal> {
         if self.schema != "ftx-material-bindings/1"
             || self.pieces.len() > 4096
             || self.elastic_casings.len() > 64
@@ -223,9 +274,14 @@ impl Changes {
                 .or_insert(json!({}));
             put(fabric, &frozen)?;
         }
-        let default = textile_import::resolve_fabric(&raw["fabric"])?
-            .ok_or_else(|| invalid("choose a source-bearing default material"))?;
-        put(&mut raw["fabric"], &default.frozen_selection())?;
+        // An assembled outfit can have complete piece assignments without a shared default.
+        // Every inheriting piece must still resolve below, including cutting-only pieces.
+        if raw.get("fabric").is_some_and(|fabric| !fabric.is_object()) {
+            return Err(invalid("fabric must be an object"));
+        }
+        if let Some(default) = textile_import::resolve_fabric(&raw["fabric"])? {
+            put(&mut raw["fabric"], &default.frozen_selection())?;
+        }
         let candidate = Pattern::new(raw.clone());
         let mut assignments = Vec::new();
         let mut material_hashes = BTreeSet::new();
@@ -243,8 +299,25 @@ impl Changes {
                 "material_sha256":selected.sha256(), "inherited_default":raw["pieces"][i].get("fabric").is_none()}));
             material_hashes.insert(selected.sha256().to_owned());
         }
+        let selected = pool.map(|pool| {
+            pool.entries
+                .iter()
+                .filter(|(pair, _)| pair.iter().all(|hash| material_hashes.contains(hash)))
+                .map(|(_, raw)| (*raw).clone())
+                .collect::<Vec<_>>()
+        });
         if let Some(interfaces) = &self.interfaces {
-            validate_interfaces(interfaces, &material_hashes)?;
+            for (pair, _) in InterfacePool::new(interfaces)?.entries {
+                for hash in pair {
+                    if !material_hashes.contains(&hash) {
+                        return Err(invalid(format!(
+                            "interface names unassigned or stale material snapshot {hash}"
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(interfaces) = selected.as_ref().or(self.interfaces.as_ref()) {
             raw["fabric"]["interfaces"] = Value::Array(interfaces.clone());
         }
         let bands = if self.elastic_casings.is_empty() {
@@ -263,7 +336,7 @@ impl Changes {
         let mut report = json!({"schema":"ftx-bound-material-pattern/1", "source_pattern_sha256":hash(source)?,
         "pattern_sha256":hash(&raw)?, "pattern":raw, "pattern_json":pattern_json,"pieces":assignments,
         "geometry_changed":false, "physical_validation_claim":false,
-        "note":if self.interfaces.is_some() {
+        "note":if self.interfaces.is_some() || selected.is_some() {
             "Only fabric selections and the explicitly supplied complete interface table changed. Geometry and roles were not rewritten; each consumer must validate its own inputs."
         } else {
             "Only fabric selections changed. Geometry, roles and pair-friction evidence were not rewritten; each consumer must validate its own inputs."
@@ -275,6 +348,6 @@ impl Changes {
                 "Named finished bands and declared sheet/interface selections were frozen. Casing lengths, load scopes, geometry and roles were not rewritten; each consumer validates its own inputs. Band properties are not sheet properties or added mass."
             );
         }
-        Ok(report)
+        Ok((report, selected))
     }
 }

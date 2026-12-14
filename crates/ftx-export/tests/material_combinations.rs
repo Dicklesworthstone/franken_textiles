@@ -287,6 +287,48 @@ fn interface(a: &Value, b: &Value, mu: f64) -> Value {
 }
 
 #[test]
+fn fully_assigned_outfit_replays_without_inventing_a_global_material() {
+    let mut raw = pattern().raw().clone();
+    raw.as_object_mut().unwrap().remove("fabric");
+    let source = Pattern::new(raw.clone());
+    let mut input = request();
+    input["combinations"]["interfaces"] = json!([interface(
+        &selection("shell-light", 0.1),
+        &selection("lining-heavy", 0.3),
+        0.2
+    )]);
+    let report = evaluate(&input, &source);
+    let row = chosen(&report, "light", "heavy");
+    let bound = &row["binding"]["result"];
+    assert_eq!(
+        bound["pattern"]["fabric"],
+        json!({"interfaces":input["combinations"]["interfaces"]})
+    );
+    let frozen: ftx_pattern::material_binding::Changes =
+        serde_json::from_value(row["frozen_changes"].clone()).unwrap();
+    assert!(frozen.default.is_none());
+    assert_eq!(frozen.pieces.len(), 2);
+    assert_eq!(frozen.apply(&source).unwrap(), *bound);
+    assert!(
+        row["metrics"]["assembly_mass_kg"].is_number(),
+        "{}",
+        row["assembly_mass"]
+    );
+    assert_eq!(source.raw(), &raw);
+    let mut partial = frozen.clone();
+    partial.pieces.remove("back");
+    assert!(
+        partial
+            .apply(&source)
+            .unwrap_err()
+            .message
+            .contains("effective piece")
+    );
+    raw["fabric"] = json!("ambiguous");
+    assert!(frozen.apply(&Pattern::new(raw)).is_err());
+}
+
+#[test]
 fn exact_pair_pool_follows_effective_materials_and_freezes_only_selected_evidence() {
     let p = pattern();
     let mut input = request();
@@ -361,6 +403,24 @@ fn exact_pair_pool_follows_effective_materials_and_freezes_only_selected_evidenc
         .push(duplicate);
     let r: Request = serde_json::from_value(input).unwrap();
     assert!(r.evaluate(&p).is_err());
+}
+
+#[test]
+fn disjoint_named_group_cannot_silently_erase_the_default_choice() {
+    let mut raw = pattern().raw().clone();
+    raw["pieces"][0]["fabric"] = json!({"material":selection("shell-heavy",0.4)});
+    let mut input = request();
+    input["combinations"]["groups"][0]["target"] = json!({"scope":"default"});
+    // Only the back could inherit, but the lining group replaces it in every variant.
+    let result = evaluate(&input, &Pattern::new(raw));
+    let rows = result["alternatives"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert_eq!(row["binding"]["status"], "refused");
+        assert_eq!(row["assembly_mass"]["status"], "refused");
+        assert!(row["frozen_changes"].is_null());
+    }
+    assert_eq!(result["comparison"]["frontier"], json!([]));
 }
 
 #[test]

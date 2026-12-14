@@ -293,6 +293,98 @@ fn protocol_permission_is_case_specific_and_never_erases_another_cases_incompati
 }
 
 #[test]
+fn material_protocol_coupled_knit_only_splits_mechanical_comparisons() {
+    let knit: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/materials/synthetic-coupled-knit.json"
+    ))
+    .unwrap();
+    let mut request = request();
+    request.cutting = None;
+    request.assembly_mass = Some(
+        serde_json::from_value(json!({"schema":"ftx-assembly-mass/1",
+        "inventory_complete":true,"extras":[]}))
+        .unwrap(),
+    );
+    let mut cases = cases(3);
+    let mut mixed = policy();
+    mixed.allow_mixed_protocols = true;
+    cases[1].comparison = Some(mixed);
+    cases[2].comparison = Some(
+        serde_json::from_value(json!({"basis":"nominal",
+        "objectives":[{"metric":"assembly_mass_kg","direction":"minimize"}]}))
+        .unwrap(),
+    );
+    for block in ["membrane", "bending", "hysteresis"] {
+        for variant in &mut request.variants {
+            let mut selection = knit.clone();
+            if variant.key == "b" {
+                selection["record"]["knit_response"][block]["method"] =
+                    json!("Different synthetic test protocol");
+            }
+            variant.changes.default = Some(serde_json::from_value(selection).unwrap());
+        }
+        let result = run(&request, &cases, &[[1., 2.]; 3]);
+        let reports = &result["cases"];
+        assert_eq!(
+            reports[0]["comparison"]["frontier"],
+            json!(["a", "b"]),
+            "{block}"
+        );
+        assert_eq!(reports[1]["comparison"]["frontier"], json!(["a"]));
+        assert_eq!(reports[2]["comparison"]["frontier"], json!(["a", "b"]));
+        assert_eq!(reports[2]["comparison"]["incomparable"], json!([]));
+        assert_eq!(
+            result["comparison"]["incomparable"][0]["cases"],
+            json!(["case-0"])
+        );
+    }
+}
+
+#[test]
+fn material_protocol_sewing_uses_each_pieces_unloaded_or_fallback_gauge() {
+    let pattern = Pattern::from_json(include_str!(
+        "../../../tests/fixtures/materials/synthetic-sewing-pattern.json"
+    ))
+    .unwrap();
+    let sewing: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/materials/synthetic-sewing-options.json"
+    ))
+    .unwrap();
+    let mut front = pattern.raw()["fabric"]["material"].clone();
+    front["id"] = json!("synthetic-front");
+    front["record"]["id"] = front["id"].clone();
+    front["record"]["properties"]["unloaded_thickness"] = json!({
+        "value":0.8,"bounds":[0.7,1.0],"unit":"mm","source":"test","evidence":"estimate",
+        "method":"Separate synthetic unloaded gauge",
+        "conditions":{"specimen_id":"front","conditioning":"synthetic dry","thickness_state":"unloaded"}});
+    let mut gauge = front.clone();
+    gauge["record"]["properties"]["unloaded_thickness"]["method"] = json!("Another gauge");
+    let mut contact = front.clone();
+    contact["record"]["properties"]["thickness"]["method"] = json!("Another contact test");
+    let mut back = pattern.raw()["fabric"]["material"].clone();
+    back["record"]["properties"]["thickness"]["method"] = json!("Another fallback gauge");
+    let request: Request = serde_json::from_value(json!({
+        "schema":"ftx-material-study/1","sewing":sewing,
+        "variants":[
+            {"key":"a","changes":{"schema":"ftx-material-bindings/1","pieces":{"front":front}}},
+            {"key":"b","changes":{"schema":"ftx-material-bindings/1","pieces":{"front":gauge}}},
+            {"key":"c","changes":{"schema":"ftx-material-bindings/1","pieces":{"front":contact}}},
+            {"key":"d","changes":{"schema":"ftx-material-bindings/1","pieces":{"front":front,"back":back}}}],
+        "comparison":{"basis":"nominal","objectives":[{"metric":"feed_seconds","direction":"minimize"}]}
+    }))
+    .unwrap();
+    let result = serde_json::to_value(request.evaluate(&pattern).unwrap()).unwrap();
+    let stack = &result["alternatives"][0]["sewing"]["result"]["seams"][0]["stack_mm"];
+    assert!((stack.as_f64().unwrap() - 1.4).abs() < 1e-12);
+    let report = &result["comparison"];
+    assert_eq!(report["frontier"], json!(["a", "b", "c", "d"]));
+    let protocol = |i: usize| &report["alternatives"][i]["input_protocol_sha256"];
+    assert_ne!(protocol(0), protocol(1));
+    assert_eq!(protocol(0), protocol(2));
+    assert_ne!(protocol(0), protocol(3));
+}
+
+#[test]
 fn actual_assembly_ranges_keep_overlap_unresolved_and_missing_bounds_unavailable() {
     let mut request = request();
     request.assembly_mass = Some(

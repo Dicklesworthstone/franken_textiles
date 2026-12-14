@@ -1164,13 +1164,18 @@ impl Water {
             let condensed = condensation_rate * seconds;
             // Geometry and inventory arithmetic can put coincident patch dryouts a few ulps
             // apart, including pure evaporation. Reconcile only that event with the complete
-            // inventory booked to outflow; a genuinely later event retains its liquid.
-            // Compare on the accepted interval's clock. Prior splits shorten the remaining
-            // duration without changing the resolution of the event time.
-            let at_dryout = dry_times[i] == seconds
-                || (dry_times[i].is_finite()
-                    && dry_times[i] - seconds
-                        <= 64. * f64::EPSILON * dry_times[i] + 64. * f64::EPSILON * elapsed);
+            // inventory booked to outflow, including latent and sensible heat. A genuinely
+            // later event retains its liquid.
+            // Compare event times on the accepted mechanical interval's clock. Prior thermal
+            // steps, earlier patch dryouts, or a split that shortens the remaining duration
+            // subtract nearly all the inventory and amplify relative error in the last short
+            // step. Keep the difference local to avoid cancellation, but scale roundoff by
+            // the full event time: the dryout duration and the time already accepted.
+            let dry_time = dry_times[i];
+            let at_dryout = dry_time == seconds
+                || (dry_time.is_finite()
+                    && dry_time - seconds
+                        <= 64. * f64::EPSILON * dry_time + 64. * f64::EPSILON * elapsed);
             let (evaporated, drained) = if drainage_rate > 0. {
                 let available = self.remaining[i] + (supplied + condensed);
                 if at_dryout

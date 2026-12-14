@@ -4,7 +4,7 @@ use ftx_core::{Refusal, RefusalCode};
 use ftx_drape::{material, run::DrapeOptions};
 use ftx_pattern::{
     Pattern,
-    material_binding::Changes,
+    material_binding::{Changes, InterfacePool},
     material_catalog::{ResolvedMaterial, Selection},
     textile_import,
 };
@@ -728,7 +728,29 @@ pub fn bind(pattern: &str, changes: &str) -> Result<String, Refusal> {
     budget(&[pattern, changes])?;
     let p = Pattern::from_json(pattern).map_err(invalid)?;
     let c: Changes = serde_json::from_str(changes).map_err(invalid)?;
-    let mut result = c.apply(&p)?;
+    binding_readiness(c.apply(&p)?)
+}
+
+/// Bind a substitution using only the exact pairs applicable to its final pieces.
+/// Replay the returned `changes_json` with [`bind`] without the source pool.
+///
+/// # Errors
+/// Same refusals as [`bind`], invalid pool, competing interface table or oversized input.
+pub fn bind_with_interface_pool(
+    pattern: &str,
+    changes: &str,
+    pool: &str,
+) -> Result<String, Refusal> {
+    budget(&[pattern, changes, pool])?;
+    let pattern = Pattern::from_json(pattern).map_err(invalid)?;
+    let mut changes: Changes = serde_json::from_str(changes).map_err(invalid)?;
+    let pairs: Vec<Value> = serde_json::from_str(pool).map_err(invalid)?;
+    let mut result = changes.apply_with_interface_pool(&pattern, &InterfacePool::new(&pairs)?)?;
+    result["changes_json"] = Value::String(serde_json::to_string(&changes).map_err(invalid)?);
+    binding_readiness(result)
+}
+
+fn binding_readiness(mut result: Value) -> Result<String, Refusal> {
     let bound = Pattern::new(result["pattern"].clone());
     let mut opts = DrapeOptions {
         self_contact: None,
@@ -811,6 +833,21 @@ pub fn material_inspect(selection: &str) -> Result<String, wasm_bindgen::JsError
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn material_bind(pattern: &str, changes: &str) -> Result<String, wasm_bindgen::JsError> {
     bind(pattern, changes).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
+}
+
+/// Browser binding for [`bind_with_interface_pool`].
+///
+/// # Errors
+/// Same refusals as [`bind_with_interface_pool`].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn material_bind_with_interface_pool(
+    pattern: &str,
+    changes: &str,
+    pool: &str,
+) -> Result<String, wasm_bindgen::JsError> {
+    bind_with_interface_pool(pattern, changes, pool)
+        .map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
 }
 
 /// Evaluate `ftx-fractional-zener-lowering/1` JSON: certify a nonnegative Prony series over the
