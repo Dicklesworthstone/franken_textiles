@@ -1108,6 +1108,201 @@ fn fit_interpolation_reaches_an_off_grid_target_with_three_actual_designs() {
     }
 }
 
+fn shared_fit_band_request(evaluations: usize, bands: [[f64; 3]; 2]) -> Request {
+    let mut request = adaptive_request(evaluations, 1);
+    let adaptive = request.design_adaptive.as_mut().unwrap();
+    adaptive.variables[0].minimum_step_mm = 20.0;
+    adaptive.interpolate_fit_bands = true;
+    request.design_fit.as_mut().unwrap().fit_spec["points"] = json!([
+        {"id":"front-length","kind":"vertical","instance":"front","from":"a","to":"d",
+            "body":"desired_length","target_mm":bands[0]},
+        {"id":"back-length","kind":"vertical","instance":"back","from":"a","to":"d",
+            "body":"desired_length","target_mm":bands[1]}
+    ]);
+    request
+}
+
+#[test]
+fn fit_interpolation_finds_the_common_band_when_endpoints_fail_different_points() {
+    let body = Measurements(json!({"desired_length":100}));
+    for (bands, expected) in [
+        // Neither point crosses from LOW to HIGH, but the shared interval is 10..15 mm.
+        ([[10.0, 12.0, 25.0], [0.0, 8.0, 15.0]], 12.5),
+        // Both bands cross, but neither independently requested nominal target satisfies both.
+        ([[10.0, 10.0, 15.0], [14.0, 18.0, 18.0]], 14.5),
+        // An inclusive intersection can be a single exact coordinate.
+        ([[10.0, 10.0, 15.0], [15.0, 18.0, 18.0]], 15.0),
+        // Preserve the previous nominal-target proposal when it is already in every band.
+        ([[10.0, 12.0, 16.0], [10.0, 14.0, 16.0]], 12.0),
+    ] {
+        for initial in [0.0, 20.0] {
+            let mut request = shared_fit_band_request(3, bands);
+            request.design_adaptive.as_mut().unwrap().variables[0].initial_mm = initial;
+            let report = run(&request, &body);
+            let search = &report["design_search"];
+            assert_eq!(search["evaluations"], 3);
+            assert_eq!(search["selected_designs"], 1, "{search}");
+            let trial = &search["rows"][2];
+            assert!(
+                (trial["design"]["variables_mm"]["length"].as_f64().unwrap() - expected).abs()
+                    < 1e-12
+            );
+            assert_eq!(trial["selected"], true);
+            assert_eq!(trial["max_fit_band_violation_mm"], 0.0);
+            assert!(
+                trial["raw_fit"]["result"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|reading| {
+                        reading["status"] == "IN_BAND" && reading["finished_mm"] == 100.0 + expected
+                    })
+            );
+            for material in ["light-sheet", "heavy-sheet"] {
+                let candidate = row(&report, trial["design"]["key"].as_str().unwrap(), material);
+                let bound = Pattern::new(candidate["binding"]["result"]["pattern"].clone());
+                assert_eq!(
+                    candidate["cutting"]["result"],
+                    serde_json::to_value(
+                        CutPlan::build(&bound, request.cutting.as_ref().unwrap()).unwrap()
+                    )
+                    .unwrap()
+                );
+                assert_eq!(
+                    candidate["sewing"]["result"],
+                    serde_json::to_value(
+                        SewPlan::build(&bound, request.sewing.as_ref().unwrap()).unwrap()
+                    )
+                    .unwrap()
+                );
+                assert_eq!(
+                    candidate["assembly_mass"]["result"],
+                    serde_json::to_value(
+                        request
+                            .assembly_mass
+                            .as_ref()
+                            .unwrap()
+                            .evaluate(&bound)
+                            .unwrap()
+                    )
+                    .unwrap()
+                );
+            }
+            assert_eq!(search["global_optimum_claim"], false);
+        }
+    }
+}
+
+#[test]
+fn fit_interpolation_common_bands_preserve_trial_limits_and_missing_evidence() {
+    let request = shared_fit_band_request(2, [[10.0, 12.0, 25.0], [0.0, 8.0, 15.0]]);
+    let report = run(&request, &Measurements(json!({"desired_length":100})));
+    let search = &report["design_search"];
+    assert_eq!(search["evaluations"], 2);
+    assert_eq!(search["budget_exhausted"], true);
+    assert_eq!(search["selected_designs"], 0);
+
+    let mut missing = request.clone();
+    missing.design_adaptive.as_mut().unwrap().max_evaluations = 3;
+    missing.design_fit.as_mut().unwrap().fit_spec["points"][1]["body"] =
+        json!("missing_back_length");
+    let report = run(&missing, &Measurements(json!({"desired_length":100})));
+    assert_eq!(report["design_search"]["selected_designs"], 0);
+    assert_eq!(report["design_search"]["evaluations"], 2);
+    assert!(
+        report["design_search"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|trial| {
+                trial["raw_fit"]["status"] == "refused"
+                    && trial["max_fit_band_violation_mm"].is_null()
+            })
+    );
+}
+
+#[test]
+fn fit_interpolation_rechecks_nonlinear_geometry_instead_of_accepting_the_estimated_interval() {
+    let mut value = serde_json::to_value(shared_fit_band_request(
+        3,
+        [[5.0, 12.0, 40.0], [0.0, 8.0, 15.0]],
+    ))
+    .unwrap();
+    value["design_adaptive"]["variables"][0] = json!({
+        "key":"shear","bounds_mm":[0,80],"initial_mm":0,"initial_step_mm":80,"minimum_step_mm":80,
+        "sites":[
+            {"op":"move","piece":"front","vertex":"c","dx_multiplier":1,"dy_multiplier":0},
+            {"op":"move","piece":"front","vertex":"d","dx_multiplier":1,"dy_multiplier":0},
+            {"op":"move","piece":"back","vertex":"c","dx_multiplier":1,"dy_multiplier":0},
+            {"op":"move","piece":"back","vertex":"d","dx_multiplier":1,"dy_multiplier":0}
+        ]
+    });
+    value["design_fit"]["fit_spec"]["points"] = json!([
+        {"id":"front-side","kind":"path","refs":["front/right"],"body":"desired_length","target_mm":[5,12,40]},
+        {"id":"back-side","kind":"path","refs":["back/left"],"body":"desired_length","target_mm":[0,8,15]}
+    ]);
+    let report = run(
+        &serde_json::from_value(value).unwrap(),
+        &Measurements(json!({"desired_length":100})),
+    );
+    let search = &report["design_search"];
+    assert_eq!(search["evaluations"], 3);
+    assert_eq!(search["selected_designs"], 0);
+    let trial = &search["rows"][2];
+    let shear = trial["design"]["variables_mm"]["shear"].as_f64().unwrap();
+    // The independent path is sqrt(100^2 + shear^2). Its chord estimate predicts 10 mm ease,
+    // while the actual sheared panel has less than the required 5 mm and must remain refused.
+    let ease = trial["raw_fit"]["result"][0]["ease_mm"].as_f64().unwrap();
+    assert!((28.0..29.0).contains(&shear));
+    assert!((3.9..4.1).contains(&ease));
+    assert_eq!(trial["raw_fit"]["result"][0]["status"], "LOW");
+    assert_eq!(trial["selected"], false);
+    assert!(!trial["refusal"].is_null());
+    assert_eq!(search["global_optimum_claim"], false);
+}
+
+#[test]
+fn fit_interpolation_keeps_crossed_target_progress_when_another_variable_still_needs_to_move() {
+    let mut request = adaptive_request(8, 1);
+    let adaptive = request.design_adaptive.as_mut().unwrap();
+    adaptive.interpolate_fit_bands = true;
+    adaptive.variables[0].minimum_step_mm = 20.0;
+    let mut width = adaptive.variables[0].clone();
+    width.key = "width".into();
+    for site in &mut width.sites {
+        if let ftx_export::material_study::design::grid::Site::SlashSpread { axis, at_mm, .. } =
+            site
+        {
+            *axis = "x".into();
+            *at_mm = 10.0;
+        }
+    }
+    adaptive.variables.push(width);
+    request.design_fit.as_mut().unwrap().fit_spec["points"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id":"width","kind":"width","instance":"front","at_vertex":"a","dy":50,
+            "body":"desired_width","target_mm":[-0.0001,0,0.0001]
+        }));
+    let report = run(
+        &request,
+        &Measurements(json!({"desired_length":113.7,"desired_width":30})),
+    );
+    let search = &report["design_search"];
+    assert_eq!(search["selected_designs"], 1, "{search}");
+    assert_eq!(search["evaluations"], 8);
+    let trial = search["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|trial| trial["selected"] == true)
+        .unwrap();
+    assert_eq!(trial["raw_fit"]["result"][0]["finished_mm"], 113.7);
+    assert_eq!(trial["raw_fit"]["result"][1]["finished_mm"], 30.0);
+    assert_eq!(trial["max_fit_band_violation_mm"], 0.0);
+}
+
 fn constraint_interpolation_request(evaluations: usize) -> Request {
     let mut request = consumer_request(evaluations);
     let adaptive = request.design_adaptive.as_mut().unwrap();

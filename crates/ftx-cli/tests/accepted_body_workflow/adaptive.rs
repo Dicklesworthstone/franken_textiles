@@ -2,6 +2,105 @@
 use super::*;
 
 #[test]
+fn intersecting_fit_bands_reach_both_commands_and_the_portable_selected_body() {
+    let bytes = model_bytes_with_rig(true);
+    let digest = sha256_hex(&bytes);
+    let model = ftx_wasm::fold::load_body(&bytes).unwrap();
+    let body = json!({"schema":"ftx-scenario-body/1","accepted_body_fit":receipt(&digest),
+        "arm_abduction_deg":35.0,"measurements":{"wearer":{"stature_mm":1111.0}}});
+    let pattern =
+        include_str!("../../../../tests/fixtures/materials/synthetic-sewing-pattern.json");
+    let mut study: Value =
+        serde_json::from_str(include_str!("../../../../examples/design-study.json")).unwrap();
+    study.as_object_mut().unwrap().remove("designs");
+    study["design_adaptive"] = json!({"objective":"fit_band_violation_mm",
+        "variables":[{"key":"length","bounds_mm":[0,20],"initial_mm":0,
+            "initial_step_mm":20,"minimum_step_mm":20,
+            "sites":[{"piece":"front","axis":"y","at_mm":50,"multiplier":1},
+                     {"piece":"back","axis":"y","at_mm":50,"multiplier":1}]}],
+        "max_evaluations":3,"max_designs":1,"interpolate_fit_bands":true});
+    // The accepted synthetic body is 1300 mm tall, so both independent references are 100 mm.
+    // The conflicting raw tape value must not replace the accepted body's measurement adapter.
+    // Neither coarse endpoint satisfies both bands; their intersection is length +10..15 mm.
+    study["design_fit"] = json!({"fit_spec":{"schema":"fabric-fit/1","points":[
+        {"id":"front-length","kind":"vertical","instance":"front","from":"a","to":"d",
+         "body":"stature","body_scale":1.0/13.0,"target_mm":[10,12,25]},
+        {"id":"back-length","kind":"vertical","instance":"back","from":"a","to":"d",
+         "body":"stature","body_scale":1.0/13.0,"target_mm":[0,8,15]}]}});
+    let dir = setup();
+    std::fs::write(dir.join("model.ftxbody"), &bytes).unwrap();
+    std::fs::write(dir.join("pattern.json"), pattern).unwrap();
+    save(&dir.join("body-input.json"), &body);
+    for (name, interpolate, limit) in [
+        ("coarse", false, 3),
+        ("limited", true, 2),
+        ("interior", true, 3),
+    ] {
+        let mut request = study.clone();
+        request["design_adaptive"]["interpolate_fit_bands"] = json!(interpolate);
+        request["design_adaptive"]["max_evaluations"] = json!(limit);
+        let study_name = format!("{name}-study.json");
+        save(&dir.join(&study_name), &request);
+        let portable: Value = serde_json::from_str(
+            &ftx_wasm::materials::scenario::manufacturing_on_model(
+                &model,
+                &digest,
+                pattern,
+                &request.to_string(),
+                &body.to_string(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let search = &portable["design_search"];
+        assert_eq!(search["selected_designs"], usize::from(name == "interior"));
+        assert_eq!(
+            search["evaluations"],
+            if name == "interior" { 3 } else { 2 }
+        );
+        assert_eq!(search["complete_search"], false);
+        assert_eq!(search["global_optimum_claim"], false);
+        if name == "interior" {
+            let chosen = &search["rows"][2];
+            assert_eq!(chosen["selected"], true);
+            assert_eq!(chosen["design"]["variables_mm"], json!({"length":12.5}));
+            assert_eq!(chosen["max_fit_band_violation_mm"], 0.0);
+            for point in chosen["raw_fit"]["result"].as_array().unwrap() {
+                assert_eq!(point["body_mm"], 100.0);
+                assert_eq!(point["finished_mm"], 112.5);
+            }
+        }
+        for (binary, prefix) in [
+            (
+                env!("CARGO_BIN_EXE_ftx"),
+                &["--json", "materials", "study-on-body"][..],
+            ),
+            (env!("CARGO_BIN_EXE_ftx-materials"), &["study-on-body"][..]),
+        ] {
+            let output = Command::new(binary)
+                .current_dir(&dir)
+                .args(prefix)
+                .args([
+                    "pattern.json",
+                    &study_name,
+                    "body-input.json",
+                    "model.ftxbody",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{} / {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let native: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(native.get("result").unwrap_or(&native), &portable);
+        }
+    }
+}
+
+#[test]
 fn independent_joint_polling_reaches_both_commands_and_exports_browser_replay() {
     let bytes = model_bytes_with_rig(true);
     let digest = sha256_hex(&bytes);
