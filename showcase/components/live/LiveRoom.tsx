@@ -64,7 +64,10 @@ export default function LiveRoom() {
   const [cloth, setCloth] = useState("default");
   const [pose, setPose] = useState("rest");
   const command = useRef<((c: LiveCommand) => void) | null>(null);
-  const onStatus = useCallback((next: LiveStatus) => setStatus(next), []);
+  const onStatus = useCallback((next: LiveStatus) => {
+    setStatus(next);
+    if (next.cloths) setCloths(next.cloths);
+  }, []);
   // /live/?garment=dolman opens on that garment without first starting the bolero; ?solver=nedo runs NeDO
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -88,18 +91,6 @@ export default function LiveRoom() {
     else url.searchParams.delete("solver");
     history.replaceState(null, "", url.pathname + url.search);
   };
-  useEffect(() => {
-    if (!ready) return;
-    let alive = true;
-    fetch(`/live/${garment}/manifest.json`).then(r => (r.ok ? r.json() : null))
-      .then(m => {
-        if (alive && m) {
-          setCloths(m.cloths);
-          setCloth(prev => (m.cloths.some((c: LiveCloth) => c.id === prev) ? prev : m.cloths[0]?.id ?? "default"));
-        }
-      }).catch(() => {});
-    return () => { alive = false; };
-  }, [garment, ready]);
   const live = status.phase === "live";
   const stretch = status.check?.stretch ?? status.refine?.stretch;
   const g = GARMENTS.find(x => x.id === garment)!;

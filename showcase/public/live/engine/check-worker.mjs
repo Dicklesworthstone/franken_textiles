@@ -22,17 +22,30 @@ import { upgradedSessionSettings } from "./cloth-mesh.mjs";
 
 const PKG = "/live/engine/wasm/";
 let wasm = null;
-const sessions = new Map();  // garment header URL -> Promise of its resumed session (dropped again if it fails)
+const sessions = new Map();  // garment URL and build identities -> pending or resumed session
 
-async function fetched(url) {
-  const r = await fetch(url);
+async function fetched(url, identities) {
+  // Standalone solver scripts supply bare URLs. The live page supplies all
+  // five identities, including the pattern that determines the material.
+  const path = new URL(url, location.href).pathname;
+  const integrity = identities?.[path];
+  if (identities && !integrity) throw new Error("missing garment identity for " + path);
+  const r = integrity
+    ? await fetch(url + "?v=" + encodeURIComponent(integrity.split(" ", 1)[0]), { integrity })
+      .catch(() => { throw new Error("Could not load and verify " + path + ". Reload before checking this pose."); })
+    : await fetch(url);
   if (!r.ok) throw new Error(`could not load ${url}`);
   return r;
 }
 
-async function bytes(url, gzipped) {
-  const r = await fetched(url);
-  const stream = gzipped ? r.body.pipeThrough(new DecompressionStream("gzip")) : r.body;
+async function bytes(url, gzipped, identities) {
+  const r = await fetched(url, identities);
+  if (gzipped && !identities) {
+    return new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  }
+  const data = new Uint8Array(await r.arrayBuffer());
+  if (!gzipped || data[0] !== 31 || data[1] !== 139) return data;
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
@@ -54,20 +67,21 @@ async function sha256(data) {
   return Array.from(new Uint8Array(d), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-function session(headerUrl, progress) {
-  if (!sessions.has(headerUrl)) {
-    sessions.set(headerUrl, (async () => {
+function session({ header: headerUrl, integrity }, progress) {
+  const key = JSON.stringify([headerUrl, integrity]);
+  if (!sessions.has(key)) {
+    sessions.set(key, (async () => {
       const w = await engine(progress);
       progress("putting the sewn garment back on the form");
-      const header = await (await fetched(headerUrl)).json();
+      const header = await (await fetched(headerUrl, integrity)).json();
       const s = header.source?.session;
       if (!s) throw new Error("this garment has no recorded session to check against");
       const at = url => new URL(url, new URL(headerUrl, location.href)).href;
       const [formHeader, formBin, pattern, state] = await Promise.all([
-        fetched(at(s.form_header)).then(r => r.text()),
-        bytes(at(s.form_data), true),
-        fetched(at(s.pattern)).then(r => r.text()),
-        bytes(at(s.state), true),
+        fetched(at(s.form_header), integrity).then(r => r.text()),
+        bytes(at(s.form_data), true, integrity),
+        fetched(at(s.pattern), integrity).then(r => r.text()),
+        bytes(at(s.state), true, integrity),
       ]);
       if (state.byteLength !== 8 * s.state_count || (s.state_sha256 && await sha256(state) !== s.state_sha256)) {
         throw new Error("the recorded session state does not match its header");
@@ -81,16 +95,16 @@ function session(headerUrl, progress) {
       const data = solver.live_export_data();
       const tris = new Uint32Array(data.buffer, data.byteOffset + offset, count);
       return { solver, tris, stateHash: s.state_sha256 };
-    })().catch(error => { sessions.delete(headerUrl); throw error; }));
+    })().catch(error => { sessions.delete(key); throw error; }));
   }
-  return sessions.get(headerUrl);
+  return sessions.get(key);
 }
 
 onmessage = async ({ data: message }) => {
   if (!message) return;
   if (message.type === "warmup") {
     try {
-      await session(message.header, () => {});
+      await session(message, () => {});
       postMessage({ type: "warmed", header: message.header });
     } catch {
       // Warmup is opportunistic; an explicit refine or check will surface any error.
@@ -102,7 +116,7 @@ onmessage = async ({ data: message }) => {
   const isRefine = message.type === "refine";
   const progress = isRefine ? () => {} : line => postMessage({ type: "progress", id, line });
   try {
-    const { solver, tris, stateHash } = await session(message.header, progress);
+    const { solver, tris, stateHash } = await session(message, progress);
     if ((message.stateHash && stateHash !== message.stateHash) ||
         (message.tris && (message.tris.length !== tris.length || tris.some((v, i) => v !== message.tris[i])))) {
       throw new Error("The solver and preview have different garment data. Reload before checking this pose.");

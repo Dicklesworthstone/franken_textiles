@@ -5,10 +5,12 @@
 // Every step is logged with its time. SwiftShader is slow: this checks behaviour, never speed.
 //   LIVE_SITE=http://localhost:PORT node --test scripts/live.test.mjs      (a server over showcase/out or a release)
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 
 const SITE = process.env.LIVE_SITE;
+const userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0";
 const skip = !SITE && "set LIVE_SITE to a served build (showcase/out or a release directory)";
 const GPU = ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--disable-vulkan-surface"];
 const BASE_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
@@ -24,7 +26,7 @@ before(async () => {
 after(async () => { await gpu?.close(); await plain?.close(); });
 
 async function open(browser, path, width = 1440, init) {
-  const page = await browser.newPage({ viewport: { width, height: width < 600 ? 844 : 900 } });
+  const page = await browser.newPage({ userAgent, viewport: { width, height: width < 600 ? 844 : 900 } });
   if (init) await page.addInitScript(init);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e).slice(0, 300)));
@@ -32,6 +34,31 @@ async function open(browser, path, width = 1440, init) {
   await page.goto(SITE + path, { waitUntil: "load" });
   return { page, errors };
 }
+
+test("a different fabric with the same mesh cannot start the live solver", { skip, timeout: 90_000 }, async t => {
+  const page = await gpu.newPage({ userAgent });
+  t.after(() => page.close());
+  const bake = name => readFileSync(new URL("../public/live/bolero/" + name, import.meta.url));
+  const silk = bake("garment@silk.bin");
+  assert.equal(silk.length, bake("garment.bin").length);
+  await page.route("**/live/bolero/garment.bin*", route =>
+    route.fulfill({ contentType: "application/octet-stream", body: silk }));
+  await page.goto(SITE + "/live/?debug");
+  await page.locator(".live-fallback").waitFor({ timeout: 60_000 });
+  assert.match(await page.textContent(".live-fallback"), /verify .*bolero\/garment\.bin/);
+  assert.equal(await page.evaluate(() => !!window.__ftxLive), false);
+});
+
+test("the production check also refuses a swapped pattern", { skip, timeout: 180_000 }, async t => {
+  const page = await gpu.newPage({ userAgent });
+  t.after(() => page.close());
+  await page.route("**/exhibits/poses/bolero-start.json*", route => route.fulfill({
+    contentType: "application/json", body: readFileSync(new URL("../public/live/bolero/pattern@silk.json", import.meta.url)),
+  }));
+  await page.goto(SITE + "/live/");
+  await page.getByText(/Could not load and verify .*bolero-start\.json/).waitFor({ timeout: 150_000 });
+  assert.equal(await page.locator(".live-figure").getAttribute("data-refine"), "skipped");
+});
 
 // Delay delivery, never execution. The replies, including the refusal, come
 // from the real worker. Release via the original handler even after terminate.

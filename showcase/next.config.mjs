@@ -27,6 +27,7 @@ for (const [folder, files, allowDecoded] of [
   ["exhibits/sundress", /^dress\.(?:json|gz)$/, false],
   ["exhibits/sundress-compare", /^(?:compare\.json|slender\.(?:json|gz))$/, false],
   ["fitted-bodies", /\.(?:gz|json)$/, true],
+  ["live", /^nedo-2026-12-05\.ftxnedo$/, false],
 ]) {
   const dir = new URL("./public/" + folder + "/", import.meta.url);
   for (const name of readdirSync(dir).filter(name => files.test(name))) {
@@ -41,6 +42,42 @@ for (const [folder, files, allowDecoded] of [
     }
     const representations = allowDecoded && name.endsWith(".gz") ? [bytes, gunzipSync(bytes)] : [bytes];
     geometryAssets["/" + folder + "/" + name] = representations.map(sri).join(" ");
+  }
+}
+
+// The GPU and the resumed IPC session must use the same bake. Several
+// fabrics have identical counts and welds but different masses and hinges.
+for (const garment of ["bolero", "dolman", "sundress", "trousers"]) {
+  const base = "/live/" + garment + "/";
+  function bind(name, expected) {
+    const path = name.startsWith("/") ? name : base + name;
+    const bytes = readFileSync(new URL("./public" + path, import.meta.url));
+    const raw = name.endsWith(".gz") ? gunzipSync(bytes) : bytes;
+    if (!name.endsWith(".json") && createHash("sha256").update(raw).digest("hex") !== expected) {
+      throw Error("Live asset differs from its bake: " + path);
+    }
+    geometryAssets[path] = raw === bytes ? sri(bytes) : sri(bytes) + " " + sri(raw);
+    return raw;
+  }
+  const manifest = JSON.parse(bind("manifest.json"));
+  if (manifest.garment !== garment || new Set(manifest.cloths.map(c => c.id)).size !== manifest.cloths.length) {
+    throw Error("Invalid live garment selection: " + base);
+  }
+  bind(manifest.form.header);
+  bind(manifest.form.data, manifest.form.sha256);
+  for (const cloth of manifest.cloths) {
+    const { source } = JSON.parse(bind(cloth.header));
+    bind(cloth.data, cloth.sha256);
+    if (source.session) {
+      const s = source.session;
+      const pattern = JSON.parse(bind(s.pattern));
+      if (s.form_header !== manifest.form.header || s.form_data !== manifest.form.data ||
+          source.fabric.name !== cloth.name ||
+          ["name", "areal_g_m2", "bending_Nm", "tensile_N_m"].some(k => pattern.fabric[k] !== source.fabric[k])) {
+        throw Error("Live session differs from its garment: " + base + cloth.header);
+      }
+      bind(s.state, s.state_sha256);
+    }
   }
 }
 

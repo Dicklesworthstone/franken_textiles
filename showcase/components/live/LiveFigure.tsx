@@ -7,7 +7,7 @@ import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atel
 import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
 import { makeTrim, matchesTrim, type RecordedTrim } from "../atelier3d/trim";
-import { replayAsset } from "../replayAsset";
+import { publishedGeometry, publishedIntegrity, replayAsset } from "../replayAsset";
 import dolman from "../../public/exhibits/hussar/dolman-summary.json";
 import { dolmanCuffs } from "../hussar/cuff";
 import { extendFormNeck, insetDisplayForm, type FormSurface } from "../atelier3d/cloth";
@@ -70,6 +70,7 @@ interface RigModule { skin(surface: RigSurface, transforms: Affine[]): Float32Ar
 export type LiveCloth = { id: string; name: string; header: string; data: string };
 export type LiveStatus = {
   phase: "checking" | "loading" | "live" | "unsupported" | "failed";
+  cloths?: LiveCloth[];
   message?: string;
   solver?: "vbd" | "nedo";
   /** Cloth seconds per wall-clock second over the last second (1 = real time). */
@@ -135,11 +136,11 @@ const FORM_WORDS: Record<string, string> = {
   trousers: "A child's tailor's form wearing gathered trousers",
 };
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
-const gunzip = async (response: Response) => new Uint8Array(await new Response(response.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-const bytes = async (url: string) => {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`could not load ${url}`);
-  return r;
+const gunzip = async (response: Response) => {
+  // SRI admits either the stored gzip or the bytes already decoded by HTTP.
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 31 || bytes[1] !== 139) return bytes;
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 };
 
 // The help line's word for a grabbed bone. The rig's bones are MakeHuman's (finger3-1.L, upperarm02.R, spine03,
@@ -182,7 +183,12 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     const surface = host.current;
     if (!surface) return;
     let alive = true;
-    const BASE = LIVE_GARMENTS[garmentId]?.dir ?? LIVE_GARMENTS.bolero.dir;
+    const BASE = LIVE_GARMENTS[garmentId]?.dir;
+    const downloads = new AbortController();
+    const bytes = async (path: string) => {
+      try { return await publishedGeometry(path, downloads.signal); }
+      catch { throw Error(`Could not load and verify ${path}. Reload to get a matching set of garment files.`); }
+    };
     const status: LiveStatus = { phase: "checking" };
     const publish = () => report.current({ ...status });
     let renderer: THREE.WebGLRenderer;
@@ -290,6 +296,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let rigModule: RigModule | null = null;
     let stateHash: string | undefined;
     let sessionUrl = "";
+    let integrity: Record<string, string> | undefined;
     let initialChecked: Float32Array | null = null;
     let idleRefined = false;
     let goal: number[] | null = null;
@@ -309,8 +316,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       status.adapter = [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(" ") || "WebGPU";
       Object.assign(status, { phase: "loading" });
       publish();
+      if (!BASE) throw Error("Unknown live garment.");
       const manifest = await (await bytes(BASE + "manifest.json")).json();
-      const cloth = manifest.cloths.find((c: LiveCloth) => c.id === clothId) ?? manifest.cloths[0];
+      if (!alive) return;
+      if (manifest.garment !== garmentId) throw Error("The saved garment does not match the selection.");
+      status.cloths = manifest.cloths;
+      publish();
+      const cloth = manifest.cloths.find((c: LiveCloth) => c.id === clothId);
+      if (!cloth) throw Error("The selected fabric is unavailable for this garment.");
       // The optional recording of button and braid positions must never delay the solver.
       const marks = garmentId === "dolman" ? replayAsset("/exhibits/hussar/dolman.json", dolman.layoutIntegrity)
         .then(r => r.json() as Promise<RecordedTrim>).catch(() => null) : null;
@@ -329,7 +342,15 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       if (!alive) { engine.destroy(); return; }
       stateHash = garmentHeader.source?.session?.state_sha256;
-      sessionUrl = garmentHeader.source?.session ? BASE + cloth.header : "";
+      const session = garmentHeader.source?.session;
+      if (session) {
+        sessionUrl = BASE + cloth.header;
+        integrity = Object.fromEntries([cloth.header, session.form_header, session.form_data, session.pattern, session.state]
+          .map(name => {
+            const path = new URL(name, location.origin + sessionUrl).pathname;
+            return [path, publishedIntegrity(path)];
+          }));
+      }
       // Both solvers start at the saved pose. On a slow GPU the worker can
       // finish first. Don't write to buffers still used by the warm-up.
       if (sessionUrl && autoRefineRef.current) requestRefinement(true);
@@ -454,7 +475,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         refineDirty = true;
         idleRefined = false;
         idleSince = performance.now();
-        if (sessionUrl) ensureWorker().postMessage({ type: "warmup", header: sessionUrl });
+        if (sessionUrl) ensureWorker().postMessage({ type: "warmup", header: sessionUrl, integrity });
       }
     };
 
@@ -783,7 +804,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       status.refine = { phase: "running", fromBake };
       publish();
       ensureWorker().postMessage({
-        type: "refine", id: ++refineEpoch, header: sessionUrl, tris: engine.model.tris, stateHash,
+        type: "refine", id: ++refineEpoch, header: sessionUrl, integrity, tris: engine.model.tris, stateHash,
         collision: rigModule.skin(engine.rig.surfaces.collision, refineTransforms), cloth: refineStartCloth,
         settings: { max_steps: 24, settle_speed_m_s: 0.004, quiet_steps: 2, repair: { max_displacement_m: 0.015 } },
       });
@@ -906,7 +927,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       status.showing = "live";
       publish();
       // repair: the production solver may lift cloth that sits within its 1.5 mm clearance by up to 1 cm (and says so)
-      ensureWorker().postMessage({ type: "certify", id: frozen.id, header: sessionUrl, collision, cloth: frozen.live,
+      ensureWorker().postMessage({ type: "certify", id: frozen.id, header: sessionUrl, integrity, collision, cloth: frozen.live,
         tris: engine.model.tris, stateHash,
         settings: { repair: { max_displacement_m: 0.01 } } });
     }
@@ -1030,6 +1051,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     return () => {
       alive = false;
+      downloads.abort();
       onAutoRefineChange.current = null;
       cancelAnimationFrame(raf);
       command.current = null;
