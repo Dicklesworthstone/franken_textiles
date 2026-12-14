@@ -646,10 +646,19 @@ flux by the current triangle area. The earliest positive `remaining_mass / evapo
 all wet triangles limits the substep, alongside the existing thermal maximum step. At a dryout event,
 remove exactly the remaining water; the remaining physical time still advances through dry heat.
 No unmet demand evaporates from a dry triangle.
-Patch dryout times within `64 * f64::EPSILON` relative event-time roundoff share that event. The
-complete depleted inventory is assigned to the outgoing phase and its latent, sensible and
-mechanical accounts; genuinely later dryouts retain their liquid. This avoids leaving an
-unrepresentable positive heat capacity after nearly simultaneous evaporation on refined meshes.
+Patch dryout times within `64 * f64::EPSILON` relative event-time roundoff share that event.
+Time is measured from the start of the accepted mechanical interval, including earlier thermal
+substeps. A dryout that lands at the scheduled timestamp completes that step, including its
+remaining share of mechanical heat. The complete depleted inventory enters the outgoing phase
+and its latent, sensible and mechanical accounts. Genuinely later dryouts retain their liquid.
+
+In version 1, evaporation can leave a small positive film whose heat capacity rounds away
+when added to a constant dry cell capacity. If the initial film capacity was resolvable, the
+solver can account for the remaining liquid's sensible energy separately. It solves the dry
+column with the signed source, then subtracts the liquid's `C * ΔT` from that source and checks
+that the resulting preloaded temperature is identical in floating point. Otherwise it refuses
+the step. This preserves the remaining mass, its sensible storage and its later latent outflow.
+Temperature-dependent columns and models with supply still require resolvable combined capacity.
 
 With version 2, the supplied mass rate is the authored rate times reference triangle area; current
 area still controls potential evaporation. A wet triangle's depletion time becomes

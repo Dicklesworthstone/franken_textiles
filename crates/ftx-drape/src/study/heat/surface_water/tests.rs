@@ -2077,7 +2077,7 @@ fn finite_vapor_joins_hot_and_cold_textile_patches_through_one_inventory() {
             &[boundary],
             None,
             &[vec![100.], vec![-100.]],
-            &[0., 0.],
+            &[LiquidCapacity::default(); 2],
         )
         .unwrap()
         .state;
@@ -2169,7 +2169,7 @@ fn finite_vapor_selects_early_cold_patch_dryout_before_a_later_rewetting_root() 
             &[boundary],
             None,
             &[vec![100.], vec![-100.]],
-            &[0., 0.],
+            &[LiquidCapacity::default(); 2],
         )
         .unwrap()
         .state;
@@ -2206,7 +2206,17 @@ fn finite_vapor_selects_early_cold_patch_dryout_before_a_later_rewetting_root() 
     let expected_pressure = 1000. * (1.02_f64 - (1.02_f64 * 1.02 - 0.44).sqrt()) / 2.;
     let expected_time = 0.01 / (1. - expected_pressure / 1000.);
     let later = water
-        .plan_at_pressure(&model, &old, &positions, 0, 10., 110000. / 21., false, None)
+        .plan_at_pressure(
+            &model,
+            &old,
+            &positions,
+            0,
+            0.,
+            10.,
+            110000. / 21.,
+            false,
+            None,
+        )
         .unwrap();
     near(later.seconds, 10.);
     assert!(later.condensed[1] > 0.);
@@ -3132,7 +3142,7 @@ fn coincident_evaporation_dryouts_conserve_complete_inventory_and_heat() {
     assert_eq!(plan.seconds, water.initial[0] / 0.015);
     assert_eq!(plan.remaining, vec![0., 0.]);
     assert_eq!(plan.evaporated, water.initial);
-    assert_eq!(plan.capacity_j_k, vec![0., 0.]);
+    assert!(plan.capacity_j_k.iter().all(|c| c.remaining_j_k == 0.));
     assert_eq!(plan.dryout_events, 2);
     history.water.as_mut().unwrap().begin_mechanical_interval();
     history
@@ -3152,6 +3162,103 @@ fn coincident_evaporation_dryouts_conserve_complete_inventory_and_heat() {
     near(history.balance_error_j(), 0.);
     let report = history.finish("path", "initial", 1e-4).unwrap();
     assert_eq!(report["surface_water"]["mass_balance_error_kg"], 0.);
+}
+
+#[test]
+fn evaporation_dryout_keeps_the_event_clock_across_thermal_substeps() {
+    // At constant pressure the same inventory dries 48 epsilons after the endpoint,
+    // inside its 64-epsilon window. Halving the step must not halve that window.
+    let duration = 5e-8 / 0.03;
+    let loading = 5e-8 * (1. + 48. * f64::EPSILON);
+    for divisions in [1, 2, 4] {
+        let mut history = fixture(loading, duration / f64::from(divisions));
+        fixed_pressure(&mut history, 1000.);
+        advance(&mut history, 0.5, duration).unwrap();
+        let water = history.water.as_ref().unwrap();
+        assert_eq!(water.dryout_events, 1);
+        assert_eq!(water.remaining, [0.]);
+        assert!((water.evaporated[0] - water.initial[0]).abs() <= f64::EPSILON * loading);
+        near(water.latent_j, loading * 0.5 * 10000.);
+        near(history.balance_error_j(), 0.);
+    }
+}
+
+#[test]
+fn dryout_rounding_to_the_scheduled_endpoint_needs_no_zero_length_step() {
+    // At 0.03 kg/(m² s), three substeps consume the entire 0.003 kg/m² film.
+    // The last computed dry time is slightly shorter than the scheduled time
+    // left, but both end at the same representable instant on the interval clock.
+    let mut history = fixture(0.003, 0.1 / 3.);
+    fixed_pressure(&mut history, 1000.);
+    advance(&mut history, 0.5, 0.1).unwrap();
+    assert_eq!(history.thermal_steps, 3);
+    let water = history.water.as_ref().unwrap();
+    assert_eq!(water.dryout_events, 1);
+    assert_eq!(water.remaining, [0.]);
+    near(water.latent_j, 15.);
+    near(history.balance_error_j(), 0.);
+}
+
+#[test]
+fn unresolved_evaporation_tail_stays_wet_until_its_own_dryout() {
+    let duration = 5e-8 / 0.03;
+    let mut history = fixture(5e-8 * (1. + 1e-11), duration);
+    fixed_pressure(&mut history, 1000.);
+    advance(&mut history, 0.5, duration).unwrap();
+    let water = history.water.as_ref().unwrap();
+    let tail = water.remaining[0];
+    assert!(tail > 0.);
+    assert_eq!(200. + tail * 1000. / 0.5, 200.);
+    assert_eq!(water.dryout_events, 0);
+    assert_eq!(water.evaporated[0] + tail, water.initial[0]);
+    assert_eq!(water.latent_j, water.evaporated[0] * 10000.);
+    near(history.balance_error_j(), 0.);
+
+    advance(&mut history, 0.5, duration * 1.5).unwrap();
+    let water = history.water.as_ref().unwrap();
+    assert_eq!(water.dryout_events, 1);
+    assert_eq!(water.remaining, [0.]);
+    assert_eq!(water.evaporated, water.initial);
+    near(water.latent_j, water.initial[0] * 10000.);
+    near(history.balance_error_j(), 0.);
+}
+
+#[test]
+fn unresolved_evaporation_tail_must_preserve_the_preload() {
+    let history = fixture(5e-8, 1.);
+    // Heat entering from the boundaries warms a column starting at exactly zero.
+    // Even a tiny sensible energy would then change its zero source preload.
+    let error = history
+        .model
+        .advance_with_liquid(
+            &history.model.initial(0.).unwrap(),
+            &geometry(0.5),
+            1.,
+            &[super::super::boundary(history.request.boundaries[0]).unwrap()],
+            None,
+            &[vec![0.]],
+            &[LiquidCapacity {
+                remaining_j_k: 1e-15,
+                evaporating_from_j_k: Some(0.01),
+            }],
+        )
+        .unwrap_err();
+    assert!(error.message.contains("dry thermal preload"), "{error:?}");
+}
+
+#[test]
+fn a_positive_film_below_the_capacity_resolution_still_refuses() {
+    // Even partial evaporation cannot qualify an initially unresolved film.
+    for (ambient, seconds) in [(4000., 1.), (1000., 1e-19)] {
+        let mut history = fixture(1e-20, 1.);
+        fixed_pressure(&mut history, ambient);
+        let error = advance(&mut history, 0.5, seconds).unwrap_err();
+        assert!(error.message.contains("liquid heat capacity"), "{error:?}");
+        assert_eq!(history.time_s, 0.);
+        let water = history.water.as_ref().unwrap();
+        assert_eq!(water.remaining, water.initial);
+        assert_eq!(water.evaporated, [0.]);
+    }
 }
 
 #[test]
@@ -3540,6 +3647,7 @@ fn finite_supply_and_finite_vapor_close_one_combined_inventory_and_energy_accoun
                 &history.state,
                 &geometry(0.5),
                 0,
+                0.,
                 0.5,
                 &mut || {
                     probes += 1;

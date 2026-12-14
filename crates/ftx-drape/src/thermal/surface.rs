@@ -34,6 +34,14 @@ pub struct Patch {
     pub column: usize,
 }
 
+/// Liquid storage on one reference patch. Only depletion of an initially resolvable
+/// film can use the separate sensible-energy calculation below.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LiquidCapacity {
+    pub remaining_j_k: f64,
+    pub evaporating_from_j_k: Option<f64>,
+}
+
 // Both storage-bearing and conduction-only surfaces use the same retained topology contract.
 pub(crate) fn validate_topology(
     columns: usize,
@@ -558,7 +566,7 @@ impl Surface {
         boundaries: &[Boundary],
         exteriors: Option<&[Exterior]>,
         heat_j: &[Vec<f64>],
-        capacity_j_k: &[f64],
+        capacity_j_k: &[LiquidCapacity],
     ) -> Result<SurfaceStep, Refusal> {
         positive("surface thermal time step", seconds)?;
         if old.sha256 != self.sha256 || old.temperature_c.len() != self.patches.len() {
@@ -576,7 +584,8 @@ impl Surface {
             Some(capacity_j_k),
         )?;
         for (i, capacity) in capacity_j_k.iter().enumerate() {
-            let added = capacity * (step.state.temperature_c[i][0] - old.temperature_c[i][0]);
+            let added =
+                capacity.remaining_j_k * (step.state.temperature_c[i][0] - old.temperature_c[i][0]);
             step.patches[i].stored_change_j -= added;
             step.stored_change_j -= added;
         }
@@ -592,7 +601,7 @@ impl Surface {
         boundaries: &[Boundary],
         exteriors: Option<&[Exterior]>,
         heat_j: Option<&[Vec<f64>]>,
-        liquid_capacity_j_k: Option<&[f64]>,
+        liquid_capacity_j_k: Option<&[LiquidCapacity]>,
     ) -> Result<SurfaceStep, Refusal> {
         if positions.len() != self.vertex_count
             || positions.iter().any(|v| !v.is_finite())
@@ -620,7 +629,8 @@ impl Surface {
             old.is_none()
                 || heat_j.is_none()
                 || c.len() != self.patches.len()
-                || c.iter().any(|v| !v.is_finite() || *v < 0.)
+                || c.iter()
+                    .any(|v| !v.remaining_j_k.is_finite() || v.remaining_j_k < 0.)
         }) {
             return Err(invalid(
                 "surface liquid needs one finite nonnegative heat capacity per patch",
@@ -662,14 +672,25 @@ impl Surface {
             // R(T) remains per current area. Integrating Cp(T) against reference mass, NOT current
             // area, keeps material mass and stored heat invariant as a sheet stretches or changes pose.
             let state = if let Some(capacity) = liquid_capacity_j_k {
-                let augmented =
-                    column.with_inner_liquid_capacity(capacity[i] / p.reference_area_m2)?;
-                let (state, exchange) = augmented.advance_signed_heat(
+                let liquid = capacity[i].remaining_j_k / p.reference_area_m2;
+                if capacity[i].remaining_j_k > 0. && liquid == 0. {
+                    return Err(invalid(
+                        "liquid heat capacity per reference area underflows",
+                    ));
+                }
+                let augmented = column.with_inner_liquid_capacity(
+                    liquid,
+                    capacity[i]
+                        .evaporating_from_j_k
+                        .map(|q| q / p.reference_area_m2),
+                )?;
+                let (state, exchange) = augmented.as_ref().unwrap_or(column).advance_signed_heat(
                     &old.expect("validated transient liquid state").temperature_c[i],
                     positive("geometry-scaled thermal time step", seconds * ratio)?,
                     boundary,
                     exteriors.map(|e| &e[p.column]),
                     heat.as_deref().expect("validated liquid energies"),
+                    if augmented.is_none() { liquid } else { 0. },
                 )?;
                 if let Some(exchange) = exchange {
                     let total = result

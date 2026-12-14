@@ -1098,6 +1098,7 @@ impl SurfaceHistory {
                         &self.state,
                         positions,
                         interval,
+                        elapsed,
                         proposed_dt,
                         &mut || {
                             if self.cell_steps + thermal_work + cells > maximum_work {
@@ -1113,12 +1114,20 @@ impl SurfaceHistory {
                 })
                 .transpose()?;
             let dt = water_plan.as_ref().map_or(proposed_dt, |plan| plan.seconds);
-            let final_substep = dt == seconds - elapsed;
-            if elapsed + dt <= elapsed {
+            let next_elapsed = elapsed + dt;
+            if next_elapsed <= elapsed {
                 return Err(invalid(
                     "surface-water thermal substep loses positive physical time",
                 ));
             }
+            // A depletion can shorten dt by one ulp yet land at the scheduled endpoint.
+            // Finish that step (including its last source share) exactly once.
+            let reached_end = dt == proposed_dt || next_elapsed == scheduled_end;
+            let final_substep = if self.water.is_some() {
+                reached_end && regular_interval + 1 == count
+            } else {
+                dt == seconds - elapsed
+            };
             let heat = source.as_ref().map(|patches| {
                 patches
                     .iter()
@@ -1234,11 +1243,11 @@ impl SurfaceHistory {
             });
             self.state = next.state;
             substep += 1;
-            if self.water.is_some() && dt == proposed_dt {
+            if self.water.is_some() && reached_end {
                 elapsed = scheduled_end;
                 regular_interval += 1;
             } else {
-                elapsed = if final_substep { seconds } else { elapsed + dt };
+                elapsed = if final_substep { seconds } else { next_elapsed };
             }
         }
         if [

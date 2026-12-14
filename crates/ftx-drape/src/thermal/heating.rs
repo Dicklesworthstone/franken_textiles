@@ -11,24 +11,37 @@ use super::{Boundary, DryThermalModel, Refusal, State, invalid, nonnegative, pos
 
 impl DryThermalModel {
     // The explicitly qualified free-liquid consumer adds remaining liquid capacity at the inner
-    // cell and supplies signed latent energy. Keep the canonical dry model and its receipt intact.
+    // cell and supplies signed latent energy. None borrows the dry column, with any residual
+    // liquid storage accounted for separately by advance_signed_heat.
     pub(in crate::thermal) fn with_inner_liquid_capacity(
         &self,
         capacity: f64,
-    ) -> Result<Self, Refusal> {
+        evaporating_from: Option<f64>,
+    ) -> Result<Option<Self>, Refusal> {
         nonnegative("remaining liquid capacity", capacity)?;
+        if capacity == 0. {
+            return Ok(None);
+        }
         let mut model = self.clone();
         if let Some(variable) = &mut model.variable {
             variable.add_inner_liquid_capacity(capacity)?;
-            return Ok(model);
+            return Ok(Some(model));
         }
         model.capacity[0] = positive("dry plus liquid capacity", model.capacity[0] + capacity)?;
-        if capacity > 0. && model.capacity[0] <= self.capacity[0] {
+        if model.capacity[0] == self.capacity[0] {
+            // A genuinely later dryout can leave less than half an ulp of dry capacity.
+            // Never admit an unresolved initial loading through this path.
+            if evaporating_from.is_some_and(|initial| {
+                let combined = self.capacity[0] + initial;
+                combined.is_finite() && combined > self.capacity[0]
+            }) {
+                return Ok(None);
+            }
             return Err(invalid(
                 "liquid heat capacity is lost in floating-point addition",
             ));
         }
-        Ok(model)
+        Ok(Some(model))
     }
 
     pub(in crate::thermal) fn advance_signed_heat(
@@ -38,6 +51,7 @@ impl DryThermalModel {
         boundary: Boundary,
         exterior: Option<&Exterior>,
         heat: &[f64],
+        separate_capacity: f64,
     ) -> Result<(State, Option<super::exterior::ExteriorFlux>), Refusal> {
         positive("thermal time step", seconds)?;
         if old.len() != self.cells()
@@ -64,10 +78,23 @@ impl DryThermalModel {
         } else {
             (self.advance(&heated, seconds, boundary)?, None)
         };
-        Ok((
-            self.account_heat(old, &heated, seconds, supplied, state)?,
-            exchange,
-        ))
+        let sensible = if separate_capacity > 0. {
+            // Moving C_liq * ΔT to the right-hand side of the implicit equation must
+            // reproduce the exact same dry preload, hence the identical column solve.
+            let delta = state.temperature_c[0] - old[0];
+            let energy = separate_capacity * delta;
+            if !energy.is_finite()
+                || (delta != 0. && energy == 0.)
+                || self.preload_cell(0, old[0], heat[0] - energy)? != heated[0]
+            {
+                return Err(invalid("evaporating film changes the dry thermal preload"));
+            }
+            energy
+        } else {
+            0.
+        };
+        let state = self.account_heat(old, &heated, seconds, supplied, state, sensible)?;
+        Ok((state, exchange))
     }
 
     /// Advance with one nonnegative internal energy per cell, in J/m² of reference material area.
@@ -91,7 +118,7 @@ impl DryThermalModel {
             return self.advance(old, seconds, boundary);
         };
         let state = self.advance(&heated, seconds, boundary)?;
-        self.account_heat(old, &heated, seconds, supplied, state)
+        self.account_heat(old, &heated, seconds, supplied, state, 0.)
     }
 
     /// Advance with cell energies and the same source-qualified convection/radiation boundary.
@@ -113,7 +140,7 @@ impl DryThermalModel {
             return self.advance_exterior(old, seconds, boundary, exterior);
         };
         let mut step = self.advance_exterior(&heated, seconds, boundary, exterior)?;
-        step.state = self.account_heat(old, &heated, seconds, supplied, step.state)?;
+        step.state = self.account_heat(old, &heated, seconds, supplied, step.state, 0.)?;
         Ok(step)
     }
 
@@ -236,8 +263,9 @@ impl DryThermalModel {
         seconds: f64,
         supplied: f64,
         mut state: State,
+        liquid_sensible: f64,
     ) -> Result<State, Refusal> {
-        let mut stored = 0.0;
+        let mut stored = liquid_sensible;
         let mut rounding = 0.0;
         for (cell, ((&old, &heated), &next)) in
             old.iter().zip(heated).zip(&state.temperature_c).enumerate()

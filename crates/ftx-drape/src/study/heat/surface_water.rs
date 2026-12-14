@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 use super::{hash, invalid};
 use crate::{
     run::DrapeRun,
-    thermal::surface::{Surface, SurfaceState, SurfaceStep, io::retained_materials},
+    thermal::surface::{
+        LiquidCapacity, Surface, SurfaceState, SurfaceStep, io::retained_materials,
+    },
 };
 
 mod mechanics;
@@ -578,7 +580,7 @@ pub(super) struct Plan {
     incoming_vapor_sensible_j: Vec<f64>,
     condensed_old_sensible_j: f64,
     condensation_latent_j: Vec<f64>,
-    pub capacity_j_k: Vec<f64>,
+    pub capacity_j_k: Vec<LiquidCapacity>,
     pub latent_j: Vec<f64>,
     pub liquid_heat_j: Vec<f64>,
     exported_sensible_j: f64,
@@ -874,6 +876,7 @@ impl Water {
             old,
             positions,
             interval,
+            0.,
             maximum_seconds,
             &mut || Ok(()),
         )
@@ -886,6 +889,7 @@ impl Water {
         old: &SurfaceState,
         positions: &[Vec3],
         interval: usize,
+        elapsed: f64,
         maximum_seconds: f64,
         charge_trial: &mut impl FnMut() -> Result<(), Refusal>,
     ) -> Result<Plan, Refusal> {
@@ -931,6 +935,7 @@ impl Water {
                         old,
                         positions,
                         interval,
+                        elapsed,
                         maximum_seconds,
                         outside,
                         false,
@@ -963,6 +968,7 @@ impl Water {
             old,
             positions,
             interval,
+            elapsed,
             maximum_seconds,
             outside,
             true,
@@ -977,6 +983,7 @@ impl Water {
         old: &SurfaceState,
         positions: &[Vec3],
         interval: usize,
+        elapsed: f64,
         maximum_seconds: f64,
         outside: f64,
         qualify_loading: bool,
@@ -1158,10 +1165,12 @@ impl Water {
             // Geometry and inventory arithmetic can put coincident patch dryouts a few ulps
             // apart, including pure evaporation. Reconcile only that event with the complete
             // inventory booked to outflow; a genuinely later event retains its liquid.
-            // Leaving roundoff stock here can make its capacity unrepresentable beside dry Cp.
+            // Compare on the accepted interval's clock. Prior splits shorten the remaining
+            // duration without changing the resolution of the event time.
             let at_dryout = dry_times[i] == seconds
                 || (dry_times[i].is_finite()
-                    && dry_times[i] - seconds <= 64. * f64::EPSILON * dry_times[i].max(seconds));
+                    && dry_times[i] - seconds
+                        <= 64. * f64::EPSILON * dry_times[i] + 64. * f64::EPSILON * elapsed);
             let (evaporated, drained) = if drainage_rate > 0. {
                 let available = self.remaining[i] + (supplied + condensed);
                 if at_dryout
@@ -1244,7 +1253,11 @@ impl Water {
             );
             plan.supplied.push(supplied);
             plan.condensed.push(condensed);
-            plan.capacity_j_k.push(capacity);
+            plan.capacity_j_k.push(LiquidCapacity {
+                remaining_j_k: capacity,
+                evaporating_from_j_k: (self.request.supply.is_none() && evaporated > 0.)
+                    .then(|| self.initial[i] * self.request.liquid_specific_heat_j_kg_k),
+            });
             plan.latent_j.push(latent);
             plan.condensation_latent_j.push(condensation_latent);
             let supplied_capacity = supplied * self.request.liquid_specific_heat_j_kg_k;
