@@ -24,6 +24,8 @@ export interface MaterialSource {
 export interface DrapeMaterial {
   id: string;
   name: string;
+  /** Additional gravity steps allowed at the base pose, at the same 1 mm/s tolerance. */
+  openingSettleLimit?: number;
   /** One or two sentences for the page. */
   says: string;
   /** The values the solver reads (the pattern's fabric keys). */
@@ -50,7 +52,7 @@ export const MATERIALS: DrapeMaterial[] = [
     ],
   },
   {
-    id: "silk", name: "Silk",
+    id: "silk", name: "Silk", openingSettleLimit: 80,
     says: "A standard plain silk, 58 g/m²: light and about thirty times more flexible than the lined wool, so it falls close to the form in fine folds.",
     fabric: { name: "silk (JIS L 0803 standard)", areal_g_m2: 58.25, bending_Nm: 4.11e-6, tensile_N_m: kesTensile(3.17) },
     look: { colour: "#2e6f8e", lining: "#245a74", sheen: "#bfe6f6", weave: "plain", yarnPitchMm: 0.6, thickness: 0.0008, nap: 0.55, wrinkleMm: 8, finish: "silk", roughness: 0.48, specular: 0.42, normalDepth: 0.25, wrinkleScale: 0.34 }, edge: "hem",
@@ -73,7 +75,7 @@ export const MATERIALS: DrapeMaterial[] = [
     ],
   },
   {
-    id: "satin", name: "Polyester satin",
+    id: "satin", name: "Polyester satin", openingSettleLimit: 80,
     says: "A polyester satin, 125 g/m²: about four times stiffer in bending than the shirting at nearly the same weight, so it stands away from the form in rounder folds.",
     fabric: { name: "polyester satin (Luible #24)", areal_g_m2: 125, bending_Nm: 1.71e-5, tensile_N_m: kesTensile((1.39 + 1.05) / 2) },
     look: { colour: "#5d2b55", lining: "#47203f", sheen: "#e4b8dc", weave: "plain", yarnPitchMm: 0.45, thickness: 0.0009, nap: 0.65, wrinkleMm: 16, finish: "silk", roughness: 0.36, specular: 0.52, normalDepth: 0.2, wrinkleScale: 0.3 }, edge: "hem",

@@ -7,7 +7,8 @@
 //   page -> worker   { type: "sew", body, pattern, fit, settings, left, right, fabric?, state? }   (URL stems, settings,
 //                       degrees; `fabric` replaces the pattern's fabric values: {name, areal_g_m2, bending_Nm, tensile_N_m};
 //                       `state` is a precomputed sew's stem to resume from instead of sewing, see resumeFrom)
-//                    { type: "live", left, right, extra? }   (live: walk the arms, and the trunk's pose channels in the
+//                    { type: "live", id, left, right, extra? }   (id is echoed on each step, rest and refusal;
+//                       live: walk the arms, and the trunk's pose channels in the
 //                       summary's order, toward this pose, posting every step)
 //                    { type: "stop" }   (live: stop after the step being solved; the session stays where it is)
 //   worker -> page   { type: "progress", line }
@@ -130,7 +131,7 @@ async function sew({ body, pattern, fit, settings, left, right, recorded, previo
   atExtra = channels.map(c => c.base);
   baseArm = summary.base_arm_deg ?? 35;
   lastCloth = cloth.slice();
-  postMessage({ type: "sewn", left, right, seconds, resumed: !!resumed, summary, cloth, triangles, flat, frames },
+  postMessage({ type: "sewn", left, right, seconds, resumed: !!resumed, threads, summary, cloth, triangles, flat, frames },
     [cloth.buffer, triangles.buffer, flat.buffer, frames.buffer]);
 }
 
@@ -141,21 +142,38 @@ async function sew({ body, pattern, fit, settings, left, right, recorded, previo
 // a state the engine refuses) returns null and the garment is sewn as before.
 async function resumeFrom(wasm, state, sources, { header, data, patternText, settingsText, left, right }) {
   if (!sources || typeof wasm.WebDrapeSession.resume !== "function") return null;
+  let restored;
   try {
-    const record = await text(state + ".json").then(JSON.parse);
+    const { metadata_sha256, ...record } = await text(state + ".json").then(JSON.parse);
     const check = record?.checkpoint;
     const { wasm: engine, ...inputs } = sources;
-    if (!check || record.left !== left || record.right !== right || !check.engine_sha256?.includes(engine)
-      || Object.entries(inputs).some(([name, hash]) => check.source_sha256?.[name] !== hash)) return null;
+    if (record.schema !== "ftx-pose-opening/1" || record.wasm_interface_stamp !== wasm.wasm_interface_stamp()
+      || record.left !== left || record.right !== right || JSON.stringify(record.settings) !== settingsText
+      || !Array.isArray(check?.engine_sha256) || !check.engine_sha256.includes(engine)
+      || Object.entries(inputs).some(([name, hash]) => check.source_sha256?.[name] !== hash)
+      || !record.summary?.report?.numerical?.settled || record.summary.report.gating.length
+      || !metadata_sha256 || await fingerprintBytes(new TextEncoder().encode(JSON.stringify(record))) !== metadata_sha256) return null;
     const bytes = await gunzipped(state + ".state.bin.gz");
-    if (bytes.byteLength !== check.count * 8 || await fingerprintBytes(bytes) !== check.sha256) return null;
-    postMessage({ type: "progress", line: "resuming the precomputed sew (the same engine and inputs)" });
-    const session = wasm.WebDrapeSession.resume(header, data, patternText, settingsText, left, right,
+    if (!Number.isSafeInteger(check.count) || bytes.byteLength !== check.count * 8 || await fingerprintBytes(bytes) !== check.sha256) return null;
+    restored = wasm.WebDrapeSession.resume(header, data, patternText, settingsText, left, right,
       new Float64Array(bytes.buffer, bytes.byteOffset, check.count));
-    return { session, summary: record.summary };
+    const [cloth, flat, triangles] = await Promise.all([restored.cloth(), restored.cloth_pattern_mm(),
+      restored.cloth_triangles()].map(fingerprintBytes));
+    if (cloth !== record.cloth_sha256 || flat !== check.flat_sha256 || triangles !== check.triangles_sha256) return null;
+    // Only the history belongs to the recorded sew. Use the solver's own panels, seams and pose.
+    const summary = JSON.parse(restored.summary());
+    for (const key of ["pieces", "seams", "channels", "arms_deg", "cloth_vertices", "cloth_triangles"]) {
+      if (JSON.stringify(summary[key]) !== JSON.stringify(record.summary[key])) return null;
+    }
+    postMessage({ type: "progress", line: "resuming the precomputed sew (the same engine and inputs)" });
+    const session = restored;
+    restored = null;
+    return { session, summary: { ...summary, frames: record.summary.frames, report: record.summary.report } };
   } catch (error) {
     postMessage({ type: "progress", line: `the precomputed sew could not be resumed (${String(error?.message ?? error).slice(0, 200)}); sewing it here` });
     return null;
+  } finally {
+    restored?.free();
   }
 }
 
@@ -235,6 +253,7 @@ async function liveLoop() {
   looping = true;
   let settled = 0, quietSteps = 0, clothTime = 0;
   while (session && live) {
+    const { id } = live;
     const step = nextPose(live.target, live.extra);
     const next = step.arms, nextExtra = step.extra;
     const still = next[0] === at[0] && next[1] === at[1] && sameList(nextExtra, atExtra);
@@ -252,7 +271,7 @@ async function liveLoop() {
         : session.advance(next[0], next[1], LIVE_STEP_S);
     } catch (error) {
       live = null;
-      postMessage({ type: "live-failed", left: next[0], right: next[1], extra: nextExtra, message: String(error?.message ?? error) });
+      postMessage({ type: "live-failed", id, left: next[0], right: next[1], extra: nextExtra, message: String(error?.message ?? error) });
       break;
     }
     const wall = (performance.now() - began) / 1000;
@@ -265,11 +284,11 @@ async function liveLoop() {
     atExtra = nextExtra;
     lastCloth = cloth.slice();
     clothTime += LIVE_STEP_S;
-    postMessage({ type: "state", left: at[0], right: at[1], extra: atExtra, cloth, samples, selfContactMm,
+    postMessage({ type: "state", id, left: at[0], right: at[1], extra: atExtra, cloth, samples, selfContactMm,
       wall, clothTime, speed, substeps, settling: still }, [samples.buffer]);
     if (still && (quiet || settled >= SETTLE_CAP)) {
       live = null;
-      postMessage({ type: "rest", left: at[0], right: at[1], extra: atExtra, quiet, speed, clothTime });
+      postMessage({ type: "rest", id, left: at[0], right: at[1], extra: atExtra, quiet, speed, clothTime });
       break;
     }
     await yieldToMessages();
@@ -282,11 +301,11 @@ self.onmessage = ({ data }) => {
     sew(data).catch(error => postMessage({ type: "failed", left: data.left, right: data.right, message: String(error?.message ?? error) }));
   } else if (data.type === "live") {
     if (!session) {
-      postMessage({ type: "live-failed", left: data.left, right: data.right, message: "nothing is sewn yet" });
+      postMessage({ type: "live-failed", id: data.id, left: data.left, right: data.right, message: "nothing is sewn yet" });
       return;
     }
     const extra = Array.isArray(data.extra) && data.extra.length === channels.length ? data.extra.map(Number) : atExtra;
-    live = { target: [data.left, data.right], extra };
+    live = { id: data.id, target: [data.left, data.right], extra };
     liveLoop();
   } else if (data.type === "stop") {
     live = null;

@@ -152,7 +152,10 @@ export default function PoseRoom() {
             </div>
             {(() => {
               const m = MATERIALS.find(x => x.id === status.fabric);
-              return m ? <p className="pose-note pose-material-says">{m.says}</p> : null;
+              return m ? <p className="pose-note pose-material-says">{m.says}
+                {m.openingSettleLimit && <> At the opening pose, this cloth gets up to {m.openingSettleLimit} extra
+                  settling steps. It must still stay at or below 1 mm/s for three consecutive steps.</>}
+              </p> : null;
             })()}
             {status.message && status.phase !== "failed" && <p className="pose-refused" role="alert">{status.message}</p>}
 

@@ -48,4 +48,5 @@ if [ "$threads_size" -gt 26214400 ]; then
 fi
 node tools/write_wasm_manifest.mjs "$dest/pkg-threads" threads
 echo "staged $dest/pkg-threads ($threads_size bytes, gzip $(wc -c < "$dest/pkg-threads/ftx_wasm_bg.wasm.gz"))"
-(cd showcase && bun scripts/workbench-share.tsx)
+# Pose checkpoints depend on both solver binaries. Keep the historical /live/ inputs separate.
+(cd showcase && bun scripts/bake-pose-opening.mjs --workbench && bun scripts/workbench-share.tsx)
