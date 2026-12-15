@@ -14,6 +14,9 @@ const assert=require("node:assert/strict"), fs=require("node:fs"), path=require(
 const sha256=bytes=>require("node:crypto").createHash("sha256").update(bytes).digest("hex");
 const root=path.resolve(__dirname,".."), web=path.join(root,"web"), sectionOnly=process.argv[2]==="--section", charucoOnly=process.argv[2]==="--charuco", triangulationOnly=process.argv[2]==="--triangulate", cameraNoiseOnly=process.argv[2]==="--camera-noise", bundleOnly=process.argv[2]==="--bundle", stillOnly=process.argv[2]==="--still-window", bodyFitOnly=process.argv[2]==="--fit-body", bodyPhotoOnly=process.argv[2]==="--body-photo", native=sectionOnly?null:process.argv[charucoOnly||triangulationOnly||cameraNoiseOnly||bundleOnly||stillOnly||bodyFitOnly||bodyPhotoOnly?3:2];
 const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(web,"pkg");
+// Workers append an interface revision to this URL. Hold only the actual module.
+const workerModule=url=>url.pathname==="/pkg/ftx_wasm_bg.wasm";
+const workerRequest=request=>workerModule(new URL(request.url()));
 if(!native && !sectionOnly) throw Error("Supply native captures, --charuco NATIVE_DIR, --triangulate NATIVE_DIR, --camera-noise NATIVE_DIR, --bundle NATIVE_DIR, --still-window NATIVE_DIR, --fit-body NATIVE_DIR, --body-photo NATIVE_DIR, or --section");
 const work=fs.mkdtempSync(path.join(os.tmpdir(),"ftx-photo-browser-"));
 async function photoHandoff(browser,origin) {
@@ -163,13 +166,13 @@ async function sectionWorkflow(browser,origin) {
     // Hold the real WASM module to exercise edits and cancellation before a worker can publish.
     for(const change of ["assumptions","cancel"]) {
       let release,arrived;const parked=new Promise(resolve=>{arrived=resolve;});
-      const hold=route=>{release=route;arrived();};await context.route("**/ftx_wasm_bg.wasm",hold);
+      const hold=route=>{release=route;arrived();};await context.route(workerModule,hold);
       await page.click("#sectionRun");let timeout;
       try {await Promise.race([parked,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("Section module request was not intercepted")),30000);})]);}
       finally {clearTimeout(timeout);}
       if(change==="assumptions")await page.fill("#sectionClothing","1");else await page.click("#sectionCancel");
       await absent();assert.equal(await page.isDisabled("#sectionCancel"),true);
-      await release.continue().catch(()=>{});await context.unroute("**/ftx_wasm_bg.wasm",hold);
+      await release.continue().catch(()=>{});await context.unroute(workerModule,hold);
       await page.fill("#sectionClothing","0");await calculate();assert.equal(await page.textContent("#sectionError"),"");
       assert.deepEqual(JSON.parse(await download("section-measurements.json")),result,"New work wins after an interrupted section worker");
     }
@@ -255,11 +258,11 @@ async function triangulationWorkflow(browser,origin) {
       }
       await page.setInputFiles("#triangulationSheetNoise",source("sheet-noise.json"));
       let release,arrived;const reached=new Promise(resolve=>{arrived=resolve;});
-      const hold=route=>{release=route;arrived();};await context.route("**/ftx_wasm_bg.wasm",hold);
-      const requested=page.waitForRequest(request=>request.url().endsWith("/ftx_wasm_bg.wasm"),{timeout:30000});
+      const hold=route=>{release=route;arrived();};await context.route(workerModule,hold);
+      const requested=page.waitForRequest(workerRequest,{timeout:30000});
       await page.click("#triangulationRun");await requested;await reached;
       await page.click("#triangulationClearSheetNoise");
-      await release.continue().catch(()=>{});await context.unroute("**/ftx_wasm_bg.wasm",hold);
+      await release.continue().catch(()=>{});await context.unroute(workerModule,hold);
       assert.equal(await page.isVisible("#triangulationResult"),false);assert.equal(await page.locator("#triangulationDownloads a").count(),0);
       await page.setInputFiles("#triangulationSheetNoise",source("sheet-noise.json"));await run();
       assert.deepEqual(parse(await download("triangulation.json")),parse(fs.readFileSync(source("all-result.json"),"utf8")));
@@ -293,10 +296,10 @@ async function triangulationWorkflow(browser,origin) {
       }
       await page.setViewportSize({width:390,height:844});await page.setInputFiles("#triangulationInput",source("stationary-input.json"));
       let release,arrived;const reached=new Promise(resolve=>{arrived=resolve;}),hold=route=>{release=route;arrived();};
-      await context.route("**/ftx_wasm_bg.wasm",hold);
-      const requested=page.waitForRequest(request=>request.url().endsWith("/ftx_wasm_bg.wasm"),{timeout:30000});
+      await context.route(workerModule,hold);
+      const requested=page.waitForRequest(workerRequest,{timeout:30000});
       await page.click("#triangulationRun");await requested;await reached;await page.click("#triangulationCancel");
-      await release.continue().catch(()=>{});await context.unroute("**/ftx_wasm_bg.wasm",hold);
+      await release.continue().catch(()=>{});await context.unroute(workerModule,hold);
       assert.equal(await page.isVisible("#triangulationResult"),false);assert.equal(await page.locator("#triangulationDownloads a").count(),0);
       await run();assert.deepEqual(parse(await download("still-window.json")),parse(fs.readFileSync(source("stationary-native.json"),"utf8")));
       for(const buffer of [Buffer.from([255]),Buffer.from('\ufeff{}'),Buffer.alloc(256*1024+1,32)]) {
@@ -338,11 +341,11 @@ async function triangulationWorkflow(browser,origin) {
       await page.setViewportSize({width:390,height:844});
       await page.setInputFiles("#triangulationInput",source("accepted-input.json"));await page.fill("#bundleIterations","50");
       let release,arrived;const reached=new Promise(resolve=>{arrived=resolve;});
-      const hold=route=>{release=route;arrived();};await context.route("**/ftx_wasm_bg.wasm",hold);
-      const requested=page.waitForRequest(request=>request.url().endsWith("/ftx_wasm_bg.wasm"),{timeout:30000});
+      const hold=route=>{release=route;arrived();};await context.route(workerModule,hold);
+      const requested=page.waitForRequest(workerRequest,{timeout:30000});
       await page.click("#triangulationRun");await requested;await reached;
       await page.fill("#bundleIterations","1");assert.equal(await page.locator("#triangulationDownloads a").count(),0);
-      await release.continue().catch(()=>{});await context.unroute("**/ftx_wasm_bg.wasm",hold);
+      await release.continue().catch(()=>{});await context.unroute(workerModule,hold);
       await run();assert.deepEqual(parse(await download("bundle.json")),parse(fs.readFileSync(source("budget-native.json"),"utf8")));
       for(const iterations of ["1.5","-1","0","101",""]) {
         await page.fill("#bundleIterations",iterations);await run();
@@ -395,11 +398,11 @@ async function triangulationWorkflow(browser,origin) {
     }
     await select("noise",true);
     let release,arrived;const reached=new Promise(resolve=>{arrived=resolve;});
-    const hold=route=>{release=route;arrived();};await context.route("**/ftx_wasm_bg.wasm",hold);
-    const requested=page.waitForRequest(request=>request.url().endsWith("/ftx_wasm_bg.wasm"),{timeout:30000});
+    const hold=route=>{release=route;arrived();};await context.route(workerModule,hold);
+    const requested=page.waitForRequest(workerRequest,{timeout:30000});
     await page.click("#triangulationRun");await requested;await reached;
     await page.click("#triangulationCancel");assert.equal(await page.locator("#triangulationDownloads a").count(),0);
-    await release.continue().catch(()=>{});await context.unroute("**/ftx_wasm_bg.wasm",hold);
+    await release.continue().catch(()=>{});await context.unroute(workerModule,hold);
     await page.setInputFiles("#triangulationInput",source("full-width-input.json"));await run();
     assert.equal(await page.isVisible("#triangulationResult"),false);
     assert.equal(await page.locator("#triangulationDownloads a").count(),0,"Mismatched retained noise refuses instead of reviving prior output");
@@ -722,7 +725,7 @@ async function bodyFitWorkflow(browser,origin) {
     // Hold a real module request so cancellation occurs before the engine can publish.
     let previewRoute,previewArrived;
     const previewLoading=new Promise(resolve=>{previewArrived=resolve;});
-    await context.route('**/ftx_wasm_bg.wasm',route=>{previewRoute=route;previewArrived();});
+    await context.route(workerModule,route=>{previewRoute=route;previewArrived();});
     let previewTimeout;
     try {
       await page.click('#bodyFitStartRun');
@@ -735,7 +738,7 @@ async function bodyFitWorkflow(browser,origin) {
       assert.equal(await page.locator('#bodyFitReviewCanvas').isVisible(),false);await absent();
     } finally {
       clearTimeout(previewTimeout);await previewRoute?.continue().catch(()=>{});
-      await context.unroute('**/ftx_wasm_bg.wasm');
+      await context.unroute(workerModule);
     }
     await page.click('#bodyFitStartRun');
     await page.waitForFunction(()=>/INITIALIZATION_REVIEW|Initialization preview refused/.test(document.getElementById('bodyFitReviewStatus').textContent));
@@ -866,11 +869,11 @@ async function bodyFitWorkflow(browser,origin) {
     }
     // Cancel a real worker while its module is loading, then finish a fresh request.
     let parked,release;const arrived=new Promise(resolve=>{parked=resolve;});
-    await context.route('**/ftx_wasm_bg.wasm',route=>{release=route;parked();});
+    await context.route(workerModule,route=>{release=route;parked();});
     await page.setInputFiles('#bodyFitInput',path.join(native,'accepted-input.json'));
     await page.fill('#bodyFitIterations','50');await page.fill('#bodyFitEvaluations','100000');
     await page.click('#bodyFitRun');await arrived;await page.click('#bodyFitCancel');await absent();
-    await release.continue().catch(()=>{});await context.unroute('**/ftx_wasm_bg.wasm');
+    await release.continue().catch(()=>{});await context.unroute(workerModule);
     await run();assert.match(await page.textContent('#bodyFitSummary'),/ACCEPTED/);
     await page.fill('#bodyFitIterations','49');await absent();
     await page.setInputFiles('#bodyFitModel',{name:'wrong.ftxbody',mimeType:'application/octet-stream',buffer:Buffer.from('wrong model')});
@@ -1152,7 +1155,7 @@ const server=http.createServer((req,res)=>{
       let release, arrived;
       const parked=new Promise(resolve=>{arrived=resolve;});
       const route=async r=>{release=r;arrived();};
-      await page.context().route("**/ftx_wasm_bg.wasm",route);
+      await page.context().route(workerModule,route);
       await page.click("#measure");
       let timeout;
       try {await Promise.race([parked,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("Worker module request was not intercepted")),30000);})]);}
@@ -1173,7 +1176,7 @@ const server=http.createServer((req,res)=>{
         await page.waitForFunction(()=>document.getElementById("status").textContent.startsWith("Annotation draft loaded"));
       }
       await absent(); assert.equal(await page.isDisabled("#cancel"),true);
-      await release.continue().catch(()=>{}); await page.context().unroute("**/ftx_wasm_bg.wasm",route);
+      await release.continue().catch(()=>{}); await page.context().unroute(workerModule,route);
       await absent();
       if(!await page.isDisabled("#useFormOptions"))await page.click("#useFormOptions");
     }
