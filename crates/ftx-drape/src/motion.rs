@@ -17,6 +17,10 @@ use crate::{SolveReport, Solver};
 pub struct MotionOptions {
     /// Maximum physical time per accepted substep (s).
     pub max_step_s: f64,
+    /// Optional angular resolution in degrees, strictly between 0 and 90. Each cloth face's
+    /// normal must stay within this angle of its substep start throughout the linear chord.
+    /// Finer resolution retries the physical solve and can change the accepted trajectory.
+    pub max_cloth_turn_deg: Option<f64>,
     /// Total candidate attempts, including rejected trials and subdivisions.
     pub max_trials: usize,
     /// Candidate-pair cap per swept query or body-surface audit. Overflow refuses the whole
@@ -38,6 +42,7 @@ impl Default for MotionOptions {
     fn default() -> Self {
         Self {
             max_step_s: 1.0 / 60.0,
+            max_cloth_turn_deg: None,
             max_trials: 512,
             max_pairs: 1_000_000,
             max_sample_vertices: 4_000_000,
@@ -117,10 +122,23 @@ fn invalid(message: &str) -> Refusal {
     Refusal::new(RefusalCode::OutOfRange, message)
 }
 
+pub(crate) fn cloth_turn_slope(deg: f64) -> Result<f64, Refusal> {
+    if !(deg > 0.0 && deg < 90.0) {
+        return Err(invalid(
+            "max_cloth_turn_deg must be strictly between 0 and 90",
+        ));
+    }
+    let slope = ftx_core::det::tan(deg.to_radians());
+    if !slope.is_finite() || slope <= 0.0 {
+        return Err(invalid("max_cloth_turn_deg is outside numerical range"));
+    }
+    Ok(slope)
+}
+
 // A sufficient (not necessary) no-collapse check on the entire linear face trajectory:
 // n(t)=n0+t*n1+t²*n2. Require its projection on n0 to stay positively separated from zero.
 // Conservative rounding margin deliberately refuses ill-conditioned/large-turning chords.
-fn regular_path(start: &[Vec3], end: &[Vec3], tris: &[[usize; 3]]) -> bool {
+fn regular_path(start: &[Vec3], end: &[Vec3], tris: &[[usize; 3]], turn_tan: Option<f64>) -> bool {
     tris.iter().all(|&[a, b, c]| {
         let (u, v) = (start[b] - start[a], start[c] - start[a]);
         let (du, dv) = ((end[b] - end[a]) - u, (end[c] - end[a]) - v);
@@ -136,7 +154,22 @@ fn regular_path(start: &[Vec3], end: &[Vec3], tris: &[[usize; 3]]) -> bool {
             }
         }
         let magnitude = n.norm() * (u.norm() + du.norm()) * (v.norm() + dv.norm());
-        magnitude.is_finite() && min.is_finite() && min > 256.0 * f64::EPSILON * magnitude
+        if !(magnitude.is_finite() && min.is_finite() && min > 256.0 * f64::EPSILON * magnitude) {
+            return false;
+        }
+        let Some(slope) = turn_tan else {
+            return true;
+        };
+        // The unnormalized normal is a quadratic Bezier curve with controls
+        // u×v, (u×v_end + u_end×v)/2, u_end×v_end. A convex cone containing
+        // all three contains the whole curve, even if the endpoints agree.
+        let (ue, ve) = (end[b] - end[a], end[c] - end[a]);
+        let inside = |m: Vec3| {
+            let axial = n.dot(m);
+            let radial = n.cross(m).norm();
+            axial.is_finite() && axial > 0.0 && radial.is_finite() && radial <= slope * axial
+        };
+        inside(ue.cross(ve)) && inside((u.cross(ve) + ue.cross(v)) * 0.5)
     })
 }
 
@@ -415,6 +448,10 @@ fn advance_body_inner<S: Clone>(
             "the intermediate Newton tolerance must be finite and positive",
         ));
     }
+    let turn_tan = options
+        .max_cloth_turn_deg
+        .map(cloth_turn_slope)
+        .transpose()?;
     let original = solver
         .contact
         .as_ref()
@@ -521,6 +558,7 @@ fn advance_body_inner<S: Clone>(
         rejected_newton_iterations: 0,
     };
     let mut time = 0.0;
+    let mut time_error = 0.0;
     let mut stationary_sweep_checked = false;
     let mut step = options.max_step_s.min(duration_s);
     while time < duration_s {
@@ -538,23 +576,19 @@ fn advance_body_inner<S: Clone>(
         }
         report.trials += 1;
         let remaining = duration_s - time;
-        // Land exactly on a nominal final frame instead of creating an unresolvable roundoff tail.
-        let h = if remaining <= step * (1.0 + 16.0 * f64::EPSILON) {
-            remaining
-        } else {
-            step
-        };
+        // Compensate accepted additions only. Even 24 increments of 1/24 s can
+        // leave a false 25th trial. The final subtraction rounds at the scale
+        // of the request, while the mechanical step remains the requested h.
+        let increment = step - time_error;
+        let last = remaining <= increment + 4.0 * f64::EPSILON * duration_s;
+        let h = if last { remaining } else { step };
         if h <= duration_s * 1e-12 || time + h == time {
             return Err(Refusal::new(
                 RefusalCode::NotConverged,
                 "body motion stalled; use slower, shorter pose keyframes",
             ));
         }
-        let end_time = if h == duration_s - time {
-            duration_s
-        } else {
-            time + h
-        };
+        let end_time = if last { duration_s } else { time + increment };
         let end: Vec<_> = if end_time == duration_s {
             target.to_vec()
         } else {
@@ -566,7 +600,7 @@ fn advance_body_inner<S: Clone>(
         };
         let c = work.contact.as_ref().expect("checked collider is retained");
         // A non-regular body chord is subdivided before any distance derivative runs on it.
-        if !regular_path(&c.body.vertices, &end, &triangles) {
+        if !regular_path(&c.body.vertices, &end, &triangles, None) {
             report.rejected_before_solve += 1;
             step = h * 0.5;
             continue;
@@ -672,7 +706,7 @@ fn advance_body_inner<S: Clone>(
             c.motion_bound(&work.x, &trial.x, &new_c.body.vertices, options.max_pairs)?;
         report.pairs_tested += continuous.pairs_tested as u64;
         if continuous.fraction < 1.0
-            || !regular_path(&work.x, &trial.x, &c.cloth.triangles)
+            || !regular_path(&work.x, &trial.x, &c.cloth.triangles, turn_tan)
             || new_c.first_intersection(&trial.x).is_some()
         {
             report.rejected_after_solve += 1;
@@ -690,6 +724,7 @@ fn advance_body_inner<S: Clone>(
             step = h * 0.5;
             continue;
         }
+        time_error = (end_time - time) - increment;
         time = end_time;
         let (body_kappa_n_m, self_kappa_n_m) = if new_c.adaptive_barrier().is_some() {
             (
@@ -750,6 +785,28 @@ fn advance_body_inner<S: Clone>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normal_cone_checks_the_interior_even_when_the_end_turn_is_small() {
+        let face = [[0, 1, 2]];
+        let start = [Vec3::ZERO, Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.)];
+        // Nearly a half-turn in the plane with a small lift. At the midpoint
+        // the two short edges amplify that lift into a steeply tilted normal.
+        let end = [
+            Vec3::ZERO,
+            Vec3::new(-1., 0.1, 0.1),
+            Vec3::new(-0.1, -1., 0.),
+        ];
+        let middle = std::array::from_fn::<_, 3, _>(|i| (start[i] + end[i]) * 0.5);
+        let slope = ftx_core::det::tan(30_f64.to_radians());
+        let tilt = |x: [Vec3; 3]| {
+            let n = x[1].cross(x[2]);
+            Vec3::new(n.x, n.y, 0.).norm() / n.z
+        };
+        assert!(tilt(end) < slope && tilt(middle) > slope);
+        assert!(regular_path(&start, &end, &face, None));
+        assert!(!regular_path(&start, &end, &face, Some(slope)));
+    }
 
     #[test]
     fn max_vertex_speed_never_hides_nan_velocity_as_quiet() {

@@ -7,6 +7,7 @@
 //! the desired last step and the old progress.jsonl. Output covers this segment.
 //! Append --split-next to solve the next bend interval in eight smaller steps.
 //! Resuming inside such an interval automatically finishes it in eighths.
+//! --max-cloth-turn-deg D refines rapid folds within the same body chords.
 //! Keep the standing drape's damping unless explicitly overriding its Rayleigh
 //! times with --rayleigh-membrane-s S and/or --rayleigh-bending-s S.
 //! Use ftx render NEW_DIR to inspect the endpoint seams and strain.
@@ -85,6 +86,9 @@ struct Progress {
     // They are evidence for this interval only, never inputs to a resumed solve.
     #[serde(skip_deserializing)]
     accepted_samples: Vec<Value>,
+    // Like --split-next, the substep resolution may change at a checkpoint.
+    #[serde(skip_deserializing)]
+    max_cloth_turn_deg: Option<f64>,
 }
 
 impl Progress {
@@ -209,31 +213,46 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (args, flags) = args.split_at(first_flag);
     let mut split = false;
     let mut schedule = Bend::Linear;
+    let mut max_cloth_turn_deg = None;
     let mut membrane = None;
     let mut bending = None;
     let mut flags = flags.iter();
     while let Some(arg) = flags.next() {
         let flag = arg.to_str().ok_or("expected an option")?;
-        let mut seconds = || {
+        let mut number = || {
             flags
                 .next()
                 .and_then(|s| s.to_str()?.parse::<f64>().ok())
-                .ok_or_else(|| format!("expected seconds after {flag}"))
+                .ok_or_else(|| format!("expected a number after {flag}"))
         };
         match flag {
             "--split-next" if !split => split = true,
             "--slow-bend" if schedule == Bend::Linear => schedule = Bend::Eased,
-            "--rayleigh-membrane-s" if membrane.is_none() => membrane = Some(seconds()?),
-            "--rayleigh-bending-s" if bending.is_none() => bending = Some(seconds()?),
+            "--max-cloth-turn-deg" if max_cloth_turn_deg.is_none() => {
+                let deg = number()?;
+                if !(deg > 0. && deg < 90.) {
+                    return Err(
+                        "expected a cloth turn angle strictly between 0 and 90 degrees".into(),
+                    );
+                }
+                max_cloth_turn_deg = Some(deg);
+            }
+            "--rayleigh-membrane-s" if membrane.is_none() => membrane = Some(number()?),
+            "--rayleigh-bending-s" if bending.is_none() => bending = Some(number()?),
             _ => return Err(format!("unknown or repeated option {flag}").into()),
         }
     }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--max-cloth-turn-deg D] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
                 .into(),
         );
     }
+    let options = MotionOptions {
+        max_step_s: DT,
+        max_cloth_turn_deg,
+        ..MotionOptions::default()
+    };
     let end_step = schedule.steps() + STEPS;
     let last = match args.get(5) {
         Some(n) => n.to_string_lossy().parse::<usize>()?,
@@ -386,10 +405,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     ReplayContact::new(&full.vertices, &full.triangles)?.check(&cloth[0], &scene.mesh.faces, 0)?;
     fs::create_dir(out)?;
     let mut progress = fs::File::create_new(out.join("progress.jsonl"))?;
-    let options = MotionOptions {
-        max_step_s: DT,
-        ..MotionOptions::default()
-    };
     let mut tick = start;
     while tick < last * PARTS {
         let next = next_tick(tick, split && tick == start);
@@ -439,6 +454,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             x: state.x,
             v: state.v,
             accepted_samples: samples[first_sample..].to_vec(),
+            max_cloth_turn_deg,
         };
         writeln!(progress, "{}", serde_json::to_string(&saved)?)?;
         eprintln!(
@@ -480,6 +496,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let result = json!({
         "standing_pc2_sha256": pc2_hash, "initial_step": start / PARTS,
         "initial_eighth": start % PARTS, "final_step": tick / PARTS,
+        "max_cloth_turn_deg": max_cloth_turn_deg,
         "source_flags": report["flags"], "source_gating": report["gating"],
         "source_simulation_scope": report["simulation_scope"],
         "source_damping": report["numerical"]["damping"], "motion_damping": damping,
@@ -592,10 +609,12 @@ mod tests {
             x: vec![Vec3::new(0., 1. / 3., -0.1)],
             v: vec![Vec3::new(0.04, 0., 0.)],
             accepted_samples: vec![json!({"time_s": 0.07}), json!({"time_s": 29. * TICK_S})],
+            max_cloth_turn_deg: Some(30.),
         };
         let line = serde_json::to_string(&state).unwrap();
         let record: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(record["accepted_samples"], json!(state.accepted_samples));
+        assert_eq!(record["max_cloth_turn_deg"], 30.);
         let file = format!("{line}\n{{");
         let saved = latest(file.as_bytes()).unwrap();
         assert!(saved.accepted_samples.is_empty());

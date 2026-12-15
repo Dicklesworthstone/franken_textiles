@@ -513,8 +513,18 @@ source, overrides and effective settings. Continue into a fresh directory using 
 same schedule and effective damping as the checkpoint. Appending `--split-next` samples the next
 bend interval in eighths, changing the time discretization and saving progress within the
 interval. The checkpoint counts whole intervals plus elapsed eighths. A restart inside an
-interval completes its remaining eighths automatically. Each segment's `motion.pc2` begins
-at its own initial pose. The schedule and following frame times are in `motion.json`.
+interval completes its remaining eighths automatically. For finer sampling of fast folds,
+`--max-cloth-turn-deg D` sets `MotionOptions::max_cloth_turn_deg` for this segment
+(strictly between 0° and 90°, absent by default). This checks each cloth face's normal
+against its substep start along the entire linear chord. If the quadratic normal's
+control vectors cannot establish the bound, the solver retries a shorter physical step
+on the same prescribed body path, subject to the existing work and sample budgets.
+This can introduce extra solves even for a smooth turn. It changes time resolution,
+leaving material parameters unchanged. Each checkpoint and segment records the option.
+Material studies accept the same optional `max_cloth_turn_deg` in `ftx-drape-motion/1`.
+It participates in the path identity and appears in the motion result only when supplied.
+Each segment's `motion.pc2` begins at its own initial pose. The schedule and following
+frame times are in `motion.json`.
 Run `ftx render NEW_DIR` for the endpoint seam and strain views. Both OBJs use
 the same final positions and faces. Strain uses the flat cut as its reference.
 Partial poses and insufficient rest are reported

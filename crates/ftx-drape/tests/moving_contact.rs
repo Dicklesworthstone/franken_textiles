@@ -150,6 +150,91 @@ fn sliding_patch(mu: f64, fixed_height: bool) -> Solver {
 }
 
 #[test]
+fn rapid_turns_refine_the_solve_and_a_late_refusal_rolls_it_back() {
+    let mut s = sliding_patch(0.0, false);
+    for p in &mut s.x {
+        p.z = 0.1;
+    }
+    s.v[2].z = 2.;
+    let target = s.contact.as_ref().unwrap().body.vertices.clone();
+    let options = MotionOptions {
+        max_cloth_turn_deg: Some(6.0),
+        ..MotionOptions::default()
+    };
+    let before = format!("{s:?}");
+    for limit in [0., -5., 90., 180., f64::NAN, f64::INFINITY] {
+        let bad = MotionOptions {
+            max_cloth_turn_deg: Some(limit),
+            ..options
+        };
+        let error = advance_body(&mut s, &target, 0.01, bad).unwrap_err();
+        assert_eq!(error.code, RefusalCode::OutOfRange);
+    }
+    let tight = MotionOptions {
+        max_sample_vertices: s.x.len() + target.len(),
+        ..options
+    };
+    let err = advance_body(&mut s, &target, 0.01, tight).unwrap_err();
+    assert_eq!(err.code, RefusalCode::BudgetExceeded);
+    assert_eq!(format!("{s:?}"), before);
+
+    let normal = |x: &[Vec3]| (x[1] - x[0]).cross(x[2] - x[0]);
+    let cosine = |a: Vec3, b: Vec3| a.dot(b) / (a.norm() * b.norm());
+    let threshold = ftx_core::det::cos(6_f64.to_radians());
+    let mut previous = normal(&s.x);
+    let coarse = advance_body(&mut s.clone(), &target, 0.01, MotionOptions::default()).unwrap();
+    assert_eq!(coarse.samples.len(), 1);
+    assert!(cosine(previous, normal(&coarse.samples[0].cloth)) < threshold);
+    let refined = advance_body_carried(&mut s, &target, 0.01, options, 0.1).unwrap();
+    assert!(refined.rejected_after_solve > 0);
+    assert!(refined.samples.len() > 1);
+    for sample in &refined.samples {
+        let next = normal(&sample.cloth);
+        assert!(cosine(previous, next) >= threshold);
+        assert!(sample.solve.converged);
+        previous = next;
+    }
+    assert_eq!(refined.samples.last().unwrap().time_s, 0.01);
+    assert_eq!(refined.samples.last().unwrap().cloth, s.x);
+    assert_ne!(s.x, coarse.samples[0].cloth);
+}
+
+#[test]
+fn nominal_frame_rates_do_not_spend_a_trial_on_a_roundoff_tail() {
+    for hz in [24, 60, 90, 120, 144, 240] {
+        let mut s = sliding_patch(0.0, true);
+        let target = s.contact.as_ref().unwrap().body.vertices.clone();
+        let options = MotionOptions {
+            max_step_s: 1.0 / hz as f64,
+            max_trials: hz,
+            ..MotionOptions::default()
+        };
+        let report = advance_body(&mut s, &target, 1.0, options).unwrap();
+        assert_eq!(report.trials, hz);
+        assert_eq!(report.samples.len(), hz);
+        assert_eq!(report.samples.last().unwrap().time_s, 1.0);
+        // A real tail is a separate solve, even when too short for a display frame.
+        let duration = 1.0 + 1e-6;
+        let before = format!("{s:?}");
+        let err = advance_body(&mut s, &target, duration, options).unwrap_err();
+        assert_eq!(err.code, RefusalCode::BudgetExceeded);
+        assert_eq!(format!("{s:?}"), before);
+        let report = advance_body(
+            &mut s,
+            &target,
+            duration,
+            MotionOptions {
+                max_trials: hz + 1,
+                ..options
+            },
+        )
+        .unwrap();
+        assert_eq!(report.samples.len(), hz + 1);
+        assert_eq!(report.samples.last().unwrap().time_s, duration);
+    }
+}
+
+#[test]
 fn motion_speed_samples_retain_instantaneous_velocity_under_both_integrators() {
     use ftx_drape::TimeIntegrator;
 

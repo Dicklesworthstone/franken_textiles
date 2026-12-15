@@ -142,6 +142,13 @@ pub struct Request {
     pub keyframes: Vec<Keyframe>,
     /// Maximum time per accepted implicit substep (s), not a rendering frame rate.
     pub max_step_s: f64,
+    /// Optional cloth-normal turn bound per accepted substep, strictly between 0 and 90 degrees.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "specified_number"
+    )]
+    pub max_cloth_turn_deg: Option<f64>,
     /// Total attempted substeps across the entire trajectory, including subdivisions, 1..=512.
     pub max_trials: usize,
     /// Maximum candidate pairs in each continuous-collision query, 1..=1000000.
@@ -158,7 +165,7 @@ pub struct Request {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "carry_radius"
+        deserialize_with = "specified_number"
     )]
     pub carry_radius_m: Option<f64>,
     /// Optional prescribed world-space air velocity in m/s for each original keyframe interval.
@@ -186,7 +193,7 @@ pub struct Request {
 }
 
 // A supplied null must not silently discard an authored numerical policy.
-fn carry_radius<'de, D: serde::Deserializer<'de>>(
+fn specified_number<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<f64>, D::Error> {
     f64::deserialize(deserializer).map(Some)
@@ -254,6 +261,9 @@ impl Request {
             return Err(invalid(
                 "invalid motion schema, keyframe count or work/sample limits",
             ));
+        }
+        if let Some(deg) = self.max_cloth_turn_deg {
+            crate::motion::cloth_turn_slope(deg)?;
         }
         if self
             .carry_radius_m
@@ -702,6 +712,7 @@ fn evaluate_path(
             max_trials: remaining_trials,
             max_pairs: request.max_pairs,
             max_sample_vertices: remaining_vertices,
+            max_cloth_turn_deg: request.max_cloth_turn_deg,
             intermediate_tol: None,
         };
         let report = if coupled {
@@ -915,6 +926,9 @@ fn evaluate_path(
         "fit_claim":false,"settledness_claim":false,
         "thermal_basis":"Independent steady endpoint snapshots, not transient temperatures or heat during motion.",
         "scope":"Prescribed piecewise-linear body-vertex motion from the computed initial drape. All accepted substeps are retained; no independent restarts or empirical ride-up/fit claim. Body self-intersection is not certified."});
+    if let Some(deg) = request.max_cloth_turn_deg {
+        result["max_cloth_turn_deg"] = json!(deg);
+    }
     if let Some(radius) = request.carry_radius_m {
         result["carry_radius_m"] = json!(radius);
     }
@@ -1034,7 +1048,7 @@ mod tests {
     use crate::{PartFrame, scene::PartFrames};
 
     #[test]
-    fn carried_start_policy_preserves_omission_and_refuses_invalid_authored_values() {
+    fn motion_policies_preserve_omission_and_refuse_invalid_authored_values() {
         let encoded = json!({
             "schema": "ftx-drape-motion/1",
             "keyframes": [{"time_s": 0.002, "arm_abduction_deg": 35.0}],
@@ -1049,9 +1063,18 @@ mod tests {
         let omitted_sha256 = hash(&request).unwrap();
         for malformed in [Value::Null, json!("0.02"), json!([0.02]), json!({})] {
             let mut value = encoded.clone();
+            value["max_cloth_turn_deg"] = malformed.clone();
+            assert!(serde_json::from_value::<Request>(value).is_err());
+            let mut value = encoded.clone();
             value["carry_radius_m"] = malformed;
             assert!(serde_json::from_value::<Request>(value).is_err());
         }
+        for deg in [0., -1., 90., f64::INFINITY, f64::NAN] {
+            request.max_cloth_turn_deg = Some(deg);
+            let error = request.validate().unwrap_err();
+            assert!(error.message.contains("max_cloth_turn_deg"));
+        }
+        request.max_cloth_turn_deg = None;
         for radius in [0.0, -0.01, 0.1000000001, f64::NAN, f64::INFINITY] {
             request.carry_radius_m = Some(radius);
             let error = request.validate().unwrap_err();
@@ -1792,6 +1815,7 @@ mod tests {
             "max_trials": 16,
             "max_pairs": 100000,
             "max_sample_vertices": 5 * count,
+            "max_cloth_turn_deg": 30.0,
             "air_velocity_schedule_m_s": [first_wind, second_wind]
         }))
         .unwrap();
@@ -1801,6 +1825,29 @@ mod tests {
             .map(|z| vertices.iter().map(|p| *p + Vec3::new(0., 0., z)).collect())
             .collect();
         let path = Path::new(&request, body.collision, endpoints.clone()).unwrap();
+        // The nominal budget fits exactly. An extremely fine resolution needs
+        // extra solves, so a successful run here would mean the policy was lost.
+        let mut fine = request.clone();
+        fine.max_cloth_turn_deg = Some(1e-9);
+        fine.max_trials = 4;
+        let fine_path = Path::new(&fine, body.collision, endpoints.clone()).unwrap();
+        let error = evaluate(
+            &fine,
+            &fine_path,
+            &scenario,
+            &body,
+            &mut run,
+            &mut heat::Budget::default(),
+            None,
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ftx_core::RefusalCode::BudgetExceeded);
+        assert_eq!(format!("{:?}", run.scene.solver), format!("{original:?}"));
+        let mut changed = request.clone();
+        changed.max_cloth_turn_deg = None;
+        assert!(path.validate_for(&changed, &body).is_err());
         let mut changed = request.clone();
         changed.air_velocity_schedule_m_s.as_mut().unwrap()[1][0] += 0.25;
         assert!(path.validate_for(&changed, &body).is_err());
@@ -1816,6 +1863,7 @@ mod tests {
             max_trials: 16,
             max_pairs: 100000,
             max_sample_vertices: 2 * count,
+            max_cloth_turn_deg: request.max_cloth_turn_deg,
             intermediate_tol: None,
         };
         let mut expected = original.clone();
@@ -1855,6 +1903,7 @@ mod tests {
         assert_eq!(run.scene.solver.v, expected.v);
         assert_eq!(run.scene.solver.damping, expected.damping);
         assert_eq!(format!("{:?}", run.scene.solver), format!("{expected:?}"));
+        assert_eq!(result["max_cloth_turn_deg"], 30.);
         assert_eq!(
             result.get("carry_radius_m"),
             carry_radius_m.map(|r| json!(r)).as_ref()
@@ -1984,6 +2033,7 @@ mod tests {
             max_trials: 16,
             max_pairs: 100000,
             max_sample_vertices: 2 * count,
+            max_cloth_turn_deg: None,
             intermediate_tol: None,
         };
         let mut expected = original.clone();
