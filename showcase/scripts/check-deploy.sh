@@ -76,7 +76,8 @@ for (const [flavor, dir] of [["serial", "/workbench/pkg"], ["threads", "/workben
     const m = JSON.parse(await download(path));
     if (m.schema !== "ftx-wasm-manifest/1" || m.flavor !== flavor || m.wasm_interface_stamp !== stamp)
       throw Error(`expected ftx-wasm-manifest/1 ${flavor} ${stamp}, got ${m.schema} ${m.flavor} ${m.wasm_interface_stamp}`);
-    if (!/^[0-9a-f]{40}$/.test(m.git_commit)) throw Error("invalid git_commit " + m.git_commit);
+    if (typeof m.git_commit !== "string" || !/^[0-9a-f]{40}$/.test(m.git_commit))
+      throw Error("invalid git_commit " + JSON.stringify(m.git_commit));
     revision ??= m.git_commit;
     if (m.git_commit !== revision) fail(path, `expected commit ${revision}, got ${m.git_commit}`);
     console.log("build", path, m.git_commit);
@@ -92,7 +93,9 @@ for (const [flavor, dir] of [["serial", "/workbench/pkg"], ["threads", "/workben
           throw Error("decompressed bytes differ from raw Wasm");
         if (key === "js") {
           const glue = bytes.toString("utf8");
-          if (flavor !== "simd128" && !/^\s+ensure_motion_self_contact\(/m.test(glue))
+          // Inspect the generated class without executing downloaded code.
+          const session = glue.match(/^export class WebDrapeSession \{([\s\S]*?)^\}/m)?.[1] ?? "";
+          if (flavor !== "simd128" && !/^ +ensure_motion_self_contact\(/m.test(session))
             fail(url, "missing WebDrapeSession.ensure_motion_self_contact");
           if (flavor === "serial") {
             for (const sym of ["wasm_interface_stamp", "material_bench_kit", "material_bench_check_design", "material_bench_ingest", "nedo_determinism_digest_json", "fold_up_configured"])

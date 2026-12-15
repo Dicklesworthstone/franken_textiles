@@ -184,6 +184,7 @@ test("check-deploy.sh passes on valid mock site and fails closed on stale stamp,
     [{ mixed: true }, /live\/engine\/wasm\/manifest\.json expected commit a{40}, got b{40}/],
     [{}, /pkg\/manifest\.json expected commit c{40}, got a{40}/, "c".repeat(40)],
     [{ jsBody: GOOD_JS.replace("ensure_motion_self_contact", "old_method") }, /pkg-threads\/ftx_wasm\.js missing WebDrapeSession\.ensure_motion_self_contact/],
+    [{ jsBody: GOOD_JS.replace("WebDrapeSession", "OtherSession") }, /pkg\/ftx_wasm\.js missing WebDrapeSession\.ensure_motion_self_contact/],
     [{ htmlWindow: true }, /FAIL  SHA-256 \/exhibits\/bolero\.fp32z/],
   ]) {
     const { server, url } = await startMockSite(options);
