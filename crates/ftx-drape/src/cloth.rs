@@ -33,7 +33,9 @@ use crate::sparse::advanced::{
     Precond, SteihaugConfig, eisenstat_walker, ilu0_spd_shifted, steihaug_cg,
 };
 use crate::sparse::precond::{PcgFailure, pcg, pcg_matvec, pcg_matvec_inexact_spd};
-use crate::sparse::{Coo, Csr, CsrFill, LdltFactor, LdltOptions, SymbolicLdlt, amd_order};
+use crate::sparse::{
+    Coo, Csr, CsrFill, CsrPattern, LdltFactor, LdltOptions, SymbolicLdlt, amd_order,
+};
 use crate::vbd::{
     MAX_COARSE_BLOCKS, VbdStructure, dense_cholesky_solve, sym3_inv_sqrt_spd, sym3_matvec,
     sym3_solve_spd,
@@ -1291,9 +1293,11 @@ pub struct Solver {
     accel_initialized: bool,
     free: Vec<Option<usize>>,
     nfree: usize,
-    symbolic: Option<SymbolicLdlt>,
+    // Trials read these large caches and replace them wholesale on refactorization.
+    // Sharing them leaves the accepted factor intact when a trial is discarded.
+    symbolic: Option<Arc<SymbolicLdlt>>,
     /// The Hessian pattern used by the current symbolic analysis.
-    pattern: Option<Csr>,
+    pattern: Option<Arc<CsrPattern>>,
     /// Whether `pattern` / `symbolic` / `fill_slots` omits non-woven 2-ring knit patch blocks.
     pattern_skip_knit_wings: bool,
     /// Per-patch bitmask of off-diagonal pairs split out of `M` when `pattern_skip_knit_wings` is
@@ -1308,7 +1312,7 @@ pub struct Solver {
     element_slots: Option<std::sync::Arc<FillSlots>>,
     cached_panel_count: usize,
     /// The last positive-definite factorization, the preconditioner for [`Solver::pcg_iters`].
-    precond: Option<LdltFactor>,
+    precond: Option<Arc<LdltFactor>>,
     // Per-triangle, accepted physical memory; trial evaluations never mutate it.
     relaxation: Option<relaxation::Field>,
     // Per-source-panel permanent curvature. Accepted together with all other material memory.
@@ -1432,7 +1436,7 @@ impl Sink {
 /// lists, and is used only while all three still match the ones it was built from.
 #[derive(Debug)]
 struct FillSlots {
-    pattern: Csr,
+    pattern: Arc<CsrPattern>,
     free: Vec<Option<usize>>,
     counts: [usize; 4],
     layout: Vec<usize>,
@@ -1570,7 +1574,7 @@ impl FillSlots {
             GatherPlan { first, sources }
         };
         Some(FillSlots {
-            pattern: pattern.clone(),
+            pattern: Arc::clone(pattern.pattern()),
             free: free.clone(),
             counts: solver.element_counts(),
             layout: Self::layout(m, skip_knit_wings, split_masks).collect(),
@@ -1879,12 +1883,16 @@ impl Solver {
         self.forget_reused_factor();
         self.reset_acceleration();
         self.fill_slots = None;
-        self.element_slots = if self.dynamic_contact() {
-            FillSlots::build(self, &self.element_blocks_pattern(), false, &[])
-                .map(std::sync::Arc::new)
-        } else {
-            None
-        };
+        if !self.dynamic_contact() {
+            self.element_slots = None;
+        } else if !self
+            .element_slots
+            .as_ref()
+            .is_some_and(|s| s.fits(self, false, &[]))
+        {
+            self.element_slots =
+                FillSlots::build(self, &self.element_blocks_pattern(), false, &[]).map(Arc::new);
+        }
     }
 
     fn dynamic_contact(&self) -> bool {
@@ -2200,7 +2208,7 @@ impl Solver {
         })?;
         let sol = factor.solve(rhs);
         if factor.inertia().negative == 0 {
-            self.precond = Some(factor);
+            self.precond = Some(Arc::new(factor));
         } else {
             self.precond = None;
         }
@@ -2719,15 +2727,13 @@ impl Solver {
         let plan = if self_contact {
             self.element_slots.as_deref()
         } else {
-            self.fill_slots.as_deref().filter(|s| {
-                self.pattern
-                    .as_ref()
-                    .is_some_and(|p| s.pattern.same_structure(p))
-            })
+            self.fill_slots
+                .as_deref()
+                .filter(|s| self.pattern.as_ref() == Some(&s.pattern))
         }
         .filter(|s| s.fits(self, split_knit_wings, split_masks));
         let mut sink = match plan {
-            Some(s) => Sink::Fill(CsrFill::new(&s.pattern)),
+            Some(s) => Sink::Fill(CsrFill::from_pattern(&s.pattern)),
             None => Sink::Coo(Coo::new(self.nfree, self.nfree)),
         };
         let (n_membranes, n_hinges, n_patches) = (
@@ -2751,7 +2757,21 @@ impl Solver {
             if project_elements && !psd {
                 project_psd_translation_free(hess, dofs.len());
             }
-            // The same loop twice, so the search-free path costs no branch per entry.
+            // A full slot list means every local coordinate is free. Scatter the
+            // contiguous Hessian without rechecking two free indices per entry.
+            if let Some(slots) = slots
+                && slots.len() == n * n
+                && let Sink::Fill(fill) = sink
+            {
+                for a in 0..n {
+                    let fa = self.free[3 * dofs[a / 3] + a % 3].expect("full free block");
+                    g[fa] += grad[a];
+                }
+                for (&slot, &val) in slots.iter().zip(hess.iter()) {
+                    fill.add_at(slot, if scale != 1.0 { val * scale } else { val });
+                }
+                return;
+            }
             if let Some(slots) = slots {
                 let mut next = 0;
                 for a in 0..n {
@@ -3196,18 +3216,9 @@ impl Solver {
             }
         }
         if let Some(blocks) = blocks {
-            // Insertion shifts slots, so it must follow the last fixed-slot update.
-            // Only the contact terms still need row lookups, in original block order.
-            if self_contact && let Sink::Fill(fill) = &mut sink {
-                let mut coupled = Vec::new();
-                for block in blocks.iter() {
-                    let free = block.dofs.iter().filter_map(|&(v, k)| self.free[3 * v + k]);
-                    for a in free.clone() {
-                        coupled.extend(free.clone().map(|b| (a, b)));
-                    }
-                }
-                fill.include_entries(&mut coupled);
-            }
+            // Body contact and most local pair entries already have cloth slots.
+            // Only new inter-element couplings need sorting and insertion.
+            let mut pending = Vec::new();
             // Mollified edge pairs carry their full, indefinite Hessian and are projected here; the
             // Gauss–Newton barrier and friction blocks are PSD already. Self-contact blocks may
             // couple all four moving vertices across previously unrelated elements.
@@ -3224,9 +3235,27 @@ impl Solver {
                     g[fa] += block.grad[ia];
                     for (ib, &(vb, kb)) in block.dofs.iter().enumerate() {
                         if let Some(fb) = self.free[3 * vb + kb] {
-                            sink.push(fa, fb, block.hess[ia * m + ib]);
+                            let value = block.hess[ia * m + ib];
+                            if self_contact && let Sink::Fill(fill) = &mut sink {
+                                if !fill.try_add(fa, fb, value) {
+                                    pending.push((fa, fb, value));
+                                }
+                            } else {
+                                sink.push(fa, fb, value);
+                            }
                         }
                     }
+                }
+            }
+            // A given position is either always present or always pending. Sort
+            // only the keys so each sum still receives terms in original order.
+            if !pending.is_empty()
+                && let Sink::Fill(fill) = &mut sink
+            {
+                let mut coupled = pending.iter().map(|&(a, b, _)| (a, b)).collect();
+                fill.include_entries(&mut coupled);
+                for (a, b, value) in pending {
+                    fill.add(a, b, value);
                 }
             }
         }
@@ -3565,7 +3594,7 @@ impl Solver {
         skip_knit_wings: bool,
     ) -> Result<&SymbolicLdlt, Refusal> {
         if self.pattern_skip_knit_wings != skip_knit_wings
-            || self.pattern.as_ref().is_some_and(|p| !p.same_structure(a))
+            || self.pattern.as_ref().is_some_and(|p| p != a.pattern())
         {
             self.symbolic = None;
             self.pattern = None;
@@ -3639,9 +3668,9 @@ impl Solver {
                     format!("symbolic analysis failed: {e}"),
                 )
             })?;
-            self.symbolic = Some(s);
+            self.symbolic = Some(Arc::new(s));
             // Body-only assemblies fill this in place; self-contact compares the next pattern.
-            self.pattern = Some(a.clone());
+            self.pattern = Some(Arc::clone(a.pattern()));
             self.pattern_skip_knit_wings = skip_knit_wings;
             self.fill_slots = if self.dynamic_contact() {
                 None
@@ -3650,7 +3679,7 @@ impl Solver {
             };
         }
         self.symbolic
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| Refusal::new(RefusalCode::NotConverged, "no symbolic analysis"))
     }
 
@@ -5697,7 +5726,7 @@ impl Solver {
             let p = factor.solve(&b);
             self.last_timing.precond_solve_ms += timing_elapsed_ms(t);
             if self.pcg_iters > 0 {
-                self.precond = Some(factor);
+                self.precond = Some(Arc::new(factor));
             } else if projected {
                 *local_precond = Some((factor, 0));
             }
@@ -5757,7 +5786,7 @@ impl Solver {
                         p
                     };
                     if self.pcg_iters > 0 {
-                        self.precond = Some(factor);
+                        self.precond = Some(Arc::new(factor));
                     } else {
                         *local_precond = Some((factor, 0));
                     }
@@ -5770,7 +5799,7 @@ impl Solver {
                     let p = factor.solve(&b);
                     ps_cell.set(ps_cell.get() + timing_elapsed_ms(t));
                     if self.pcg_iters > 0 {
-                        self.precond = Some(factor);
+                        self.precond = Some(Arc::new(factor));
                     } else {
                         *local_precond = Some((factor, 0));
                     }
@@ -5800,7 +5829,7 @@ impl Solver {
             Ok((p, pcg_rep)) => {
                 rep.pcg_iterations += pcg_rep.iters;
                 if self.pcg_iters > 0 {
-                    self.precond = Some(factor);
+                    self.precond = Some(Arc::new(factor));
                 }
                 Ok(Some(p))
             }
@@ -5814,7 +5843,7 @@ impl Solver {
                     rep.knit_precond_fallbacks += 1;
                     let p = factor.solve(&b);
                     if self.pcg_iters > 0 {
-                        self.precond = Some(factor);
+                        self.precond = Some(Arc::new(factor));
                     } else {
                         *local_precond = Some((factor, 0));
                     }
@@ -6136,7 +6165,7 @@ impl Solver {
                 self.last_timing.last_l_nnz = f.stats().nnz_l;
                 let p = f.solve(&b);
                 if self.pcg_iters > 0 {
-                    self.precond = Some(f);
+                    self.precond = Some(Arc::new(f));
                 }
                 Some(p)
             }
@@ -7855,6 +7884,36 @@ mod self_contact_tests {
     }
 
     #[test]
+    fn trial_shares_immutable_factors_but_rebinding_only_keeps_the_element_plan() {
+        let mut s = layers(false);
+        let params = s.contact.as_ref().unwrap().self_contact_params().unwrap();
+        let (_, h) = s.assemble(&s.x, Some((&s.x, 0.01)), true);
+        let rhs = vec![1.; s.nfree];
+        let original = s.factor_and_solve_exact(&h, &rhs).unwrap();
+        let trial = s.clone();
+        assert!(Arc::ptr_eq(
+            s.precond.as_ref().unwrap(),
+            trial.precond.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            s.symbolic.as_ref().unwrap(),
+            trial.symbolic.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            s.pattern.as_ref().unwrap(),
+            trial.pattern.as_ref().unwrap()
+        ));
+        let rebound = trial.with_self_contact(params).unwrap();
+        assert!(rebound.precond.is_none() && rebound.symbolic.is_none());
+        assert!(rebound.pattern.is_none());
+        assert!(Arc::ptr_eq(
+            s.element_slots.as_ref().unwrap(),
+            rebound.element_slots.as_ref().unwrap()
+        ));
+        assert_eq!(s.cached_factor_solve(&rhs).unwrap(), original);
+    }
+
+    #[test]
     fn changing_contact_couplings_match_fresh_triplets_bit_for_bit() {
         for pinned in [false, true] {
             let s = layers(pinned);
@@ -7890,7 +7949,11 @@ mod self_contact_tests {
         }
         let rep = s.step(0.002).unwrap();
         assert!(rep.converged, "{rep:?}");
-        assert!(!s.pattern.as_ref().unwrap().row(0).0.iter().any(|&v| v >= 3));
+        let across_layers = |solver: &Solver| {
+            let pattern = solver.pattern.as_ref().unwrap();
+            pattern.columns(0).iter().any(|&v| v >= 3)
+        };
+        assert!(!across_layers(&s));
         let mut coupled = false;
         for _ in 0..12 {
             let rep = s.step(0.002).unwrap();
@@ -7902,7 +7965,7 @@ mod self_contact_tests {
                 (centroid - 0.003).abs() < 1e-9,
                 "unbalanced self-contact force"
             );
-            coupled |= s.pattern.as_ref().unwrap().row(0).0.iter().any(|&v| v >= 3);
+            coupled |= across_layers(&s);
         }
         assert!(
             coupled,
@@ -8405,10 +8468,8 @@ mod strategy_and_integrator_tests {
         assert!(actual.1 == fresh.1, "stale local Hessian destinations");
     }
 
-    /// With the `parallel` feature and a slot plan, the membrane and hinge entries are gathered slot
-    /// by slot on rayon's pool. The gradient and every matrix entry are the triplet assembly's bits,
-    /// on a compressed, curved sheet (projected membranes) under implicit Euler.
-    #[cfg(feature = "parallel")]
+    /// Serial scatter and parallel gather both preserve the triplet assembly's bits on
+    /// a compressed, curved sheet with pinned and fully free elements.
     #[test]
     fn gathered_assembly_equals_the_triplet_assembly_bit_for_bit() {
         let (rest, tris) = grid(0.4, 0.3, 40, 30, Vec2::ZERO);

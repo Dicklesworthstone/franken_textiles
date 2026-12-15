@@ -13,6 +13,8 @@ pub mod advanced;
 pub mod direct;
 pub mod precond;
 
+use std::sync::Arc;
+
 pub use direct::{
     DirectOrdering, FactorStats, Inertia, LdltError, LdltFactor, LdltOptions, SymbolicLdlt,
     amd_order,
@@ -91,10 +93,12 @@ impl Coo {
             row_ptr[r + 1] += row_ptr[r];
         }
         Csr {
-            nrows: self.nrows,
-            ncols: self.ncols,
-            row_ptr,
-            col_idx,
+            pattern: Arc::new(CsrPattern {
+                nrows: self.nrows,
+                ncols: self.ncols,
+                row_ptr,
+                col_idx,
+            }),
             vals,
         }
     }
@@ -135,9 +139,16 @@ impl CsrFill {
     /// The pattern of `pattern`, every value −0.0.
     #[must_use]
     pub fn new(pattern: &Csr) -> CsrFill {
-        let mut csr = pattern.clone();
-        csr.vals.fill(-0.0);
-        CsrFill { csr }
+        Self::from_pattern(&pattern.pattern)
+    }
+
+    pub(crate) fn from_pattern(pattern: &Arc<CsrPattern>) -> CsrFill {
+        CsrFill {
+            csr: Csr {
+                pattern: Arc::clone(pattern),
+                vals: vec![-0.0; pattern.col_idx.len()],
+            },
+        }
     }
 
     /// Adds `val` at (row, col).
@@ -145,11 +156,19 @@ impl CsrFill {
     /// # Panics
     /// When (row, col) is not in the pattern (a mis-indexed element is a programmer error).
     pub fn add(&mut self, row: usize, col: usize, val: f64) {
-        let (lo, hi) = (self.csr.row_ptr[row], self.csr.row_ptr[row + 1]);
-        let k = self.csr.col_idx[lo..hi]
-            .binary_search(&col)
-            .unwrap_or_else(|_| panic!("csr fill: ({row},{col}) is not in the pattern"));
-        self.csr.vals[lo + k] += val;
+        assert!(
+            self.try_add(row, col, val),
+            "csr fill: ({row},{col}) is not in the pattern"
+        );
+    }
+
+    /// Accumulate an existing entry, leaving a missing coupling for late insertion.
+    pub(crate) fn try_add(&mut self, row: usize, col: usize, val: f64) -> bool {
+        let Some(slot) = self.csr.position(row, col) else {
+            return false;
+        };
+        self.add_at(slot, val);
+        true
     }
 
     /// Adds `val` at `slot`, the position of an entry in the pattern's value array (as returned by
@@ -184,14 +203,31 @@ impl CsrFill {
 /// Compressed sparse row; within each row, column indices are strictly ascending.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Csr {
+    pattern: Arc<CsrPattern>,
+    vals: Vec<f64>,
+}
+
+// Slots and symbolic factors depend only on these indices. New contacts
+// replace the pattern in one matrix without changing any other assembly.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CsrPattern {
     nrows: usize,
     ncols: usize,
     row_ptr: Vec<usize>,
     col_idx: Vec<usize>,
-    vals: Vec<f64>,
+}
+
+impl CsrPattern {
+    pub(crate) fn columns(&self, row: usize) -> &[usize] {
+        &self.col_idx[self.row_ptr[row]..self.row_ptr[row + 1]]
+    }
 }
 
 impl Csr {
+    pub(crate) fn pattern(&self) -> &Arc<CsrPattern> {
+        &self.pattern
+    }
+
     /// Builds from raw parts, validating the canonical invariant.
     ///
     /// # Panics
@@ -226,10 +262,12 @@ impl Csr {
             }
         }
         Csr {
-            nrows,
-            ncols,
-            row_ptr,
-            col_idx,
+            pattern: Arc::new(CsrPattern {
+                nrows,
+                ncols,
+                row_ptr,
+                col_idx,
+            }),
             vals,
         }
     }
@@ -238,10 +276,12 @@ impl Csr {
     #[must_use]
     pub fn identity(n: usize) -> Csr {
         Csr {
-            nrows: n,
-            ncols: n,
-            row_ptr: (0..=n).collect(),
-            col_idx: (0..n).collect(),
+            pattern: Arc::new(CsrPattern {
+                nrows: n,
+                ncols: n,
+                row_ptr: (0..=n).collect(),
+                col_idx: (0..n).collect(),
+            }),
             vals: vec![1.0; n],
         }
     }
@@ -249,13 +289,13 @@ impl Csr {
     /// Rows.
     #[must_use]
     pub fn nrows(&self) -> usize {
-        self.nrows
+        self.pattern.nrows
     }
 
     /// Columns.
     #[must_use]
     pub fn ncols(&self) -> usize {
-        self.ncols
+        self.pattern.ncols
     }
 
     /// Stored nonzeros.
@@ -267,28 +307,25 @@ impl Csr {
     /// Where (row, col) is stored in the value array, or `None` when it is not in the pattern.
     #[must_use]
     pub fn position(&self, row: usize, col: usize) -> Option<usize> {
-        let (lo, hi) = (*self.row_ptr.get(row)?, *self.row_ptr.get(row + 1)?);
-        self.col_idx[lo..hi]
-            .binary_search(&col)
-            .ok()
-            .map(|k| lo + k)
+        if row >= self.nrows() {
+            return None;
+        }
+        let k = self.pattern.columns(row).binary_search(&col).ok()?;
+        Some(self.pattern.row_ptr[row] + k)
     }
 
     /// Whether `other` has the same dimensions and the same entries in the same positions (values
     /// are not compared).
     #[must_use]
     pub fn same_structure(&self, other: &Csr) -> bool {
-        self.nrows == other.nrows
-            && self.ncols == other.ncols
-            && self.row_ptr == other.row_ptr
-            && self.col_idx == other.col_idx
+        self.pattern == other.pattern
     }
 
     /// One row's (columns, values).
     #[must_use]
     pub fn row(&self, r: usize) -> (&[usize], &[f64]) {
-        let span = self.row_ptr[r]..self.row_ptr[r + 1];
-        (&self.col_idx[span.clone()], &self.vals[span])
+        let span = self.pattern.row_ptr[r]..self.pattern.row_ptr[r + 1];
+        (&self.pattern.col_idx[span.clone()], &self.vals[span])
     }
 
     /// This matrix's pattern with the positions `extra` added (sorted and deduplicated in place), every
@@ -305,11 +342,12 @@ impl Csr {
     }
 
     fn insert_entries(&mut self, extra: &mut Vec<(usize, usize)>) {
+        let old = &self.pattern;
         extra.sort_unstable();
         extra.dedup();
         assert!(
-            extra.last().is_none_or(|&(r, _)| r < self.nrows)
-                && extra.iter().all(|&(_, c)| c < self.ncols),
+            extra.last().is_none_or(|&(r, _)| r < old.nrows)
+                && extra.iter().all(|&(_, c)| c < old.ncols),
             "an extra entry lies outside the matrix"
         );
         // Most contact blocks already lie in the element stencil. Copy whole
@@ -317,33 +355,37 @@ impl Csr {
         let mut missing = extra
             .iter()
             .filter_map(|&(r, c)| {
-                let k = self.row(r).0.binary_search(&c).err()?;
-                Some((r, c, self.row_ptr[r] + k))
+                let k = old.columns(r).binary_search(&c).err()?;
+                Some((r, c, old.row_ptr[r] + k))
             })
             .peekable();
         if missing.peek().is_none() {
             return;
         }
-        let mut row_ptr = Vec::with_capacity(self.nrows + 1);
+        let mut row_ptr = Vec::with_capacity(old.nrows + 1);
         let mut cols = Vec::with_capacity(self.nnz() + extra.len());
         let mut vals = Vec::with_capacity(cols.capacity());
         let mut start = 0;
         for (r, c, end) in missing {
             while row_ptr.len() <= r {
-                row_ptr.push(self.row_ptr[row_ptr.len()] + (cols.len() - start));
+                row_ptr.push(old.row_ptr[row_ptr.len()] + (cols.len() - start));
             }
-            cols.extend_from_slice(&self.col_idx[start..end]);
+            cols.extend_from_slice(&old.col_idx[start..end]);
             vals.extend_from_slice(&self.vals[start..end]);
             cols.push(c);
             vals.push(-0.0);
             start = end;
         }
         let added = cols.len() - start;
-        row_ptr.extend(self.row_ptr[row_ptr.len()..].iter().map(|p| p + added));
-        cols.extend_from_slice(&self.col_idx[start..]);
+        row_ptr.extend(old.row_ptr[row_ptr.len()..].iter().map(|p| p + added));
+        cols.extend_from_slice(&old.col_idx[start..]);
         vals.extend_from_slice(&self.vals[start..]);
-        self.row_ptr = row_ptr;
-        self.col_idx = cols;
+        self.pattern = Arc::new(CsrPattern {
+            nrows: old.nrows,
+            ncols: old.ncols,
+            row_ptr,
+            col_idx: cols,
+        });
         self.vals = vals;
     }
 
@@ -360,8 +402,8 @@ impl Csr {
     /// # Panics
     /// On mismatched lengths.
     pub fn spmv(&self, x: &[f64], y: &mut [f64]) {
-        assert_eq!(x.len(), self.ncols, "spmv: x length must equal ncols");
-        assert_eq!(y.len(), self.nrows, "spmv: y length must equal nrows");
+        assert_eq!(x.len(), self.ncols(), "spmv: x length must equal ncols");
+        assert_eq!(y.len(), self.nrows(), "spmv: y length must equal nrows");
         for (r, out) in y.iter_mut().enumerate() {
             let (cols, vals) = self.row(r);
             let mut acc = 0.0f64;
@@ -375,11 +417,11 @@ impl Csr {
     /// Dense expansion (tests).
     #[must_use]
     pub fn to_dense(&self) -> Vec<f64> {
-        let mut d = vec![0.0; self.nrows * self.ncols];
-        for r in 0..self.nrows {
+        let mut d = vec![0.0; self.nrows() * self.ncols()];
+        for r in 0..self.nrows() {
             let (cols, vals) = self.row(r);
             for (&c, &v) in cols.iter().zip(vals) {
-                d[r * self.ncols + c] = v;
+                d[r * self.ncols() + c] = v;
             }
         }
         d
@@ -395,10 +437,10 @@ impl Csr {
     #[must_use]
     pub fn to_core_sparse(&self) -> ftx_core::sparse::SparseCsr {
         ftx_core::sparse::SparseCsr {
-            nrows: self.nrows,
-            ncols: self.ncols,
-            row_ptr: self.row_ptr.clone(),
-            col_idx: self.col_idx.clone(),
+            nrows: self.nrows(),
+            ncols: self.ncols(),
+            row_ptr: self.pattern.row_ptr.clone(),
+            col_idx: self.pattern.col_idx.clone(),
             vals: self.vals.clone(),
         }
     }
@@ -469,8 +511,7 @@ pub(crate) mod tests {
             fill.add(r, c, v);
         }
         let got = fill.finish();
-        assert_eq!(got.row_ptr, want.row_ptr);
-        assert_eq!(got.col_idx, want.col_idx);
+        assert!(Arc::ptr_eq(&got.pattern, &want.pattern));
         let bits = |c: &Csr| c.vals.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
         assert_eq!(bits(&got), bits(&want), "{:?} vs {:?}", got.vals, want.vals);
     }
@@ -504,6 +545,9 @@ pub(crate) mod tests {
         let want = coo.assemble();
         let got = fill.finish();
         assert!(got.same_structure(&want));
+        assert!(!Arc::ptr_eq(&got.pattern, &pattern.pattern));
+        assert_eq!(pattern.nnz(), 3);
+        assert_eq!(pattern.position(0, 0), None);
         assert_eq!(
             got.vals.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
             want.vals.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
