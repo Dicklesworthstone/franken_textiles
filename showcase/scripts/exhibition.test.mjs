@@ -234,6 +234,45 @@ test("an interrupted costume download releases the renderer before another size 
   } finally { await page.close(); }
 });
 
+test("the lapped cut keeps its own simulation through pose changes and rewind", async () => {
+  const page = await browser.newPage({ ...opts, reducedMotion: "reduce" });
+  page.setDefaultTimeout(90000);
+  try {
+    await page.goto(site + "/wardrobe/outfits/prussian-tunic/");
+    const stage = page.locator(".ow-drape");
+    const choose = name => stage.getByRole("button", { name, exact: true }).click();
+    const tag = stage.locator(".ow-drape-tag");
+    const pattern = stage.getByRole("link", { name: "Study pattern (JSON)" });
+    await stage.locator('canvas[data-pose="portrait"]').waitFor();
+    assert.match(await tag.innerText(), /Whole outfit/);
+    assert.equal(await pattern.count(), 0);
+    for (const [age, size] of [["Age 5", "child-5y"], ["Age 2", "toddler-2y"]]) {
+      await choose(age);
+      await choose("Lapped cut");
+      await stage.locator('canvas[data-pose="portrait"]').waitFor();
+      assert.ok((await tag.innerText()).includes("Lapped cut · " + age));
+      const path = await pattern.getAttribute("href");
+      assert.ok(path.startsWith("/exhibits/outfits/prussian-tunic/" + size + "/lap-"));
+      const report = stage.getByRole("link", { name: "Drape report (JSON)" });
+      assert.equal(await report.getAttribute("href"), path.replace("-pattern.json", "-summary.json"));
+      const frame = stage.locator("canvas[data-frame]");
+      const last = await frame.getAttribute("data-frame");
+      await choose("Recorded pose");
+      await stage.locator('canvas[data-pose="recorded"]').waitFor();
+      assert.equal(await frame.getAttribute("data-frame"), last);
+      await choose("Portrait");
+      await stage.locator('canvas[data-pose="portrait"]').waitFor();
+      await stage.locator(".mk-steps button").first().click();
+      await stage.locator('canvas[data-pose="recorded"]').waitFor();
+      assert.notEqual(await frame.getAttribute("data-frame"), last);
+      assert.equal(await pattern.getAttribute("href"), path);
+      await choose("Whole outfit");
+      assert.equal(await pattern.count(), 0);
+      await choose("Portrait");
+    }
+  } finally { await page.close(); }
+});
+
 test("the younger Viking opens with both layers and reports the rise for the selected recording", async () => {
   const page = await browser.newPage({ ...opts, viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(90000);
@@ -243,7 +282,9 @@ test("the younger Viking opens with both layers and reports the rise for the sel
     await stage.getByRole("button", { name: "Age 2" }).click();
     await stage.locator("canvas[data-frame]").waitFor();
     assert.match(await stage.locator(".ow-drape-tag").innerText(), /Whole outfit · Age 2/);
-    const note = stage.locator(".ow-rise");
+    // The pose explanation shares this style. Only the simulation warning
+    // reports the rise and changes when a different garment is selected.
+    const note = stage.locator('.ow-rise[role="status"]');
     assert.match(await note.innerText(), /29 mm with arms at 35°/);
     const summary = await page.request.get(new URL(await note.locator("a").getAttribute("href"), site).href);
     const report = await summary.json();
@@ -278,7 +319,7 @@ test("the turban Zouave keeps the hem warning and report with the jacket", async
     await stage.locator("canvas[data-frame]").waitFor();
     assert.match(await stage.locator(".ow-drape-tag").innerText(), /shirt front, cuffs and accessories added at rest/);
     await select("Jacket");
-    const note = stage.locator(".ow-rise");
+    const note = stage.locator('.ow-rise[role="status"]');
     const message = "front hangs 16 mm higher than the back";
     assert.ok((await note.innerText()).includes(message));
     const url = new URL(await note.locator("a").getAttribute("href"), site);
