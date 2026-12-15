@@ -1733,6 +1733,48 @@ test("TS 2D-DCT satisfies Parseval energy conservation on non-square tiles", asy
   }
 });
 
+// The solved recording can be clear even when a portrait bends a cuff
+// through a sleeve or a hand through a trouser leg. Sweep the posed triangles
+// along Y and test for transverse crossings, including cloth against the form.
+// This checks just the centre surfaces at the displayed instant.
+function checkPortraitCrossings(form, bodyIndex, cloth, triangles, source) {
+  const faces = [];
+  function add(points, indices, kind) {
+    const vertices = Array.from({ length: points.length / 3 }, (_, i) => new THREE.Vector3().fromArray(points, 3*i));
+    for (let i = 0; i < indices.length; i += 3) {
+      const tri = [vertices[indices[i]], vertices[indices[i+1]], vertices[indices[i+2]]];
+      faces.push({ tri, box: new THREE.Box3().setFromPoints(tri), kind, index: i/3 });
+    }
+  }
+  add(form, bodyIndex, "form");
+  add(cloth, triangles, "cloth");
+  faces.sort((a,b) => a.box.min.y - b.box.min.y);
+  const ray = new THREE.Ray(), hit = new THREE.Vector3();
+  function crosses(a, b) {
+    for (let i = 0; i < 3; i++) {
+      const from = a[i], to = a[(i+1)%3];
+      // Adjacent faces and duplicated vertices on welded seams meet by design.
+      if (b.some(p => p.equals(from) || p.equals(to))) continue;
+      ray.origin.copy(from);
+      ray.direction.subVectors(to, from).normalize();
+      if (ray.intersectTriangle(...b, false, hit) &&
+          from.distanceTo(hit) > 1e-7 && from.distanceTo(hit) < from.distanceTo(to) - 1e-7) return true;
+    }
+    return false;
+  }
+  for (let i = 0; i < faces.length; i++) {
+    const a = faces[i];
+    for (let j = i+1; j < faces.length; j++) {
+      const b = faces[j];
+      if (b.box.min.y > a.box.max.y) break;
+      if ((a.kind === "form" && b.kind === "form") || !a.box.intersectsBox(b.box)) continue;
+      if (crosses(a.tri, b.tri) || crosses(b.tri, a.tri)) {
+        assert.fail(`${source} portrait: ${a.kind} face ${a.index} crosses ${b.kind} face ${b.index}`);
+      }
+    }
+  }
+}
+
 test("the wardrobe links to both print sizes and settled recordings of the displayed cuts", async () => {
   const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
   // Older cuts remain on disk, so a directory scan can pass with a broken stage.
@@ -1786,13 +1828,21 @@ test("the wardrobe links to both print sizes and settled recordings of the displ
         assert.equal(integrity(await asset(source + ".json")), recording.layoutIntegrity, source);
         const packed = gunzipSync(gzip);
         assert.equal(packed.readUInt32LE(8), summary.vertices, source);
-        if (source === ensembles[costume]?.[size]?.source || (costume === "renaissance-dress" && source === pieces.dress?.drape?.source)) {
+        const lap = costume === "prussian-tunic" && source === laps[size].source;
+        if (lap || source === ensembles[costume]?.[size]?.source || (costume === "renaissance-dress" && source === pieces.dress?.drape?.source)) {
           const xyz = new THREE.BufferAttribute(new Float32Array(packed.buffer, packed.byteOffset + 16, 3 * packed.readUInt32LE(0)).slice(), 3);
           xyz.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
           const before = new THREE.Box3().setFromBufferAttribute(xyz);
           const height = before.max.y - before.min.y;
-          const pose = portraitPose(costume, before.min.y, height, before.max.x);
+          const pose = portraitPose(lap ? "prussian-lap" : costume, before.min.y, height, (before.max.x - before.min.x) / 2);
           pose(xyz.array);
+          const layout = JSON.parse(await asset(source + ".json"));
+          const indices = new Uint32Array(packed.buffer, packed.byteOffset + 16 + 12*xyz.count, packed.readUInt32LE(4));
+          const end = packed.byteOffset + packed.byteLength;
+          const cloth = new THREE.Float32BufferAttribute(new Float32Array(packed.buffer, end - 12*layout.vertices, 3*layout.vertices), 3);
+          cloth.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+          pose(cloth.array, "cloth", layout.panels);
+          checkPortraitCrossings(xyz.array, indices, cloth.array, layout.triangles, source);
           const after = new THREE.Box3().setFromBufferAttribute(xyz);
           assert.equal(after.min.y, before.min.y, source);
           assert.ok(Math.abs(after.max.y + pose.seatDrop - before.max.y) < 1e-6, source);

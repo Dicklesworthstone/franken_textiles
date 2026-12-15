@@ -22,9 +22,14 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const drum = skirt && side > 0;
     const raised = outfit === "dress-tunic" && !toddler && side < 0;
     const bent = outfit === "viking" && !toddler && side < 0;
-    const target = drum ? 31 : seated || raised ? 20 : full || skirt ? 21 : outfit === "viking" ? 20 : 15;
+    // Keep room under the younger form's arms and clear the Zouaves'
+    // balloon trousers with the inside cuff.
+    const target = drum ? 31 : toddler && outfit.startsWith("zouave") ? 26 : full || skirt ? 21
+      : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
-    const flex = drum ? 139 : raised ? 115 : bent ? 88 : seated ? (side > 0 ? 83 : 80) : side > 0 ? 10 : 15;
+    // The younger seated form has a shorter lap. Lift the palms above the trousers.
+    const lap = (side > 0 ? 83 : 80) + (toddler ? 16 : 0);
+    const flex = drum ? 130 : raised ? 115 : bent ? 88 : seated ? lap : side > 0 ? 10 : 15;
     const cross = raised ? 35 : bent ? 43 : seated ? (side > 0 ? 48 : 34) : 0;
     const bend = angle(flex);
     const turn = angle(cross);
@@ -42,7 +47,9 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       const z = p[i+2] / height, dx = x - .112, dy = shoulder - y;
       const u = .112 + upper.cos * dx - upper.sin * dy;
       const v = shoulder - upper.cos * dy - upper.sin * dx;
-      const f = MathUtils.smoothstep(ey - v, -.055, .055);
+      // The deeper bends need room for both sides of the sleeve at the elbow.
+      const reachOfBend = drum ? .11 : raised ? .09 : .055;
+      const f = MathUtils.smoothstep(ey - v, -reachOfBend, reachOfBend);
       const down = inward.cos * (ey - v) + inward.sin * (u - ex);
       const handX = ex + inward.cos * (u - ex) - inward.sin * (ey - v);
       // Interpolating the end positions collapses the inside of a deep bend.
@@ -98,7 +105,9 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   // A seated leg follows two circular arcs joined by a straight thigh.
   // Integrating the tangent keeps the centre line at its original length
   // and the two soles flat, even at the transition through the knee.
-  const hip = .563, hipRadius = .128, kneeRadius = .072, thigh = toddler ? .041 : .065;
+  // The younger trouser back runs .075 of stature behind the centre
+  // line. A tighter radius than that inverts the inside of the knee.
+  const hip = .563, hipRadius = .128, kneeRadius = toddler ? .088 : .072, thigh = toddler ? .025 : .065;
   const knee = hip - (hipRadius + kneeRadius) * Math.PI / 2 - thigh;
   const lower = seated ? hip - hipRadius - kneeRadius - knee : 0;
   function sit(p: Float32Array, i: number, y: number, z: number, cloth: boolean) {
