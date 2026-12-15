@@ -396,7 +396,7 @@ export class ClothShell {
   }
 
   /** Measure `fold` and `press` on the solver's own triangles and hand them to the geometry. */
-  private measure(hasSeam: boolean) {
+  private measure(hasSeam: boolean, recorded?: ArrayLike<number>) {
     const { n, coarse, points, normals, fold, shade, press, around, weight, restInverse, seamParent } = this;
     around.fill(0); press.fill(0); weight.fill(0);
     // Vertex `i` hears from the other two of its triangle, `j` and `k`, along edges of the given total length.
@@ -410,13 +410,13 @@ export class ClothShell {
     };
     for (let t = 0, o = 0; t < coarse.length; t += 3, o += 4) {
       const ia = coarse[t], ib = coarse[t + 1], ic = coarse[t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
-      const ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
-      const vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
+      let ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
+      let vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
       const ab = length3(ux, uy, uz), bc = length3(vx - ux, vy - uy, vz - uz), ca = length3(vx, vy, vz);
       // Mean curvature is -½ the surface divergence of the interpolated normal.
       // Contract its differences along u,v with the inverse metric. Weight by
       // twice the area so a skinny triangle cannot dominate a sleeve's shading.
-      const area = length3(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      let area = length3(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
       const dx = normals[b] - normals[a], dy = normals[b+1] - normals[a+1], dz = normals[b+2] - normals[a+2];
       const ex = normals[c] - normals[a], ey = normals[c+1] - normals[a+1], ez = normals[c+2] - normals[a+2];
       const du = dx*ux + dy*uy + dz*uz, ev = ex*vx + ey*vy + ez*vz;
@@ -429,6 +429,13 @@ export class ClothShell {
       // The pattern-to-surface stretch: columns F1, F2 are where the pattern's x and y directions go.
       const p = restInverse[o], q = restInverse[o + 1], r = restInverse[o + 2], s = restInverse[o + 3];
       if (p === 0 && q === 0 && r === 0 && s === 0) continue;
+      // Curvature follows the visible surface. A display pose changes lengths
+      // and triangle areas, so use the recording for both strain and its weights.
+      if (recorded) {
+        ux = recorded[b] - recorded[a]; uy = recorded[b+1] - recorded[a+1]; uz = recorded[b+2] - recorded[a+2];
+        vx = recorded[c] - recorded[a]; vy = recorded[c+1] - recorded[a+1]; vz = recorded[c+2] - recorded[a+2];
+        area = length3(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      }
       const f1x = ux * p + vx * r, f1y = uy * p + vy * r, f1z = uz * p + vz * r;
       const f2x = ux * q + vx * s, f2y = uy * q + vy * s, f2z = uz * q + vz * s;
       const c11 = f1x * f1x + f1y * f1y + f1z * f1z, c22 = f2x * f2x + f2y * f2y + f2z * f2z, c12 = f1x * f2x + f1y * f2y + f1z * f2z;
@@ -467,7 +474,7 @@ export class ClothShell {
   }
 
   /** Place the shell around the solver's vertex positions (x, y, z per vertex, y up). */
-  update(solver: ArrayLike<number>, form?: FormSurface) {
+  update(solver: ArrayLike<number>, form?: FormSurface, recorded?: ArrayLike<number>) {
     const { n, m, coarse, points, normals, out, pairs, parents, seamParent } = this, b = this.rimVertex.length, half = this.thickness / 2;
     for (let i = 0; i < n * 3; i++) points[i] = solver[i];
     normals.fill(0, 0, n * 3);
@@ -541,7 +548,7 @@ export class ClothShell {
       const length = length3(normals[i], normals[i + 1], normals[i + 2]) || 1;
       normals[i] /= length; normals[i + 1] /= length; normals[i + 2] /= length;
     }
-    this.measure(hasSeam);
+    this.measure(hasSeam, recorded);
     const { freeArc } = this;
     freeArc.fill(half > 0 ? MAX_SAG : 0);
     const position = this.position.array as Float32Array, normal = this.normal.array as Float32Array;

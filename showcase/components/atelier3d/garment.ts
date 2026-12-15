@@ -441,7 +441,7 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
     /** Scales the fine wrinkles drawn where the cloth is compressed. */
     wrinkleGain: face.uniforms.wrinkleGain,
     /** Move the garment to the solver's vertex positions (y up). */
-    update: (points: ArrayLike<number>) => shell.update(points, options.form?.()),
+    update: (points: ArrayLike<number>, recorded?: ArrayLike<number>) => shell.update(points, options.form?.(), recorded),
     dispose() { shell.dispose(); borders.map.dispose(); for (const surface of surfaces) surface.dispose(); cuff?.cuffHeight.value.dispose(); rim.dispose(); },
   };
 }
