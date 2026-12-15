@@ -1201,6 +1201,66 @@ test("the menu lands the keyboard on a section of the home page, and the atelier
 });
 
 
+for (const touch of [false, true]) test(`posing with ${touch ? "touch" : "a mouse"} reverses a held arm during a sew and after resume`, {
+  timeout: 100_000,
+}, async t => {
+  const page = await browser.newPage({ ...opts, hasTouch: touch, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  // Hold the real response until the user has changed direction. No replacement worker or solver.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/workbench/pose-opening-35-35.state.bin.gz", async route => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto(site + "/studies/pose/");
+    const stage = page.locator(".pose-stage");
+    const canvas = stage.locator("canvas");
+    await page.locator('.pose-stage[data-phase="sewing"]').waitFor();
+    await canvas.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const point = await canvas.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      for (const y of [.54, .48, .42, .60, .36]) for (let x = .17; x < .46; x += .025) {
+        const clientX = r.left + x * r.width, clientY = r.top + y * r.height;
+        el.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY, pointerType: "mouse" }));
+        if (Number(el.dataset.arm)) return { x: clientX, y: clientY, side: Number(el.dataset.arm) - 1,
+          high: r.top + .17 * r.height, low: r.top + .79 * r.height };
+      }
+    });
+    assert.ok(point, "locate the arm using the canvas hit test");
+    const cdp = await page.context().newCDPSession(page);
+    const drag = async (type, y) => {
+      if (touch) return cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: point.x, y }] });
+      if (type === "touchEnd") return page.mouse.up();
+      await page.mouse.move(point.x, y);
+      if (type === "touchStart") await page.mouse.down();
+    };
+    const angle = page.locator(".pose-slider b").nth(point.side);
+    await drag("touchStart", point.y);
+    await drag("touchMove", point.high);
+    await angle.filter({ hasNotText: /^35°$/ }).waitFor();
+    const high = parseFloat(await angle.innerText());
+    await drag("touchMove", (point.high + point.y) / 2);
+    await angle.filter({ hasNotText: `${high}°` }).waitFor();
+    const heldAngle = parseFloat(await angle.innerText());
+    assert.ok(heldAngle > 35 && heldAngle < high, `reversed from ${high} to ${heldAngle}`);
+    release();
+    await page.getByText(/precomputed sew, picked up in this tab/).waitFor();
+    await drag("touchEnd");
+    await page.locator('.pose-stage[data-phase="live"]').waitFor();
+    await page.getByText("1 mm contact thickness", { exact: true }).waitFor();
+    await drag("touchStart", point.y);
+    await drag("touchMove", point.low);
+    await drag("touchEnd");
+    await page.getByText("left 35° · right 35°", { exact: true }).waitFor();
+    await angle.filter({ hasText: /^35°$/ }).waitFor();
+    assert.equal(await page.locator(".pose-slider input").nth(point.side).inputValue(), "35");
+    assert.equal(await page.locator(".pose-refused, .pose-failed").count(), 0);
+    t.diagnostic(JSON.stringify({ touch, high, heldAngle, final: await angle.innerText() }));
+  } finally { release(); }
+});
+
 async function posingRoomFunctions(names, sandbox) {
   // The page and the form module it imports its arithmetic from (posed, toThree).
   const declarations = [];
