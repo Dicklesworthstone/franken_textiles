@@ -162,6 +162,12 @@ impl CsrFill {
         self.csr.vals[slot] += val;
     }
 
+    /// Extend a partially filled matrix after the last indexed addition. Previously
+    /// cached slot numbers no longer apply, and new sums start at negative zero.
+    pub(crate) fn include_entries(&mut self, extra: &mut Vec<(usize, usize)>) {
+        self.csr.insert_entries(extra);
+    }
+
     /// The value array, in slot order, for filling slots directly. Each slot must still receive its
     /// contributions in insertion order for the [`Coo::assemble`] equality.
     pub fn values_mut(&mut self) -> &mut [f64] {
@@ -292,6 +298,13 @@ impl Csr {
     /// When an extra position lies outside the matrix.
     #[must_use]
     pub fn with_entries(&self, extra: &mut Vec<(usize, usize)>) -> Csr {
+        let mut result = self.clone();
+        result.insert_entries(extra);
+        result.vals.fill(0.0);
+        result
+    }
+
+    fn insert_entries(&mut self, extra: &mut Vec<(usize, usize)>) {
         extra.sort_unstable();
         extra.dedup();
         assert!(
@@ -299,45 +312,39 @@ impl Csr {
                 && extra.iter().all(|&(_, c)| c < self.ncols),
             "an extra entry lies outside the matrix"
         );
+        // Most contact blocks already lie in the element stencil. Copy whole
+        // runs between genuinely new positions, without summing existing values.
+        let mut missing = extra
+            .iter()
+            .filter_map(|&(r, c)| {
+                let k = self.row(r).0.binary_search(&c).err()?;
+                Some((r, c, self.row_ptr[r] + k))
+            })
+            .peekable();
+        if missing.peek().is_none() {
+            return;
+        }
         let mut row_ptr = Vec::with_capacity(self.nrows + 1);
-        row_ptr.push(0);
-        let mut col_idx = Vec::with_capacity(self.col_idx.len() + extra.len());
-        let mut e = 0;
-        for r in 0..self.nrows {
-            let (cols, _) = self.row(r);
-            let mut i = 0;
-            loop {
-                let more = (e < extra.len() && extra[e].0 == r).then(|| extra[e].1);
-                match (cols.get(i).copied(), more) {
-                    (None, None) => break,
-                    (Some(a), Some(b)) if a == b => {
-                        col_idx.push(a);
-                        (i, e) = (i + 1, e + 1);
-                    }
-                    (Some(a), Some(b)) if a < b => {
-                        col_idx.push(a);
-                        i += 1;
-                    }
-                    (Some(a), None) => {
-                        col_idx.push(a);
-                        i += 1;
-                    }
-                    (_, Some(b)) => {
-                        col_idx.push(b);
-                        e += 1;
-                    }
-                }
+        let mut cols = Vec::with_capacity(self.nnz() + extra.len());
+        let mut vals = Vec::with_capacity(cols.capacity());
+        let mut start = 0;
+        for (r, c, end) in missing {
+            while row_ptr.len() <= r {
+                row_ptr.push(self.row_ptr[row_ptr.len()] + (cols.len() - start));
             }
-            row_ptr.push(col_idx.len());
+            cols.extend_from_slice(&self.col_idx[start..end]);
+            vals.extend_from_slice(&self.vals[start..end]);
+            cols.push(c);
+            vals.push(-0.0);
+            start = end;
         }
-        let vals = vec![0.0; col_idx.len()];
-        Csr {
-            nrows: self.nrows,
-            ncols: self.ncols,
-            row_ptr,
-            col_idx,
-            vals,
-        }
+        let added = cols.len() - start;
+        row_ptr.extend(self.row_ptr[row_ptr.len()..].iter().map(|p| p + added));
+        cols.extend_from_slice(&self.col_idx[start..]);
+        vals.extend_from_slice(&self.vals[start..]);
+        self.row_ptr = row_ptr;
+        self.col_idx = cols;
+        self.vals = vals;
     }
 
     /// Value access; zero if not stored.
@@ -466,6 +473,44 @@ pub(crate) mod tests {
         assert_eq!(got.col_idx, want.col_idx);
         let bits = |c: &Csr| c.vals.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
         assert_eq!(bits(&got), bits(&want), "{:?} vs {:?}", got.vals, want.vals);
+    }
+
+    #[test]
+    fn late_entries_preserve_existing_sums_and_new_signed_zeros() {
+        let mut coo = Coo::new(5, 6);
+        coo.push(0, 2, -0.);
+        coo.push(2, 4, 1e16);
+        coo.push(4, 0, 4.);
+        let pattern = coo.assemble();
+        let mut fill = CsrFill {
+            csr: pattern.clone(),
+        };
+        let late = [
+            (2, 4, -1e16),
+            (2, 4, 1.),
+            (4, 5, -0.),
+            (0, 0, 2.),
+            (2, 1, 3.),
+            (2, 0, -0.),
+            (0, 5, 1.),
+            (3, 2, 4.),
+        ];
+        let mut extra = late.map(|(r, c, _)| (r, c)).to_vec();
+        fill.include_entries(&mut extra);
+        for (r, c, v) in late {
+            fill.add(r, c, v);
+            coo.push(r, c, v);
+        }
+        let want = coo.assemble();
+        let got = fill.finish();
+        assert!(got.same_structure(&want));
+        assert_eq!(
+            got.vals.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            want.vals.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+        );
+        let empty = pattern.with_entries(&mut extra);
+        assert!(empty.same_structure(&want));
+        assert!(empty.vals.iter().all(|v| v.to_bits() == 0));
     }
 
     #[test]

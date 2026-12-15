@@ -1303,10 +1303,9 @@ pub struct Solver {
     /// Without self-contact: where each element entry lands in `pattern` (shared by the trial
     /// copies a step makes; checked against the pattern before each use).
     fill_slots: Option<std::sync::Arc<FillSlots>>,
-    /// With self-contact: the free-DOF pattern of every element, elastic and mass block (and the
-    /// membrane, hinge and elastic counts it was built for), which each assembly extends by its
-    /// contact couplings.
-    element_pattern: Option<(Csr, [usize; 4])>,
+    /// With self-contact, fixed slots apply only until the current contact couplings are inserted.
+    /// Trial solvers share this read-only plan even when the contact pattern changes.
+    element_slots: Option<std::sync::Arc<FillSlots>>,
     cached_panel_count: usize,
     /// The last positive-definite factorization, the preconditioner for [`Solver::pcg_iters`].
     precond: Option<LdltFactor>,
@@ -1427,7 +1426,7 @@ impl Sink {
 
 /// Where each element's Hessian entries land in the analysed pattern's value array, in the order
 /// `assemble_ctx` scatters them (row-major over each element's free DOFs), and each free DOF's
-/// diagonal slot. With it a body-only assembly adds every element entry in place instead of
+/// diagonal slot. With it an assembly adds every element entry in place instead of
 /// searching its row: the same additions into the same entries in the same order, so the matrix is
 /// unchanged bit for bit. It is a function of the pattern, the free-DOF map and the element vertex
 /// lists, and is used only while all three still match the ones it was built from.
@@ -1436,6 +1435,7 @@ struct FillSlots {
     pattern: Csr,
     free: Vec<Option<usize>>,
     counts: [usize; 4],
+    layout: Vec<usize>,
     skip_knit_wings: bool,
     /// Each element's first entry in `slots`, in the order membranes, hinges, panel patches,
     /// elastics, then one past the end.
@@ -1463,6 +1463,26 @@ struct GatherPlan {
 }
 
 impl FillSlots {
+    // Equal counts and matrix structure do not imply equal scatter order. The element
+    // arrays are public, and split knit hinges may start or stop contributing slots.
+    fn layout<'a>(
+        model: &'a ClothModel,
+        split: bool,
+        masks: &'a [u16],
+    ) -> impl Iterator<Item = usize> + 'a {
+        model
+            .membranes
+            .iter()
+            .flat_map(|e| e.v)
+            .chain(model.hinges.iter().enumerate().flat_map(move |(i, h)| {
+                let skip = split && model.hinge_rigidity(i) == 0.0;
+                h.v.into_iter().chain([usize::from(skip)])
+            }))
+            .chain(model.panel_bending_patches().iter().flat_map(|p| p.v))
+            .chain(model.elastics.iter().flat_map(|e| e.v))
+            .chain(masks.iter().copied().map(usize::from))
+    }
+
     /// The slots of every element of `solver` in `pattern`, or `None` when an entry is missing from it.
     fn build(
         solver: &Solver,
@@ -1553,6 +1573,7 @@ impl FillSlots {
             pattern: pattern.clone(),
             free: free.clone(),
             counts: solver.element_counts(),
+            layout: Self::layout(m, skip_knit_wings, split_masks).collect(),
             skip_knit_wings,
             starts,
             slots,
@@ -1562,12 +1583,11 @@ impl FillSlots {
         })
     }
 
-    /// Whether these slots index `pattern` for `solver`'s current free DOFs and elements.
-    fn fits(&self, solver: &Solver, pattern: &Csr, skip_knit_wings: bool) -> bool {
+    fn fits(&self, solver: &Solver, skip_knit_wings: bool, masks: &[u16]) -> bool {
         self.counts == solver.element_counts()
             && self.skip_knit_wings == skip_knit_wings
             && self.free == solver.free
-            && self.pattern.same_structure(pattern)
+            && Self::layout(&solver.model, skip_knit_wings, masks).eq(self.layout.iter().copied())
     }
 
     /// The slots of element `index` (counted across membranes, hinges, panel patches, elastics).
@@ -1644,7 +1664,7 @@ impl Solver {
             pattern_skip_knit_wings: false,
             knit_split_masks: None,
             fill_slots: None,
-            element_pattern: None,
+            element_slots: None,
             cached_panel_count,
             precond: None,
             relaxation: None,
@@ -1858,9 +1878,13 @@ impl Solver {
         self.pattern = None;
         self.forget_reused_factor();
         self.reset_acceleration();
-        self.element_pattern = self
-            .dynamic_contact()
-            .then(|| self.element_blocks_pattern());
+        self.fill_slots = None;
+        self.element_slots = if self.dynamic_contact() {
+            FillSlots::build(self, &self.element_blocks_pattern(), false, &[])
+                .map(std::sync::Arc::new)
+        } else {
+            None
+        };
     }
 
     fn dynamic_contact(&self) -> bool {
@@ -1881,7 +1905,7 @@ impl Solver {
 
     /// The positions [`Solver::assemble`] pushes before any contact block: every pair of free DOFs of
     /// each membrane, hinge and elastic, and each free DOF's mass.
-    fn element_blocks_pattern(&self) -> (Csr, [usize; 4]) {
+    fn element_blocks_pattern(&self) -> Csr {
         let mut coo = Coo::new(self.nfree, self.nfree);
         let mut block = |vs: &[usize]| {
             let dofs: Vec<usize> = vs
@@ -1904,7 +1928,7 @@ impl Solver {
         for f in self.free.iter().flatten() {
             coo.push(*f, *f, 0.0);
         }
-        (coo.assemble(), self.element_counts())
+        coo.assemble()
     }
 
     fn audit_self_contact(&self) -> Result<(), Refusal> {
@@ -2660,8 +2684,7 @@ impl Solver {
             _ => 1.0,
         };
         let mut g = vec![0.0; self.nfree];
-        // The contact blocks (evaluated at endpoint `x`) come first so their sparsity positions
-        // are known before element blocks are pushed; they are still scattered last.
+        // Contact blocks are evaluated at endpoint `x` and scattered last.
         // When `cached_contact` is provided (always with `project_contact == true` on Newton
         // exact -> projected fallback for the same `x`), reuse the projected blocks directly to
         // avoid a duplicate body-contact BVH traversal.
@@ -2690,44 +2713,22 @@ impl Solver {
                 .map(|c| c.terms(x, true, dynamic).blocks);
             owned_blocks.as_deref_mut()
         };
-        // Cloth–cloth contact can couple previously unrelated elements. Never scatter those blocks
-        // into a stale fixed pattern (CsrFill rejects missing entries): the element pattern plus this
-        // iterate's contact couplings is the structure the triplets would assemble to, filled in place
-        // in the same order (bit for bit Coo's matrix). Body-only solves fill the analysed pattern.
-        let mut sink = if let (Some(p), false) = (&self.pattern, self.dynamic_contact())
-            && self.pattern_skip_knit_wings == split_knit_wings
-        {
-            Sink::Fill(CsrFill::new(p))
-        } else if !split_knit_wings
-            && let Some((elements, counts)) = &self.element_pattern
-            && *counts == self.element_counts()
-            && self.dynamic_contact()
-        {
-            let mut coupled = Vec::new();
-            if let Some(bs) = blocks.as_deref() {
-                for block in bs {
-                    let free: Vec<usize> = block
-                        .dofs
-                        .iter()
-                        .filter_map(|&(v, k)| self.free[3 * v + k])
-                        .collect();
-                    for &a in &free {
-                        coupled.extend(free.iter().map(|&b| (a, b)));
-                    }
-                }
-            }
-            Sink::Fill(CsrFill::new(&elements.with_entries(&mut coupled)))
+        // Assemble into the exact pattern that owns the slots. When public element
+        // connectivity changes, even a matrix with the same shape needs a fresh scatter.
+        let self_contact = self.dynamic_contact();
+        let plan = if self_contact {
+            self.element_slots.as_deref()
         } else {
-            Sink::Coo(Coo::new(self.nfree, self.nfree))
-        };
-        // Filling the analysed body-only pattern: each element's entries go to known slots.
-        let plan = match (&sink, &self.pattern, &self.fill_slots) {
-            (Sink::Fill(_), Some(p), Some(s))
-                if !self.dynamic_contact() && s.fits(self, p, split_knit_wings) =>
-            {
-                Some(s.as_ref())
-            }
-            _ => None,
+            self.fill_slots.as_deref().filter(|s| {
+                self.pattern
+                    .as_ref()
+                    .is_some_and(|p| s.pattern.same_structure(p))
+            })
+        }
+        .filter(|s| s.fits(self, split_knit_wings, split_masks));
+        let mut sink = match plan {
+            Some(s) => Sink::Fill(CsrFill::new(&s.pattern)),
+            None => Sink::Coo(Coo::new(self.nfree, self.nfree)),
         };
         let (n_membranes, n_hinges, n_patches) = (
             self.model.membranes.len(),
@@ -3195,6 +3196,18 @@ impl Solver {
             }
         }
         if let Some(blocks) = blocks {
+            // Insertion shifts slots, so it must follow the last fixed-slot update.
+            // Only the contact terms still need row lookups, in original block order.
+            if self_contact && let Sink::Fill(fill) = &mut sink {
+                let mut coupled = Vec::new();
+                for block in blocks.iter() {
+                    let free = block.dofs.iter().filter_map(|&(v, k)| self.free[3 * v + k]);
+                    for a in free.clone() {
+                        coupled.extend(free.clone().map(|b| (a, b)));
+                    }
+                }
+                fill.include_entries(&mut coupled);
+            }
             // Mollified edge pairs carry their full, indefinite Hessian and are projected here; the
             // Gauss–Newton barrier and friction blocks are PSD already. Self-contact blocks may
             // couple all four moving vertices across previously unrelated elements.
@@ -3735,7 +3748,7 @@ impl Solver {
             self.pattern = None;
             self.knit_split_masks = None;
             self.precond = None;
-            self.element_pattern = None;
+            self.element_slots = None;
             self.vbd_structure = None;
             self.cached_panel_count = count;
         }
@@ -7842,6 +7855,34 @@ mod self_contact_tests {
     }
 
     #[test]
+    fn changing_contact_couplings_match_fresh_triplets_bit_for_bit() {
+        for pinned in [false, true] {
+            let s = layers(pinned);
+            assert!(s.element_slots.is_some());
+            let mut fresh = s.clone();
+            fresh.element_slots = None;
+            for gap in [0.006, 0.0008, 0.0007, 0.006] {
+                let mut x = s.x.clone();
+                for p in &mut x[3..] {
+                    p.z = gap;
+                }
+                for project in [false, true] {
+                    let assemble =
+                        |solver: &Solver| solver.assemble(&x, Some((&s.x, 0.01)), project);
+                    let (g, a) = assemble(&s);
+                    let (want_g, want_a) = assemble(&fresh);
+                    assert!(a.same_structure(&want_a));
+                    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                    assert_eq!(bits(&g), bits(&want_g));
+                    for r in 0..a.nrows() {
+                        assert_eq!(bits(a.row(r).1), bits(want_a.row(r).1));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn moving_layers_add_new_hessian_couplings_without_crossing() {
         let mut s = layers(false);
         for (i, v) in s.v.iter_mut().enumerate() {
@@ -8344,6 +8385,24 @@ mod strategy_and_integrator_tests {
         let mut s = Solver::new(model, x, &fixed, Vec3::new(0.0, 0.0, -9.81));
         s.tol = 1e-10;
         s
+    }
+
+    #[test]
+    fn reordering_membranes_cannot_scatter_forces_to_the_previous_vertices() {
+        let mut s = hanging_sheet();
+        let first = s.assemble(&s.x, None, true);
+        s.symbolic(&first.1).unwrap();
+        assert!(s.fill_slots.is_some());
+        // Same sparsity, same counts, even the same number of free coordinates per element.
+        s.model.membranes.swap(2, 4);
+        let mut x = s.x.clone();
+        x[2].z += 0.004;
+        let actual = s.assemble(&x, None, true);
+        s.pattern = None;
+        s.fill_slots = None;
+        let fresh = s.assemble(&x, None, true);
+        assert_eq!(actual.0, fresh.0);
+        assert!(actual.1 == fresh.1, "stale local Hessian destinations");
     }
 
     /// With the `parallel` feature and a slot plan, the membrane and hinge entries are gathered slot
