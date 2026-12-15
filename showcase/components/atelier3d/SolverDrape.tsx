@@ -388,7 +388,9 @@ function smoothHead(body: T.BufferGeometry) {
   const bottom = neckY - 0.01, heightToCrown = head.max.y + 0.004 - bottom;
   // The millinery is cut over this same elliptical crown (items.py stage_egg).
   // A fuller spline here used to show a strip of the form through fitted hats.
-  const jaw = [[0, 0], [.42, .025], [.67, .105], [.84, .23], [.95, .39], [1, .5]];
+  // A narrow chin set back over the neck: a stand collar shows all round below it, as on a child, instead of
+  // disappearing behind a broad jaw. Only the lower half changes; the crown the hats are cut over is the same.
+  const jaw = [[0, 0], [.2, .035], [.44, .12], [.7, .25], [.9, .39], [1, .5]];
   const profile = new T.SplineCurve(jaw.map(([r,y]) => new T.Vector2(r,y))).getPoints(24);
   for (let i = 1; i <= 24; i++) {
     const a = i * Math.PI / 48;
@@ -399,7 +401,7 @@ function smoothHead(body: T.BufferGeometry) {
   for (let i = 0; i < points.count; i++) {
     const y = points.getY(i), chin = Math.max(0, 1 - y / .56);
     points.setXYZ(i, c.x + size.x * .46 * points.getX(i), bottom + heightToCrown * y,
-      c.z + size.z * (points.getZ(i) * .45 + .16 * chin - .02));
+      c.z + size.z * (points.getZ(i) * .45 + .09 * chin - .02));
   }
   block.computeVertexNormals();
   // LatheGeometry splits the first and last meridians for UVs. The chin
