@@ -36,10 +36,10 @@ nearest pattern edge, for example `sleeve.L (3.3 % of it, nearest its edge hem)`
 or pose problem. Open `sim/refused/still_strain_front.png`, find the red region, and shorten or
 widen the piece at that edge. A time step or iteration budget does not change the start.
 
-When the cloth crossed the displayed body under a hand collider that leaves part of the hand out
-(`--hands wrist`, the default, `palm` or `knuckle`), a repair says so and names `--hands full`. The
-magenta mark in `sim/refused/` shows whether the crossing is at a hand. The default 92 cm bolero is
-refused this way at frame 87 and settles with `--hands full`.
+The current default is `--hands convex`. Check `hand_collider` in the saved report, especially
+for older recordings. With `wrist`, `palm` or `knuckle`, the collision surface can omit part
+of the displayed hand. If cloth crosses it, read the repair naming `--hands full` and look for
+the magenta mark in `sim/refused/`. The archived wrist runs crossed the hand at frame 87.
 
 Only for a convergence refusal with no such repair, try a smaller `--time-step-s` from the start
 and increase `--sew` and `--drape` proportionally to preserve the physical durations. For a
@@ -148,19 +148,24 @@ jq '.cases[] | select(.id=="zouave_bolero-920") | .input.measurements' \
 printf '%s\n' '{"sleeve_extra":65}' > "$work/long.json"
 ftx draft zouave_bolero --measurements "$work/measurements.json" --style "$work/long.json" --out "$work/long"
 ftx round "$work" --pattern "$work/long/pattern.json" --fit "$work/long/fit_spec.json" \
-  --measurements "$work/measurements.json" --as-of 2026-10-13 --stills --res 840x620 --self-contact-mm 2
+  --measurements "$work/measurements.json" --as-of 2026-10-13 --stills --res 840x620 --self-contact-mm 2 --hands convex
 ftx inspect-pixel "$work/rounds/000" --view front --pixel 597,415 --json
 printf '%s\n' '{"sleeve_extra":15}' > "$work/shorter.json"
 ftx draft zouave_bolero --measurements "$work/measurements.json" --style "$work/shorter.json" --out "$work/shorter"
 ftx round "$work" --pattern "$work/shorter/pattern.json" --as-of 2026-10-13 \
-  --stills --res 840x620 --self-contact-mm 2 --hands knuckle --note "Check cuff clearance after shortening the sleeve by 50 mm"
+  --stills --res 840x620 --self-contact-mm 2 --hands convex --note "Check cuff clearance after shortening the sleeve by 50 mm"
 ftx viewer "$work/rounds/001/sim" --check-contact --view front --json
 ```
 
-The original archive failed the flat sleeve-length check at 385 mm. Full-body replay checks find
-crossings in both archived wrist-collider runs at frame 87. A fresh 335 mm run with
-`--hands knuckle` passed the flat check and all 49 recorded physical frames. It has its own
-posed body file. Use its still to assess the simulated cuff. The 385 mm cut remains unresolved:
+Expect a failed flat check on the longer sleeve. Keep its exit-2 result for comparison.
+Read `gating` even when all replay frames pass. In the [December 15 comparison](../../../docs/reality-check-2026-10-20.md#2026-12-15-project-reality-check)
+using `ftx measure reference --stature-mm 920 --age-months 30`, both convex-hand runs cleared
+49 replay frames. The 385 mm cut reached only 0.591 mm of the required 1.5 mm body offset.
+The 335 mm cut reached 1.5 mm and passed its flat check.
+
+**Earlier collider trials.** The original archive failed the flat sleeve-length check at 385 mm.
+Full-body replay checks find crossings in both archived wrist-collider runs at frame 87. A 335 mm
+run with `--hands knuckle` passed the flat check and all 49 recorded physical frames. For the 385 mm cut,
 its cuff is 170 mm round and ends over the open hand, which is 174 to 180 mm round at the thumb
 and knuckles. With `--hands knuckle` it is refused at its start (`intersecting_start`, cloth
 crossing cloth). The pictures under `sim/refused/` are the untangled start that was rejected, with
