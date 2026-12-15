@@ -3,6 +3,8 @@
 //! Steps 1..=48 bend over one second. By default the cloth then settles for up to
 //! another second. To continue an interrupted run, give a fresh directory,
 //! the desired last step and the old progress.jsonl. Output covers this segment.
+//! Append --split-next to solve the next bend interval in eight smaller steps.
+//! Resuming inside such an interval automatically finishes it in eighths.
 //! The legs follow the wardrobe chart proxy. No chair, floor or arm motion.
 
 use std::error::Error;
@@ -29,15 +31,45 @@ use serde_json::{Value, json};
 
 const STEPS: usize = 48;
 const DT: f64 = 1. / STEPS as f64;
+const PARTS: usize = 8;
+const TICK_S: f64 = DT / PARTS as f64;
 
 // This example always uses implicit Euler, constant barriers and a history-free
 // material. Each completed line holds a whole accepted step, in welded order.
 #[derive(Serialize, Deserialize)]
 struct Progress {
     source: String,
+    // Whole intervals completed, then elapsed eighths of the next interval.
     step: usize,
+    #[serde(default)]
+    eighth: usize,
+    #[serde(default)]
+    quiet: usize,
     x: Vec<Vec3>,
     v: Vec<Vec3>,
+}
+
+impl Progress {
+    fn tick(&self, last: usize) -> Option<usize> {
+        if self.step >= last
+            || self.eighth >= PARTS
+            || (self.step >= STEPS && self.eighth != 0)
+            || (self.step <= STEPS && self.quiet != 0)
+            || self.quiet >= 3
+        {
+            return None;
+        }
+        let tick = self.step * PARTS + self.eighth;
+        (tick > 0).then_some(tick)
+    }
+}
+
+fn next_tick(tick: usize, split: bool) -> usize {
+    tick + if split || !tick.is_multiple_of(PARTS) {
+        1
+    } else {
+        PARTS
+    }
 }
 
 fn latest(input: impl BufRead) -> Result<Progress, Box<dyn Error>> {
@@ -94,10 +126,14 @@ fn bend(p: Vec3, floor: f64, height: f64, fraction: f64) -> Vec3 {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<_> = std::env::args_os().collect();
+    let mut args: Vec<_> = std::env::args_os().collect();
+    let split = args.last().is_some_and(|arg| arg == "--split-next");
+    if split {
+        args.pop();
+    }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next]"
                 .into(),
         );
     }
@@ -217,17 +253,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         STEPS,
     ))?);
     let mut start = 0;
+    let mut quiet = 0;
     if let Some(path) = args.get(6) {
         let saved = latest(BufReader::new(fs::File::open(path)?))?;
         if saved.source != source
-            || !(1..last).contains(&saved.step)
             || saved.x.len() != scene.solver.x.len()
             || saved.v.len() != scene.solver.v.len()
         {
             return Err("expected an earlier checkpoint of this chart and cut".into());
         }
-        start = saved.step;
-        let fraction = start.min(STEPS) as f64 * DT;
+        start = saved
+            .tick(last)
+            .ok_or("expected an earlier unfinished step")?;
+        quiet = saved.quiet;
+        let fraction = start.min(STEPS * PARTS) as f64 * TICK_S;
         full.vertices = moving_body(&original.vertices, fraction);
         let contact = scene.solver.contact.as_mut().ok_or("missing collider")?;
         contact
@@ -238,9 +277,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         scene.solver.x = saved.x;
         scene.solver.v = saved.v;
     }
+    if split && start >= STEPS * PARTS {
+        return Err("--split-next only applies during the bend".into());
+    }
     let mut samples = Vec::new();
     let mut cloth = vec![scene.positions()];
-    let mut quiet = 0;
     ReplayContact::new(&full.vertices, &full.triangles)?.check(&cloth[0], &scene.mesh.faces, 0)?;
     fs::create_dir(out)?;
     let mut progress = fs::File::create_new(out.join("progress.jsonl"))?;
@@ -248,13 +289,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         max_step_s: DT,
         ..MotionOptions::default()
     };
-    for i in start + 1..=last {
-        let fraction = i.min(STEPS) as f64 * DT;
+    let mut tick = start;
+    while tick < last * PARTS {
+        let next = next_tick(tick, split && tick == start);
+        let dt = (next - tick) as f64 * TICK_S;
+        let i = next.div_ceil(PARTS);
+        let fraction = next.min(STEPS * PARTS) as f64 * TICK_S;
         let target = moving_body(&skin.vertices, fraction);
-        let motion = advance_body_carried(&mut scene.solver, &target, DT, options, 0.1)?;
+        let motion = advance_body_carried(&mut scene.solver, &target, dt, options, 0.1)?;
         let end = moving_body(&original.vertices, fraction);
         for sample in motion.samples {
-            let u = sample.time_s / DT;
+            let u = sample.time_s / dt;
             let display: Vec<_> = full
                 .vertices
                 .iter()
@@ -268,7 +313,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 cloth.len(),
             )?;
             samples.push(json!({
-                "step": i, "time_s": (i - 1) as f64 * DT + sample.time_s,
+                "step": i, "time_s": tick as f64 * TICK_S + sample.time_s,
                 "max_speed_m_s": sample.max_speed_m_s, "solve": sample.solve,
             }));
             if cloth.len() >= (MAX_CACHE_BYTES - 32) / (12 * positions.len()) {
@@ -281,16 +326,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                 0
             };
         }
+        tick = next;
         full.vertices = end;
         let state = DrapeState::checkpoint(&mut scene);
         let saved = Progress {
             source: source.clone(),
-            step: i,
+            step: tick / PARTS,
+            eighth: tick % PARTS,
+            quiet,
             x: state.x,
             v: state.v,
         };
         writeln!(progress, "{}", serde_json::to_string(&saved)?)?;
-        eprintln!("step {i}/{last}, {} accepted samples", samples.len());
+        eprintln!(
+            "tick {tick}/{}, {} accepted samples",
+            last * PARTS,
+            samples.len()
+        );
         if quiet >= 3 {
             break;
         }
@@ -323,12 +375,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let contact = scene.solver.contact.as_ref().ok_or("missing collider")?;
     let result = json!({
-        "standing_pc2_sha256": pc2_hash, "initial_step": start,
+        "standing_pc2_sha256": pc2_hash, "initial_step": start / PARTS,
+        "initial_eighth": start % PARTS, "final_step": tick / PARTS,
         "source_flags": report["flags"], "source_gating": report["gating"],
         "source_simulation_scope": report["simulation_scope"],
         "standing_edge_strain": strain(&standing), "final_edge_strain": strain(final_x),
         "triangle_edges_above_1mm": compared, "changed_over_20_pct": changed,
-        "bend_fraction": last.min(STEPS) as f64 * DT, "quiet_substeps": quiet,
+        "bend_fraction": tick.min(STEPS * PARTS) as f64 * TICK_S, "quiet_substeps": quiet,
         "motion_gating": gating, "quiet_speed_m_s": 0.001,
         "gap_query_range_m": 0.001,
         "final_nearby_body_gap_m": contact.min_gap(&scene.solver.x, 0.001),
@@ -381,6 +434,8 @@ mod tests {
         let state = Progress {
             source: "test".into(),
             step: 3,
+            eighth: 5,
+            quiet: 0,
             x: vec![Vec3::new(0., 1. / 3., -0.1)],
             v: vec![Vec3::new(0.04, 0., 0.)],
         };
@@ -388,9 +443,38 @@ mod tests {
         let file = format!("{line}\n{{");
         let saved = latest(file.as_bytes()).unwrap();
         assert_eq!(saved.step, 3);
+        assert_eq!(saved.tick(4), Some(29));
         assert_eq!(saved.x, state.x);
         assert_eq!(saved.v, state.v);
         assert!(latest(line.as_bytes()).is_err());
         assert!(latest(format!("{line}\n{{}}\n").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn restart_finishes_only_the_interrupted_interval_in_eighths() {
+        for step in [0, 15, 29, STEPS - 1] {
+            let start = step * PARTS;
+            let mut tick = next_tick(start, true);
+            for eighth in 1..PARTS {
+                assert_eq!(tick, start + eighth);
+                tick = next_tick(tick, false);
+            }
+            assert_eq!(tick, start + PARTS);
+            assert_eq!(next_tick(tick, false), start + 2 * PARTS);
+        }
+        let mut state =
+            latest(b"{\"step\":0,\"x\":[],\"v\":[],\"source\":\"test\"}\n".as_slice()).unwrap();
+        assert_eq!(state.tick(1), None);
+        state.eighth = 1;
+        assert_eq!(state.tick(1), Some(1));
+        state.eighth = PARTS;
+        assert_eq!(state.tick(2), None);
+        state.eighth = 0;
+        state.step = STEPS + 1;
+        state.quiet = 2;
+        assert_eq!(state.tick(96), Some((STEPS + 1) * PARTS));
+        assert_eq!(state.tick(state.step), None);
+        state.quiet = 3;
+        assert_eq!(state.tick(96), None);
     }
 }

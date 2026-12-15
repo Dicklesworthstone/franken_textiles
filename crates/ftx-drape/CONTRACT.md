@@ -499,9 +499,13 @@ velocities or barrier history. The mesh map alone cannot authenticate the cut or
 The `seated` example checks the two wardrobe chart heights, original body, cut triangulation,
 recorded endpoint, mass and material assignment. It drives only a prescribed leg proxy
 under gravity, with fixed arms and no chair or floor. It checks each accepted cloth sample
-against the displayed body. Its local `progress.jsonl` stores welded positions and velocities
-after complete keyframes for this history-free implicit Euler configuration. Continue into
-a fresh directory. Each segment's `motion.pc2` begins at its own initial step and the
+against the displayed body. Its local `progress.jsonl` stores welded positions, velocities,
+and the quiet count after each completed request for this history-free implicit Euler
+configuration. Continue into a fresh directory. Appending `--split-next` samples the next
+bend interval in eighths, changing the time discretization and saving progress within the
+interval. The checkpoint counts whole intervals plus elapsed eighths. A restart inside an
+interval completes its remaining eighths automatically. Each segment's `motion.pc2` begins
+at its own initial pose and the
 following frame times are in `motion.json`. Partial poses and insufficient rest are reported
 separately from the source garment's flags. No anatomical, static equilibrium or fit claim.
 
