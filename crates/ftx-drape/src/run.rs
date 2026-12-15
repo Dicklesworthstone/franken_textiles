@@ -806,9 +806,9 @@ impl DrapeState {
 /// Every refusal of building the start, as [`drape`]. A material with history (relaxation, plasticity,
 /// knit hysteresis), which positions and velocities cannot carry. A state that does not fit the scene: a
 /// count or a contact set-up that differs, a non-finite value, more friction rounds than the options
-/// allow, an offset outside (0, the scene's target] or a stiffness that is not positive. And a state the
-/// scene does not admit: cloth through the body or within its offset of it, or cloth–cloth contact that
-/// the self-contact audit refuses.
+/// allow, an offset outside (0, the scene's target] or a stiffness that is not positive or lies outside
+/// the active adaptive barrier policy. Also refuses cloth through the body or within its offset of it,
+/// or cloth–cloth contact that the self-contact audit refuses.
 pub fn resume(
     pattern: &Pattern,
     body: &DrapeBody,
@@ -966,6 +966,15 @@ fn admit_state(mut scene: Scene, rounds: [usize; 2], state: &DrapeState) -> Resu
                 return Err(invalid(
                     "the state's barrier stiffnesses must be finite and positive".into(),
                 ));
+            }
+            if let Some(policy) = contact.adaptive_barrier() {
+                let range = policy.kappa_min..=policy.kappa_max;
+                if !range.contains(&c.kappa) || c.self_kappa.is_some_and(|k| !range.contains(&k)) {
+                    return Err(invalid(format!(
+                        "the state's body and self-contact stiffnesses must lie within the adaptive range {}..={} N/m",
+                        policy.kappa_min, policy.kappa_max
+                    )));
+                }
             }
             contact.params.thickness = c.thickness;
             contact.restore_kappas(c.kappa, c.self_kappa);
@@ -3067,6 +3076,46 @@ mod self_contact_tests {
         }));
 
         check(pat, body);
+    }
+
+    #[test]
+    fn resumed_contact_respects_both_adaptive_stiffness_limits() {
+        sewn_band(|pat, body| {
+            let policy = AdaptiveBarrierPolicy {
+                kappa_min: 10.,
+                kappa_max: 200.,
+                ..AdaptiveBarrierPolicy::default()
+            };
+            let opts = DrapeOptions {
+                self_contact: Some(DrapeOptions::default().contact),
+                adaptive_barrier: Some(policy),
+                ..DrapeOptions::default()
+            };
+            let (mut scene, _) = restart_scene(&pat, &body, &opts).unwrap();
+            let mut state = DrapeState::checkpoint(&mut scene);
+            let mut continued = resume(&pat, &body, &opts, &state).unwrap();
+            scene.solver.step(0.001).unwrap();
+            continued.solver.step(0.001).unwrap();
+            assert_eq!(
+                DrapeState::checkpoint(&mut scene),
+                DrapeState::checkpoint(&mut continued)
+            );
+            for (a, b) in [(10., 200.), (200., 10.)] {
+                let contact = state.contact.as_mut().unwrap();
+                contact.kappa = a;
+                contact.self_kappa = Some(b);
+                let mut restored = resume(&pat, &body, &opts, &state).unwrap();
+                assert_eq!(DrapeState::checkpoint(&mut restored), state);
+            }
+            for (a, b) in [(9., 100.), (201., 100.), (100., 9.), (100., 201.)] {
+                let contact = state.contact.as_mut().unwrap();
+                contact.kappa = a;
+                contact.self_kappa = Some(b);
+                let err = resume(&pat, &body, &opts, &state).err().unwrap();
+                assert_eq!(err.code, RefusalCode::InvalidDocument);
+                assert!(err.message.contains("adaptive range"));
+            }
+        });
     }
 
     #[test]

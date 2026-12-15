@@ -706,6 +706,10 @@ pub struct SessionSettings {
     pub start_self_repulsion: Option<SelfRepulsionOptions>,
     /// Longest body-motion substep of a move (s).
     pub motion_step_s: f64,
+    /// Optional cloth normal turn limit per motion substep, in degrees.
+    /// Applies to the whole interpolated chord, including carried moves.
+    #[serde(deserialize_with = "specified_turn")]
+    pub max_cloth_turn_deg: Option<f64>,
     /// Carry radius of an arm move (mm, [`ftx_drape::motion::advance_body_carried`]): each
     /// substep's solve starts with the cloth within this distance moved along with the body. Zero
     /// starts from the cloth at rest ([`advance_body`]).
@@ -714,6 +718,11 @@ pub struct SessionSettings {
     /// ([`MotionOptions::intermediate_tol`]); absent keeps the drape's 1e-3 m/s throughout. The
     /// last substep of every move always converges to the drape's tolerance.
     pub motion_intermediate_tol_m_s: Option<f64>,
+}
+
+// Omission keeps the original policy. A supplied null must not erase it.
+fn specified_turn<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+    f64::deserialize(input).map(Some)
 }
 
 impl Default for SessionSettings {
@@ -739,6 +748,7 @@ impl Default for SessionSettings {
             construction: drape.construction,
             start_self_repulsion: drape.start_self_repulsion,
             motion_step_s: MotionOptions::default().max_step_s,
+            max_cloth_turn_deg: None,
             motion_carry_mm: 0.0,
             motion_intermediate_tol_m_s: None,
         }
@@ -1047,6 +1057,7 @@ fn session_options(
         construction,
         start_self_repulsion,
         motion_step_s,
+        max_cloth_turn_deg,
         motion_carry_mm,
         motion_intermediate_tol_m_s,
     } = settings;
@@ -1058,6 +1069,9 @@ fn session_options(
     }
     if !motion_step_s.is_finite() || !(1e-4..=0.1).contains(&motion_step_s) {
         return Err("the motion step must lie between 0.0001 and 0.1 s".into());
+    }
+    if let Some(deg) = max_cloth_turn_deg {
+        ftx_drape::motion::cloth_turn_slope(deg).map_err(|err| err.to_string())?;
     }
     if motion_intermediate_tol_m_s.is_some_and(|tol| !(tol.is_finite() && tol > 0.0 && tol <= 0.1))
     {
@@ -1107,6 +1121,7 @@ fn session_options(
         options,
         MotionOptions {
             max_step_s: motion_step_s,
+            max_cloth_turn_deg,
             intermediate_tol: motion_intermediate_tol_m_s,
             ..MotionOptions::default()
         },
@@ -1379,10 +1394,15 @@ impl Session {
         }
         // Rebuild the contact pattern once from the exact accepted positions. In particular,
         // enabling this on resume's temporary start would change the checkpoint's meaning.
-        let params = ftx_drape::contact::ContactParams {
+        let mut params = ftx_drape::contact::ContactParams {
             thickness: fallback_mm * 1e-3,
             ..DrapeOptions::default().contact
         };
+        // The adaptive body barrier already has a stiffness for this cloth.
+        // Start the new barrier there without resetting the body's history.
+        if contact.adaptive_barrier().is_some() {
+            params.kappa = contact.params.kappa;
+        }
         *solver = solver
             .clone()
             .with_self_contact(params)
@@ -1461,26 +1481,11 @@ impl Session {
         let fractions =
             self.body
                 .motion_fractions_pose(self.arms, &self.extra, [left, right], &to_extra);
-        let report = if fractions.len() == 1 {
-            // Retain the established arithmetic, tolerances and receipts within one sampled cell.
-            let target = self.body.collision_at_pose(left, right, &to_extra);
-            match self.carry_m {
-                Some(radius) => advance_body_carried(
-                    &mut self.scene.solver,
-                    &target,
-                    seconds,
-                    self.motion,
-                    radius,
-                ),
-                None => advance_body(&mut self.scene.solver, &target, seconds, self.motion),
-            }
-            .map_err(|refusal| refusal.to_string())?
-        } else {
-            let (solver, report) =
-                self.advance_sampled([left, right], &to_extra, seconds, &fractions)?;
-            self.scene.solver = solver;
-            report
-        };
+        // Even a single chord can subdivide or leave a short final step.
+        // Check the replay times at browser precision before publishing it.
+        let (solver, report) =
+            self.advance_sampled([left, right], &to_extra, seconds, &fractions)?;
+        self.scene.solver = solver;
         self.arms = [left, right];
         self.extra = to_extra;
         let per_substep = |field: fn(&ftx_drape::SolveReport) -> usize| {
@@ -1507,6 +1512,9 @@ impl Session {
             "pcg_iterations": per_substep(|r| r.pcg_iterations),
             "max_speed_m_s": report.samples.iter().map(|s| s.max_speed_m_s).collect::<Vec<_>>(),
         });
+        if let Some(deg) = self.motion.max_cloth_turn_deg {
+            self.last_move["max_cloth_turn_deg"] = json!(deg);
+        }
         if fractions.len() > 1 {
             self.last_move["body_sample_times_s"] =
                 json!(fractions.iter().map(|f| seconds * f).collect::<Vec<_>>());
@@ -3740,6 +3748,79 @@ mod tests {
             worst <= 1e-6 * scale,
             "elastic gradient mismatch: worst {worst} of {scale}"
         );
+    }
+
+    #[test]
+    fn one_chord_cannot_publish_two_steps_at_the_same_replay_time() {
+        let mut s = session(0.);
+        s.motion.max_step_s = 0.025;
+        s.advance(37., 35., 0.025).unwrap();
+        // The session export is restricted to the pose at sewing. Compare
+        // the internal solver state here, after a successful first move.
+        let before = DrapeState::checkpoint(&mut s.scene);
+        let last = s.last_move().clone();
+        let seconds = s.motion.max_step_s + 1e-10;
+        assert_eq!(seconds as f32, s.motion.max_step_s as f32);
+        let error = s.advance(39., 35., seconds).unwrap_err();
+        assert!(error.contains("indistinguishable replay times"), "{error}");
+        assert_eq!(s.arms(), [37., 35.]);
+        assert_eq!(s.last_move(), &last);
+        assert_eq!(DrapeState::checkpoint(&mut s.scene), before);
+        s.advance(39., 35., 0.025).unwrap();
+    }
+
+    #[test]
+    fn turn_limit_reaches_carried_moves_across_samples_and_respects_the_trial_budget() {
+        let mut s = turning_session();
+        assert!(s.motion.max_cloth_turn_deg.is_none());
+        let settings = |deg: Value| {
+            serde_json::from_value::<SessionSettings>(json!({
+                "max_cloth_turn_deg": deg, "motion_step_s": 0.025, "motion_carry_mm": 20.
+            }))
+        };
+        for bad in [Value::Null, json!("30"), json!([20.])] {
+            assert!(settings(bad).is_err());
+        }
+        for bad in [0., -2., 90., f64::from_bits(1)] {
+            assert!(session_options(settings(json!(bad)).unwrap()).is_err());
+        }
+        let (_, motion, carry) = session_options(settings(json!(1e-9)).unwrap()).unwrap();
+        s.carry_m = carry;
+        s.motion = MotionOptions {
+            max_trials: 10,
+            ..motion
+        };
+        let before = s.checkpoint().unwrap();
+        let error = s.advance(45., 35., 0.25).unwrap_err();
+        assert!(error.contains("trial budget"), "{error}");
+        assert_eq!(s.checkpoint().unwrap(), before);
+        assert!(s.last_move().is_null());
+        s.motion = session_options(settings(json!(30.)).unwrap()).unwrap().1;
+        s.advance(45., 35., 0.25).unwrap();
+        assert_eq!(s.last_move()["max_cloth_turn_deg"], 30.);
+        assert_eq!(s.last_move()["body_sample_times_s"], json!([0.125, 0.25]));
+    }
+
+    #[test]
+    fn motion_contact_inherits_the_active_adaptive_body_stiffness() {
+        let mut s = session(0.015);
+        let policy = AdaptiveBarrierPolicy {
+            kappa_min: 200.,
+            kappa_max: 400.,
+            ..AdaptiveBarrierPolicy::default()
+        };
+        let contact = s.scene.solver.contact.as_mut().unwrap();
+        contact
+            .set_adaptive_barrier(policy, 0.0001, 100., 9.81)
+            .unwrap();
+        let kappa = contact.params.kappa;
+        assert!(kappa > DrapeOptions::default().contact.kappa);
+        s.ensure_motion_self_contact(1.).unwrap();
+        let contact = s.scene.solver.contact.as_ref().unwrap();
+        assert_eq!(contact.params.kappa, kappa);
+        assert_eq!(contact.self_contact_params().unwrap().kappa, kappa);
+        s.advance(45., 35., 0.25).unwrap();
+        assert_eq!(s.last_move()["self_contact_mm"], 1.);
     }
 
     #[test]

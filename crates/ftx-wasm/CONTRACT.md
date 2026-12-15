@@ -85,8 +85,13 @@ All segments share one trial and retained-geometry allowance. The complete move
 publishes atomically, including solver history, final arms and diagnostics; a late
 refusal leaves the previous session intact. `last_move.body_sample_times_s` records
 crossed segment endpoints, while ordinary accepted sample times remain relative
-to the whole move. Moves confined to one sample interval retain their original
-arithmetic and replay layout. Carried starts and intermediate tolerances keep
+to the whole move. All moves, even within one sampled interval, require strictly
+increasing times after conversion to the browser's single precision replay format.
+Optional `SessionSettings.max_cloth_turn_deg` requests the same whole-chord
+normal bound as native motion, strictly between 0 and 90 degrees. Omit it for
+the original stepping policy. When set, `last_move.max_cloth_turn_deg` reports
+the request. Additional substeps can change the trajectory and consume the shared
+trial and output budgets. Carried starts and intermediate tolerances keep
 their existing roles. This is consistency with the baked approximation, not new
 anatomical accuracy or empirical garment fit.
 
@@ -102,6 +107,9 @@ ordinary drape's 1 mm/s numerical gate and from physical fit.
 Before the first move the posing room calls `ensure_motion_self_contact(1)`.
 It preserves the solver's existing positive distance in mm or checks the held
 geometry before enabling a 1 mm barrier. Failure leaves the held solver intact.
+With adaptive barriers, newly enabled self-contact starts at the current body
+stiffness and can subsequently adapt independently. On restart both saved
+stiffnesses must be inside the configured range.
 The original sew receipt stays unchanged. A session with added contact cannot
 export a checkpoint under the original settings. `last_move.self_contact_mm`
 records the active distance. The viewer interpolates between accepted cloth

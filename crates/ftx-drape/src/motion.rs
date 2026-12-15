@@ -122,7 +122,11 @@ fn invalid(message: &str) -> Refusal {
     Refusal::new(RefusalCode::OutOfRange, message)
 }
 
-pub(crate) fn cloth_turn_slope(deg: f64) -> Result<f64, Refusal> {
+/// Validate a requested cloth turn and return the slope of its normal cone.
+///
+/// # Errors
+/// Refuses angles outside (0, 90) degrees or without a finite positive slope.
+pub fn cloth_turn_slope(deg: f64) -> Result<f64, Refusal> {
     if !(deg > 0.0 && deg < 90.0) {
         return Err(invalid(
             "max_cloth_turn_deg must be strictly between 0 and 90",
@@ -546,7 +550,9 @@ fn advance_body_inner<S: Clone>(
         .and_then(|n| n.checked_add(relaxation_count))
         .and_then(|n| n.checked_add(bending_count))
         .ok_or_else(|| invalid("sample size overflow"))?;
-    let mut work = solver.clone();
+    // Borrow the original until the first acceptance. Only trial solves need
+    // a writable copy, and nothing reaches the caller before the last one.
+    let mut accepted = None;
     let mut coupled = state.clone();
     let mut report = MotionReport {
         trials: 0,
@@ -598,6 +604,7 @@ fn advance_body_inner<S: Clone>(
                 .map(|(a, b)| *a + (*b - *a) * (end_time / duration_s))
                 .collect()
         };
+        let work = accepted.as_ref().unwrap_or(solver);
         let c = work.contact.as_ref().expect("checked collider is retained");
         // A non-regular body chord is subdivided before any distance derivative runs on it.
         if !regular_path(&c.body.vertices, &end, &triangles, None) {
@@ -774,10 +781,10 @@ fn advance_body_inner<S: Clone>(
             contact.adapt_barrier_stiffness(&trial.x);
         }
         report.samples.push(sample);
-        work = trial;
+        accepted = Some(trial);
         step = (h * 2.0).min(options.max_step_s);
     }
-    *solver = work;
+    *solver = accepted.expect("a positive duration requires an accepted step");
     *state = coupled;
     Ok(report)
 }
