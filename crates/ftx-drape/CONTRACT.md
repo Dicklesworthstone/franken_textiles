@@ -533,6 +533,11 @@ Each segment's `motion.pc2` begins at its own initial pose. The schedule and fol
 frame times are in `motion.json`.
 Run `ftx render NEW_DIR` for the endpoint seam and strain views. Both OBJs use
 the same final positions and faces. Strain uses the flat cut as its reference.
+In `motion.json`, standing and final edge strain include signed `min` and `max`
+beside the percentiles. Each identifies one unwelded vertex pair, its instance,
+the named boundary if present, and the flat and current lengths in millimetres.
+These are local mesh readings. The separate change count compares against
+standing and counts shared edges once per incident triangle.
 Partial poses and insufficient rest are reported
 separately from the source garment's flags. No anatomical, static equilibrium or fit claim.
 

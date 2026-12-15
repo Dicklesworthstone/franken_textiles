@@ -31,7 +31,7 @@ use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
 use ftx_drape::run::{DrapeBody, DrapeOptions, DrapeState, restart_from_cache};
 use ftx_drape::start::{edge_strain, face_edges};
-use ftx_drape::{ContactParams, material};
+use ftx_drape::{ContactParams, GarmentMesh, material};
 use ftx_pattern::Pattern;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -281,6 +281,32 @@ fn motion_source(source: String, opts: &DrapeOptions) -> Result<String, serde_js
     } else {
         Ok(sha256_hex(&serde_json::to_vec(&(source, damping))?))
     }
+}
+
+// A short loaded seam can disappear from both percentiles. Keep its
+// unwelded pattern indices so the individual cut edge can be inspected.
+fn strain_report(mesh: &GarmentMesh, edges: &[(usize, usize)], x: &[Vec3]) -> Value {
+    let values = edge_strain(x, &mesh.verts2d, edges);
+    let describe = |(k, strain): (usize, &f64)| {
+        let (a, b) = edges[k];
+        let boundary = mesh.index.iter().find_map(|((_, name), ids)| {
+            ids.windows(2)
+                .any(|pair| pair == [a, b] || pair == [b, a])
+                .then_some(name)
+        });
+        json!({
+            "strain": strain, "vertices": [a, b],
+            "instance": mesh.instances[mesh.owner[a]], "boundary": boundary,
+            "flat_mm": (mesh.verts2d[a] - mesh.verts2d[b]).norm(),
+            "length_mm": (x[a] - x[b]).norm() * 1000.
+        })
+    };
+    let indexed = values.iter().enumerate();
+    json!({
+        "p05": percentile(&values, 5.), "p95": percentile(&values, 95.),
+        "min": indexed.clone().min_by(|a, b| a.1.total_cmp(b.1)).map(describe),
+        "max": indexed.max_by(|a, b| a.1.total_cmp(b.1)).map(describe)
+    })
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -540,10 +566,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let mesh = &scene.mesh;
     let edges = face_edges(&mesh.faces);
-    let strain = |x| {
-        let values = edge_strain(x, &mesh.verts2d, &edges);
-        json!({"p05": percentile(&values, 5.), "p95": percentile(&values, 95.)})
-    };
     let final_x = cloth.last().unwrap();
     let mut compared = 0;
     let mut changed = 0;
@@ -573,7 +595,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "source_simulation_scope": report["simulation_scope"],
         "source_damping": report["numerical"]["damping"], "motion_damping": damping,
         "rayleigh_overrides_s": {"membrane": membrane, "bending": bending},
-        "standing_edge_strain": strain(&standing), "final_edge_strain": strain(final_x),
+        "standing_edge_strain": strain_report(mesh, &edges, &standing),
+        "final_edge_strain": strain_report(mesh, &edges, final_x),
         "triangle_edges_above_1mm": compared, "changed_over_20_pct": changed,
         "bend_steps": schedule.steps(), "bend_duration_s": schedule.steps() as f64 * DT,
         "bend_profile": if schedule == Bend::Eased { "smoothstep" } else { "linear" },
@@ -614,6 +637,31 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_strain_identifies_a_reversed_boundary_in_flat_units() {
+        let doc = include_str!("../../../tests/fixtures/materials/synthetic-scenario-pattern.json");
+        let pattern = Pattern::new(serde_json::from_str(doc).unwrap());
+        let mesh = ftx_drape::build_garment(&pattern, 10.).unwrap();
+        let x: Vec<_> = mesh
+            .verts2d
+            .iter()
+            .map(|p| Vec3::new(p.x * 0.0009, p.y * 0.0012, 0.))
+            .collect();
+        let left = &mesh.index[&("band".into(), "left".into())];
+        let bottom = &mesh.index[&("band".into(), "bottom".into())];
+        let edges = [(left[1], left[0]), (bottom[0], bottom[1])];
+        let report = strain_report(&mesh, &edges, &x);
+        let max = &report["max"];
+        assert_eq!(max["instance"], "band");
+        assert_eq!(max["boundary"], "left");
+        assert_eq!(max["vertices"], json!([left[1], left[0]]));
+        assert!((max["strain"].as_f64().unwrap() - 0.2).abs() < 1e-12);
+        assert!((max["length_mm"].as_f64().unwrap() - 12.).abs() < 1e-12);
+        assert_eq!(max["flat_mm"], 10.);
+        assert_eq!(report["min"]["boundary"], "bottom");
+        assert!((report["min"]["strain"].as_f64().unwrap() + 0.1).abs() < 1e-12);
+    }
 
     #[test]
     fn motion_preserves_recorded_drag_and_only_overrides_requested_times() {
