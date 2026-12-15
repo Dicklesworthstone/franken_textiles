@@ -507,10 +507,16 @@ older lines without them. The default bend runs linearly for 48 steps over one s
 `--slow-bend` uses a two-second cubic ramp with zero endpoint slopes over 96 steps.
 Either schedule allows 48 additional settling steps. The example carries forward
 the standing report's air drag and Rayleigh damping, disabled when absent.
+It also reuses recorded hinge bending, compression law and factor, construction
+bands, mesh options, stick-slip friction and Newton tolerance. Nondefault values
+appear in `motion_mechanics` and contribute to checkpoint identity. Earlier runs
+using the defaults keep their keys. The example refuses reports that specify
+another integrator or adaptive barriers because its checkpoint omits acceleration
+and barrier history.
 `--rayleigh-membrane-s S` and `--rayleigh-bending-s S` independently override the
 respective time in seconds for uncalibrated experiments. `motion.json` records the
 source, overrides and effective settings. Continue into a fresh directory using the
-same schedule and effective damping as the checkpoint. Appending `--split-next` samples the next
+same schedule, mechanics and effective damping as the checkpoint. Appending `--split-next` samples the next
 bend interval in eighths, changing the time discretization and saving progress within the
 interval. The checkpoint counts whole intervals plus elapsed eighths. A restart inside an
 interval completes its remaining eighths automatically. For finer sampling of fast folds,

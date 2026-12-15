@@ -26,7 +26,7 @@ use ftx_body::{
 use ftx_core::{Vec3, det::sin_cos, np::percentile, receipt::sha256_hex};
 use ftx_drape::animation::{ReplayContact, pc2, seam_colours, strain_colours};
 use ftx_drape::damping::DampingOptions;
-use ftx_drape::motion::{MotionOptions, advance_body_carried};
+use ftx_drape::motion::{MotionOptions, advance_body_carried, cloth_turn_slope};
 use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
 use ftx_drape::run::{DrapeBody, DrapeOptions, DrapeState, restart_from_cache};
@@ -193,9 +193,90 @@ fn motion_damping(
     Ok(damping)
 }
 
-fn motion_source(source: String, damping: DampingOptions) -> Result<String, serde_json::Error> {
-    // Earlier checkpoints always used the undamped solver.
-    if damping.is_default() {
+fn named<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, Box<dyn Error>> {
+    if !value.is_object() {
+        return Err("expected named mechanical settings".into());
+    }
+    Ok(serde_json::from_value(value.clone())?)
+}
+
+fn motion_options(report: &Value, damping: DampingOptions) -> Result<DrapeOptions, Box<dyn Error>> {
+    let n = report["numerical"]
+        .as_object()
+        .ok_or("missing numerical settings")?;
+    // This example stores positions and velocities only. It cannot continue
+    // acceleration history or independently adapted contact stiffnesses.
+    for key in ["integrator", "adaptive_barrier"] {
+        if n.contains_key(key) {
+            return Err(format!("seated checkpoints cannot restore {key}").into());
+        }
+    }
+    let mut opts = DrapeOptions {
+        damping,
+        self_contact: Some(ContactParams {
+            thickness: 0.002,
+            ..DrapeOptions::default().contact
+        }),
+        ..DrapeOptions::default()
+    };
+    if let Some(value) = n.get("bending_model") {
+        opts.bending_model = serde_json::from_value(value.clone())?;
+    }
+    if let Some(value) = n.get("compression_model") {
+        opts.compression_model = serde_json::from_value(value.clone())?;
+    }
+    if let Some(value) = report.get("compression_factor") {
+        opts.compression = serde_json::from_value(value.clone())?;
+    }
+    if let Some(value) = n.get("newton_correction_speed_tolerance_m_s") {
+        opts.tol = serde_json::from_value(value.clone())?;
+    }
+    if let Some(value) = n.get("construction") {
+        opts.construction = named(&value["options"])?;
+    }
+    if let Some(value) = n.get("mesh") {
+        opts.mesh = named(&value["options"])?;
+    }
+    if let Some(value) = n.get("stick_slip") {
+        opts.stick_slip = Some(named(value)?);
+    }
+    if let Some(value) = n.get("self_stick_slip") {
+        opts.self_stick_slip = Some(named(value)?);
+    }
+    opts.validate()?;
+    Ok(opts)
+}
+
+fn motion_mechanics(opts: &DrapeOptions) -> Value {
+    let default = DrapeOptions::default();
+    if opts.bending_model == default.bending_model
+        && opts.compression_model == default.compression_model
+        && opts.compression == default.compression
+        && opts.tol == default.tol
+        && opts.construction == default.construction
+        && opts.mesh == default.mesh
+        && opts.stick_slip.is_none()
+        && opts.self_stick_slip.is_none()
+    {
+        return Value::Null;
+    }
+    json!({
+        "bending_model": opts.bending_model, "compression_model": opts.compression_model,
+        "compression_factor": opts.compression, "newton_correction_speed_tolerance_m_s": opts.tol,
+        "construction": opts.construction, "mesh": opts.mesh,
+        "stick_slip": opts.stick_slip, "self_stick_slip": opts.self_stick_slip
+    })
+}
+
+fn motion_source(source: String, opts: &DrapeOptions) -> Result<String, serde_json::Error> {
+    // Keep both existing source keys for runs that actually used the default laws.
+    let mechanics = motion_mechanics(opts);
+    let damping = opts.damping;
+    if !mechanics.is_null() {
+        Ok(sha256_hex(&serde_json::to_vec(&(
+            source, damping, mechanics,
+        ))?))
+    } else if damping.is_default() {
         Ok(source)
     } else {
         Ok(sha256_hex(&serde_json::to_vec(&(source, damping))?))
@@ -230,11 +311,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--slow-bend" if schedule == Bend::Linear => schedule = Bend::Eased,
             "--max-cloth-turn-deg" if max_cloth_turn_deg.is_none() => {
                 let deg = number()?;
-                if !(deg > 0. && deg < 90.) {
-                    return Err(
-                        "expected a cloth turn angle strictly between 0 and 90 degrees".into(),
-                    );
-                }
+                cloth_turn_slope(deg)?;
                 max_cloth_turn_deg = Some(deg);
             }
             "--rayleigh-membrane-s" if membrane.is_none() => membrane = Some(number()?),
@@ -266,6 +343,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let read = |name| fs::read(dir.join(name));
     let report: Value = serde_json::from_slice(&read("sim_report.json")?)?;
     let damping = motion_damping(&report, membrane, bending)?;
+    let opts = motion_options(&report, damping)?;
     let bytes = fs::read(&args[2])?;
     let arm_deg = report["arm_deg"].as_f64().ok_or("missing arm angle")?;
     if report["measurements_sha256"] != sha256_hex(&bytes)
@@ -320,14 +398,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let cut = read("outfit_pattern.json")?;
     let pattern = Pattern::new(serde_json::from_slice(&cut)?);
-    let opts = DrapeOptions {
-        damping,
-        self_contact: Some(ContactParams {
-            thickness: 0.002,
-            ..DrapeOptions::default().contact
-        }),
-        ..DrapeOptions::default()
-    };
     let inputs = material::resolve(&pattern, &opts)?;
     if !inputs.report["assignment_sha256"].is_string()
         || inputs.report["assignment_sha256"] != report["material"]["assignment_sha256"]
@@ -371,7 +441,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         arm_deg,
         schedule.steps(),
     ))?);
-    let source = motion_source(source, damping)?;
+    let source = motion_source(source, &opts)?;
     let mut start = 0;
     let mut quiet = 0;
     if let Some(path) = args.get(6) {
@@ -380,7 +450,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             || saved.x.len() != scene.solver.x.len()
             || saved.v.len() != scene.solver.v.len()
         {
-            return Err("checkpoint chart, cut, bend schedule or damping mismatch".into());
+            return Err(
+                "checkpoint chart, cut, bend schedule, mechanics or damping mismatch".into(),
+            );
         }
         start = saved
             .tick(last, schedule)
@@ -493,7 +565,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         gating.push("fewer than three quiet substeps after the bend");
     }
     let contact = scene.solver.contact.as_ref().ok_or("missing collider")?;
-    let result = json!({
+    let mut result = json!({
         "standing_pc2_sha256": pc2_hash, "initial_step": start / PARTS,
         "initial_eighth": start % PARTS, "final_step": tick / PARTS,
         "max_cloth_turn_deg": max_cloth_turn_deg,
@@ -514,6 +586,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         "initial_state": if start == 0 { "standing PC2 at rest" } else { "checkpoint positions and velocities" },
         "scope": "Prescribed chart legs and fixed arm pose. Rayleigh overrides are uncalibrated. No chair, floor, fit or static equilibrium claim.",
     });
+    let mechanics = motion_mechanics(&opts);
+    if !mechanics.is_null() {
+        result["motion_mechanics"] = mechanics;
+    }
     let style = pattern.raw()["style"].as_str().unwrap_or("");
     for (name, colours) in [
         ("garment.obj", seam_colours(mesh, style)),
@@ -553,13 +629,66 @@ mod tests {
         assert_eq!(changed.air_drag, recorded.air_drag);
         assert_eq!(changed.rayleigh_membrane_s, 0.);
         assert_eq!(changed.rayleigh_bending_s, 0.002);
-        let key = |d| motion_source("legacy".into(), d).unwrap();
+        let key = |d| motion_source("legacy".into(), &motion_options(&report, d).unwrap()).unwrap();
         assert_ne!(key(changed), key(recorded));
         assert_ne!(key(changed), "legacy");
         assert_eq!(
             key(motion_damping(&json!({}), None, None).unwrap()),
             "legacy"
         );
+    }
+
+    #[test]
+    fn standing_laws_follow_the_cloth_and_bind_the_checkpoint() {
+        let law = json!({"mu_s":0.5, "mu_k":0.3, "transition_v_m_s":0.02});
+        let report = json!({"compression_factor":0.3, "numerical":{
+            "bending_model":"discrete_shells", "compression_model":"principal",
+            "newton_correction_speed_tolerance_m_s":0.0005,
+            "construction":{"options":{"hem_width_mm":16., "hem_bending_multiplier":3.}},
+            "mesh":{"options":{"cvt_iterations":1}},
+            "stick_slip":law, "self_stick_slip":law
+        }});
+        let opts = motion_options(&report, DampingOptions::default()).unwrap();
+        assert_eq!(opts.bending_model, ftx_drape::BendingModel::DiscreteShells);
+        assert_eq!(
+            opts.compression_model,
+            ftx_drape::CompressionModel::Principal
+        );
+        assert_eq!(opts.compression, 0.3);
+        assert_eq!(opts.tol, 0.0005);
+        assert_eq!(opts.construction.hem_bending_multiplier, 3.);
+        assert_eq!(opts.mesh.cvt_iterations, 1);
+        assert_eq!(opts.stick_slip.unwrap().mu_s, 0.5);
+        assert_eq!(opts.self_stick_slip.unwrap().mu_k, 0.3);
+        let key = |o: &DrapeOptions| motion_source("legacy".into(), o).unwrap();
+        assert_ne!(key(&opts), "legacy");
+        for field in report["numerical"].as_object().unwrap().keys() {
+            let mut changed = report.clone();
+            changed["numerical"].as_object_mut().unwrap().remove(field);
+            let other = motion_options(&changed, opts.damping).unwrap();
+            assert_ne!(key(&other), key(&opts), "{field}");
+        }
+        let old = json!({"numerical":{"newton_correction_speed_tolerance_m_s":0.001}});
+        let default = motion_options(&old, opts.damping).unwrap();
+        assert_eq!(key(&default), "legacy");
+        assert!(motion_mechanics(&default).is_null());
+    }
+
+    #[test]
+    fn incompatible_or_malformed_mechanics_cannot_select_defaults() {
+        for report in [
+            json!({"numerical":{"bending_model":null}}),
+            json!({"numerical":{"compression_model":"unknown"}}),
+            json!({"numerical":{}, "compression_factor":1.5}),
+            json!({"numerical":{"newton_correction_speed_tolerance_m_s":0.}}),
+            json!({"numerical":{"construction":{"options":[]}}}),
+            json!({"numerical":{"mesh":{}}}),
+            json!({"numerical":{"self_stick_slip":null}}),
+            json!({"numerical":{"integrator":"generalized_alpha"}}),
+            json!({"numerical":{"adaptive_barrier":{}}}),
+        ] {
+            assert!(motion_options(&report, DampingOptions::default()).is_err());
+        }
     }
 
     #[test]
