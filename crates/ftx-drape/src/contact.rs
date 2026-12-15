@@ -1553,6 +1553,8 @@ impl Contact {
     /// crease, a pair joined by a cloth edge that already sits inside the thickness (where a welded
     /// seam meets at a sharp angle, or a gathered seam creases a band), keeps its barrier at half its
     /// start distance instead: it cannot cross, and no motion is needed to satisfy it.
+    /// Reapplying contact changes the law and rechecks clearance at the current pose.
+    /// Only the first binding can grant a start crease.
     ///
     /// # Errors
     /// Invalid parameters or geometry, non-finite positions, or [`RefusalCode::IntersectingStart`]
@@ -1570,11 +1572,13 @@ impl Contact {
         *crossing = None;
         params.validate()?;
         let params = self.material_self_params(params)?;
-        self.self_params = Some(params);
-        self.creases.clear();
-        // the creases' search reads every triangle, so the mesh is checked first
-        self.check_cloth(x)?;
-        self.creases = self.find_start_creases(x, &params);
+        if self.self_params.replace(params).is_none() {
+            // The crease search reads every triangle, so the mesh is checked first.
+            self.check_cloth(x)?;
+            self.creases = self.find_start_creases(x, &params);
+        }
+        self.lag.clear();
+        self.lag_x.clear();
         self.audit_self_contact_observed(x, crossing)?;
         Ok(self)
     }
@@ -1901,7 +1905,9 @@ impl Contact {
             p = f.params(pair, p);
         }
         if let Ok(i) = self.creases.binary_search_by(|(q, _)| q.cmp(&pair)) {
-            p.thickness = self.creases[i].1;
+            // A crease can only reduce the physical offset. A thinner replacement
+            // sheet still fits its own broad-phase envelope.
+            p.thickness = p.thickness.min(self.creases[i].1);
         }
         p
     }
@@ -4394,6 +4400,82 @@ mod tests {
             vec![[0, 1, 2], [3, 4, 5]],
             |a, b| (x[a] - x[b]).norm(),
         )
+    }
+
+    #[test]
+    fn reapplying_contact_cannot_turn_a_compressed_fold_into_a_new_start() {
+        let folded = |z| {
+            [
+                Vec3::new(-0.01, 0., 0.),
+                Vec3::new(0., -0.01, 0.),
+                Vec3::new(0., 0.01, 0.),
+                Vec3::new(-0.008, 0., z),
+            ]
+        };
+        let start = folded(0.0003);
+        let compressed = folded(0.0002);
+        let contact = Contact::new(
+            Body::empty(),
+            params(),
+            vec![[0, 1, 2], [1, 3, 2]],
+            |a, b| (start[a] - start[b]).norm(),
+        );
+        let sheet = [SurfaceMaterial {
+            half_thickness_m: params().thickness * 0.5,
+            friction_body: 0.3,
+        }];
+        let bind = |c: Contact, x: &[Vec3], mu| {
+            c.with_surface_materials(x, &[0, 0], &sheet, Some(&[vec![mu]]))
+        };
+        for materials in [false, true] {
+            let initial = if materials {
+                bind(contact.clone(), &start, 0.3).unwrap()
+            } else {
+                contact.clone()
+            };
+            let reset = |c: Contact, x: &[Vec3]| {
+                if materials {
+                    bind(c, x, 0.4)
+                } else {
+                    c.with_self_contact(
+                        x,
+                        ContactParams {
+                            mu: 0.4,
+                            ..params()
+                        },
+                    )
+                }
+            };
+            let crease = initial.clone().with_self_contact(&start, params()).unwrap();
+            assert!(!crease.creases.is_empty());
+            let retained = reset(crease.clone(), &compressed).unwrap();
+            assert_eq!(retained.creases, crease.creases);
+            assert_eq!(retained.self_contact_params().unwrap().mu, 0.4);
+            let thinner = retained
+                .clone()
+                .with_surface_materials(
+                    &compressed,
+                    &[0, 0],
+                    &[SurfaceMaterial {
+                        half_thickness_m: 0.00004,
+                        ..sheet[0]
+                    }],
+                    Some(&[vec![0.4]]),
+                )
+                .unwrap();
+            assert_eq!(thinner.pair_params(crease.creases[0].0).thickness, 0.00008);
+            assert_eq!(thinner.creases, crease.creases);
+            assert_eq!(
+                reset(retained, &folded(0.0001)).unwrap_err().code,
+                RefusalCode::IntersectingStart
+            );
+            let open = initial.with_self_contact(&folded(0.002), params()).unwrap();
+            assert!(open.creases.is_empty());
+            assert_eq!(
+                reset(open, &compressed).unwrap_err().code,
+                RefusalCode::IntersectingStart
+            );
+        }
     }
 
     /// A crease: two triangles joined along an edge and folded nearly flat, the folded vertex closer

@@ -254,7 +254,6 @@ impl Contact {
                 if let Some(p) = self.self_params {
                     let p = self.material_self_params(p)?;
                     self.self_params = Some(p);
-                    self.creases = self.find_start_creases(x, &p);
                 }
             }
         }
@@ -268,6 +267,7 @@ impl Contact {
     /// Global parameters become broad-phase envelopes, NOT the coefficients of every pair.
     /// At multi-material seam vertices/edges the maximum adjacent envelope is used explicitly.
     /// No friction matrix is needed for body-only contact; enabling self-contact requires one.
+    /// Rebinding preserves the original start creases and audits the new physical offsets.
     ///
     /// # Errors
     /// Invalid coefficients/topology, missing interface pairs, or a physically overlapping start.
@@ -292,11 +292,9 @@ impl Contact {
         self.params.validate()?;
         self.lag.clear();
         self.lag_x.clear();
-        self.creases.clear();
         if let Some(p) = self.self_params {
             let p = self.material_self_params(p)?;
             self.self_params = Some(p);
-            self.creases = self.find_start_creases(x, &p);
         }
         if self.first_intersection(x).is_some()
             || self
