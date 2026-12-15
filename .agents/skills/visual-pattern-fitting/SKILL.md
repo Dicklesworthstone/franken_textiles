@@ -138,8 +138,9 @@ wearing check.
 
 ## Reproduce the sleeve example
 
-From the repository root, these inputs come from the public-prior draft fixture. Set `work` to a
-new local directory, then run:
+The public-prior draft fixture has the same measurements as the 920 mm, 30-month reference.
+Set `work` to a new local directory. The long cut returns exit 2. Keep that round and continue
+with the inspection and shorter cut.
 
 ```sh
 mkdir -p "$work"
@@ -150,6 +151,7 @@ ftx draft zouave_bolero --measurements "$work/measurements.json" --style "$work/
 ftx round "$work" --pattern "$work/long/pattern.json" --fit "$work/long/fit_spec.json" \
   --measurements "$work/measurements.json" --as-of 2026-10-13 --stills --res 840x620 --self-contact-mm 2 --hands convex
 ftx inspect-pixel "$work/rounds/000" --view front --pixel 597,415 --json
+ftx viewer "$work/rounds/000/sim" --check-contact --view front --json
 printf '%s\n' '{"sleeve_extra":15}' > "$work/shorter.json"
 ftx draft zouave_bolero --measurements "$work/measurements.json" --style "$work/shorter.json" --out "$work/shorter"
 ftx round "$work" --pattern "$work/shorter/pattern.json" --as-of 2026-10-13 \
@@ -157,8 +159,8 @@ ftx round "$work" --pattern "$work/shorter/pattern.json" --as-of 2026-10-13 \
 ftx viewer "$work/rounds/001/sim" --check-contact --view front --json
 ```
 
-Expect a failed flat check on the longer sleeve. Keep its exit-2 result for comparison.
-Read `gating` even when all replay frames pass. In the [December 15 comparison](../../../docs/reality-check-2026-10-20.md#2026-12-15-project-reality-check)
+Expect a failed flat check on the longer sleeve. Read `sim.gating` even when all replay frames
+pass. In the [December 15 comparison](../../../docs/reality-check-2026-10-20.md#2026-12-15-project-reality-check)
 using `ftx measure reference --stature-mm 920 --age-months 30`, both convex-hand runs cleared
 49 replay frames. The 385 mm cut reached only 0.591 mm of the required 1.5 mm body offset.
 The 335 mm cut reached 1.5 mm and passed its flat check.
@@ -178,7 +180,7 @@ one surface. The 335 mm sleeve drapes with it as it does with `knuckle`. It does
 long sleeve: a 385 mm sleeve widened to a 207.7 mm cuff is refused at its start with it, because
 the sleeve end lies across the open fingers and `ftx place` shows sleeve vertices inside the hand.
 
-How long this sleeve can be is measured on this wearer. With `--hands full` it drapes up to 360 mm,
+These earlier length limits apply to this synthetic body and placement. With `--hands full` it drapes up to 360 mm,
 41 mm beyond the wrist landmark and short of the thumb's tip, and is refused at its start from
 361 mm. With `--hands knuckle` it drapes up to 342 mm. `ftx place` reports the 350 to 360 mm
 sleeves as crossing the displayed hand in its start preview, and they drape: that preview is not

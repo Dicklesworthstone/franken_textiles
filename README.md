@@ -26,7 +26,9 @@ is deterministic, testable against known answers, and runs in a browser with not
 In this archived synthetic bolero study, shortening the sleeve draft by 50 mm brought the cuffs
 towards the wrists. The flat-pattern check passed on the shorter cut. The current full-body
 replay audit detects a crossing in both recordings at frame 87. Open the shared-camera review to
-see the cuff edit and its unresolved contact problem. [Run the visual fitting skill](.agents/skills/visual-pattern-fitting/SKILL.md).
+see the cuff edit and its unresolved contact problem. In a [fresh comparison with convex hands](docs/reality-check-2026-10-20.md#2026-12-15-project-reality-check),
+both recordings cleared the replay check. Only the shorter cut reached the requested body clearance.
+[Run the visual fitting skill](.agents/skills/visual-pattern-fitting/SKILL.md).
 
 ![Detail of the two bolero cuffs from the same camera beside their flat sleeve outlines. Both archived trajectories failed the full-body contact audit.](showcase/public/fittings/sleeve-contact-review.png)
 
