@@ -1398,8 +1398,10 @@ Piece ids must be unique after renaming.
 
 **Seams:**
 
-- Id defaults to `s{k}`. Both sides are resolved (§10.11). `band` is renamed to `ratio_band`. Every other key is
-  copied.
+- Id defaults to `s{k}`. Both sides are resolved (§10.11). `band` is renamed to `ratio_band`.
+  If both exist, the canonical key wins even when null, as in spec 01 §8. Native annotation
+  previously overwrote it with the alias and could turn a mismatch into a pass (ftx-vmeu).
+  Every other key is copied.
 - With `mirror_seams`, when either side was shorthand-expanded:
   - Twins: a cut-2 `.R` side becomes `.L` with the same path; an on-fold side swaps edges `.R` → `.L`; a piece that is
     both cut-2 and on-fold has no twin.
@@ -1411,6 +1413,8 @@ Piece ids must be unique after renaming.
 Native input checks (ftx-cnrx) require arrays for any supplied `seams` and `checks`.
 Each check side must be a nonempty array of reference strings. Otherwise a malformed
 declaration could silently become an empty list and both sides would sum to zero.
+On reannotation, an explicit empty `checks` list clears inherited checks. Omitting the
+key retains them. This avoids silently reapplying a removed constraint (ftx-vmeu).
 
 **Meta:** `meta.annotated = {garment, piece_map, notes, convention: "pieces are the WEARER'S RIGHT, public side up
 (drawn_side L pieces were mirrored)"}`, plus `meta.garment`.
@@ -1428,7 +1432,7 @@ declaration could silently become an empty list and both sides would sum to zero
 | `PIECE:cA-cB` | straight distance (split at the `-` where both halves are vertex ids) |
 | `PIECE:cA-cB:x` / `:y` | horizontal / vertical span (what AI dimension arrows measure) |
 | `PIECE:width` / `PIECE:height` | outline bounding box |
-| `seam:ID[:a\|:b]` | that seam side (default a). Native measurement refuses ambiguous IDs and extra or unknown selectors so scale fitting cannot select an arbitrary side or metadata field (ftx-cnrx). |
+| `seam:ID[:a\|:b]` | that seam side (default a). Native measurement refuses ambiguous IDs and extra or unknown selectors so scale fitting cannot select an arbitrary side or metadata field (ftx-cnrx). The selected side must resolve as a sewn edge path. A dimension such as `p:width` is valid directly but cannot stand in for a seam (ftx-vmeu). |
 
 **Side shorthand** (resolve_side, used by annotate and checks):
 

@@ -647,7 +647,9 @@ pub(crate) fn annotate_twins(
         seam.insert("id".into(), sid.to_value());
         seam.insert("a".into(), Value::String(a.clone()));
         seam.insert("b".into(), Value::String(b.clone()));
-        if let Some(band) = s.get("band") {
+        if !seam.contains_key("ratio_band")
+            && let Some(band) = s.get("band")
+        {
             seam.insert("ratio_band".into(), band.to_value());
         }
         seams.push(Seam(seam.clone()));
@@ -729,7 +731,7 @@ pub(crate) fn annotate_twins(
         }
     }
     data.seams = Some(seams);
-    if !checks.is_empty() {
+    if !checks.is_empty() || (names.get("checks").is_some() && data.extra.contains_key("checks")) {
         data.extra.insert("checks".into(), Value::Array(checks));
     }
     let meta = data.meta.get_or_insert_with(Map::new);
@@ -782,6 +784,38 @@ mod tests {
             }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn reannotation_preserves_canonical_bands_and_clears_explicitly_removed_checks() {
+        let mut draft = square_doc();
+        draft.extra.insert(
+            "checks".into(),
+            json!([{"id":"old","a":["p1/e1"],"b":["p1/e2"],"ratio":2}]),
+        );
+        let ordered =
+            ftx_core::pyjson::PyJson::parse(&serde_json::to_string(&draft).unwrap()).unwrap();
+        for value in [json!(null), json!([1.25, 1.5])] {
+            let names = Names::from_value(&json!({
+                "seams":[{"id":"s","a":"p1/e1","b":"p1/e2","ratio":2.0,
+                          "ratio_band":value, "band":[0.9,1.1]}],
+                "checks":[]
+            }));
+            let (written, data) = crate::annotate_py(&ordered, &draft, &names).unwrap();
+            let reread: PatternDoc = serde_json::from_str(&written.dumps(None)).unwrap();
+            for doc in [data, reread] {
+                assert_eq!(doc.seams()[0].0.get("ratio_band"), Some(&value));
+                assert_eq!(doc.extra.get("checks"), Some(&json!([])));
+                let report = crate::audit(&doc, None, &crate::AuditOptions::default());
+                assert_eq!(report["seams"].as_array().unwrap().len(), 1);
+                assert_eq!(report["seams"][0]["ok"], false);
+            }
+        }
+        let names = Names::from_value(&json!({}));
+        let (written, data) = crate::annotate_py(&ordered, &draft, &names).unwrap();
+        let reread: PatternDoc = serde_json::from_str(&written.dumps(None)).unwrap();
+        assert_eq!(data.extra["checks"], draft.extra["checks"]);
+        assert_eq!(reread.extra["checks"], draft.extra["checks"]);
     }
 
     #[test]

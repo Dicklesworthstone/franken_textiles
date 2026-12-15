@@ -289,6 +289,9 @@ Native exception `ftx-cnrx` for malformed tracing inputs and declared gather eas
 separate measurements even for invalid IDs, checks an explicit
 gather `ease_ratio`, and flags invalid targets and undefined ratios. Covered by
 `ftx-trace` unit tests in `annotate`, `refs`, `review` and `audit`. The pinned fixtures are unchanged.
+Native reannotation also honors a canonical `ratio_band` alongside its legacy alias and
+clears inherited checks on an explicit empty list. A seam selector requires a valid sewn
+path. Tests cover typed and ordered output and direct dimension references (ftx-vmeu).
 
 ## CLI and browser (`ftx-cli`, `ftx-wasm`, spec 04 §11–12)
 

@@ -272,6 +272,12 @@ pub(crate) fn measurement_ref<'a>(doc: &'a PatternDoc, r: &'a str) -> Result<&'a
                 py::repr_str(side)
             )));
         }
+        if !side.contains('/') {
+            return Err(PyError::Value(format!(
+                "seam {} side {key} needs a sewn edge path",
+                py::repr_str(id)
+            )));
+        }
         return Ok(side);
     }
     Ok(r)
@@ -288,7 +294,13 @@ pub fn measure_ref(pattern: &Pattern, r: &str) -> Result<f64, PyError> {
         .doc
         .as_ref()
         .ok_or_else(|| PyError::Value("the pattern is not a fabric-pattern/1 document".into()))?;
-    let r = measurement_ref(doc, r)?;
+    let resolved = measurement_ref(doc, r)?;
+    if r.starts_with("seam:") {
+        // The direct piece grammar also accepts nonconsecutive drawn edges and fold
+        // lines. A seam must first resolve on the assembled instance.
+        pattern.side(resolved)?;
+    }
+    let r = resolved;
     if let Some((inst_id, path)) = r.split_once('/') {
         let is_piece = doc.pieces.iter().any(|p| p.id == inst_id);
         if pattern.instance(inst_id).is_some() && !is_piece {
@@ -385,12 +397,20 @@ mod tests {
                 {"id": "valid", "a": "front/e0", "b": "front/e1", "note": "front/e2"},
                 {"id": "repeat", "a": "front/e0", "b": "front/e1"},
                 {"id": "repeat", "a": "front/e1", "b": "front/e0"},
+                {"id": "span", "a": "front:width", "b": "front/e0"},
+                {"id": "skip", "a": "front/e0+e2", "b": "front/e1"},
                 {"id": "cycle", "a": "seam:cycle:a", "b": "front/e0"}
             ]
         }));
         assert!((measure_ref(&pat, "seam:valid").unwrap() - 100.0).abs() < 1e-12);
         assert!((measure_ref(&pat, "seam:valid:b").unwrap() - 80.0).abs() < 1e-12);
-        for bad in ["seam:valid:note", "seam:valid:a:b", "seam:repeat"] {
+        for bad in [
+            "seam:valid:note",
+            "seam:valid:a:b",
+            "seam:repeat",
+            "seam:span",
+            "seam:skip",
+        ] {
             assert!(measure_ref(&pat, bad).is_err(), "{bad}");
         }
         assert!((measure_ref(&pat, "front:width").unwrap() - 100.0).abs() < 1e-12);

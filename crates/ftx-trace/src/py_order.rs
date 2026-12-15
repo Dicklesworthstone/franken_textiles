@@ -283,7 +283,9 @@ fn annotate_skeleton(draft: &PyJson, names: &Names, r: &Value, twins: &[bool]) -
         seam.set("id", sid.clone());
         seam.set("a", Sk::Computed);
         seam.set("b", Sk::Computed);
-        if let Some(band) = sn.get("band") {
+        if !seam.has("ratio_band")
+            && let Some(band) = sn.get("band")
+        {
             seam.set("ratio_band", Sk::from_o(band));
         }
         let mut left = twin.then(|| seam.clone());
@@ -315,7 +317,7 @@ fn annotate_skeleton(draft: &PyJson, names: &Names, r: &Value, twins: &[bool]) -
         })
         .collect();
     s.set("seams", Sk::List(seams));
-    if !checks.is_empty() {
+    if !checks.is_empty() || (names.get("checks").is_some() && s.has("checks")) {
         s.set("checks", Sk::List(checks));
     }
     if !s.has("meta") {
