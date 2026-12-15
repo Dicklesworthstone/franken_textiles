@@ -1271,19 +1271,29 @@ test("selecting the accepted pose finishes its sew replay without losing the liv
 test("a sew that lands while an arm is held elsewhere keeps the jacket off the form", async () => {
   for (const [shown, visible] of [[[50, 35], false], [[35, 35], true]]) {
     const garment = { mesh: { visible: true }, update: () => {} }, look = {};
+    const cut = { summary: { cloth_vertices: 1, pieces: [], seams: [] }, triangles: [], flat: [0, 0] };
+    const requests = [];
     const sandbox = {
-      Float32Array, garment, sewn: { summary: { cloth_vertices: 1 } }, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
+      Float32Array, garment, sewn: cut, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
+      liveReady: () => true, liveId: 0, target: null, targetExtra: null, tween: null, dragging: 1,
+      orbit: {}, canvas: { style: {}, hasPointerCapture: () => false }, form: { angles: [35, 135], channels: [] },
+      THREE: { MathUtils: { clamp: (x, lo, hi) => Math.min(hi, Math.max(lo, x)) } },
+      worker: { postMessage: data => requests.push(data) }, showGhost() {}, toThree: x => x,
+      setBody: (...pose) => { sandbox.status.shown = pose; garment.mesh.visible = true; },
       fabric: { id: "own", look }, wornLook: look,
       status: { phase: "sewing", shown, sewn: [45, 45] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {},
     };
-    await posingRoomFunctions(["dress", "wear"], sandbox);
-    sandbox.dress({ left: 35, right: 35, seconds: 1, cloth: new Float32Array(3), frames: new Float32Array(6),
-      summary: { cloth_vertices: 1 } });
+    await posingRoomFunctions(["dress", "wear", "up", "goLive"], sandbox);
+    sandbox.dress({ ...cut, left: 35, right: 35, seconds: 1, cloth: new Float32Array(3), frames: new Float32Array(6) });
     assert.equal(garment.mesh.visible, visible, `arm shown at ${shown}, sewn at 35, 35`);
     assert.deepEqual(Array.from(sandbox.status.sewn), [35, 35]);
     assert.equal(sandbox.status.phase, "replay");
+    sandbox.up({ pointerId: 1 });
+    assert.deepEqual(Array.from(sandbox.status.shown), [35, 35]);
+    assert.equal(garment.mesh.visible, true);
+    assert.deepEqual(requests.map(m => [m.type, m.id, m.left, m.right]), visible ? [] : [["live", 1, 50, 35]]);
   }
 });
 
@@ -1367,7 +1377,7 @@ test("a later pose's precomputed cloth stands in on the live garment until this 
   const sewnAt = (cloth, triangles = [0, 1, 2]) => ({ ...live, left: 45, right: 35, cloth: new Float32Array(cloth), triangles: new Uint32Array(triangles) });
   const setup = async () => {
     const made = [], warnings = [], updates = [];
-    const garment = { mesh: { visible: false }, update: x => updates.push(Array.from(x)) }, look = {};
+    const garment = { mesh: { visible: false }, tintAmount: {}, dispose() {}, update: x => updates.push(Array.from(x)) }, look = {};
     const sandbox = {
       Float32Array, Uint32Array, garment, sewn: live, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
       sewing: [45, 35], status: { phase: "sewing", shown: [45, 35], sewn: [35, 35] },
@@ -1410,6 +1420,14 @@ test("a later pose's precomputed cloth stands in on the live garment until this 
     assert.equal(warnings.length, 1);
     assert.equal(sandbox.status.phase, "replay");
     assert.equal(made.length, 0);
+  }
+  for (const changed of [{ triangles: new Uint32Array([0, 2, 1]) }, { flat: new Float32Array([0, 1, 0]) }]) {
+    const { sandbox, made, warnings } = await setup();
+    sandbox.dressStandIn(standIn);
+    sandbox.dress({ ...sewnAt([4, 5, 6]), ...changed });
+    assert.equal(made.length, 1, "rebuild the garment on equal-sized changes to winding or cut");
+    assert.equal(warnings.length, 1);
+    assert.equal(sandbox.status.phase, "replay");
   }
   // Not used without a live garment, while a session is live, for another pose, with the arm moved, or malformed.
   for (const change of [s => { s.sewn = null; }, s => { s.clothNow = new Float32Array(3); }, s => { s.sewing = [55, 35]; },
@@ -1483,7 +1501,7 @@ test("a sew that leaves a precomputed jacket behind for another pose takes its p
   assert.deepEqual(Array.from(live.flags), ["not numerically settled"]);
 });
 
-test("the posing room's precomputed opening was made with the staged engine and the page's settings", async () => {
+test("the historical opening and pose stand-ins agree on settings, stamp and default cloth", async () => {
   const site = new URL("../public/", import.meta.url);
   const settings = JSON.parse(await readFile(new URL("../components/doll/pose-settings.json", import.meta.url), "utf8"));
   const form = JSON.parse(await readFile(new URL("exhibits/pose/child-520.json", site), "utf8"));
@@ -1579,9 +1597,10 @@ test("posing contact admission precedes motion and a refusal never advances the 
     throw Error("cloth layers crossed");
   } });
   await worker.sew({ left: 35, right: 35 });
-  worker.live({ left: 40, right: 35 });
+  worker.live({ id: 7, left: 40, right: 35 });
   assert.equal(worker.moves.length, 0);
   assert.equal(worker.messages.at(-1).type, "live-failed");
+  assert.equal(worker.messages.at(-1).id, 7);
   assert.match(worker.messages.at(-1).message, /cloth layers crossed/);
 });
 
@@ -1624,6 +1643,24 @@ test("posing a fast second reply starts at the first solver endpoint, including 
   assert.deepEqual([...sandbox.tween.fromPose], [37.5, 35]);
   assert.deepEqual([...sandbox.tween.fromExtra], [1]);
   assert.equal(sandbox.status.live.steps, 2);
+});
+
+test("posing ignores an older target's stop or refusal after a reversal and holds the accepted pose on failure", async () => {
+  const sandbox = { alive: true, liveId: 2, target: [35, 35], targetExtra: [0], shownExtra: [1],
+    tween: { toExtra: [2] }, status: { phase: "live", shown: [36, 35], sewn: [37.5, 35], live: {} },
+    showGhost() {}, publish() {} };
+  await posingRoomFunctions(["onWorker"], sandbox);
+  for (const type of ["rest", "live-failed"]) {
+    sandbox.onWorker({ data: { type, id: 1, quiet: true } });
+    assert.deepEqual(sandbox.target, [35, 35]);
+    assert.equal(sandbox.status.phase, "live");
+  }
+  sandbox.onWorker({ data: { type: "live-failed", id: 2, message: "cloth layers crossed" } });
+  assert.equal(sandbox.target, null);
+  assert.equal(sandbox.status.phase, "ready");
+  assert.deepEqual(sandbox.status.live.target, [37.5, 35]);
+  assert.deepEqual(sandbox.status.live.targetExtra, [2]);
+  assert.match(sandbox.status.message, /cloth layers crossed/);
 });
 
 test("posing quietness retains reversing substeps from older engines", async () => {
