@@ -1670,6 +1670,32 @@ test("portrait articulation carries sleeves and footwear without rescaling the c
   }
 });
 
+test("the wardrobe inset preserves exposed finger width on either hand and clears the sleeves", async () => {
+  const { wardrobeInset } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
+  const { insetDisplayForm } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
+  for (const [height, shoulder] of [[.87, .742], [1.1, .755]]) {
+    for (const degrees of [35, 45, 50]) for (const side of [-1, 1]) {
+      const floor = -.51, angle = THREE.MathUtils.degToRad(degrees);
+      const inset = wardrobeInset(floor, height, .0025);
+      const geometry = new THREE.BufferGeometry();
+      const points = [.28, .335, .4].flatMap(reach => {
+        const x = side * height * (.112 + reach * Math.sin(angle));
+        const y = floor + height * (shoulder - reach * Math.cos(angle));
+        return [x,y,-.005, x,y,.005];
+      });
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+      geometry.setAttribute("normal", new THREE.Float32BufferAttribute([0,0,-1,0,0,1, 0,0,-1,0,0,1, 0,0,-1,0,0,1], 3));
+      geometry.setIndex([0,1,2,3,4,5]);
+      const result = insetDisplayForm(geometry, inset);
+      const width = i => result.points[i+5] - result.points[i+2];
+      assert.ok(Math.abs(width(0) - .005) < 1e-7);
+      assert.ok(Math.abs(width(6) - .0075) < 1e-7);
+      assert.ok(Math.abs(width(12) - .010) < 1e-7);
+      assert.equal(inset(.07 * height, floor), .0025);
+    }
+  }
+});
+
 test("both seated chart forms bend continuously through hip and knee with feet on the floor", async () => {
   const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
   for (const h of [.87, 1.1]) {
@@ -1891,9 +1917,24 @@ test("the wardrobe links to both print sizes and settled recordings of the displ
           const before = new THREE.Box3().setFromBufferAttribute(xyz);
           const height = before.max.y - before.min.y;
           const pose = portraitPose(lap ? "prussian-lap" : costume, before.min.y, height, (before.max.x - before.min.x) / 2);
-          pose(xyz.array);
           const layout = JSON.parse(await asset(source + ".json"));
           const indices = new Uint32Array(packed.buffer, packed.byteOffset + 16 + 12*xyz.count, packed.readUInt32LE(4));
+          const hands = [];
+          if (costume === "generals-tunic") {
+            // Check the exposed hands against each other and themselves.
+            // The full form also has unrelated coincident internal surfaces.
+            for (let i = 0; i < indices.length; i += 3) {
+              const a = indices[i];
+              const lateral = Math.abs(xyz.getX(a)) / height;
+              const drop = .75 - (xyz.getY(a) - before.min.y) / height;
+              if (lateral > .24 && Math.hypot(lateral - .112, drop) > .34) {
+                hands.push(a, indices[i+1], indices[i+2]);
+              }
+            }
+            assert.ok(hands.length > 0);
+          }
+          pose(xyz.array);
+          if (hands.length) checkPortraitCrossings([], [], xyz.array, hands, source + " hands");
           const end = packed.byteOffset + packed.byteLength;
           const cloth = new THREE.Float32BufferAttribute(new Float32Array(packed.buffer, end - 12*layout.vertices, 3*layout.vertices), 3);
           cloth.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));

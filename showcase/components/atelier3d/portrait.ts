@@ -1,5 +1,18 @@
 import { MathUtils } from "three";
 
+// The chart forms have straight arms at recording time. Fade out the
+// under-cloth inset from wrist to knuckles, before changing the pose.
+// A full 2.5 mm inset removes 5 mm from the diameter of each finger.
+export function wardrobeInset(floor: number, height: number, inset: number) {
+  const shoulder = height < 1 ? .742 : .755;
+  return (x: number, y: number) => {
+    const lateral = Math.abs(x) / height;
+    if (lateral <= .2) return inset;
+    const reach = Math.hypot(lateral - .112, shoulder - (y - floor) / height);
+    return inset * (1 - MathUtils.smoothstep(lateral, .2, .24) * MathUtils.smoothstep(reach, .315, .355));
+  };
+}
+
 // Display rig for the two wardrobe chart forms in studio coordinates (+Y up, +Z front).
 // Apply only to copies of the last frame. The solver and all sewing frames retain the
 // original arm clearance. Joint centres are fractions of the uncut chart stature.
@@ -70,7 +83,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
     // The younger seated form has a shorter lap. Lift the palms above the trousers.
-    const lap = (side > 0 ? 85 : 82) + (toddler ? 8 : 0);
+    const lap = (side > 0 ? 82 : 79) + (toddler ? 5 : 0);
     const flex = drum ? 130 : raised ? 115 : bent ? 88 : sash ? 84 : seated ? lap : side > 0 ? 10 : 15;
     const cross = raised ? 35 : bent ? 43 : sash ? 46 : seated ? (side > 0 ? 48 : 34) : 0;
     const bend = angle(flex);
@@ -97,26 +110,26 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       // Interpolating the end positions collapses the inside of a deep bend.
       const joint = f === 1 ? bend : f === 0 ? straight : angle(flex * f);
       const reach = ey - v + f * (down - (ey - v));
-      // Beyond the knuckles, let the fingers curve towards the palm. The
-      // wrist, thumb and end of the cuff stay with the forearm.
-      const curl = seated || raised || bent || drum || sash;
-      const fingers = hand ? MathUtils.smoothstep(reach, curl ? .153 : .17, curl ? .222 : .235) : 0;
-      let spread = (z - depth) * (1 - (curl ? .59 : .47) * fingers);
-      let length = reach - (curl ? .024 : .01) * fingers;
-      let outward = (u - ex + f * (handX - u)) * (1 - .22 * fingers) - .019 * fingers;
+      let spread = z - depth, length = reach, outward = u - ex + f * (handX - u);
       if (seated && hand && reach > .11) {
-        // Turn the palm down from the wrist. Curve the fingers around
-        // the knuckles in the palm frame, keeping their cross sections.
+        // Turn the palm down from the wrist. Close the spread as the
+        // fingers curl around the knuckles in the palm frame.
         const wrist = MathUtils.smoothstep(reach, .11, .17);
-        const roll = angle((side > 0 ? 34 : 23) * wrist);
-        const arc = Math.max(0, reach - .174);
-        const radius = .032, theta = arc / radius;
-        const offset = handX - ex + .009 + .19 * arc;
-        const normal = (radius + offset) * Math.cos(theta) - radius - .009;
-        const width = (z - depth) * (1 - .41 * wrist);
+        const roll = angle((side > 0 ? 22 : 10) * wrist);
+        const arc = Math.max(0, reach - .176);
+        const radius = .018, theta = arc / radius;
+        const offset = handX - ex + .006 + .27 * arc;
+        const normal = (radius + offset) * Math.cos(theta) - radius - .006;
+        const width = (z - depth) * (1 - .29 * wrist - .23 * MathUtils.smoothstep(reach, .17, .215));
         outward = roll.cos * normal - roll.sin * width;
-        spread = roll.sin * normal + roll.cos * width;
-        length = reach - arc + (radius + offset) * Math.sin(theta);
+        spread = roll.sin * normal + roll.cos * width - .003 * wrist;
+        length = reach - arc + (radius + offset) * Math.sin(theta) - .008 * wrist;
+      } else if (hand) {
+        const curl = raised || bent || drum || sash;
+        const fingers = MathUtils.smoothstep(reach, curl ? .153 : .17, curl ? .222 : .235);
+        spread *= 1 - (curl ? .59 : .47) * fingers;
+        length -= (curl ? .024 : .01) * fingers;
+        outward = outward * (1 - .22 * fingers) - .019 * fingers;
       }
       const handY = ey - joint.cos * length + joint.sin * spread;
       const handZ = depth + joint.sin * length + joint.cos * spread;

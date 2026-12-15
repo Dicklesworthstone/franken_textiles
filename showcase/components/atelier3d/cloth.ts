@@ -28,7 +28,7 @@ export interface FormSurface {
 
 /** Apply once to a freshly posed display mesh, never to the rig. Drawing,
  * shadows, picking and clearance must all see the very same surface. */
-export function insetDisplayForm(body: THREE.BufferGeometry, inset: number, neckRing?: number[]): FormSurface {
+export function insetDisplayForm(body: THREE.BufferGeometry, inset: number | ((x: number, y: number, z: number) => number), neckRing?: number[]): FormSurface {
   const { position, normal } = body.attributes;
   const points = position.array;
   if (!(points instanceof Float32Array)) throw Error("Expected a Float32 display form");
@@ -48,7 +48,12 @@ export function insetDisplayForm(body: THREE.BufferGeometry, inset: number, neck
     }
     normal.needsUpdate = true;
   }
-  for (let i = 0; i < points.length; i++) points[i] -= inset * normal.array[i];
+  for (let i = 0; i < points.length; i += 3) {
+    const offset = typeof inset === "number" ? inset : inset(points[i], points[i+1], points[i+2]);
+    points[i] -= offset * normal.array[i];
+    points[i+1] -= offset * normal.array[i+1];
+    points[i+2] -= offset * normal.array[i+2];
+  }
   position.needsUpdate = true;
   if (body.boundingSphere) body.computeBoundingSphere();
   if (body.boundingBox) body.computeBoundingBox();

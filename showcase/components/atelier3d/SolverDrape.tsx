@@ -11,7 +11,7 @@ import {cuttingTable,sampleIndex} from "../construction/replay";
 import { dressCloth, unfoldCords, type CuffFinish } from "./garment";
 import { makeTrim, pelisseTies, type RecordedTrim } from "./trim";
 import { insetDisplayForm } from "./cloth";
-import { portraitPose } from "./portrait";
+import { portraitPose, wardrobeInset } from "./portrait";
 import { MATERIALS } from "../doll/materials";
 import { useCoveredDepth, type Fabric } from "./weave";
 import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
@@ -883,7 +883,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const wrapped = stageStart(drape, 2), hung = frameCount - 1;
       let firstHung = frameCount - 1;
       for (let i = 0; i < frameCount; i++) if (stageOf(drape, i) === 3) { firstHung = i; break; }
-      const surface = insetDisplayForm(body, FORM_INSET);
+      const surface = insetDisplayForm(body, worn
+        ? wardrobeInset(box.min.y, box.max.y - box.min.y, FORM_INSET) : FORM_INSET);
       const rest = worn ? { points: surface.points.slice(), normals: body.attributes.normal.array.slice() } : null;
       let stance: string | undefined;
       if (headEgg) insetDisplayForm(headEgg, FORM_INSET);
