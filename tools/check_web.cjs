@@ -1061,6 +1061,11 @@ async function offlineViewer(browser, file) {
         const viewerFile = path.join(dir, "browser_fold_viewer.html");
         fs.writeFileSync(viewerFile, viewer, { flag: "wx" });
         const report = JSON.parse(await bytes("a[download='sim_report.json']"));
+        const summary = await page.textContent("#foldSummary");
+        check(report.numerical.settled === true && summary.includes(`settled (${report.numerical.consecutive_quiet_steps} quiet steps`)
+          && summary.includes("1.500 / 1.5 mm") && summary.includes("2 mm offset, audit passed")
+          && summary.includes("legacy_uncertain") && summary.includes("tightness warnings are advisory"),
+          `${program} shows the numerical window, contact result and unqualified material and tightness limits`);
         check(report.body?.provenance === "MODEL_FIT" && Object.keys(report.body.readings_mm).length === 21,
           `${program} retains all body predictions as MODEL_FIT`);
         check(report.body.model_sha256 === sha(fs.readFileSync(model))
@@ -1089,7 +1094,10 @@ async function offlineViewer(browser, file) {
           && Math.round(r.body_mm * 10) / 10 === nativeBody.fit.tape[name].body_mm),
           `${program} fitted targets/readings agree with native at its documented 0.1mm report rounding`);
         check(sha(viewer) === sha(native), `${program} fold-up equals ftx drape's, byte for byte (${sha(native).slice(0, 12)})`);
+        const originalStyle = await page.inputValue("#style");
         if (program === "zouave_bolero") {
+          await page.click("#keepCut");
+          check(await page.isVisible("#cutReference"), "the reference stays local while the cut is edited");
           await page.locator("#twoStart").check();
           check((await page.textContent("#foldSummary")) === "" && (await page.locator("#foldSummary a").count()) === 0,
             "two-path policy edits withdraw the prior single-path evidence");
@@ -1119,13 +1127,36 @@ async function offlineViewer(browser, file) {
               "browser two-path fold equals native paired drape byte for byte");
             check(/Two sewing paths:/.test(await page.textContent("#foldSummary")),
               "browser reports paired-path status beside ordinary drape gates");
+            check((await page.textContent("#cutComparison")).includes("fold settings")
+              && !await page.locator("#cutComparison table").count(), "a different sewing policy blocks cut comparison");
           }
           await page.locator("#twoStart").uncheck();
-        }
-        await page.locator("#selfContact").uncheck();
+          await page.click("#styleSection summary");
+          await page.fill("#style", JSON.stringify({ ...JSON.parse(originalStyle), sleeve_extra: 65 }));
+          check(!await settle("#go", 120000) && !await settle("#foldGo", 900000), "longer sleeve produces a second real drape");
+          const longer = JSON.parse(await bytes("a[download='sim_report.json']"));
+          await page.locator("#cutComparison").screenshot({ path: path.join(dir, "cut-comparison.png") });
+          const rows = await page.locator("#cutComparison tr").evaluateAll(trs => trs.map(tr => Array.from(tr.cells, c => c.textContent)));
+          const row = label => rows.find(cells => cells[0].startsWith(label)) || [];
+          check(row("Finished · Sleeve length").join("|").endsWith("|335 IN_BAND|385 HIGH (30 mm above limit)|+50")
+            && row("Flat check")[2] === "NOT_CONVERGED" && row("Measurements")[2] === "READY_REFERENCE",
+            "flat sleeve failure stays separate from reference measurement status");
+          check(longer.numerical.settled && longer.gating.includes("body thickness ramp did not reach its target")
+            && row("Drape gates")[2] === longer.gating.join(" · ")
+            && row("Body offset")[2] === (longer.numerical.drape.thickness * 1000).toFixed(3) + " / 1.5 mm"
+            && row("Front − back")[3] === "+4.2", "settled but gated sleeve preserves achieved offset and signed hem change");
+          await page.locator("#selfContact").uncheck();
+          check(!await page.textContent("#cutComparison") && !await page.isVisible("#keepCut"),
+            "edits withdraw the cut comparison immediately");
+          await page.click("#forgetCut");
+          check(!await page.isVisible("#cutReference"), "reference can be forgotten without rerunning a fold");
+        } else await page.locator("#selfContact").uncheck();
         check((await page.textContent("#foldSummary")) === "" && (await page.locator("#foldSummary a").count()) === 0,
           `${program} edits withdraw residuals and downloads`);
         await page.locator("#selfContact").check();
+        if (program === "zouave_bolero") {
+          await page.fill("#style", originalStyle);
+        }
       }
     }
     if (acceptedFit) {

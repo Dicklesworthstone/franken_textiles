@@ -320,8 +320,8 @@ JavaScript rewriting integers, signed zero or integer/float distinctions. Rust s
 ordinary validation, numerical limits and canonical output formatting; this is not arbitrary-precision
 JSON support. Invalid encoding, a BOM, malformed JSON or an oversized file refuses the round.
 
-After a round, **Alter the current pattern** offers five guided operations:
-slash and spread, vertex movement, seam truing, sleeve-cap ease and curve-shape transfer. The
+After a round, **Alter the current pattern** offers six guided operations including
+slash and spread, moving a vertex or a curve control, seam truing, sleeve-cap ease and curve-shape transfer. The
 controls list the current pattern's actual pieces, vertices, seams and physical instance edges;
 curve transfer can also use another local pattern file. **Apply alteration and check** starts a
 fresh ordinary round with the changed pattern and current fit contract. Download the exact altered
@@ -329,6 +329,13 @@ pattern, or undo the last alteration and check again. A refused operation keeps 
 new source files or changed inputs invalidate pending results and old exports. Direct alterations
 accept patterns up to 4 MiB, 128 drafted pieces and 8192 drafted edges. Flat checks, measurement
 readiness and any subsequent drape retain their separate verdicts.
+
+To compare two cuts in the Pattern Workbench, fold a single-material garment and select
+**Keep this fold to compare cuts**. Change the cut, run the checks and fold again. Keep the same
+fit contract, simulated pieces and seams, measurements, body, pose, material and fold settings.
+The comparison shows changes in flat dimensions and ease alongside simulated hem rise and band
+shift. Check each drape gate even when the cloth settles. Physical fit still needs a muslin.
+The reference stays in this tab until you choose **Forget reference** or leave the page.
 
 To reshape a curved seam while keeping its endpoints fixed, move an individual Bézier control in
 millimetres along the drafted piece’s x/y axes. For example, this moves the second cubic control

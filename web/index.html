@@ -240,6 +240,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   </section>
 
   <p class="row"><button class="primary" id="go" disabled>Loading…</button><span id="status" class="mut"></span></p>
+  <p id="cutReference" hidden>Reference held in this tab for <b id="referenceName"></b>. Change the cut, check it and fold again.
+    <button id="forgetCut" type="button">Forget reference</button></p>
 
   <section id="results" class="hidden" aria-live="polite">
     <h2 id="resTitle"></h2>
@@ -355,6 +357,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         ordinary 12-step path. It can roughly double fold time. Agreement is sensitivity evidence,
         not a confidence interval, unique-equilibrium proof or physical-fit claim.</p>
       <pre id="foldLog" class="mut" style="white-space:pre-wrap;max-height:9em;overflow:auto"></pre>
+      <div id="cutComparison" aria-live="polite"></div>
+      <button id="keepCut" type="button" hidden>Keep this fold to compare cuts</button>
       <div id="foldSummary"></div>
       <iframe id="foldView" class="hidden" title="the fold-up" style="width:100%;height:560px;border:1px solid var(--line);border-radius:8px"></iframe>
     </div>
@@ -1314,6 +1318,99 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     foldButton();
   }
   let foldUrls = [];
+  let cutRound = null, currentCut = null, referenceCut = null;
+  function foldEvidence(r) {
+    const n = r.numerical, sc = r.self_contact;
+    const quiet = n?.settled === true ? "settled" : n?.settled === false ? "not settled" : "unavailable";
+    const drift = r.settled === true ? "passed" : r.settled === false ? "failed" : "unavailable";
+    const achieved = n?.gravity_simulated ? n.drape?.thickness : n?.sew?.thickness;
+    const offset = Number.isFinite(achieved) && Number.isFinite(r.cloth_offset_mm)
+      ? `${(achieved * 1000).toFixed(3)} / ${r.cloth_offset_mm} mm` : "unavailable";
+    const quietWindow = Number.isInteger(n?.consecutive_quiet_steps) && Number.isInteger(n.required_quiet_steps)
+      && Number.isFinite(n.velocity_tolerance_m_s)
+      ? ` (${n.consecutive_quiet_steps} quiet steps, need ${n.required_quiet_steps} at ≤ ${n.velocity_tolerance_m_s * 1000} mm/s)` : "";
+    const contact = sc?.enabled && Number.isFinite(sc.thickness_mm)
+      ? `${sc.thickness_mm} mm ${sc.coefficient_basis ? "upper envelope" : "offset"}, audit ${sc.audit ?? "unavailable"}`
+      : sc?.enabled === false ? "not simulated" : "unavailable";
+    return { quiet: quiet + quietWindow, drift, offset, contact };
+  }
+  // Keep only comparison values and source identities. Never retain a previous viewer, mesh or body report.
+  function cutSnapshot(msg, evidence, advisory) {
+    const r = msg.report, q = r.qualification_basis, scope = r.simulation_scope;
+    // A set of sheet hashes cannot prove which material was assigned to each piece.
+    if (!cutRound?.fit || !q?.material_sha256 || !q.body_sha256 || !r.measurements_sha256
+        || !r.body?.model_sha256 || !scope?.simulated_instances?.length || !Array.isArray(r.gating)
+        || (msg.bodyFitText != null && !r.body.shape_source?.report_sha256)) return null;
+    const basis = {
+      "garment or fit targets": JSON.stringify([r.style, cutRound.fit]),
+      "pieces or seams": JSON.stringify(scope),
+      "measurements or flat-check body": JSON.stringify([r.measurements_sha256, cutRound.model]),
+      "body or pose": JSON.stringify([q.body_sha256, r.body.model_sha256, r.body.shape_source, r.arm_deg]),
+      "material": JSON.stringify([q.material_sha256, r.material?.basis]),
+      "fold settings": JSON.stringify([msg.settingsText, !!r.two_start, r.self_contact?.thickness_mm,
+        r.cloth_offset_mm, q.physics_sha256, r.numerical?.nedo?.weights_sha256])
+    };
+    const checks = {
+      "Flat check": cutRound.basis.flat, Measurements: cutRound.basis.measurements, Exports: cutRound.basis.exports,
+      "Drape gates": r.gating.join(" · ") || "none", Advisories: advisory.join(" · ") || "none",
+      "Numerical settling": evidence.quiet, "Window drift": evidence.drift,
+      "Body offset achieved / target": evidence.offset, "Self-contact": evidence.contact
+    };
+    const rows = new Map();
+    for (const [i, p] of cutRound.points.entries()) {
+      let label = p.label || p.id || "Point";
+      if (rows.has("Finished · " + label)) label += " (" + (i + 1) + ")";
+      rows.set("Finished · " + label, [p.finished_mm, p.status, p.residual_mm]);
+      if (Number.isFinite(p.ease_mm)) rows.set("Flat ease · " + label, [p.ease_mm]);
+    }
+    for (const [id, mm] of Object.entries(r.hem_rise_mm || {})) rows.set("Hem rise · " + id, [mm]);
+    if (Number.isFinite(r.hem_balance_mm)) rows.set("Front − back hem rise", [r.hem_balance_mm]);
+    for (const [id, band] of Object.entries(r.bands || {})) rows.set("Band shift · " + id, [band.shift_mm]);
+    return { title: cutRound.title, basis, checks, rows };
+  }
+  function showCuts() {
+    const a = referenceCut, b = currentCut, out = $("cutComparison");
+    $("cutReference").hidden = !a;
+    $("referenceName").textContent = a?.title || "";
+    $("keepCut").hidden = !b || !!a;
+    out.replaceChildren();
+    if (!a || !b) return;
+    if (a === b) {
+      out.textContent = "Reference held in this tab. Change the cut, check it and fold again.";
+      return;
+    }
+    const changed = Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
+    if (changed.length) {
+      out.textContent = "Cuts cannot be compared. Restore the same " + changed.join(", ") + " or forget the reference.";
+      return;
+    }
+    const cell = ([mm, status, residual] = []) => {
+      const value = Number.isFinite(mm) ? mm : "—";
+      if (!status || status === "IN_BAND") return value + (status ? " IN_BAND" : "");
+      const miss = Number.isFinite(residual) && residual !== 0
+        ? ` (${Math.abs(residual)} mm ${residual > 0 ? "above" : "below"} limit)` : "";
+      return `<strong class="FAIL">${value} ${esc(status)}${miss}</strong>`;
+    };
+    const changes = [], unchanged = [];
+    for (const k of new Set([...a.rows.keys(), ...b.rows.keys()])) {
+      const before = a.rows.get(k), after = b.rows.get(k);
+      const diff = after?.[0] - before?.[0];
+      const delta = Number.isFinite(before?.[0]) && Number.isFinite(after?.[0]) && Number.isFinite(diff)
+        ? (diff > 0 ? "+" : "") + Number(diff.toFixed(3)) : "—";
+      const ordinary = !before?.[1] || before[1] === "IN_BAND";
+      const rows = diff === 0 && ordinary && before[1] === after[1] ? unchanged : changes;
+      rows.push(`<tr><th scope="row">${esc(k)}</th><td>${cell(before)}</td><td>${cell(after)}</td><td>${delta}</td></tr>`);
+    }
+    const verdict = (key, value) => (key === "Drape gates" && value !== "none") || value === "NOT_CONVERGED"
+      ? `<strong class="FAIL">${esc(value)}</strong>` : esc(value ?? "—");
+    const table = '<div class="scroll"><table><tr><th>Check</th><th>Reference</th><th>Current</th><th>Change (mm)</th></tr>';
+    out.innerHTML = `<h3>Cut comparison</h3><p>Same targets, body, material and fold settings. All lengths in mm. Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional. Check physical fit with a muslin.</p>`
+      + table + Object.keys(a.checks).map(k => `<tr><th scope="row">${esc(k)}</th><td>${verdict(k,a.checks[k])}</td><td>${verdict(k,b.checks[k])}</td><td></td></tr>`).join("")
+      + changes.join("") + "</table></div>"
+      + (unchanged.length ? `<details><summary>Unchanged dimensions (${unchanged.length})</summary>${table}${unchanged.join("")}</table></div></details>` : "");
+  }
+  $("keepCut").onclick = () => { referenceCut = currentCut; showCuts(); };
+  $("forgetCut").onclick = () => { referenceCut = null; showCuts(); };
   let materialSources = null, materialTransfer = null;
   const materialOrigin = new URL(location.href).origin;
   $("chooseMaterials").addEventListener("click", () => {
@@ -1392,6 +1489,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     materialTransfer = null;
   });
   window.addEventListener("pagehide", () => {
+    referenceCut = null; showCuts();
     materialSources = null;
     if (materialTransfer) materialTransfer.files = null;
   });
@@ -1401,6 +1499,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("bodyCheckSummary").textContent = ""; $("bodyCheckFiles").textContent = "";
   }
   function dropFold() {                                     // the last fold-up's viewer, links and their URLs
+    currentCut = null; showCuts();
     $("foldLog").textContent = ""; $("foldSummary").textContent = "";
     $("foldView").classList.add("hidden"); $("foldView").removeAttribute("src");
     foldUrls.forEach((u) => URL.revokeObjectURL(u)); foldUrls = [];
@@ -1420,6 +1519,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("alterLabelPreviewDownload").classList.add("hidden");
   }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
+    cutRound = null;
     alterationRequest = ++nextRequest; alterationBusy = false;
     if (keepAlteration !== true) {
       alterationBase = null; alterationSource = alterationSourceTargets = null;
@@ -1629,6 +1729,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     else if (msg.type === "result") {
       $("go").disabled = false; status("Done.");
       renderResult(msg.res, msg.blobs);
+      cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis,
+        fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [] } : null;
       materialSources = msg.roundSources && !msg.res.errors && msg.res.zip &&
         ["pattern", "measurements", "fit"].every(id => typeof msg.roundSources[id] === "string")
         ? Object.fromEntries(["pattern", "measurements", "fit"].map(id =>
@@ -1719,10 +1821,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const path = r.two_start
         ? `<br><span class="mut">Two sewing paths: ${esc(r.two_start.status || "UNKNOWN")} (${esc(r.two_start.primary?.sew_steps)} vs ${esc(r.two_start.alternate?.sew_steps)} steps)</span>`
         : '<br><span class="mut">One sewing path: path sensitivity was not checked.</span>';
-      $("foldSummary").innerHTML = `<b>${gating.length ? "Gating flags" : r.settled ? "Settled, no gating flag" : "Not settled"}</b>`
+      const evidence = foldEvidence(r);
+      currentCut = cutSnapshot(msg, evidence, advisory);
+      showCuts();
+      if (!currentCut) $("cutComparison").textContent = "Comparing cuts requires matching source records and a single material for the garment.";
+      $("foldSummary").innerHTML = `<p><b>${!Array.isArray(r.gating) ? "Drape gates unavailable" : gating.length ? "Gating flags" : "Drape: no gating flag"}</b>`
         + (gating.length ? "<br>" + gating.map(esc).join("<br>") : "")
         + (advisory.length ? `<br><span class="mut">${advisory.map(esc).join("<br>")}</span>` : "")
-        + path + bodyFitSummary(r.body);
+        + `<br>Numerical settling: ${esc(evidence.quiet)}. Window drift check: ${esc(evidence.drift)}.`
+        + `<br>Body offset achieved / target: ${esc(evidence.offset)}. Self-contact: ${esc(evidence.contact)}.`
+        + `<br>Material: ${esc(r.material?.basis || "unavailable")}. ${esc(r.material?.note)}`
+        + "<br>Browser tightness warnings are advisory. Check physical fit with a muslin."
+        + path + "</p>" + bodyFitSummary(r.body);
       const arms = r.arm_pose ?? r.body?.arm_pose;
       if (arms) $("foldSummary").innerHTML += `<br>Arm angles: left ${esc(arms.left_abduction_deg)}°, right ${esc(arms.right_abduction_deg)}°`;
       if (r.body?.legs || r.body?.leg_fraction !== undefined) {

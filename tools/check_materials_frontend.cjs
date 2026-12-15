@@ -7054,6 +7054,38 @@ test(`workbench ${kind} handoff uses ordinary pattern checks and rejects foreign
   await cancelled.e.go.handlers.click();assert.equal(cancelled.last('run'),undefined);assert.equal(cancelled.hasOpener(),false);
 });
 
+test('cut comparison never mixes wearer, material, pose, scope or target evidence',async()=>{
+  const base={gating:[],settled:true,numerical:{settled:false},body:{model_sha256:'model'},measurements_sha256:'chart',
+    qualification_basis:{body_sha256:'standing',material_sha256:'sheet'},simulation_scope:{simulated_instances:['band']},
+    bands:{'cuff<1>':{shift_mm:-7.2}}};
+  for(const [change,reason] of [
+    [{measurements_sha256:'other'},/measurements/],
+    [{body:{model_sha256:'other'}},/body or pose/],
+    [{qualification_basis:{...base.qualification_basis,body_sha256:'seated'}},/body or pose/],
+    [{qualification_basis:{...base.qualification_basis,material_sha256:'other'}},/material/],
+    [{simulation_scope:{simulated_instances:['other']}},/pieces or seams/],
+    [{qualification_basis:{body_sha256:'standing',piece_material_sha256s:['a','b']}},/single material/],
+    [{},/fit targets/],
+  ]) {
+    const p=draftingPage();await p.body();
+    const fold=async(report,fit)=>{
+      await p.e.go.handlers.click();
+      p.result(undefined,{roundSources:{pattern:'{}',measurements:'{}',fit}});
+      p.e.foldGo.handlers.click();
+      p.emit({type:'folded',request:p.last('fold').request,report,reportText:JSON.stringify(report),viewer:'<html/>'});
+    };
+    await fold(base,'{"target":1}');
+    assert.match(p.e.foldSummary.innerHTML,/Numerical settling: not settled.*Window drift check: passed/);
+    assert.equal(p.e.keepCut.hidden,false);p.e.keepCut.onclick();
+    await fold({...base,...change},Object.keys(change).length?'{"target":1}':'{"target":2}');
+    assert.match(p.e.cutComparison.textContent,reason);
+    assert.doesNotMatch(p.e.cutComparison.innerHTML||'',/<table/);
+    await fold({...base,bands:{'cuff<1>':{shift_mm:-9.7}}},'{"target":1}');
+    assert.match(p.e.cutComparison.innerHTML,/cuff&lt;1&gt;.*<td>-2.5<\/td>/);
+    p.windowEvents.pagehide();assert.equal(p.e.cutReference.hidden,true);
+  }
+});
+
 test('primary workshop withdraws obsolete rounds and folds while retaining the latest positive workflow', async () => {
   const p=draftingPage();await p.e.go.handlers.click();p.result();await p.body();
   assert.equal(p.e.foldGo.disabled,false);p.e.foldGo.handlers.click();const fold=p.last('fold');
@@ -19974,10 +20006,24 @@ test('compiled WASM guided contact loads preserve native force histories and ind
       simulation(moving,'thicker').contact_loads.result.source.instances.band,'The actual substituted source owns its contact calculation');
     const baselineForce=simulation(moving,'baseline').contact_loads.result.max_body_vertex_force_n;
     const thickerForce=simulation(moving,'thicker').contact_loads.result.max_body_vertex_force_n;
-    assert.ok(baselineForce<0.18&&thickerForce>0.18,'Material thickness changes the actual source-bound barrier force across the declared limit');
+    // The guided capture is the 100 mm high band. Nodal maxima depend on the mesh and
+    // cannot be transferred from a different band height or treated as a pressure limit.
+    assert.ok(thickerForce>baselineForce,'The thicker sheet increases the peak nodal force on this band');
     p.e.guidedContactVertexLimit.value='0.18';p.e.guidedContactVertexLimit.handlers.input();
-    const guarded=await evaluate('contact-force-guard');
-    assert.deepEqual(guarded.comparison.policy.constraints,[{metric:'max_body_contact_vertex_force_n',minimum:null,maximum:0.18}]);
+    const strict=await evaluate('contact-force-guard');
+    assert.deepEqual(strict.comparison.policy.constraints,[{metric:'max_body_contact_vertex_force_n',minimum:null,maximum:0.18}]);
+    assert.ok(baselineForce>0.18,`Expected both 100 mm band loads above 0.18 N, got ${baselineForce} and ${thickerForce}`);
+    assert.deepEqual(strict.comparison.frontier,[]);
+    assert.deepEqual(strict.simulations,moving.simulations);
+    for(const row of strict.comparison.alternatives) {
+      assert.equal(row.eligible,false);
+      const violation=row.exclusions.find(e=>e.message.includes('violates the inclusive comparison constraint'));
+      assert.ok(violation && visibleText(section(p,'Fresh drape and heat alternatives')).includes(violation.message));
+    }
+    // At exact equality the declared maximum is inclusive. Reuse the full precision reading.
+    p.e.guidedContactVertexLimit.value=String(baselineForce);p.e.guidedContactVertexLimit.handlers.input();
+    const guarded=await evaluate('contact-force-boundary');
+    assert.deepEqual(guarded.comparison.policy.constraints,[{metric:'max_body_contact_vertex_force_n',minimum:null,maximum:baselineForce}]);
     assert.deepEqual(guarded.comparison.frontier,['baseline']);
     assert.equal(guarded.comparison.alternatives.find(row=>row.key==='baseline').eligible,true);
     const rejected=guarded.comparison.alternatives.find(row=>row.key==='thicker');
@@ -19993,7 +20039,7 @@ test('compiled WASM guided contact loads preserve native force histories and ind
       assert.deepEqual(after.motion.result.samples,before.motion.result.samples,'A contact-scope refusal leaves the actual mechanical trajectory intact');
       assert.equal(after.metrics.independent_surface_power_w,before.metrics.independent_surface_power_w);
     }
-    t.diagnostic('Guided nonzero initial and accepted-motion body forces, exact material scope, all six nominal readings, a 0.18 N nodal guard and independent scope refusal match '+
+    t.diagnostic('Guided nonzero initial and accepted-motion body forces, exact material scope, all six nominal readings, 0.18 N rejection, inclusive equality and independent scope refusal match '+
       (native?'native ftx-materials, public WASM and the worker':'public WASM and the worker')+
       '. Existing synthetic settled-band fixture: baseline '+baselineForce+' N, thicker '+thickerForce+
       ' N. These are numerical nodal forces, not pressure, comfort or physical garment-fit validation. Replay: '+(work||'not requested'));
