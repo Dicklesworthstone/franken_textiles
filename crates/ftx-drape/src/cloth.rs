@@ -1736,23 +1736,23 @@ impl Solver {
 
     /// Adds contact with a static body. The cloth must start clear of it (IPC needs an
     /// intersection-free start). Replacing a collider retains source-bound sheet assignments and
-    /// self-contact enablement, but resets friction history. Changed cloth topology requires rebinding.
+    /// original self-contact crease offsets, but resets friction history. Changed cloth topology
+    /// requires rebinding.
     ///
     /// # Errors
     /// [`RefusalCode::IntersectingStart`] when some cloth–body gap is not positive, an edge of either
-    /// mesh passes through the other, or a piece lies inside a closed body;
-    /// [`RefusalCode::NonFinite`] for a non-finite position; a refusal for stale material topology.
+    /// mesh passes through the other, a piece lies inside a closed body, or self-clearance fails;
+    /// a refusal for invalid geometry or stale contact topology.
     pub fn with_contact(mut self, body: Body, params: ContactParams) -> Result<Self, Refusal> {
         params.validate()?;
-        let self_params = self.contact.as_ref().and_then(Contact::self_contact_params);
-        let self_stick_slip = self.contact.as_ref().and_then(Contact::self_stick_slip);
-        if self.x.iter().any(|p| !p.is_finite()) {
+        if self.x.len() != self.model.rest.len() {
             return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                "the cloth has a non-finite position",
+                RefusalCode::DegenerateGeometry,
+                "cloth position count does not match the rest mesh",
             ));
         }
         let tris: Vec<[usize; 3]> = self.model.membranes.iter().map(|e| e.v).collect();
+        ftx_core::intersection::validate_mesh(&self.x, &tris)?;
         let lengths: std::collections::BTreeMap<(usize, usize), f64> = self
             .model
             .membranes
@@ -1765,7 +1765,7 @@ impl Solver {
                 })
             })
             .collect();
-        let contact = Contact::new(body, params, tris, |a, b| {
+        let mut contact = Contact::new(body, params, tris, |a, b| {
             lengths.get(&(a.min(b), a.max(b))).copied().unwrap_or(1e-3)
         })
         .retain_surface_materials(self.contact.as_ref(), &self.x)?;
@@ -1809,19 +1809,10 @@ impl Solver {
             )
             .repair("place the pieces outside the body (a larger push-out or clearance)"));
         }
-        self.contact = Some(match self_params {
-            Some(p) => {
-                let mut contact = contact.with_self_contact(&self.x, p)?;
-                if !contact.has_surface_materials()
-                    && contact.self_stick_slip().is_none()
-                    && let Some(ss) = self_stick_slip
-                {
-                    contact.set_self_stick_slip(ss)?;
-                }
-                contact
-            }
-            None => contact,
-        });
+        if let Some(previous) = self.contact.take() {
+            contact.retain_self_contact(previous, &self.x)?;
+        }
+        self.contact = Some(contact);
         self.symbolic = None;
         self.pattern = None;
         self.precond = None;

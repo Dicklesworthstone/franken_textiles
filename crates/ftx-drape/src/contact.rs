@@ -1579,6 +1579,32 @@ impl Contact {
         Ok(self)
     }
 
+    /// A body swap keeps the cloth's original start. Recomputing crease offsets from the
+    /// current pose would let repeated swaps progressively thin a compressed fold.
+    pub(crate) fn retain_self_contact(
+        &mut self,
+        previous: Self,
+        x: &[Vec3],
+    ) -> Result<(), Refusal> {
+        let Some(params) = previous.self_params else {
+            return Ok(());
+        };
+        // Pair IDs index the ordered triangle and edge arrays.
+        if self.cloth.triangles != previous.cloth.triangles
+            || self.cloth.edges != previous.cloth.edges
+        {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                "cloth topology changed while replacing a self-contact collider",
+            )
+            .repair("bind self-contact to the new mesh at its initial pose"));
+        }
+        self.self_params = Some(params);
+        self.self_stick_slip = previous.self_stick_slip;
+        self.creases = previous.creases;
+        self.audit_self_contact(x)
+    }
+
     /// Finite positions and non-degenerate triangles with valid vertex indices.
     fn check_cloth(&self, x: &[Vec3]) -> Result<(), Refusal> {
         if let Some(f) = &self.surface_materials {

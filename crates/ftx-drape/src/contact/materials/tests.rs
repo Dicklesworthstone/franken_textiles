@@ -240,6 +240,75 @@ fn solver_with_materials(c: Contact, x: Vec<Vec3>) -> crate::Solver {
 }
 
 #[test]
+fn collider_replacement_keeps_the_original_fold_clearance() {
+    let x = vec![
+        Vec3::new(-0.01, 0.0, 0.01),
+        Vec3::new(0.0, -0.01, 0.01),
+        Vec3::new(0.0, 0.01, 0.01),
+        Vec3::new(0.008, 0.0, 0.01),
+    ];
+    let c = Contact::new(
+        Body::empty(),
+        params(),
+        vec![[0, 1, 2], [1, 3, 2]],
+        |_, _| 0.01,
+    );
+    let mut solver = solver_with_materials(c, x);
+    // Fold the second triangle back across its shared edge, 0.30 mm above the first.
+    solver.x[3] = Vec3::new(-0.008, 0.0, 0.0103);
+    let mut solver = solver
+        .with_self_contact(ContactParams {
+            thickness: 0.001,
+            ..params()
+        })
+        .unwrap();
+    let original = solver.contact.as_ref().unwrap().start_creases();
+    assert!(original.0 > 0);
+    solver.x[3].z = 0.01024;
+    let before = solver
+        .contact
+        .as_ref()
+        .unwrap()
+        .min_self_gap(&solver.x, 0.002);
+    assert!(before.is_some_and(|gap| gap > 0.0));
+    let mut replaced = solver.with_contact(floor(), params()).unwrap();
+    let contact = replaced.contact.as_ref().unwrap();
+    assert_eq!(contact.start_creases(), original);
+    assert_eq!(contact.min_self_gap(&replaced.x, 0.002), before);
+
+    let mut reordered = replaced.clone();
+    reordered.model.membranes.swap(0, 1);
+    assert!(
+        reordered
+            .with_contact(floor(), params())
+            .unwrap_err()
+            .message
+            .contains("topology changed")
+    );
+
+    // Below the original 0.15 mm barrier, swapping the collider cannot legalize the fold.
+    replaced.x[3].z = 0.0101;
+    assert_eq!(
+        replaced
+            .with_contact(Body::empty(), params())
+            .unwrap_err()
+            .code,
+        RefusalCode::IntersectingStart
+    );
+}
+
+#[test]
+fn collider_replacement_checks_cloth_before_body_queries() {
+    let x = [triangle(-0.03, 0.01), triangle(0.03, 0.01)].concat();
+    let mut solver = solver_with_materials(contact(Body::empty()), x);
+    solver.x.pop();
+    assert_eq!(
+        solver.with_contact(floor(), params()).unwrap_err().code,
+        RefusalCode::DegenerateGeometry
+    );
+}
+
+#[test]
 fn collider_replacement_preserves_unlike_sheet_interfaces_and_dynamics() {
     let (c, x) = layers(0.9);
     let before = c.pair_params(Pair::SelfVertexTri { cv: 0, ct: 1 });
