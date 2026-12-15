@@ -13,14 +13,16 @@
 .ow-chapter-head p{margin:10px 0 0;font-size:16px;line-height:1.6;color:#3f4b50;max-width:48rem}
 
 .ow-drape .mk-stage>.ow-drape-tag{grid-row:3;justify-self:start;margin:5px 12px 10px;font:500 12px var(--mono);color:var(--mk-ink)}
-.ow-drape-wait{height:calc(clamp(440px,46vw,660px) + 46px);background:radial-gradient(ellipse at 45% 30%,#5e6a61 0%,#3f4b43 50%,#27332d 100%)}
-@media(max-width:760px){.ow-drape-wait{height:calc(clamp(390px,108vw,540px) + 46px)}}
+.ow-page{--outfit-height:clamp(460px,74svh,820px)}
+.ow-page .ow-drape .mk{--mk-height:var(--outfit-height)}
+.ow-drape-wait{height:calc(var(--outfit-height) + 46px);background:radial-gradient(ellipse at 45% 30%,#5e6a61 0%,#3f4b43 50%,#27332d 100%)}
+@media(max-width:760px){.ow-page{--outfit-height:clamp(390px,min(138vw,70svh),620px)}}
 .ow-drape-controls{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:14px}
 .ow-drape-controls [role=group]{display:inline-flex;border:1px solid #cfc6b4;border-radius:999px;overflow:hidden}
 .ow-drape-controls button{font:500 13px var(--sans);padding:8px 14px;min-height:36px;border:0;background:#fffdf8;color:var(--ink);cursor:pointer}
 .ow-drape-controls button+button{border-left:1px solid #cfc6b4}
 .ow-drape-controls button[aria-pressed=true]{background:var(--ink);color:#fffdf8}
-@media(max-width:480px){.ow-drape-controls [role=group]{flex-wrap:wrap;border-radius:14px}.ow-drape-controls button{padding:8px 9px;flex:auto}}
+@media(max-width:640px){.ow-drape-controls [role=group]{flex-wrap:wrap;border-radius:14px}.ow-drape-controls button{padding:8px 9px;flex:auto}}
 .ow-rise{margin:16px 0 0;padding-left:12px;border-left:3px solid var(--rust);color:#3f4b50;font:15px/1.55 var(--sans)}
 .ow-rise a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 

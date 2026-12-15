@@ -9,7 +9,7 @@ import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
 import {cuttingTable,sampleIndex} from "../construction/replay";
 import { dressCloth, unfoldCords, type CuffFinish } from "./garment";
-import { makeTrim, type RecordedTrim } from "./trim";
+import { makeTrim, pelisseTies, type RecordedTrim } from "./trim";
 import { insetDisplayForm } from "./cloth";
 import { portraitPose } from "./portrait";
 import { MATERIALS } from "../doll/materials";
@@ -27,7 +27,7 @@ import "./solver-drape.css";
 
 export interface DrapeInfo { frames: number; phases: { fold: number; zip: number; sew: number; drape: number }; sourceFrames: number[] }
 /** Where the camera looks (metres above the floor), half the height it shows, and its angle round the form. */
-export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; headwear?: boolean; footwear?: boolean; elevation?: number; cuffPanel?: string }
+export interface DrapeView { target: number; span: number; yaw: number; fitWidth?: boolean; reach?: number; headwear?: boolean; footwear?: boolean; elevation?: number; cuffPanel?: string }
 export interface DrapeLook {
   fabric: Fabric; edge?: "braid" | "hem"; cord?: string; button?: string;
   /** A front opening joined in the solver but still bound on both sides. */
@@ -737,7 +737,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           orient(view.yaw, centre.y-stand.y, h*.54, (size.x*c+size.z*s)*.54, tilt, centre.x, centre.z);
           return;
         }
-        const halfWidth = view.fitWidth ? 0.53*(extent.x*Math.abs(Math.cos(view.yaw))+extent.z*Math.abs(Math.sin(view.yaw))) : undefined;
+        const halfWidth = view.fitWidth ? 0.53*(extent.x*Math.abs(Math.cos(view.yaw))+extent.z*Math.abs(Math.sin(view.yaw))) : view.reach;
         // Plumes can extend well past a nominal crown. Reserve that space throughout sewing too.
         if (extras && mountAt === undefined && view.fitWidth) {
           const centre = dressedBounds.getCenter(new T.Vector3());
@@ -871,7 +871,9 @@ export default function SolverDrape(props: SolverDrapeProps) {
 
       const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand);
       const trim = makeTrim({ triangles: pack.triangles, buttons: pack.buttons, cords }, sewn,
-        { wardrobe, buttonFront, buttonDiameterMm, pairedToggles, pipedFront });
+        { wardrobe, buttonFront, buttonDiameterMm, pairedToggles, pipedFront,
+          ties: pairedToggles && worn ? pelisseTies(pack, flat) : undefined,
+          toggleLift: worn?.parts.some(part => part.id === "fur_dark_brown_fur") ? .014 : 0 });
       scene.add(trim.group);
       disposables.push(trim);
       // `shownView` is the page's view object, not its name: choosing the same preset again is a new object, and
@@ -933,8 +935,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
           mount.visible=!onBoard;
           dressed = wardrobe && index === frameCount - 1;
           if (extras) extras.visible = dressed;
-          garment!.update(points);
-          trim.update(garment!.shell);
+          garment!.update(points, pose ? sewn : undefined);
+          trim.update(garment!.shell, !!pose);
           threads.visible = stage === 1; if (threads.visible) carryThreads();
           studio.key.shadow.needsUpdate = true; shownFrame = index; el.dataset.frame = String(pack.frames[sourceIndex]);
           // Follow the making unless the visitor has taken the camera: wide on the flat cut, then in on the form.

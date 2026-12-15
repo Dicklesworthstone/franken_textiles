@@ -257,11 +257,16 @@ test("the lapped cut keeps its own simulation through pose changes and rewind", 
       assert.equal(await report.getAttribute("href"), path.replace("-pattern.json", "-summary.json"));
       const frame = stage.locator("canvas[data-frame]");
       const last = await frame.getAttribute("data-frame");
+      const crop = stage.getByRole("button", { name: "Photo crop", exact: true });
+      await crop.click();
+      assert.equal(await crop.getAttribute("aria-pressed"), "true");
       await choose("Recorded pose");
       await stage.locator('canvas[data-pose="recorded"]').waitFor();
+      assert.equal(await crop.count(), 0);
       assert.equal(await frame.getAttribute("data-frame"), last);
       await choose("Portrait");
       await stage.locator('canvas[data-pose="portrait"]').waitFor();
+      assert.equal(await stage.getByRole("button", { name: "Front", exact: true }).getAttribute("aria-pressed"), "true");
       await stage.locator(".mk-steps button").first().click();
       await stage.locator('canvas[data-pose="recorded"]').waitFor();
       assert.notEqual(await frame.getAttribute("data-frame"), last);

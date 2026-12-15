@@ -789,6 +789,33 @@ test("trim anchors follow the actual outer faces through two levels of curved su
   }
 });
 
+test("pelisse ties follow every row from its own toggle to the braid on the same front", async () => {
+  const { pelisseTies } = await loadTsModule("components/atelier3d/trim.ts", { three: THREE });
+  const outfits = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
+  for (const [size, { source }] of Object.entries(outfits["hussar-pelisse"])) {
+    const file = join(showcaseRoot, "public", source);
+    const layout = JSON.parse(await readFile(file + ".json"));
+    const bin = gunzipSync(await readFile(file + ".gz"));
+    const offset = 16 + 12 * bin.readUInt32LE(0) + 4 * bin.readUInt32LE(4);
+    const flat = new Float32Array(bin.buffer, bin.byteOffset + offset, 2 * layout.vertices);
+    const ties = pelisseTies(layout, flat);
+    for (const instance of ["pelisse::front.L", "pelisse::front.R"]) {
+      const [lo, hi] = layout.panels[instance];
+      const row = ties.filter(t => t.instance === instance);
+      assert.equal(row.length, size === "child-5y" ? 13 : 16);
+      assert.equal(new Set(row.map(t => t.anchors.slice(0, 3).join())).size, row.length);
+      for (const { anchors } of row) {
+        assert.ok(layout.buttons.some(b => b.instance === instance && b.anchor.join() === anchors.slice(0, 3).join()));
+        assert.ok(layout.cords.some(c => c.instance === instance && c.anchors.slice(0, 3).join() === anchors.slice(-3).join()));
+        for (let i = 0; i < anchors.length; i += 3) {
+          const k = 3 * anchors[i];
+          assert.ok(layout.triangles.slice(k, k+3).every(v => v >= lo && v < hi));
+        }
+      }
+    }
+  }
+});
+
 test("the 1761 dolman carries every cord and button on the live shell through bending and rewind", async () => {
   const { ClothShell } = await loadTsModule("components/atelier3d/cloth.ts", { three: THREE });
   const { makeTrim, matchesTrim } = await loadTsModule("components/atelier3d/trim.ts", { three: THREE });
@@ -1261,12 +1288,23 @@ test("wrinkle lighting retains both principal shortenings through ties, refineme
   // the seam, leaving 5% compression on each axis at both ends.
   const pair = new ClothShell({ vertices: 4, triangles: [0,1,2, 0,2,3], seams: [] }, .00055, undefined, 1);
   pair.rest([0,0, 1,0, 1,1, 0,1]);
-  pair.update([0,0,0, .9,0,0, .9,1,0, -.9*.19/1.81,.9*1.8/1.81,0]);
+  const recorded = Float32Array.of(0,0,0, .9,0,0, .9,1,0, -.9*.19/1.81,.9*1.8/1.81,0);
+  pair.update(recorded);
   const press = pair.geometry.attributes.press;
   for (const i of [0,2]) {
     assert.ok(Math.hypot(press.getX(i), press.getY(i)) < 1e-7);
     assert.ok(Math.abs(press.getZ(i) - .1) < 1e-7);
   }
+  // Change one triangle's area and curvature for a portrait. Its pattern
+  // compression, including the weighted average on the diagonal, must stay put.
+  const originalPress = press.array.slice();
+  const portrait = recorded.slice();
+  portrait.set([.6, 0, .35], 3);
+  pair.update(portrait, undefined, recorded);
+  assert.deepEqual(pair.geometry.attributes.press.array, originalPress);
+  assert.ok(pair.geometry.attributes.fold.array.some(x => Math.abs(x) > .01));
+  pair.update(portrait);
+  assert.notDeepEqual(pair.geometry.attributes.press.array, originalPress);
   pair.dispose();
 });
 
@@ -1655,12 +1693,30 @@ test("both seated chart forms bend continuously through hip and knee with feet o
 test("the portrait draws only the open tunic fronts together below the belt", async () => {
   const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
   const points = Float32Array.of(.024,.41,.16, -.021,.41,.16, .02,.41,.12, .12,.47,.05);
-  const before = points.slice(), panels = { "tunic::front.L": [0,1], "tunic::front.R": [1,2] };
-  portraitPose("prussian-lap", 0, 1, .347)(points, "cloth", panels);
-  assert.deepEqual(points, before);
+  const lap = points.slice(), form = points.slice(), panels = { "tunic::front.L": [0,1], "tunic::front.R": [1,2] };
+  portraitPose("prussian-lap", 0, 1, .347)(lap, "cloth", panels);
+  portraitPose("prussian-lap", 0, 1, .347)(form);
+  assert.deepEqual(lap, form);
+  assert.ok(lap[0] - lap[3] > .035);
   portraitPose("prussian-tunic", 0, 1, .347)(points, "cloth", panels);
   assert.ok(points[0] > 0 && points[3] < 0 && points[0] - points[3] < .003);
-  assert.deepEqual(points.slice(6), before.slice(6));
+  assert.deepEqual(points.slice(6), lap.slice(6));
+});
+
+test("the parade coat follows the form in depth and width, with a lower belt front", async () => {
+  const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
+  const pose = portraitPose("dress-tunic", 0, 1.1, .39);
+  const points = Float32Array.of(0,.65,.17, .114,.65,.064, -.114,.65,.064, 0,.65,-.04);
+  const form = points.slice();
+  pose(form);
+  assert.ok(form[3] - form[6] < .205 && form[3] - form[6] > .19);
+  assert.ok(form[2] - form[11] < .20 && form[2] - form[11] > .18);
+  assert.ok(form[1] < form[4] - .01 && form[4] === form[7]);
+  for (const part of ["cloth", "parade_belt", "belt_lace_0", "buckle_plate"]) {
+    const layer = points.slice();
+    pose(layer, part);
+    assert.deepEqual(layer, form);
+  }
 });
 
 test("floor-standing costume props stay clear of both sizes of shoes", async () => {

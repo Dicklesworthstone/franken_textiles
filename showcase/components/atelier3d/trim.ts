@@ -36,12 +36,58 @@ export function matchesTrim(pack: RecordedTrim, recording: string, triangles: Ui
     pack.panels != null && Object.keys(pack.panels).length === display.pieces.length &&
     display.pieces.every(p => pack.panels[p.id]?.[0] === p.first && pack.panels[p.id]?.[1] === p.end);
 }
+type ToggleTie = Cord & { toggle: TrimLayout["buttons"][number]["anchor"] };
 interface TrimOptions {
   wardrobe?: boolean;
   buttonFront?: "L" | "R";
   buttonDiameterMm?: number;
   pairedToggles?: boolean;
   pipedFront?: "L" | "R";
+  ties?: ToggleTie[];
+  toggleLift?: number;
+}
+
+/** Model the short fastening cords between the braid and centre toggles.
+ * Each half belongs to one front. Find its row on the cutting table, where
+ * the two marks are 28 mm apart on both pelisses, even when worn askew. */
+export function pelisseTies(pack: RecordedTrim, flat: Float32Array) {
+  const ties: ToggleTie[] = [];
+  const triangle = new T.Triangle();
+  function load(v: T.Vector3, i: number) {
+    const k = 2 * pack.triangles[i];
+    v.set(flat[k], flat[k+1], 0);
+  }
+  function face(t: number) {
+    load(triangle.a, 3*t); load(triangle.b, 3*t+1); load(triangle.c, 3*t+2);
+    return triangle;
+  }
+  function mark([t, a, b]: number[]) {
+    const f = face(t);
+    return f.a.clone().multiplyScalar(a).addScaledVector(f.b, b).addScaledVector(f.c, 1-a-b);
+  }
+  const buttons = pack.buttons.map(b => ({ ...b, p: mark(b.anchor) }));
+  const point = new T.Vector3(), weights = new T.Vector3();
+  for (const { instance, anchors, width_mm } of pack.cords) {
+    if (!instance || !/^(pelisse::)?front\.[LR]$/.test(instance) || width_mm !== 6) continue;
+    const end = mark(anchors);
+    const toggle = buttons.find(b => b.instance === instance && Math.abs(b.p.y - end.y) < .0001 &&
+      Math.abs(Math.abs(b.p.x - end.x) - .028) < .0001);
+    if (!toggle) continue;
+    const [lo, hi] = pack.panels[instance];
+    const path: number[] = [...toggle.anchor];
+    // Follow the curve of the chest instead of drawing through it.
+    for (let j = 1; j < 6; j++) {
+      point.lerpVectors(toggle.p, end, j / 6);
+      for (let i = 0; i < pack.triangles.length; i += 3) {
+        if (pack.triangles[i] < lo || pack.triangles[i] >= hi) continue;
+        if (!face(i/3).getBarycoord(point, weights) || Math.min(weights.x, weights.y, weights.z) < 0) continue;
+        path.push(i/3, weights.x, weights.y);
+        break;
+      }
+    }
+    if (path.length === 18) ties.push({ instance, width_mm: 3, toggle: toggle.anchor, anchors: path.concat(anchors.slice(0, 3)) });
+  }
+  return ties;
 }
 
 // All braid buffers are tightly packed xyz triples. Accumulate in face order
@@ -66,7 +112,8 @@ function braidNormals(p: Float32Array, index: ArrayLike<number>, n: Float32Array
 
 /** One draw per kind of braid. Paths share the buffer but never a triangle.
  * The duplicate endpoint of a loop closes its lighting normal, not its UV. */
-function braidMesh(cords: Cord[], ribbed: boolean, sewnPoint: (t: number, a: number, b: number, out: T.Vector3) => T.Vector3) {
+function braidMesh(cords: Cord[], ribbed: boolean, sewnPoint: (t: number, a: number, b: number, out: T.Vector3) => T.Vector3,
+  toggleLift = 0) {
   const material = new T.MeshStandardMaterial({ roughness: .72, metalness: .12, vertexColors: true });
   if (ribbed) {
     material.onBeforeCompile = shader => {
@@ -132,6 +179,8 @@ function braidMesh(cords: Cord[], ribbed: boolean, sewnPoint: (t: number, a: num
       const count = path.length;
       for (let i = 0; i < count; i++) {
         shell.facePoint(anchors[3*i], anchors[3*i+1], anchors[3*i+2], path[i], normals[i]);
+        // Clear the fur placket, returning to the coat at the braid.
+        if (toggleLift) path[i].z += toggleLift * (1 - T.MathUtils.smoothstep(i/(count-1), .48, 1));
       }
       for (let i = 0; i < count; i++) {
         const prev = i ? i-1 : loop ? count-2 : 0;
@@ -183,6 +232,9 @@ export function makeTrim(pack: TrimLayout, sewn: Float32Array, options: TrimOpti
     group.add(braid.mesh);
     return { kind, ...braid };
   });
+  const ties = options.ties?.length ? braidMesh(options.ties, !!wardrobe, sewnPoint, options.toggleLift) : null;
+  const tied = new Set(options.ties?.map(tie => tie.toggle));
+  if (ties) group.add(ties.mesh);
   const buttonMaterial = new T.MeshStandardMaterial({ roughness: .32, metalness: .83 });
   const radius = buttonDiameterMm ? buttonDiameterMm / 2000 : buttonFront ? .0056 : .0042;
   const domed = buttonDiameterMm && buttonFront;
@@ -214,12 +266,19 @@ export function makeTrim(pack: TrimLayout, sewn: Float32Array, options: TrimOpti
   const normal = new T.Vector3(), mateNormal = new T.Vector3();
   buttonShape.computeBoundingBox();
   const underside = -buttonShape.boundingBox!.min.z;
-  function update(shell: ClothShell) {
+  function update(shell: ClothShell, portrait = false) {
+    if (ties) {
+      ties.mesh.visible = portrait;
+      if (portrait) ties.update(shell);
+    }
     for (const braid of braids) braid.update(shell);
     let count = 0;
     fasteners.forEach((button, k) => {
       const partner = partners.get(k);
-      const scale = partner !== undefined ? toggle : squash;
+      // The final rows of the shorter coat hang open. Each end still has
+      // its own toggle at the height of the fastening cord above the fur.
+      const onTie = portrait && tied.has(button.anchor);
+      const scale = partner !== undefined || onTie ? toggle : squash;
       shell.facePoint(...button.anchor, spot, normal);
       if (partner !== undefined) {
         shell.facePoint(...fasteners[partner].anchor, mate, mateNormal);
@@ -230,6 +289,7 @@ export function makeTrim(pack: TrimLayout, sewn: Float32Array, options: TrimOpti
         }
       }
       spot.addScaledVector(normal, underside * scale.z);
+      if (onTie) spot.z += options.toggleLift ?? 0;
       buttons.setMatrixAt(count++, place.compose(spot, turn.setFromUnitVectors(up, normal), scale));
     });
     buttons.count = count;
@@ -239,10 +299,12 @@ export function makeTrim(pack: TrimLayout, sewn: Float32Array, options: TrimOpti
     group, update,
     colour(cord = "#cfa648", button = "#a98a43", trims?: Record<string, string>) {
       for (const { kind, mesh } of braids) mesh.material.color.set(trims?.[kind] ?? cord);
+      ties?.mesh.material.color.set(trims?.soutache ?? cord);
       buttonMaterial.color.set(button);
     },
     dispose() {
       for (const braid of braids) braid.dispose();
+      ties?.dispose();
       buttons.dispose(); buttonShape.dispose(); buttonMaterial.dispose();
     },
   };

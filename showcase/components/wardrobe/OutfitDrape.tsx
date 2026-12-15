@@ -159,6 +159,15 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     presets.Front.yaw = seated ? .3 : 0;
     if (seated) presets.Front.elevation = .18;
     presets.Back.yaw = Math.PI;
+    // The reference portraits run from full length to waist-up. Keep Front
+    // full length and offer the closer composition independently of the pose.
+    const lower = {
+      "dress-tunic": .32, "generals-tunic": .34, "hussar-pelisse": .27,
+      "hussar-dolman": .14, "prussian-tunic": .16, zouave: .13, viking: .12,
+    }[outfit.id] ?? .055;
+    const upper = (shown.crown ?? 1) + .055;
+    presets["Photo crop"] = { target: (lower + upper) * .5 * shown.stature, span: (upper - lower) * .5 * shown.stature,
+      reach: .25 * shown.stature, yaw: seated ? .23 : outfit.id === "dress-tunic" ? -.13 : .08, elevation: seated ? .22 : .14 };
   }
   if (shown.crown && dressed) {
     const elevation = outfit.id === "landsknecht" ? .50 : outfit.id === "renaissance-dress" ? .24 : .12;
@@ -170,7 +179,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   if (shown.garment === "shirt") {
     presets.Cuff = { ...presets.Detail, cuffPanel: "wrist_band.R", span: .088*shown.stature, yaw: .85, elevation: -.21 };
   }
+  // Drop unavailable close-ups when changing garment or starting playback.
+  // SolverDrape takes a fresh view object as a request to reset the orbit.
   const view = presets[framing.preset] ? framing : { preset: "Front" };
+  if (view !== framing) setFraming(view);
   if (outfit.id === "viking" && shown.garment === WHOLE) {
     // Keep the pelt and its downward-facing muzzle in the portrait aperture.
     presets.Detail = { target: .666*shown.stature, span: .215*shown.stature, yaw: -.26 };
@@ -216,7 +228,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>
         <button key={v} type="button" aria-pressed={view.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
-    {dressed && <p className="ow-rise">Portrait poses the form and reshapes the clothing for display. Recorded pose and playback show the original simulation used in the drape report.
+    {dressed && <p className="ow-rise">Portrait adjusts the stance and proportions of the form and clothing for display. Recorded pose and playback show the original simulation used in the drape report.
       {outfit.id === "prussian-tunic" && !lapped && " Choose Lapped cut to see a separate simulation with overlapping fronts."}</p>}
     {lapped && <p className="ow-rise">This study uses a separate cut with {wearer === "child-5y" ? "eight" : "seven"} fastenings through overlapping fronts.
       {" "}Choose Whole outfit for the cut on the printable sheets.
