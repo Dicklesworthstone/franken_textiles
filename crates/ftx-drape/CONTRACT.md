@@ -503,8 +503,12 @@ against the displayed body. Its local `progress.jsonl` stores welded positions, 
 and the quiet count after each completed request for this history-free implicit Euler
 configuration. The default bend runs linearly for 48 steps over one second. Appending
 `--slow-bend` uses a two-second cubic ramp with zero endpoint slopes over 96 steps.
-Either schedule allows 48 additional settling steps. Continue into a fresh directory
-using the same schedule as the checkpoint. Appending `--split-next` samples the next
+Either schedule allows 48 additional settling steps. The example carries forward
+the standing report's air drag and Rayleigh damping, disabled when absent.
+`--rayleigh-membrane-s S` and `--rayleigh-bending-s S` independently override the
+respective time in seconds for uncalibrated experiments. `motion.json` records the
+source, overrides and effective settings. Continue into a fresh directory using the
+same schedule and effective damping as the checkpoint. Appending `--split-next` samples the next
 bend interval in eighths, changing the time discretization and saving progress within the
 interval. The checkpoint counts whole intervals plus elapsed eighths. A restart inside an
 interval completes its remaining eighths automatically. Each segment's `motion.pc2` begins

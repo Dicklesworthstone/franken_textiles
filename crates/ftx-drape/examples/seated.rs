@@ -7,6 +7,8 @@
 //! the desired last step and the old progress.jsonl. Output covers this segment.
 //! Append --split-next to solve the next bend interval in eight smaller steps.
 //! Resuming inside such an interval automatically finishes it in eighths.
+//! Keep the standing drape's damping unless explicitly overriding its Rayleigh
+//! times with --rayleigh-membrane-s S and/or --rayleigh-bending-s S.
 //! Use ftx render NEW_DIR to inspect the endpoint seams and strain.
 //! The legs follow the wardrobe chart proxy. No chair, floor or arm motion.
 
@@ -22,6 +24,7 @@ use ftx_body::{
 };
 use ftx_core::{Vec3, det::sin_cos, np::percentile, receipt::sha256_hex};
 use ftx_drape::animation::{ReplayContact, pc2, seam_colours, strain_colours};
+use ftx_drape::damping::DampingOptions;
 use ftx_drape::motion::{MotionOptions, advance_body_carried};
 use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
@@ -157,24 +160,73 @@ fn bend(p: Vec3, floor: f64, height: f64, fraction: f64) -> Vec3 {
     Vec3::new(p.x, -front * height, floor + z * height)
 }
 
+fn motion_damping(
+    report: &Value,
+    membrane: Option<f64>,
+    bending: Option<f64>,
+) -> Result<DampingOptions, Box<dyn Error>> {
+    // Serde also accepts positional struct arrays. An empty array in a damaged
+    // report must not silently select default damping or standard air drag.
+    let mut damping = match report["numerical"].get("damping") {
+        None => DampingOptions::default(),
+        Some(value) if value.is_object() && !value["air_drag"].is_array() => {
+            serde_json::from_value(value.clone())?
+        }
+        Some(_) => return Err("expected named damping and air drag settings".into()),
+    };
+    damping.validate()?;
+    if let Some(seconds) = membrane {
+        damping.rayleigh_membrane_s = seconds;
+    }
+    if let Some(seconds) = bending {
+        damping.rayleigh_bending_s = seconds;
+    }
+    damping.validate()?;
+    Ok(damping)
+}
+
+fn motion_source(source: String, damping: DampingOptions) -> Result<String, serde_json::Error> {
+    // Earlier checkpoints always used the undamped solver.
+    if damping.is_default() {
+        Ok(source)
+    } else {
+        Ok(sha256_hex(&serde_json::to_vec(&(source, damping))?))
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args: Vec<_> = std::env::args_os().collect();
+    let args: Vec<_> = std::env::args_os().collect();
+    let first_flag = args
+        .iter()
+        .enumerate()
+        .skip(5)
+        .find(|(_, arg)| arg.as_encoded_bytes().starts_with(b"--"))
+        .map_or(args.len(), |(index, _)| index);
+    let (args, flags) = args.split_at(first_flag);
     let mut split = false;
     let mut schedule = Bend::Linear;
-    while args.len() > 5 {
-        match args.last().and_then(|s| s.to_str()) {
-            Some("--split-next") if !split => split = true,
-            Some("--slow-bend") if schedule == Bend::Linear => schedule = Bend::Eased,
-            Some(flag) if flag.starts_with("--") => {
-                return Err(format!("unknown or repeated option {flag}").into());
-            }
-            _ => break,
+    let mut membrane = None;
+    let mut bending = None;
+    let mut flags = flags.iter();
+    while let Some(arg) = flags.next() {
+        let flag = arg.to_str().ok_or("expected an option")?;
+        let mut seconds = || {
+            flags
+                .next()
+                .and_then(|s| s.to_str()?.parse::<f64>().ok())
+                .ok_or_else(|| format!("expected seconds after {flag}"))
+        };
+        match flag {
+            "--split-next" if !split => split = true,
+            "--slow-bend" if schedule == Bend::Linear => schedule = Bend::Eased,
+            "--rayleigh-membrane-s" if membrane.is_none() => membrane = Some(seconds()?),
+            "--rayleigh-bending-s" if bending.is_none() => bending = Some(seconds()?),
+            _ => return Err(format!("unknown or repeated option {flag}").into()),
         }
-        args.pop();
     }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
                 .into(),
         );
     }
@@ -190,6 +242,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = Path::new(&args[4]);
     let read = |name| fs::read(dir.join(name));
     let report: Value = serde_json::from_slice(&read("sim_report.json")?)?;
+    let damping = motion_damping(&report, membrane, bending)?;
     let bytes = fs::read(&args[2])?;
     let arm_deg = report["arm_deg"].as_f64().ok_or("missing arm angle")?;
     if report["measurements_sha256"] != sha256_hex(&bytes)
@@ -245,6 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cut = read("outfit_pattern.json")?;
     let pattern = Pattern::new(serde_json::from_slice(&cut)?);
     let opts = DrapeOptions {
+        damping,
         self_contact: Some(ContactParams {
             thickness: 0.002,
             ..DrapeOptions::default().contact
@@ -294,6 +348,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         arm_deg,
         schedule.steps(),
     ))?);
+    let source = motion_source(source, damping)?;
     let mut start = 0;
     let mut quiet = 0;
     if let Some(path) = args.get(6) {
@@ -302,7 +357,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             || saved.x.len() != scene.solver.x.len()
             || saved.v.len() != scene.solver.v.len()
         {
-            return Err("expected a checkpoint of this chart, cut and bend schedule".into());
+            return Err("checkpoint chart, cut, bend schedule or damping mismatch".into());
         }
         start = saved
             .tick(last, schedule)
@@ -421,6 +476,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "initial_eighth": start % PARTS, "final_step": tick / PARTS,
         "source_flags": report["flags"], "source_gating": report["gating"],
         "source_simulation_scope": report["simulation_scope"],
+        "source_damping": report["numerical"]["damping"], "motion_damping": damping,
+        "rayleigh_overrides_s": {"membrane": membrane, "bending": bending},
         "standing_edge_strain": strain(&standing), "final_edge_strain": strain(final_x),
         "triangle_edges_above_1mm": compared, "changed_over_20_pct": changed,
         "bend_steps": schedule.steps(), "bend_duration_s": schedule.steps() as f64 * DT,
@@ -431,7 +488,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "final_nearby_body_gap_m": contact.min_gap(&scene.solver.x, 0.001),
         "final_nearby_self_gap_m": contact.min_self_gap(&scene.solver.x, 0.001),
         "samples_after_initial_frame": samples,
-        "scope": "At-rest restart, prescribed chart legs and fixed arm pose. No chair, floor, fit or static equilibrium claim.",
+        "scope": "At-rest restart, prescribed chart legs and fixed arm pose. Rayleigh overrides are uncalibrated. No chair, floor, fit or static equilibrium claim.",
     });
     let style = pattern.raw()["style"].as_str().unwrap_or("");
     for (name, colours) in [
@@ -457,6 +514,45 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_preserves_recorded_drag_and_only_overrides_requested_times() {
+        let report = json!({"numerical": {"damping": {
+            "air_drag": {"air_velocity_m_s": [0.5, 0., 0.]},
+            "rayleigh_membrane_s": 0.001, "rayleigh_bending_s": 0.002
+        }}});
+        let recorded = motion_damping(&report, None, None).unwrap();
+        assert_eq!(recorded.air_drag.unwrap().air_velocity_m_s, [0.5, 0., 0.]);
+        assert_eq!(recorded.rayleigh_membrane_s, 0.001);
+        assert_eq!(recorded.rayleigh_bending_s, 0.002);
+        let changed = motion_damping(&report, Some(0.), None).unwrap();
+        assert_eq!(changed.air_drag, recorded.air_drag);
+        assert_eq!(changed.rayleigh_membrane_s, 0.);
+        assert_eq!(changed.rayleigh_bending_s, 0.002);
+        let key = |d| motion_source("legacy".into(), d).unwrap();
+        assert_ne!(key(changed), key(recorded));
+        assert_ne!(key(changed), "legacy");
+        assert_eq!(
+            key(motion_damping(&json!({}), None, None).unwrap()),
+            "legacy"
+        );
+    }
+
+    #[test]
+    fn invalid_damping_is_refused_even_if_overridden() {
+        let report = json!({"numerical": {"damping": {"rayleigh_bending_s": -1.}}});
+        assert!(motion_damping(&report, None, Some(0.)).is_err());
+        assert!(motion_damping(&json!({}), None, Some(f64::NAN)).is_err());
+        assert!(motion_damping(&json!({}), Some(-1.), None).is_err());
+        for bad in [
+            json!({"rayleigh_bending": 0.001}),
+            json!([]),
+            json!({"air_drag": []}),
+        ] {
+            let report = json!({"numerical": {"damping": bad}});
+            assert!(motion_damping(&report, None, None).is_err());
+        }
+    }
 
     #[test]
     fn bend_keeps_the_torso_fixed_and_the_leg_axis_inextensible() {
