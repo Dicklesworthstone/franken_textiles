@@ -1609,21 +1609,58 @@ test("portrait articulation carries sleeves and footwear without rescaling the c
   };
   const wrist = [.294, .49, .047];
   const raised = at(wrist, "form");
-  assert.ok(raised[1] > .565 * h && raised[2] > .14 * h);
+  assert.ok(raised[1] > .60 * h && raised[2] > .14 * h);
   for (const part of ["cloth", "gathered_frill", "frill_edge", "sleeve_panes"]) {
     assert.deepEqual(at(wrist, part), raised, part);
   }
   for (const part of ["drum_head", "drum_rope", "drum_shell_68311c"]) {
     assert.deepEqual(at(wrist, part), Float32Array.from(wrist, v => v * h), part);
   }
-  for (const fixed of [[.09, .61, .07], [.17, .18, .02], [.02, .9, 0]]) {
+  for (const fixed of [[.09, .61, .07], [.02, .9, 0], [.13, .41, .08]]) {
     assert.deepEqual(at(fixed, "cloth"), Float32Array.from(fixed, v => v * h));
   }
+  const hem = [.17, .18, .02];
+  assert.notDeepEqual(at(hem, "cloth"), Float32Array.from(hem, v => v * h));
+  assert.deepEqual(at(hem, "applied_pink_wool"), at(hem, "cloth"));
+  assert.deepEqual(at(hem, "applied_blue_wool"), at(hem, "cloth"));
+  const stripe = at([.17, .18, .021], "applied_green_wool");
+  assert.ok(Math.abs(stripe[1] - .18*h) < 1e-6);
   const shoe = [.1, .02, .04], foot = at(shoe, "form");
   assert.ok(foot[0] > .05 * h && foot[0] < .07 * h);
   for (const part of ["sole", "shoes", "welt", "heel_counter", "instep_strap", "vamp_stitches"]) {
     assert.deepEqual(at(shoe, part), foot, part);
   }
+});
+
+test("both seated chart forms bend continuously through hip and knee with feet on the floor", async () => {
+  const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
+  for (const h of [.87, 1.1]) {
+    const pose = portraitPose("generals-tunic", -h/2, h, h * (h < 1 ? .347 : .436));
+    const axis = h < 1 ? .077 : .062;
+    const leg = new Float32Array(601 * 3);
+    for (let i = 0; i <= 600; i++) leg.set([.065*h, (i/1000 - .5)*h, axis*h], 3*i);
+    const stripe = leg.slice();
+    pose(leg);
+    pose(stripe, "applied_scarlet_wool");
+    assert.deepEqual(leg, stripe);
+    assert.ok(Math.abs(leg[1] + h/2) < 1e-6);
+    assert.ok(leg[2] > .3*h && pose.seatDrop > .14*h);
+    for (let i = 3; i < leg.length; i += 3) {
+      const dy = leg[i+1] - leg[i-2], dz = leg[i+2] - leg[i-1];
+      assert.ok(Math.abs(Math.hypot(dy, dz) - h/1000) < 1e-6, `step ${i/3} on form ${h}`);
+    }
+  }
+});
+
+test("the portrait draws only the open tunic fronts together below the belt", async () => {
+  const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
+  const points = Float32Array.of(.024,.41,.16, -.021,.41,.16, .02,.41,.12, .12,.47,.05);
+  const before = points.slice(), panels = { "tunic::front.L": [0,1], "tunic::front.R": [1,2] };
+  portraitPose("prussian-lap", 0, 1, .347)(points, "cloth", panels);
+  assert.deepEqual(points, before);
+  portraitPose("prussian-tunic", 0, 1, .347)(points, "cloth", panels);
+  assert.ok(points[0] > 0 && points[3] < 0 && points[0] - points[3] < .003);
+  assert.deepEqual(points.slice(6), before.slice(6));
 });
 
 test("floor-standing costume props stay clear of both sizes of shoes", async () => {
@@ -1701,6 +1738,7 @@ test("the wardrobe links to both print sizes and settled recordings of the displ
   // Older cuts remain on disk, so a directory scan can pass with a broken stage.
   const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
   const ensembles = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
+  const laps = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/prussian-laps.json")));
   const expectedCostumes = [
     "dress-tunic",
     "generals-tunic",
@@ -1726,6 +1764,15 @@ test("the wardrobe links to both print sizes and settled recordings of the displ
         }
       }
       const shown = [ensembles[costume]?.[size], ...parts.map(p => p.drape)].filter(Boolean);
+      if (costume === "prussian-tunic") {
+        const lap = laps[size];
+        shown.push(lap);
+        const layout = JSON.parse(await asset(lap.source + ".json"));
+        assert.equal(layout.buttons.length, size === "child-5y" ? 16 : 14);
+        assert.equal(layout.sourcePatternSha256, createHash("sha256").update(await asset(lap.source + "-pattern.json")).digest("hex"));
+        const extras = JSON.parse(await asset(lap.accessories));
+        assert.ok(extras.parts.some(p => p.id === "cuff_flap_buttons"));
+      }
       assert.ok(shown.length, `${costume} ${size}`);
       for (const { source, recording } of shown) {
         const summary = JSON.parse(await asset(source + "-summary.json"));
@@ -1744,10 +1791,11 @@ test("the wardrobe links to both print sizes and settled recordings of the displ
           xyz.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
           const before = new THREE.Box3().setFromBufferAttribute(xyz);
           const height = before.max.y - before.min.y;
-          portraitPose(costume, before.min.y, height, before.max.x)(xyz.array);
+          const pose = portraitPose(costume, before.min.y, height, before.max.x);
+          pose(xyz.array);
           const after = new THREE.Box3().setFromBufferAttribute(xyz);
           assert.equal(after.min.y, before.min.y, source);
-          assert.equal(after.max.y, before.max.y, source);
+          assert.ok(Math.abs(after.max.y + pose.seatDrop - before.max.y) < 1e-6, source);
           assert.ok(after.max.x < before.max.x - .035 * height && after.min.x > before.min.x + .035 * height, source);
         }
       }

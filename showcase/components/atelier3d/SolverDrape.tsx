@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { fullControls } from "./viewControls";
 import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
@@ -390,8 +391,11 @@ function smoothHead(body: T.BufferGeometry) {
   // A fuller spline here used to show a strip of the form through fitted hats.
   // A narrow chin set back over the neck: a stand collar shows all round below it, as on a child, instead of
   // disappearing behind a broad jaw. Only the lower half changes; the crown the hats are cut over is the same.
-  const jaw = [[0, 0], [.2, .035], [.44, .12], [.7, .25], [.9, .39], [1, .5]];
-  const profile = new T.SplineCurve(jaw.map(([r,y]) => new T.Vector2(r,y))).getPoints(24);
+  // The last control point gives the join a vertical tangent. Sample the
+  // crown itself from the exact hat ellipse.
+  const jaw = [[0, 0], [.24, .025], [.48, .105], [.77, .25], [.965, .398], [1, .5], [.965, .602]];
+  const curve = new T.SplineCurve(jaw.map(([r,y]) => new T.Vector2(r,y)));
+  const profile = Array.from({ length: 21 }, (_, i) => curve.getPoint(i / 24));
   for (let i = 1; i <= 24; i++) {
     const a = i * Math.PI / 48;
     profile.push(new T.Vector2(Math.cos(a), .5 + .5 * Math.sin(a)));
@@ -399,7 +403,7 @@ function smoothHead(body: T.BufferGeometry) {
   const block = new T.LatheGeometry(profile, 56);
   const points = block.getAttribute("position");
   for (let i = 0; i < points.count; i++) {
-    const y = points.getY(i), chin = Math.max(0, 1 - y / .56);
+    const y = points.getY(i), chin = 1 - T.MathUtils.smoothstep(y, 0, .56);
     points.setXYZ(i, c.x + size.x * .46 * points.getX(i), bottom + heightToCrown * y,
       c.z + size.z * (points.getZ(i) * .45 + .09 * chin - .02));
   }
@@ -634,9 +638,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
         disposables.push(wood, iron);
       }
       const figure = new T.Mesh(body, form); figure.castShadow = figure.receiveShadow = true; mount.add(figure);
-      if (headEgg) {
-        const egg = new T.Mesh(headEgg, form); egg.castShadow = egg.receiveShadow = true; mount.add(egg);
-        disposables.push(headEgg);
+      const egg = headEgg && new T.Mesh(headEgg, form);
+      if (egg) {
+        egg.castShadow = egg.receiveShadow = true; mount.add(egg);
+        disposables.push(egg.geometry);
       }
       const wardrobeParts: { dispose(): void }[] = [];
       const undress = () => { for (const part of wardrobeParts) part.dispose(); wardrobeParts.length = 0; };
@@ -662,11 +667,37 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (!worn) return;
         if (extras) { mount.remove(extras); undress(); }
         extras = wornPieces(worn, wardrobeParts, pose);
+        if (egg) egg.position.y = -(pose?.seatDrop ?? 0);
+        if (pose?.seatDrop) {
+          // Place the stool just below the lowest part of the seated coat.
+          const h = box.max.y - stand.y;
+          let top = Infinity;
+          for (let i = 0; i < points.length; i += 3) {
+            if (points[i+2] < .15*h) top = Math.min(top, points[i+1] - stand.y);
+          }
+          const pad = new RoundedBoxGeometry(.43*h, .05*h, .32*h, 4, .017*h);
+          const linen = new T.MeshStandardMaterial({ color: "#b69f7a", roughness: .95 });
+          const seat = new T.Mesh(pad, linen);
+          seat.position.set(0, stand.y + top - .025*h, .038*h);
+          seat.castShadow = seat.receiveShadow = true;
+          extras.add(seat);
+          const wood = new T.MeshStandardMaterial({ color: "#67422c", roughness: .72 });
+          const legHeight = top - .05*h;
+          const leg = new T.CylinderGeometry(.016*h, .011*h, legHeight, 20);
+          for (const x of [-.17, .17]) for (const z of [-.07, .15]) {
+            const support = new T.Mesh(leg, wood);
+            support.position.set(x*h, stand.y + legHeight/2, z*h);
+            support.receiveShadow = support.castShadow = true;
+            extras.add(support);
+          }
+          wardrobeParts.push(pad, linen, leg, wood);
+        }
         mount.add(extras);
         dressedBounds.setFromArray(pose ? points : sewn).union(body.boundingBox!).expandByObject(extras, true);
         dressedBounds.getSize(extent);
         headBounds = headForm?.clone() ?? null;
         if (headBounds) {
+          if (egg) headBounds.translate(egg.position);
           const neck = headBounds.min.y, temple = headBounds.max.y - .08;
           for (const piece of extras.children) {
             const bounds = new T.Box3().setFromObject(piece);
@@ -709,8 +740,10 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const halfWidth = view.fitWidth ? 0.53*(extent.x*Math.abs(Math.cos(view.yaw))+extent.z*Math.abs(Math.sin(view.yaw))) : undefined;
         // Plumes can extend well past a nominal crown. Reserve that space throughout sewing too.
         if (extras && mountAt === undefined && view.fitWidth) {
-          orient(view.yaw, dressedBounds.min.y - stand.y + extent.y / 2, extent.y * 0.548, halfWidth);
-        } else orient(view.yaw, view.target, view.span, halfWidth, view.elevation);
+          const centre = dressedBounds.getCenter(new T.Vector3());
+          const margin = egg?.position.y ? .58 : .548;
+          orient(view.yaw, centre.y - stand.y, extent.y * margin, halfWidth, view.elevation, centre.x, centre.z);
+        } else orient(view.yaw, view.target + (egg?.position.y ?? 0), view.span, halfWidth, view.elevation);
       };
 
       // One colour per cut piece, on the cloth while it is assembled and on the flat pattern under the stage.
@@ -879,7 +912,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
           garment!.shell.detail = stage === 3 ? 1 : 0;
           upright(sourceIndex);
           const pose = portrait ? portraitPose(portrait, box.min.y, box.max.y - box.min.y, (box.max.x - box.min.x) / 2, worn?.parts) : undefined;
-          pose?.(points, "cloth");
+          pose?.(points, "cloth", pack.panels);
           if (rest && (portrait !== stance || !extras)) {
             if (portrait !== stance) {
               surface.points.set(rest.points);

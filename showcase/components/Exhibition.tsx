@@ -58,8 +58,8 @@ function Arrow({ diagonal = false }: { diagonal?: boolean }) {
   return <span aria-hidden="true" className={diagonal ? "arrow arrow-diagonal" : "arrow"}/>;
 }
 
-// The still on a lab exhibit's card: that exhibit's own stage at its defaults, captured by
-// scripts/render-exhibit-cards.mjs. The card's heading names the exhibit, so the picture carries no text.
+// scripts/render-costume-studies.mjs renders the wardrobe pairs with FrankenThreeD.
+// scripts/render-exhibit-cards.mjs captures the other exhibits on their own stages.
 function CalloutStill({ name }: { name: string }) {
   return <span className="callout-still"><img src={`/media/cards/${name}.webp`} alt="" width={840} height={560} loading="lazy" decoding="async"/></span>;
 }
@@ -293,7 +293,7 @@ export default function Exhibition({section}: {section?: string}) {
           <p className="kicker">Children’s costumes</p>
           <h3>Ten costumes, from pattern to drape</h3>
           <div className="material-callouts outfit-callouts">{OUTFITS.map(o=><a key={o.id} className="thermal-callout" href={`/wardrobe/outfits/${o.id}/`}>
-            <CalloutStill name={`costume-${o.id}-portrait`}/>
+            <CalloutStill name={`costume-${o.id}-study`}/>
             <div><span className="mono">{o.detail}</span><h4>{o.title}</h4></div>
             <span className="thermal-callout-cta">Get the patterns <Arrow diagonal/></span>
           </a>)}</div>

@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import type { DrapeLook, DrapeView, SolverDrapeProps } from "../atelier3d/SolverDrape";
 import { WEARERS, type Outfit, type Wearer } from "./outfits";
+import prussianLaps from "./prussian-laps.json";
 
 // Until three.js and the stage arrive, a block of the stage's own height and ground keeps the page from jumping.
 const SolverDrape = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false, loading: () => <div className="ow-drape-wait" aria-hidden="true" /> });
@@ -29,6 +30,7 @@ export type OutfitEnsemble = { source: string; recording: DrapeRecording; garmen
   accessories?: string; head?: "smooth"; crown?: number;
   cloths: NonNullable<SolverDrapeProps["cloths"]> };
 const WHOLE = "outfit";
+const LAP = "lapped";
 
 // Display colours after the costumes' usual cloths: a look, not a measured fabric (the drape's cloth is the
 // pattern's default, recorded in each package's summary).
@@ -122,6 +124,10 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
     const whole = e ? [{ garment: WHOLE, name: "Whole outfit", wearer: w.id, source: e.source, recording: e.recording,
       stature: w.statureM, jacket: false, closed: e.closed === true, cloths: e.cloths, look: e.garments.at(-1),
       accessories: e.accessories, head: e.head, crown: e.crown }] : [];
+    if (e && outfit.id === "prussian-tunic") {
+      whole.push({ ...whole[0], ...prussianLaps[w.id], name: "Lapped cut", garment: LAP, closed: true,
+        cloths: { ...e.cloths, colours: { ...e.cloths.colours, "dark blue wool": "#121730" } } });
+    }
     return [...whole, ...single.filter(d => d.wearer === w.id)];
   });
   const sizes = WEARERS.filter(w => drapes.some(d => d.wearer === w.id));
@@ -143,12 +149,15 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   // A pack of buttonholes or applied braid belongs on the garment mount.
   // Only the principal look carries the rest of the outfit on a full form.
-  const dressed = !!shown.accessories && (shown.garment === WHOLE ||
+  const lapped = shown.garment === LAP;
+  const dressed = !!shown.accessories && (shown.garment === WHOLE || lapped ||
     (!ensembles[wearer] && shown.garment === outfit.garments[0].id));
   const mount = shown.jacket && !dressed ? 0.5 * shown.stature : undefined;
   const presets = views(shown.stature, mount !== undefined, shown.crown, outfit.id.startsWith("hussar-"));
   if (dressed && portrait) {
-    presets.Front.yaw = 0;
+    const seated = outfit.id === "generals-tunic";
+    presets.Front.yaw = seated ? .3 : 0;
+    if (seated) presets.Front.elevation = .18;
     presets.Back.yaw = Math.PI;
   }
   if (shown.crown && dressed) {
@@ -172,11 +181,11 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       looks={{ [shown.garment]: base }}
       look={shown.garment} cloths={cloths}
       views={presets} view={view} mountAt={mount} wardrobe headless opensFinished
-      portrait={dressed && portrait ? outfit.id : undefined}
+      portrait={dressed && portrait ? (lapped ? "prussian-lap" : outfit.id) : undefined}
       onRecorded={dressed ? () => setPortrait(false) : undefined}
       buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
       pairedToggles={outfit.id === "hussar-pelisse"}
-      pipedFront={outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
+      pipedFront={lapped || outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
       buttonFront={outfit.id === "zouave-turban" ? "R" :
         ["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht"].includes(outfit.id) ? "L" : undefined}
       head={dressed ? "smooth" : shown.head}
@@ -207,7 +216,12 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>
         <button key={v} type="button" aria-pressed={view.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
-    {dressed && <p className="ow-rise">Portrait brings the arms and feet closer for display. Recorded pose and playback show the original simulation.</p>}
+    {dressed && <p className="ow-rise">Portrait poses the form and reshapes the clothing for display. Recorded pose and playback show the original simulation used in the drape report.
+      {outfit.id === "prussian-tunic" && !lapped && " Choose Lapped cut to see a separate simulation with overlapping fronts."}</p>}
+    {lapped && <p className="ow-rise">This study uses a separate cut with {wearer === "child-5y" ? "eight" : "seven"} fastenings through overlapping fronts.
+      {" "}Choose Whole outfit for the cut on the printable sheets.
+      {" "}{wearer === "child-5y" ? "The trouser cuffs sit 34–36 mm high and one seam distorts by 15%." : "Four seams distort by 8–10%."}
+      {" "}<a href={shown.source + "-pattern.json"}>Study pattern (JSON)</a> · <a href={shown.source + "-summary.json"}>Drape report (JSON)</a></p>}
     {(shown.recording.rise || shown.recording.balance) && <p className="ow-rise" role="status">
       {shown.recording.rise && <>The garment rides up {shown.recording.rise} on the chart form. Check underarm room before cutting.{" "}</>}
       {shown.recording.balance && <>At the hem, the {shown.recording.balance} in this drape.{" "}</>}

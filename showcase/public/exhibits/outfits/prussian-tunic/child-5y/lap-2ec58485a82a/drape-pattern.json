@@ -1,0 +1,6646 @@
+{
+  "closures": [
+    {
+      "a": "tunic::front.R",
+      "b": "tunic::front.L",
+      "id": "tunic::closure-0",
+      "points": [
+        [
+          [
+            170.0,
+            186.66
+          ],
+          [
+            170.0,
+            186.66
+          ]
+        ],
+        [
+          [
+            170.0,
+            152.85
+          ],
+          [
+            170.0,
+            152.85
+          ]
+        ],
+        [
+          [
+            170.0,
+            119.04
+          ],
+          [
+            170.0,
+            119.04
+          ]
+        ],
+        [
+          [
+            170.0,
+            85.23
+          ],
+          [
+            170.0,
+            85.23
+          ]
+        ],
+        [
+          [
+            170.0,
+            51.42
+          ],
+          [
+            170.0,
+            51.42
+          ]
+        ],
+        [
+          [
+            170.0,
+            17.62
+          ],
+          [
+            170.0,
+            17.62
+          ]
+        ],
+        [
+          [
+            170.0,
+            -16.19
+          ],
+          [
+            170.0,
+            -16.19
+          ]
+        ],
+        [
+          [
+            170.0,
+            -50.0
+          ],
+          [
+            170.0,
+            -50.0
+          ]
+        ]
+      ]
+    }
+  ],
+  "fabric": {
+    "interfaces": [
+      {
+        "allow_estimates": true,
+        "friction": {
+          "bounds": null,
+          "conditions": {},
+          "evidence": "estimate",
+          "method": "ftx-drape legacy cloth-to-cloth friction carried over unchanged (UNCERTAIN)",
+          "source": "legacy",
+          "unit": "1",
+          "value": 0.4
+        },
+        "materials": [
+          "67dc574fae88ae30510dd9762f45f6116f385aedffb513a2282df52e2ac83276",
+          "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0"
+        ],
+        "sources": {
+          "legacy": {
+            "accessed_on": "2026-12-11",
+            "note": "The solver's legacy contact friction; not measured",
+            "reference": "ftx-drape:legacy-contact"
+          }
+        }
+      }
+    ],
+    "material": {
+      "allow_estimates": true,
+      "expected_sha256": "67dc574fae88ae30510dd9762f45f6116f385aedffb513a2282df52e2ac83276",
+      "id": "legacy-dark-blue-wool-280",
+      "overrides": {},
+      "record": {
+        "composition": [],
+        "composition_complete": false,
+        "form": "woven",
+        "id": "legacy-dark-blue-wool-280",
+        "name": "dark blue wool",
+        "properties": {
+          "areal_density": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "kg/m2",
+            "value": 0.28
+          },
+          "bending_rigidity": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "N*m",
+            "value": 0.00003
+          },
+          "friction_self": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "1",
+            "value": 0.4
+          },
+          "friction_skin": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "1",
+            "value": 0.4
+          },
+          "poisson_warp_weft": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "1",
+            "value": 0.0
+          },
+          "shear_stiffness": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "N/m",
+            "value": 1600.0
+          },
+          "thickness": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "m",
+            "value": 0.002
+          },
+          "warp_stiffness": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "N/m",
+            "value": 8000.0
+          },
+          "weft_stiffness": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "N/m",
+            "value": 8000.0
+          },
+          "width": {
+            "bounds": null,
+            "conditions": {},
+            "evidence": "estimate",
+            "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+            "source": "legacy",
+            "unit": "m",
+            "value": 1.5
+          }
+        },
+        "sources": {
+          "legacy": {
+            "accessed_on": "2026-12-11",
+            "note": "The pattern's legacy drape coefficients; not measured textile data",
+            "reference": "ftx-drape:legacy-fabric"
+          }
+        },
+        "structure": {}
+      },
+      "sources": {}
+    }
+  },
+  "meta": {
+    "solved": {
+      "elastic_casings": [
+        {
+          "instance": "trousers::waistband",
+          "load_instances": [
+            "trousers::tr_front.R",
+            "trousers::tr_front.L",
+            "trousers::tr_back.R",
+            "trousers::tr_back.L",
+            "trousers::waistband",
+            "trousers::cuff.R",
+            "trousers::cuff.L"
+          ],
+          "relaxed_m": 0.532
+        }
+      ]
+    }
+  },
+  "pieces": [
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark blue wool"
+      },
+      "decor": [
+        {
+          "kind": "soutache",
+          "pts": [
+            [
+              2.3,
+              -3.83
+            ],
+            [
+              2.46,
+              -5.83
+            ],
+            [
+              2.61,
+              -7.82
+            ],
+            [
+              2.76,
+              -9.82
+            ],
+            [
+              2.92,
+              -11.81
+            ],
+            [
+              3.07,
+              -13.81
+            ],
+            [
+              3.22,
+              -15.8
+            ],
+            [
+              3.38,
+              -17.79
+            ],
+            [
+              3.53,
+              -19.79
+            ],
+            [
+              3.69,
+              -21.78
+            ],
+            [
+              3.84,
+              -23.78
+            ],
+            [
+              3.99,
+              -25.77
+            ],
+            [
+              4.15,
+              -27.77
+            ],
+            [
+              4.3,
+              -29.76
+            ],
+            [
+              4.45,
+              -31.75
+            ],
+            [
+              4.61,
+              -33.75
+            ],
+            [
+              4.76,
+              -35.74
+            ],
+            [
+              4.91,
+              -37.74
+            ],
+            [
+              5.07,
+              -39.73
+            ],
+            [
+              5.22,
+              -41.73
+            ],
+            [
+              5.38,
+              -43.72
+            ],
+            [
+              5.53,
+              -45.71
+            ],
+            [
+              5.68,
+              -47.71
+            ],
+            [
+              5.84,
+              -49.7
+            ],
+            [
+              5.99,
+              -51.7
+            ],
+            [
+              6.14,
+              -53.69
+            ],
+            [
+              6.3,
+              -55.69
+            ],
+            [
+              6.45,
+              -57.68
+            ],
+            [
+              6.61,
+              -59.67
+            ],
+            [
+              6.76,
+              -61.67
+            ],
+            [
+              6.91,
+              -63.66
+            ],
+            [
+              7.07,
+              -65.66
+            ],
+            [
+              7.22,
+              -67.65
+            ],
+            [
+              7.37,
+              -69.65
+            ],
+            [
+              7.53,
+              -71.64
+            ],
+            [
+              7.68,
+              -73.63
+            ],
+            [
+              7.84,
+              -75.63
+            ],
+            [
+              7.99,
+              -77.62
+            ],
+            [
+              8.14,
+              -79.62
+            ],
+            [
+              8.3,
+              -81.61
+            ],
+            [
+              8.45,
+              -83.61
+            ],
+            [
+              8.6,
+              -85.6
+            ],
+            [
+              8.76,
+              -87.59
+            ],
+            [
+              8.91,
+              -89.59
+            ],
+            [
+              9.07,
+              -91.58
+            ],
+            [
+              9.22,
+              -93.58
+            ],
+            [
+              9.37,
+              -95.57
+            ],
+            [
+              9.53,
+              -97.57
+            ],
+            [
+              9.68,
+              -99.56
+            ],
+            [
+              9.83,
+              -101.55
+            ],
+            [
+              9.99,
+              -103.55
+            ],
+            [
+              10.14,
+              -105.54
+            ],
+            [
+              10.3,
+              -107.54
+            ],
+            [
+              10.45,
+              -109.53
+            ],
+            [
+              10.6,
+              -111.53
+            ],
+            [
+              10.76,
+              -113.52
+            ],
+            [
+              10.91,
+              -115.51
+            ],
+            [
+              11.06,
+              -117.51
+            ],
+            [
+              11.22,
+              -119.5
+            ],
+            [
+              11.37,
+              -121.5
+            ],
+            [
+              11.53,
+              -123.49
+            ],
+            [
+              11.68,
+              -125.49
+            ],
+            [
+              11.83,
+              -127.48
+            ],
+            [
+              11.99,
+              -129.47
+            ],
+            [
+              12.14,
+              -131.47
+            ],
+            [
+              12.29,
+              -133.46
+            ],
+            [
+              12.45,
+              -135.46
+            ],
+            [
+              12.6,
+              -137.45
+            ],
+            [
+              12.76,
+              -139.45
+            ],
+            [
+              12.91,
+              -141.44
+            ],
+            [
+              13.06,
+              -143.43
+            ],
+            [
+              13.22,
+              -145.43
+            ],
+            [
+              13.37,
+              -147.42
+            ],
+            [
+              13.52,
+              -149.42
+            ],
+            [
+              13.68,
+              -151.41
+            ],
+            [
+              13.83,
+              -153.41
+            ],
+            [
+              13.98,
+              -155.4
+            ],
+            [
+              14.14,
+              -157.39
+            ],
+            [
+              14.29,
+              -159.39
+            ],
+            [
+              14.45,
+              -161.38
+            ],
+            [
+              14.6,
+              -163.38
+            ],
+            [
+              14.75,
+              -165.37
+            ],
+            [
+              14.91,
+              -167.36
+            ],
+            [
+              15.06,
+              -169.36
+            ],
+            [
+              15.21,
+              -171.35
+            ],
+            [
+              15.37,
+              -173.35
+            ],
+            [
+              15.52,
+              -175.34
+            ],
+            [
+              15.68,
+              -177.34
+            ],
+            [
+              15.83,
+              -179.33
+            ],
+            [
+              15.98,
+              -181.32
+            ],
+            [
+              16.14,
+              -183.32
+            ],
+            [
+              16.29,
+              -185.31
+            ],
+            [
+              16.44,
+              -187.31
+            ],
+            [
+              16.6,
+              -189.3
+            ],
+            [
+              16.75,
+              -191.3
+            ],
+            [
+              16.91,
+              -193.29
+            ],
+            [
+              17.06,
+              -195.28
+            ],
+            [
+              17.21,
+              -197.28
+            ],
+            [
+              17.37,
+              -199.27
+            ],
+            [
+              17.52,
+              -201.27
+            ],
+            [
+              17.67,
+              -203.26
+            ],
+            [
+              17.83,
+              -205.26
+            ],
+            [
+              17.98,
+              -207.25
+            ],
+            [
+              18.14,
+              -209.24
+            ],
+            [
+              18.29,
+              -211.24
+            ],
+            [
+              18.44,
+              -213.23
+            ],
+            [
+              18.6,
+              -215.23
+            ],
+            [
+              18.75,
+              -217.22
+            ],
+            [
+              18.9,
+              -219.22
+            ],
+            [
+              19.06,
+              -221.21
+            ],
+            [
+              19.21,
+              -223.2
+            ],
+            [
+              19.37,
+              -225.2
+            ],
+            [
+              19.52,
+              -227.19
+            ],
+            [
+              19.67,
+              -229.19
+            ],
+            [
+              19.83,
+              -231.18
+            ],
+            [
+              19.98,
+              -233.18
+            ],
+            [
+              20.13,
+              -235.17
+            ],
+            [
+              20.29,
+              -237.16
+            ],
+            [
+              20.44,
+              -239.16
+            ],
+            [
+              20.6,
+              -241.15
+            ],
+            [
+              20.75,
+              -243.15
+            ],
+            [
+              20.9,
+              -245.14
+            ],
+            [
+              21.06,
+              -247.14
+            ],
+            [
+              21.21,
+              -249.13
+            ],
+            [
+              21.36,
+              -251.12
+            ],
+            [
+              21.52,
+              -253.12
+            ],
+            [
+              21.67,
+              -255.11
+            ],
+            [
+              21.83,
+              -257.11
+            ],
+            [
+              21.98,
+              -259.1
+            ],
+            [
+              22.13,
+              -261.1
+            ],
+            [
+              22.29,
+              -263.09
+            ],
+            [
+              22.44,
+              -265.08
+            ],
+            [
+              22.59,
+              -267.08
+            ],
+            [
+              22.75,
+              -269.07
+            ],
+            [
+              22.9,
+              -271.07
+            ],
+            [
+              23.05,
+              -273.06
+            ],
+            [
+              23.21,
+              -275.06
+            ],
+            [
+              23.36,
+              -277.05
+            ],
+            [
+              23.52,
+              -279.04
+            ],
+            [
+              23.67,
+              -281.04
+            ],
+            [
+              23.82,
+              -283.03
+            ],
+            [
+              23.98,
+              -285.03
+            ],
+            [
+              24.13,
+              -287.02
+            ],
+            [
+              24.28,
+              -289.02
+            ],
+            [
+              24.44,
+              -291.01
+            ],
+            [
+              24.59,
+              -293.0
+            ],
+            [
+              24.75,
+              -295.0
+            ],
+            [
+              24.9,
+              -296.99
+            ],
+            [
+              25.05,
+              -298.99
+            ],
+            [
+              25.21,
+              -300.98
+            ],
+            [
+              25.36,
+              -302.98
+            ],
+            [
+              25.51,
+              -304.97
+            ],
+            [
+              25.67,
+              -306.96
+            ],
+            [
+              25.82,
+              -308.96
+            ],
+            [
+              25.98,
+              -310.95
+            ],
+            [
+              26.13,
+              -312.95
+            ],
+            [
+              26.28,
+              -314.94
+            ],
+            [
+              26.44,
+              -316.94
+            ],
+            [
+              26.59,
+              -318.93
+            ],
+            [
+              26.74,
+              -320.92
+            ],
+            [
+              26.9,
+              -322.92
+            ],
+            [
+              27.05,
+              -324.91
+            ],
+            [
+              27.21,
+              -326.91
+            ],
+            [
+              27.36,
+              -328.9
+            ],
+            [
+              27.51,
+              -330.9
+            ],
+            [
+              27.67,
+              -332.89
+            ],
+            [
+              27.82,
+              -334.88
+            ],
+            [
+              27.97,
+              -336.88
+            ],
+            [
+              28.13,
+              -338.87
+            ],
+            [
+              28.28,
+              -340.87
+            ],
+            [
+              28.44,
+              -342.86
+            ],
+            [
+              28.59,
+              -344.86
+            ],
+            [
+              28.74,
+              -346.85
+            ],
+            [
+              28.9,
+              -348.84
+            ],
+            [
+              29.05,
+              -350.84
+            ],
+            [
+              29.2,
+              -352.83
+            ],
+            [
+              29.36,
+              -354.83
+            ],
+            [
+              29.51,
+              -356.82
+            ],
+            [
+              29.67,
+              -358.82
+            ],
+            [
+              29.82,
+              -360.81
+            ],
+            [
+              29.97,
+              -362.8
+            ],
+            [
+              30.13,
+              -364.8
+            ],
+            [
+              30.28,
+              -366.79
+            ],
+            [
+              30.43,
+              -368.79
+            ],
+            [
+              30.59,
+              -370.78
+            ],
+            [
+              30.74,
+              -372.78
+            ],
+            [
+              30.9,
+              -374.77
+            ],
+            [
+              31.05,
+              -376.76
+            ],
+            [
+              31.2,
+              -378.76
+            ]
+          ],
+          "width_mm": 2.5
+        }
+      ],
+      "edges": [
+        {
+          "from": "hem_side",
+          "id": "hem",
+          "to": "hem_in"
+        },
+        {
+          "from": "hem_in",
+          "id": "inseam",
+          "to": "crotch_pt"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.07238,
+                0.18593
+              ],
+              [
+                0.60922,
+                0.15213
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "crotch_pt",
+          "id": "crotch",
+          "to": "cf_hip"
+        },
+        {
+          "from": "cf_hip",
+          "id": "cf",
+          "to": "waist_cf"
+        },
+        {
+          "from": "waist_cf",
+          "id": "waist",
+          "to": "waist_side"
+        },
+        {
+          "from": "waist_side",
+          "id": "outseam",
+          "to": "hem_side"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "67dc574fae88ae30510dd9762f45f6116f385aedffb513a2282df52e2ac83276",
+          "id": "legacy-dark-blue-wool-280",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-blue-wool-280",
+            "name": "dark blue wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.28
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00003
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 1600.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          127.05,
+          -322.9
+        ],
+        [
+          127.05,
+          -220.8
+        ]
+      ],
+      "id": "trousers::tr_front",
+      "material": "trouser",
+      "name": "TROUSER FRONT",
+      "notches": [],
+      "note": "Red piping in the outseam.",
+      "outfit_layer": 0,
+      "placement": {
+        "part": "leg",
+        "radius_mm": 107.4,
+        "theta_deg": 31.35,
+        "x0": 212.5,
+        "y0_landmark": "waist"
+      },
+      "role": "pant_front",
+      "vertices": {
+        "cf_hip": [
+          212.5,
+          -93.94
+        ],
+        "crotch_pt": [
+          254.1,
+          -200.8
+        ],
+        "hem_in": [
+          224.584,
+          -382.9
+        ],
+        "hem_side": [
+          29.516,
+          -382.9
+        ],
+        "waist_cf": [
+          212.5,
+          0.0
+        ],
+        "waist_side": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark blue wool"
+      },
+      "edges": [
+        {
+          "from": "hem_in",
+          "id": "hem",
+          "to": "hem_side"
+        },
+        {
+          "from": "hem_side",
+          "id": "outseam",
+          "to": "waist_side"
+        },
+        {
+          "from": "waist_side",
+          "id": "waist",
+          "to": "waist_cb"
+        },
+        {
+          "from": "waist_cb",
+          "id": "cb",
+          "to": "cb_hip"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.41875,
+                0.14984
+              ],
+              [
+                0.89561,
+                0.20322
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "cb_hip",
+          "id": "crotch",
+          "to": "crotch_pt"
+        },
+        {
+          "from": "crotch_pt",
+          "id": "inseam",
+          "to": "hem_in"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "67dc574fae88ae30510dd9762f45f6116f385aedffb513a2282df52e2ac83276",
+          "id": "legacy-dark-blue-wool-280",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-blue-wool-280",
+            "name": "dark blue wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.28
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00003
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 1600.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          87.40507103019303,
+          -322.9
+        ],
+        [
+          87.40507103019303,
+          -220.8
+        ]
+      ],
+      "id": "trousers::tr_back",
+      "material": "trouser",
+      "name": "TROUSER BACK",
+      "notches": [],
+      "outfit_layer": 0,
+      "placement": {
+        "part": "leg",
+        "radius_mm": 107.4,
+        "theta_deg": 148.65,
+        "x0": 0.0,
+        "y0_landmark": "waist"
+      },
+      "role": "pant_back",
+      "vertices": {
+        "cb_hip": [
+          0.0,
+          -93.94
+        ],
+        "crotch_pt": [
+          -54.892,
+          -200.8
+        ],
+        "hem_in": [
+          -22.581,
+          -382.431
+        ],
+        "hem_side": [
+          197.391,
+          -382.431
+        ],
+        "waist_cb": [
+          15.0,
+          20.0
+        ],
+        "waist_side": [
+          232.5,
+          0.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 1,
+        "material": "dark blue wool"
+      },
+      "edges": [
+        {
+          "from": "b0",
+          "id": "bot_bR",
+          "to": "b1"
+        },
+        {
+          "from": "b1",
+          "id": "bot_fR",
+          "to": "b2"
+        },
+        {
+          "from": "b2",
+          "id": "bot_fL",
+          "to": "b3"
+        },
+        {
+          "from": "b3",
+          "id": "bot_bL",
+          "to": "b4"
+        },
+        {
+          "from": "b4",
+          "id": "end_r",
+          "to": "t4"
+        },
+        {
+          "from": "t4",
+          "id": "top",
+          "to": "t0"
+        },
+        {
+          "from": "t0",
+          "id": "end_l",
+          "to": "b0"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "67dc574fae88ae30510dd9762f45f6116f385aedffb513a2282df52e2ac83276",
+          "id": "legacy-dark-blue-wool-280",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-blue-wool-280",
+            "name": "dark blue wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.28
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00003
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 1600.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          40,
+          20.0
+        ],
+        [
+          630.0,
+          20.0
+        ]
+      ],
+      "id": "trousers::waistband",
+      "internal": [
+        {
+          "kind": "draw",
+          "label": "FOLD (elastic casing)",
+          "pts": [
+            [
+              0,
+              30.0
+            ],
+            [
+              670.0,
+              30.0
+            ]
+          ]
+        }
+      ],
+      "material": "trouser",
+      "name": "WAIST CASING",
+      "notches": [],
+      "note": "Elastic 25 mm wide: cut 552 mm (includes 20 mm overlap)",
+      "outfit_layer": 0,
+      "placement": {
+        "clearance_mm": 15,
+        "part": "torso",
+        "theta_deg": 180.0,
+        "x0": 0.0,
+        "y0": 0.0,
+        "y0_landmark": "waist"
+      },
+      "role": "waistband",
+      "sim_scale": [
+        0.8358,
+        0.5
+      ],
+      "vertices": {
+        "b0": [
+          0.0,
+          0.0
+        ],
+        "b1": [
+          169.8,
+          0.0
+        ],
+        "b2": [
+          335.0,
+          0.0
+        ],
+        "b3": [
+          500.2,
+          0.0
+        ],
+        "b4": [
+          670.0,
+          0.0
+        ],
+        "t0": [
+          0.0,
+          60.0
+        ],
+        "t4": [
+          670.0,
+          60.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark blue wool"
+      },
+      "edges": [
+        {
+          "from": "b0",
+          "id": "bottom",
+          "to": "b1"
+        },
+        {
+          "from": "b1",
+          "id": "end_r",
+          "to": "t1"
+        },
+        {
+          "from": "t1",
+          "id": "top_back",
+          "to": "tm"
+        },
+        {
+          "from": "tm",
+          "id": "top_front",
+          "to": "t0"
+        },
+        {
+          "from": "t0",
+          "id": "end_l",
+          "to": "b0"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "67dc574fae88ae30510dd9762f45f6116f385aedffb513a2282df52e2ac83276",
+          "id": "legacy-dark-blue-wool-280",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-blue-wool-280",
+            "name": "dark blue wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.28
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00003
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 1600.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 8000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          20,
+          15.0
+        ],
+        [
+          239.39999999999998,
+          15.0
+        ]
+      ],
+      "id": "trousers::cuff",
+      "internal": [
+        {
+          "kind": "draw",
+          "label": "FOLD",
+          "pts": [
+            [
+              0,
+              30.0
+            ],
+            [
+              259.4,
+              30.0
+            ]
+          ]
+        }
+      ],
+      "material": "trouser",
+      "name": "LEG CUFF",
+      "notches": [],
+      "outfit_layer": 0,
+      "placement": {
+        "part": "leg",
+        "radius_mm": 42.5,
+        "theta_deg": -90.0,
+        "x0": 0.0,
+        "y0": 30.0,
+        "y0_landmark": "knee"
+      },
+      "role": "cuff",
+      "sim_scale": [
+        1.0,
+        0.5
+      ],
+      "vertices": {
+        "b0": [
+          0.0,
+          0.0
+        ],
+        "b1": [
+          259.4,
+          0.0
+        ],
+        "t0": [
+          0.0,
+          60.0
+        ],
+        "t1": [
+          259.4,
+          60.0
+        ],
+        "tm": [
+          121.918,
+          60.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "on_fold": "cb",
+        "qty": 1,
+        "material": "dark green wool"
+      },
+      "edges": [
+        {
+          "from": "cb_hem",
+          "id": "hem",
+          "to": "side_hem"
+        },
+        {
+          "from": "side_hem",
+          "id": "side",
+          "to": "ua"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.06015,
+                0.27568
+              ],
+              [
+                0.63873,
+                0.19459
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "ua",
+          "id": "armhole",
+          "to": "tip"
+        },
+        {
+          "from": "tip",
+          "id": "shoulder",
+          "to": "snp"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.16016,
+                0.30275
+              ],
+              [
+                0.56907,
+                0.09063
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "snp",
+          "id": "neck",
+          "to": "cbn"
+        },
+        {
+          "from": "cbn",
+          "id": "cb",
+          "to": "cb_hem"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0",
+          "id": "legacy-dark-green-wool-380",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-green-wool-380",
+            "name": "dark green wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.38
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00012
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 2000.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          20,
+          0
+        ],
+        [
+          20,
+          150
+        ]
+      ],
+      "id": "tunic::back",
+      "material": "shell",
+      "name": "BACK",
+      "notches": [
+        {
+          "edge": "armhole",
+          "id": "n_back_arm",
+          "s": 0.45,
+          "type": "double"
+        }
+      ],
+      "outfit_layer": 1,
+      "placement": {
+        "clearance_mm": 45.0,
+        "part": "torso",
+        "theta_deg": 180.0,
+        "x0": 0.0,
+        "y0_landmark": "waist"
+      },
+      "role": "bodice_back",
+      "vertices": {
+        "cb_hem": [
+          0.0,
+          -170.0
+        ],
+        "cbn": [
+          0.0,
+          265.0
+        ],
+        "side_hem": [
+          175.0,
+          -170.0
+        ],
+        "snp": [
+          57.056,
+          277.0
+        ],
+        "tip": [
+          149.337,
+          250.539
+        ],
+        "ua": [
+          180.0,
+          110.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark green wool"
+      },
+      "decor": [
+        {
+          "kind": "soutache",
+          "pts": [
+            [
+              185.5,
+              -167.0
+            ],
+            [
+              185.5,
+              -165.0
+            ],
+            [
+              185.5,
+              -163.0
+            ],
+            [
+              185.5,
+              -161.0
+            ],
+            [
+              185.5,
+              -159.0
+            ],
+            [
+              185.5,
+              -157.0
+            ],
+            [
+              185.5,
+              -155.0
+            ],
+            [
+              185.5,
+              -153.0
+            ],
+            [
+              185.5,
+              -151.01
+            ],
+            [
+              185.5,
+              -149.01
+            ],
+            [
+              185.5,
+              -147.01
+            ],
+            [
+              185.5,
+              -145.01
+            ],
+            [
+              185.5,
+              -143.01
+            ],
+            [
+              185.5,
+              -141.01
+            ],
+            [
+              185.5,
+              -139.01
+            ],
+            [
+              185.5,
+              -137.01
+            ],
+            [
+              185.5,
+              -135.01
+            ],
+            [
+              185.5,
+              -133.01
+            ],
+            [
+              185.5,
+              -131.01
+            ],
+            [
+              185.5,
+              -129.01
+            ],
+            [
+              185.5,
+              -127.01
+            ],
+            [
+              185.5,
+              -125.01
+            ],
+            [
+              185.5,
+              -123.01
+            ],
+            [
+              185.5,
+              -121.02
+            ],
+            [
+              185.5,
+              -119.02
+            ],
+            [
+              185.5,
+              -117.02
+            ],
+            [
+              185.5,
+              -115.02
+            ],
+            [
+              185.5,
+              -113.02
+            ],
+            [
+              185.5,
+              -111.02
+            ],
+            [
+              185.5,
+              -109.02
+            ],
+            [
+              185.5,
+              -107.02
+            ],
+            [
+              185.5,
+              -105.02
+            ],
+            [
+              185.5,
+              -103.02
+            ],
+            [
+              185.5,
+              -101.02
+            ],
+            [
+              185.5,
+              -99.02
+            ],
+            [
+              185.5,
+              -97.02
+            ],
+            [
+              185.5,
+              -95.02
+            ],
+            [
+              185.5,
+              -93.02
+            ],
+            [
+              185.5,
+              -91.03
+            ],
+            [
+              185.5,
+              -89.03
+            ],
+            [
+              185.5,
+              -87.03
+            ],
+            [
+              185.5,
+              -85.03
+            ],
+            [
+              185.5,
+              -83.03
+            ],
+            [
+              185.5,
+              -81.03
+            ],
+            [
+              185.5,
+              -79.03
+            ],
+            [
+              185.5,
+              -77.03
+            ],
+            [
+              185.5,
+              -75.03
+            ],
+            [
+              185.5,
+              -73.03
+            ],
+            [
+              185.5,
+              -71.03
+            ],
+            [
+              185.5,
+              -69.03
+            ],
+            [
+              185.5,
+              -67.03
+            ],
+            [
+              185.5,
+              -65.03
+            ],
+            [
+              185.5,
+              -63.03
+            ],
+            [
+              185.5,
+              -61.03
+            ],
+            [
+              185.5,
+              -59.04
+            ],
+            [
+              185.5,
+              -57.04
+            ],
+            [
+              185.5,
+              -55.04
+            ],
+            [
+              185.5,
+              -53.04
+            ],
+            [
+              185.5,
+              -51.04
+            ],
+            [
+              185.5,
+              -49.04
+            ],
+            [
+              185.5,
+              -47.04
+            ],
+            [
+              185.5,
+              -45.04
+            ],
+            [
+              185.5,
+              -43.04
+            ],
+            [
+              185.5,
+              -41.04
+            ],
+            [
+              185.5,
+              -39.04
+            ],
+            [
+              185.5,
+              -37.04
+            ],
+            [
+              185.5,
+              -35.04
+            ],
+            [
+              185.5,
+              -33.04
+            ],
+            [
+              185.5,
+              -31.04
+            ],
+            [
+              185.5,
+              -29.05
+            ],
+            [
+              185.5,
+              -27.05
+            ],
+            [
+              185.5,
+              -25.05
+            ],
+            [
+              185.5,
+              -23.05
+            ],
+            [
+              185.5,
+              -21.05
+            ],
+            [
+              185.5,
+              -19.05
+            ],
+            [
+              185.5,
+              -17.05
+            ],
+            [
+              185.5,
+              -15.05
+            ],
+            [
+              185.5,
+              -13.05
+            ],
+            [
+              185.5,
+              -11.05
+            ],
+            [
+              185.5,
+              -9.05
+            ],
+            [
+              185.5,
+              -7.05
+            ],
+            [
+              185.5,
+              -5.05
+            ],
+            [
+              185.5,
+              -3.05
+            ],
+            [
+              185.5,
+              -1.05
+            ],
+            [
+              185.5,
+              0.94
+            ],
+            [
+              185.5,
+              2.94
+            ],
+            [
+              185.5,
+              4.94
+            ],
+            [
+              185.5,
+              6.94
+            ],
+            [
+              185.5,
+              8.94
+            ],
+            [
+              185.5,
+              10.94
+            ],
+            [
+              185.5,
+              12.94
+            ],
+            [
+              185.5,
+              14.94
+            ],
+            [
+              185.5,
+              16.94
+            ],
+            [
+              185.5,
+              18.94
+            ],
+            [
+              185.5,
+              20.94
+            ],
+            [
+              185.5,
+              22.94
+            ],
+            [
+              185.5,
+              24.94
+            ],
+            [
+              185.5,
+              26.94
+            ],
+            [
+              185.5,
+              28.94
+            ],
+            [
+              185.5,
+              30.93
+            ],
+            [
+              185.5,
+              32.93
+            ],
+            [
+              185.5,
+              34.93
+            ],
+            [
+              185.5,
+              36.93
+            ],
+            [
+              185.5,
+              38.93
+            ],
+            [
+              185.5,
+              40.93
+            ],
+            [
+              185.5,
+              42.93
+            ],
+            [
+              185.5,
+              44.93
+            ],
+            [
+              185.5,
+              46.93
+            ],
+            [
+              185.5,
+              48.93
+            ],
+            [
+              185.5,
+              50.93
+            ],
+            [
+              185.5,
+              52.93
+            ],
+            [
+              185.5,
+              54.93
+            ],
+            [
+              185.5,
+              56.93
+            ],
+            [
+              185.5,
+              58.93
+            ],
+            [
+              185.5,
+              60.92
+            ],
+            [
+              185.5,
+              62.92
+            ],
+            [
+              185.5,
+              64.92
+            ],
+            [
+              185.5,
+              66.92
+            ],
+            [
+              185.5,
+              68.92
+            ],
+            [
+              185.5,
+              70.92
+            ],
+            [
+              185.5,
+              72.92
+            ],
+            [
+              185.5,
+              74.92
+            ],
+            [
+              185.5,
+              76.92
+            ],
+            [
+              185.5,
+              78.92
+            ],
+            [
+              185.5,
+              80.92
+            ],
+            [
+              185.5,
+              82.92
+            ],
+            [
+              185.5,
+              84.92
+            ],
+            [
+              185.5,
+              86.92
+            ],
+            [
+              185.5,
+              88.92
+            ],
+            [
+              185.5,
+              90.91
+            ],
+            [
+              185.5,
+              92.91
+            ],
+            [
+              185.5,
+              94.91
+            ],
+            [
+              185.5,
+              96.91
+            ],
+            [
+              185.5,
+              98.91
+            ],
+            [
+              185.5,
+              100.91
+            ],
+            [
+              185.5,
+              102.91
+            ],
+            [
+              185.5,
+              104.91
+            ],
+            [
+              185.5,
+              106.91
+            ],
+            [
+              185.5,
+              108.91
+            ],
+            [
+              185.5,
+              110.91
+            ],
+            [
+              185.5,
+              112.91
+            ],
+            [
+              185.5,
+              114.91
+            ],
+            [
+              185.5,
+              116.91
+            ],
+            [
+              185.5,
+              118.91
+            ],
+            [
+              185.5,
+              120.91
+            ],
+            [
+              185.5,
+              122.9
+            ],
+            [
+              185.5,
+              124.9
+            ],
+            [
+              185.5,
+              126.9
+            ],
+            [
+              185.5,
+              128.9
+            ],
+            [
+              185.5,
+              130.9
+            ],
+            [
+              185.5,
+              132.9
+            ],
+            [
+              185.5,
+              134.9
+            ],
+            [
+              185.5,
+              136.9
+            ],
+            [
+              185.5,
+              138.9
+            ],
+            [
+              185.5,
+              140.9
+            ],
+            [
+              185.5,
+              142.9
+            ],
+            [
+              185.5,
+              144.9
+            ],
+            [
+              185.5,
+              146.9
+            ],
+            [
+              185.5,
+              148.9
+            ],
+            [
+              185.5,
+              150.9
+            ],
+            [
+              185.5,
+              152.89
+            ],
+            [
+              185.5,
+              154.89
+            ],
+            [
+              185.5,
+              156.89
+            ],
+            [
+              185.5,
+              158.89
+            ],
+            [
+              185.5,
+              160.89
+            ],
+            [
+              185.5,
+              162.89
+            ],
+            [
+              185.5,
+              164.89
+            ],
+            [
+              185.5,
+              166.89
+            ],
+            [
+              185.5,
+              168.89
+            ],
+            [
+              185.5,
+              170.89
+            ],
+            [
+              185.5,
+              172.89
+            ],
+            [
+              185.5,
+              174.89
+            ],
+            [
+              185.5,
+              176.89
+            ],
+            [
+              185.5,
+              178.89
+            ],
+            [
+              185.5,
+              180.89
+            ],
+            [
+              185.5,
+              182.88
+            ],
+            [
+              185.5,
+              184.88
+            ],
+            [
+              185.5,
+              186.88
+            ],
+            [
+              185.5,
+              188.88
+            ],
+            [
+              185.5,
+              190.88
+            ],
+            [
+              185.5,
+              192.88
+            ],
+            [
+              185.5,
+              194.88
+            ],
+            [
+              185.5,
+              196.88
+            ],
+            [
+              185.5,
+              198.88
+            ],
+            [
+              185.5,
+              200.88
+            ],
+            [
+              185.5,
+              202.88
+            ],
+            [
+              185.5,
+              204.88
+            ],
+            [
+              185.5,
+              206.88
+            ],
+            [
+              185.5,
+              208.88
+            ]
+          ],
+          "width_mm": 2.5
+        }
+      ],
+      "edges": [
+        {
+          "from": "side_hem",
+          "id": "hem",
+          "to": "front_hem"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.02095,
+                0.0
+              ],
+              [
+                0.45,
+                0.0
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "front_hem",
+          "id": "front_edge",
+          "to": "cfn"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.30272,
+                0.2736
+              ],
+              [
+                0.73332,
+                0.14115
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "cfn",
+          "id": "neck",
+          "to": "snp"
+        },
+        {
+          "from": "snp",
+          "id": "shoulder",
+          "to": "tip"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.34698,
+                0.21915
+              ],
+              [
+                0.96574,
+                0.15743
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "tip",
+          "id": "armhole",
+          "to": "ua"
+        },
+        {
+          "from": "ua",
+          "id": "side",
+          "to": "side_hem"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0",
+          "id": "legacy-dark-green-wool-380",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-green-wool-380",
+            "name": "dark green wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.38
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00012
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 2000.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          130.0,
+          0
+        ],
+        [
+          130.0,
+          150
+        ]
+      ],
+      "id": "tunic::front",
+      "internal": [
+        {
+          "closed": true,
+          "kind": "draw",
+          "label": "8 buttons, R front",
+          "pts": [
+            [
+              177.5,
+              186.66
+            ],
+            [
+              176.5,
+              190.41
+            ],
+            [
+              173.75,
+              193.15
+            ],
+            [
+              170.0,
+              194.16
+            ],
+            [
+              166.25,
+              193.15
+            ],
+            [
+              163.5,
+              190.41
+            ],
+            [
+              162.5,
+              186.66
+            ],
+            [
+              163.5,
+              182.91
+            ],
+            [
+              166.25,
+              180.16
+            ],
+            [
+              170.0,
+              179.16
+            ],
+            [
+              173.75,
+              180.16
+            ],
+            [
+              176.5,
+              182.91
+            ],
+            [
+              177.5,
+              186.66
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "label": "8 buttonholes, L front",
+          "pts": [
+            [
+              173.0,
+              186.66
+            ],
+            [
+              155.0,
+              186.66
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              152.85
+            ],
+            [
+              176.5,
+              156.6
+            ],
+            [
+              173.75,
+              159.34
+            ],
+            [
+              170.0,
+              160.35
+            ],
+            [
+              166.25,
+              159.34
+            ],
+            [
+              163.5,
+              156.6
+            ],
+            [
+              162.5,
+              152.85
+            ],
+            [
+              163.5,
+              149.1
+            ],
+            [
+              166.25,
+              146.35
+            ],
+            [
+              170.0,
+              145.35
+            ],
+            [
+              173.75,
+              146.35
+            ],
+            [
+              176.5,
+              149.1
+            ],
+            [
+              177.5,
+              152.85
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              152.85
+            ],
+            [
+              155.0,
+              152.85
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              119.04
+            ],
+            [
+              176.5,
+              122.79
+            ],
+            [
+              173.75,
+              125.54
+            ],
+            [
+              170.0,
+              126.54
+            ],
+            [
+              166.25,
+              125.54
+            ],
+            [
+              163.5,
+              122.79
+            ],
+            [
+              162.5,
+              119.04
+            ],
+            [
+              163.5,
+              115.29
+            ],
+            [
+              166.25,
+              112.55
+            ],
+            [
+              170.0,
+              111.54
+            ],
+            [
+              173.75,
+              112.55
+            ],
+            [
+              176.5,
+              115.29
+            ],
+            [
+              177.5,
+              119.04
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              119.04
+            ],
+            [
+              155.0,
+              119.04
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              85.23
+            ],
+            [
+              176.5,
+              88.98
+            ],
+            [
+              173.75,
+              91.73
+            ],
+            [
+              170.0,
+              92.73
+            ],
+            [
+              166.25,
+              91.73
+            ],
+            [
+              163.5,
+              88.98
+            ],
+            [
+              162.5,
+              85.23
+            ],
+            [
+              163.5,
+              81.48
+            ],
+            [
+              166.25,
+              78.74
+            ],
+            [
+              170.0,
+              77.73
+            ],
+            [
+              173.75,
+              78.74
+            ],
+            [
+              176.5,
+              81.48
+            ],
+            [
+              177.5,
+              85.23
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              85.23
+            ],
+            [
+              155.0,
+              85.23
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              51.42
+            ],
+            [
+              176.5,
+              55.17
+            ],
+            [
+              173.75,
+              57.92
+            ],
+            [
+              170.0,
+              58.92
+            ],
+            [
+              166.25,
+              57.92
+            ],
+            [
+              163.5,
+              55.17
+            ],
+            [
+              162.5,
+              51.42
+            ],
+            [
+              163.5,
+              47.67
+            ],
+            [
+              166.25,
+              44.93
+            ],
+            [
+              170.0,
+              43.92
+            ],
+            [
+              173.75,
+              44.93
+            ],
+            [
+              176.5,
+              47.67
+            ],
+            [
+              177.5,
+              51.42
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              51.42
+            ],
+            [
+              155.0,
+              51.42
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              17.62
+            ],
+            [
+              176.5,
+              21.37
+            ],
+            [
+              173.75,
+              24.11
+            ],
+            [
+              170.0,
+              25.12
+            ],
+            [
+              166.25,
+              24.11
+            ],
+            [
+              163.5,
+              21.37
+            ],
+            [
+              162.5,
+              17.62
+            ],
+            [
+              163.5,
+              13.87
+            ],
+            [
+              166.25,
+              11.12
+            ],
+            [
+              170.0,
+              10.12
+            ],
+            [
+              173.75,
+              11.12
+            ],
+            [
+              176.5,
+              13.87
+            ],
+            [
+              177.5,
+              17.62
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              17.62
+            ],
+            [
+              155.0,
+              17.62
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              -16.19
+            ],
+            [
+              176.5,
+              -12.44
+            ],
+            [
+              173.75,
+              -9.7
+            ],
+            [
+              170.0,
+              -8.69
+            ],
+            [
+              166.25,
+              -9.7
+            ],
+            [
+              163.5,
+              -12.44
+            ],
+            [
+              162.5,
+              -16.19
+            ],
+            [
+              163.5,
+              -19.94
+            ],
+            [
+              166.25,
+              -22.69
+            ],
+            [
+              170.0,
+              -23.69
+            ],
+            [
+              173.75,
+              -22.69
+            ],
+            [
+              176.5,
+              -19.94
+            ],
+            [
+              177.5,
+              -16.19
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              -16.19
+            ],
+            [
+              155.0,
+              -16.19
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              177.5,
+              -50.0
+            ],
+            [
+              176.5,
+              -46.25
+            ],
+            [
+              173.75,
+              -43.5
+            ],
+            [
+              170.0,
+              -42.5
+            ],
+            [
+              166.25,
+              -43.5
+            ],
+            [
+              163.5,
+              -46.25
+            ],
+            [
+              162.5,
+              -50.0
+            ],
+            [
+              163.5,
+              -53.75
+            ],
+            [
+              166.25,
+              -56.5
+            ],
+            [
+              170.0,
+              -57.5
+            ],
+            [
+              173.75,
+              -56.5
+            ],
+            [
+              176.5,
+              -53.75
+            ],
+            [
+              177.5,
+              -50.0
+            ]
+          ]
+        },
+        {
+          "kind": "draw",
+          "pts": [
+            [
+              173.0,
+              -50.0
+            ],
+            [
+              155.0,
+              -50.0
+            ]
+          ]
+        }
+      ],
+      "material": "shell",
+      "name": "FRONT",
+      "notches": [
+        {
+          "edge": "armhole",
+          "id": "n_front_arm",
+          "s": 0.55,
+          "type": "V"
+        }
+      ],
+      "outfit_layer": 1,
+      "placement": {
+        "clearance_mm": 45.0,
+        "part": "torso",
+        "theta_deg": 8.594366926962348,
+        "x0": 188.0,
+        "y0_landmark": "waist"
+      },
+      "role": "bodice_front",
+      "vertices": {
+        "cfn": [
+          188.0,
+          211.876
+        ],
+        "front_hem": [
+          188.0,
+          -170.0
+        ],
+        "side_hem": [
+          5.0,
+          -170.0
+        ],
+        "snp": [
+          115.944,
+          277.0
+        ],
+        "tip": [
+          29.493,
+          245.534
+        ],
+        "ua": [
+          0.0,
+          110.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark green wool"
+      },
+      "decor": [
+        {
+          "kind": "soutache",
+          "pts": [
+            [
+              -89.97,
+              -340.0
+            ],
+            [
+              -87.97,
+              -340.0
+            ],
+            [
+              -85.97,
+              -340.0
+            ],
+            [
+              -83.97,
+              -340.0
+            ],
+            [
+              -81.97,
+              -340.0
+            ],
+            [
+              -79.97,
+              -340.0
+            ],
+            [
+              -77.98,
+              -340.0
+            ],
+            [
+              -75.98,
+              -340.0
+            ],
+            [
+              -73.98,
+              -340.0
+            ],
+            [
+              -71.98,
+              -340.0
+            ],
+            [
+              -69.98,
+              -340.0
+            ],
+            [
+              -67.98,
+              -340.0
+            ],
+            [
+              -65.98,
+              -340.0
+            ],
+            [
+              -63.98,
+              -340.0
+            ],
+            [
+              -61.98,
+              -340.0
+            ],
+            [
+              -59.98,
+              -340.0
+            ],
+            [
+              -57.98,
+              -340.0
+            ],
+            [
+              -55.98,
+              -340.0
+            ],
+            [
+              -53.98,
+              -340.0
+            ],
+            [
+              -51.98,
+              -340.0
+            ],
+            [
+              -49.98,
+              -340.0
+            ],
+            [
+              -47.98,
+              -340.0
+            ],
+            [
+              -45.99,
+              -340.0
+            ],
+            [
+              -43.99,
+              -340.0
+            ],
+            [
+              -41.99,
+              -340.0
+            ],
+            [
+              -39.99,
+              -340.0
+            ],
+            [
+              -37.99,
+              -340.0
+            ],
+            [
+              -35.99,
+              -340.0
+            ],
+            [
+              -33.99,
+              -340.0
+            ],
+            [
+              -31.99,
+              -340.0
+            ],
+            [
+              -29.99,
+              -340.0
+            ],
+            [
+              -27.99,
+              -340.0
+            ],
+            [
+              -25.99,
+              -340.0
+            ],
+            [
+              -23.99,
+              -340.0
+            ],
+            [
+              -21.99,
+              -340.0
+            ],
+            [
+              -19.99,
+              -340.0
+            ],
+            [
+              -17.99,
+              -340.0
+            ],
+            [
+              -15.99,
+              -340.0
+            ],
+            [
+              -14.0,
+              -340.0
+            ],
+            [
+              -12.0,
+              -340.0
+            ],
+            [
+              -10.0,
+              -340.0
+            ],
+            [
+              -8.0,
+              -340.0
+            ],
+            [
+              -6.0,
+              -340.0
+            ],
+            [
+              -4.0,
+              -340.0
+            ],
+            [
+              -2.0,
+              -340.0
+            ],
+            [
+              0.0,
+              -340.0
+            ],
+            [
+              2.0,
+              -340.0
+            ],
+            [
+              4.0,
+              -340.0
+            ],
+            [
+              6.0,
+              -340.0
+            ],
+            [
+              8.0,
+              -340.0
+            ],
+            [
+              10.0,
+              -340.0
+            ],
+            [
+              12.0,
+              -340.0
+            ],
+            [
+              14.0,
+              -340.0
+            ],
+            [
+              15.99,
+              -340.0
+            ],
+            [
+              17.99,
+              -340.0
+            ],
+            [
+              19.99,
+              -340.0
+            ],
+            [
+              21.99,
+              -340.0
+            ],
+            [
+              23.99,
+              -340.0
+            ],
+            [
+              25.99,
+              -340.0
+            ],
+            [
+              27.99,
+              -340.0
+            ],
+            [
+              29.99,
+              -340.0
+            ],
+            [
+              31.99,
+              -340.0
+            ],
+            [
+              33.99,
+              -340.0
+            ],
+            [
+              35.99,
+              -340.0
+            ],
+            [
+              37.99,
+              -340.0
+            ],
+            [
+              39.99,
+              -340.0
+            ],
+            [
+              41.99,
+              -340.0
+            ],
+            [
+              43.99,
+              -340.0
+            ],
+            [
+              45.99,
+              -340.0
+            ],
+            [
+              47.98,
+              -340.0
+            ],
+            [
+              49.98,
+              -340.0
+            ],
+            [
+              51.98,
+              -340.0
+            ],
+            [
+              53.98,
+              -340.0
+            ],
+            [
+              55.98,
+              -340.0
+            ],
+            [
+              57.98,
+              -340.0
+            ],
+            [
+              59.98,
+              -340.0
+            ],
+            [
+              61.98,
+              -340.0
+            ],
+            [
+              63.98,
+              -340.0
+            ],
+            [
+              65.98,
+              -340.0
+            ],
+            [
+              67.98,
+              -340.0
+            ],
+            [
+              69.98,
+              -340.0
+            ],
+            [
+              71.98,
+              -340.0
+            ],
+            [
+              73.98,
+              -340.0
+            ],
+            [
+              75.98,
+              -340.0
+            ],
+            [
+              77.98,
+              -340.0
+            ],
+            [
+              79.97,
+              -340.0
+            ],
+            [
+              81.97,
+              -340.0
+            ],
+            [
+              83.97,
+              -340.0
+            ],
+            [
+              85.97,
+              -340.0
+            ],
+            [
+              87.97,
+              -340.0
+            ],
+            [
+              89.97,
+              -340.0
+            ]
+          ],
+          "width_mm": 2.5
+        }
+      ],
+      "edges": [
+        {
+          "curve": {
+            "c": [
+              [
+                0.32919,
+                0.02317
+              ],
+              [
+                0.67081,
+                0.02317
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "hem_b",
+          "id": "hem",
+          "to": "hem_f"
+        },
+        {
+          "from": "hem_f",
+          "id": "under_f",
+          "to": "ua_f"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.14826,
+                0.13946
+              ],
+              [
+                0.80666,
+                -0.20934
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "ua_f",
+          "id": "cap_f",
+          "to": "top"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.25361,
+                -0.23962
+              ],
+              [
+                0.85386,
+                0.11982
+              ]
+            ],
+            "type": "cubic"
+          },
+          "from": "top",
+          "id": "cap_b",
+          "to": "ua_b"
+        },
+        {
+          "from": "ua_b",
+          "id": "under_b",
+          "to": "hem_b"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0",
+          "id": "legacy-dark-green-wool-380",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-green-wool-380",
+            "name": "dark green wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.38
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00012
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 2000.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          0,
+          -130.14257995938044
+        ],
+        [
+          0,
+          -365.0
+        ]
+      ],
+      "id": "tunic::sleeve",
+      "internal": [
+        {
+          "kind": "draw",
+          "label": "Brandenburg flap: centre line",
+          "pts": [
+            [
+              -45.0,
+              -391.0
+            ],
+            [
+              -45.0,
+              -310.0
+            ]
+          ]
+        }
+      ],
+      "material": "shell",
+      "name": "SLEEVE",
+      "notches": [
+        {
+          "edge": "cap_f",
+          "id": "n_cap_f",
+          "s": 0.45,
+          "type": "V"
+        },
+        {
+          "edge": "cap_b",
+          "id": "n_cap_b",
+          "s": 0.55,
+          "type": "double"
+        }
+      ],
+      "outfit_layer": 1,
+      "placement": {
+        "part": "arm",
+        "radius_mm": 36.80364346072088,
+        "theta_deg": -90.0,
+        "x0": 7.424,
+        "y0_landmark": "shoulder_tip"
+      },
+      "role": "sleeve",
+      "vertices": {
+        "hem_b": [
+          -89.1,
+          -395.0
+        ],
+        "hem_f": [
+          89.1,
+          -395.0
+        ],
+        "top": [
+          7.424,
+          0.0
+        ],
+        "ua_b": [
+          -109.15,
+          -110.143
+        ],
+        "ua_f": [
+          109.15,
+          -110.143
+        ]
+      }
+    },
+    {
+      "cut": {
+        "material": "scarlet wool",
+        "on_fold": "cb",
+        "qty": 1
+      },
+      "decor": [
+        {
+          "kind": "soutache",
+          "pts": [
+            [
+              0.0,
+              33.0
+            ],
+            [
+              1.99,
+              33.07
+            ],
+            [
+              3.98,
+              33.14
+            ],
+            [
+              5.98,
+              33.22
+            ],
+            [
+              7.97,
+              33.29
+            ],
+            [
+              9.96,
+              33.36
+            ],
+            [
+              11.95,
+              33.43
+            ],
+            [
+              13.94,
+              33.5
+            ],
+            [
+              15.94,
+              33.57
+            ],
+            [
+              17.93,
+              33.65
+            ],
+            [
+              19.92,
+              33.72
+            ],
+            [
+              21.91,
+              33.79
+            ],
+            [
+              23.91,
+              33.86
+            ],
+            [
+              25.9,
+              33.93
+            ],
+            [
+              27.89,
+              34.0
+            ],
+            [
+              29.88,
+              34.08
+            ],
+            [
+              31.87,
+              34.15
+            ],
+            [
+              33.87,
+              34.22
+            ],
+            [
+              35.86,
+              34.29
+            ],
+            [
+              37.85,
+              34.36
+            ],
+            [
+              39.84,
+              34.43
+            ],
+            [
+              41.83,
+              34.51
+            ],
+            [
+              43.83,
+              34.58
+            ],
+            [
+              45.82,
+              34.65
+            ],
+            [
+              47.81,
+              34.72
+            ],
+            [
+              49.8,
+              34.79
+            ],
+            [
+              51.8,
+              34.86
+            ],
+            [
+              53.79,
+              34.94
+            ],
+            [
+              55.78,
+              35.01
+            ],
+            [
+              57.77,
+              35.08
+            ],
+            [
+              59.76,
+              35.15
+            ],
+            [
+              61.76,
+              35.22
+            ],
+            [
+              63.75,
+              35.29
+            ],
+            [
+              65.74,
+              35.37
+            ],
+            [
+              67.73,
+              35.44
+            ],
+            [
+              69.72,
+              35.51
+            ],
+            [
+              71.72,
+              35.58
+            ],
+            [
+              73.71,
+              35.65
+            ],
+            [
+              75.7,
+              35.72
+            ],
+            [
+              77.69,
+              35.8
+            ],
+            [
+              79.69,
+              35.87
+            ],
+            [
+              81.68,
+              35.94
+            ],
+            [
+              83.67,
+              36.01
+            ],
+            [
+              85.66,
+              36.08
+            ],
+            [
+              87.65,
+              36.15
+            ],
+            [
+              89.65,
+              36.23
+            ],
+            [
+              91.64,
+              36.3
+            ],
+            [
+              93.63,
+              36.37
+            ],
+            [
+              95.62,
+              36.44
+            ],
+            [
+              97.61,
+              36.51
+            ],
+            [
+              99.61,
+              36.58
+            ],
+            [
+              101.6,
+              36.66
+            ],
+            [
+              103.59,
+              36.73
+            ],
+            [
+              105.58,
+              36.8
+            ],
+            [
+              107.57,
+              36.87
+            ],
+            [
+              109.57,
+              36.94
+            ],
+            [
+              111.56,
+              37.02
+            ],
+            [
+              113.55,
+              37.09
+            ],
+            [
+              115.54,
+              37.16
+            ],
+            [
+              117.54,
+              37.23
+            ],
+            [
+              119.53,
+              37.3
+            ],
+            [
+              121.52,
+              37.37
+            ],
+            [
+              123.51,
+              37.45
+            ],
+            [
+              125.5,
+              37.52
+            ],
+            [
+              127.5,
+              37.59
+            ],
+            [
+              129.49,
+              37.66
+            ],
+            [
+              131.48,
+              37.73
+            ],
+            [
+              133.47,
+              37.8
+            ],
+            [
+              135.46,
+              37.88
+            ],
+            [
+              137.46,
+              37.95
+            ],
+            [
+              139.45,
+              38.02
+            ],
+            [
+              141.44,
+              38.09
+            ],
+            [
+              143.43,
+              38.16
+            ],
+            [
+              145.43,
+              38.23
+            ],
+            [
+              147.42,
+              38.31
+            ],
+            [
+              149.41,
+              38.38
+            ],
+            [
+              151.4,
+              38.45
+            ],
+            [
+              153.39,
+              38.52
+            ],
+            [
+              155.39,
+              38.59
+            ],
+            [
+              157.38,
+              38.66
+            ],
+            [
+              159.37,
+              38.74
+            ],
+            [
+              160.38,
+              37.65
+            ],
+            [
+              160.64,
+              35.67
+            ],
+            [
+              160.9,
+              33.69
+            ],
+            [
+              161.16,
+              31.72
+            ],
+            [
+              161.42,
+              29.74
+            ],
+            [
+              161.68,
+              27.76
+            ],
+            [
+              161.94,
+              25.79
+            ],
+            [
+              162.2,
+              23.81
+            ],
+            [
+              162.45,
+              21.84
+            ],
+            [
+              162.71,
+              19.86
+            ],
+            [
+              162.97,
+              17.88
+            ],
+            [
+              163.23,
+              15.91
+            ],
+            [
+              163.49,
+              13.93
+            ],
+            [
+              163.75,
+              11.95
+            ],
+            [
+              164.01,
+              9.98
+            ],
+            [
+              164.27,
+              8.0
+            ]
+          ],
+          "width_mm": 2.5
+        }
+      ],
+      "edges": [
+        {
+          "from": "cb_bot",
+          "id": "neck_back",
+          "to": "sn"
+        },
+        {
+          "curve": {
+            "c": [
+              [
+                0.49832,
+                -0.02892
+              ]
+            ],
+            "type": "quad"
+          },
+          "from": "sn",
+          "id": "neck_front",
+          "to": "fe_bot"
+        },
+        {
+          "from": "fe_bot",
+          "id": "front_end",
+          "to": "fe_top"
+        },
+        {
+          "from": "fe_top",
+          "id": "top",
+          "to": "cb_top"
+        },
+        {
+          "from": "cb_top",
+          "id": "cb",
+          "to": "cb_bot"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0",
+          "id": "legacy-dark-green-wool-380",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-green-wool-380",
+            "name": "dark green wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.38
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00012
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 2000.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          10.0,
+          4.0
+        ],
+        [
+          10.0,
+          31.0
+        ]
+      ],
+      "id": "tunic::collar",
+      "material": "shell",
+      "name": "COLLAR",
+      "notches": [
+        {
+          "edge": "neck_back",
+          "id": "n_collar_sn",
+          "s": 1.0,
+          "type": "V"
+        }
+      ],
+      "note": "Stand collar, red wool, interfaced; its ends lap with the fronts, hooked at CF.",
+      "outfit_layer": 1,
+      "placement": {
+        "clearance_mm": 37.0,
+        "part": "torso",
+        "theta_deg": 180,
+        "x0": 0,
+        "y0": 0,
+        "y0_landmark": "snp"
+      },
+      "role": "collar",
+      "vertices": {
+        "cb_bot": [
+          0.0,
+          0.0
+        ],
+        "cb_top": [
+          0.0,
+          35.0
+        ],
+        "fe_bot": [
+          166.269,
+          6.0
+        ],
+        "fe_top": [
+          162.234,
+          40.767
+        ],
+        "sn": [
+          62.868,
+          0.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark green wool"
+      },
+      "decor": [
+        {
+          "kind": "soutache",
+          "pts": [
+            [
+              2.0,
+              2.0
+            ],
+            [
+              4.0,
+              2.0
+            ],
+            [
+              6.0,
+              2.0
+            ],
+            [
+              8.0,
+              2.0
+            ],
+            [
+              10.0,
+              2.0
+            ],
+            [
+              12.0,
+              2.0
+            ],
+            [
+              14.0,
+              2.0
+            ],
+            [
+              16.0,
+              2.0
+            ],
+            [
+              18.0,
+              2.0
+            ],
+            [
+              20.0,
+              2.0
+            ],
+            [
+              22.0,
+              2.0
+            ],
+            [
+              24.0,
+              2.0
+            ],
+            [
+              26.0,
+              2.0
+            ],
+            [
+              28.0,
+              2.0
+            ],
+            [
+              30.0,
+              2.0
+            ],
+            [
+              32.0,
+              2.0
+            ],
+            [
+              32.0,
+              4.0
+            ],
+            [
+              32.0,
+              6.0
+            ],
+            [
+              32.0,
+              8.0
+            ],
+            [
+              32.0,
+              10.0
+            ],
+            [
+              32.0,
+              12.0
+            ],
+            [
+              32.0,
+              14.0
+            ],
+            [
+              32.0,
+              16.0
+            ],
+            [
+              32.0,
+              18.0
+            ],
+            [
+              32.0,
+              20.0
+            ],
+            [
+              32.0,
+              22.0
+            ],
+            [
+              32.0,
+              24.0
+            ],
+            [
+              32.0,
+              26.0
+            ],
+            [
+              32.0,
+              28.0
+            ],
+            [
+              32.0,
+              30.0
+            ],
+            [
+              32.0,
+              32.0
+            ],
+            [
+              32.0,
+              34.0
+            ],
+            [
+              32.0,
+              36.0
+            ],
+            [
+              32.0,
+              38.0
+            ],
+            [
+              32.0,
+              40.0
+            ],
+            [
+              32.0,
+              42.0
+            ],
+            [
+              32.0,
+              44.0
+            ],
+            [
+              32.0,
+              46.0
+            ],
+            [
+              32.0,
+              48.0
+            ],
+            [
+              32.0,
+              50.0
+            ],
+            [
+              32.0,
+              52.0
+            ],
+            [
+              32.0,
+              54.0
+            ],
+            [
+              32.0,
+              56.0
+            ],
+            [
+              32.0,
+              58.0
+            ],
+            [
+              32.0,
+              60.0
+            ],
+            [
+              32.0,
+              62.0
+            ],
+            [
+              32.0,
+              64.0
+            ],
+            [
+              32.0,
+              66.0
+            ],
+            [
+              32.0,
+              68.0
+            ],
+            [
+              32.0,
+              70.0
+            ],
+            [
+              32.0,
+              72.0
+            ],
+            [
+              32.0,
+              74.0
+            ],
+            [
+              32.0,
+              76.0
+            ],
+            [
+              32.0,
+              78.0
+            ],
+            [
+              32.0,
+              80.0
+            ],
+            [
+              32.0,
+              82.0
+            ],
+            [
+              31.0,
+              83.0
+            ],
+            [
+              29.0,
+              83.0
+            ],
+            [
+              27.0,
+              83.0
+            ],
+            [
+              25.0,
+              83.0
+            ],
+            [
+              23.0,
+              83.0
+            ],
+            [
+              21.0,
+              83.0
+            ],
+            [
+              19.0,
+              83.0
+            ],
+            [
+              17.0,
+              83.0
+            ],
+            [
+              15.0,
+              83.0
+            ],
+            [
+              13.0,
+              83.0
+            ],
+            [
+              11.0,
+              83.0
+            ],
+            [
+              9.0,
+              83.0
+            ],
+            [
+              7.0,
+              83.0
+            ],
+            [
+              5.0,
+              83.0
+            ],
+            [
+              3.0,
+              83.0
+            ],
+            [
+              2.0,
+              82.0
+            ],
+            [
+              2.0,
+              80.0
+            ],
+            [
+              2.0,
+              78.0
+            ],
+            [
+              2.0,
+              76.0
+            ],
+            [
+              2.0,
+              74.0
+            ],
+            [
+              2.0,
+              72.0
+            ],
+            [
+              2.0,
+              70.0
+            ],
+            [
+              2.0,
+              68.0
+            ],
+            [
+              2.0,
+              66.0
+            ],
+            [
+              2.0,
+              64.0
+            ],
+            [
+              2.0,
+              62.0
+            ],
+            [
+              2.0,
+              60.0
+            ],
+            [
+              2.0,
+              58.0
+            ],
+            [
+              2.0,
+              56.0
+            ],
+            [
+              2.0,
+              54.0
+            ],
+            [
+              2.0,
+              52.0
+            ],
+            [
+              2.0,
+              50.0
+            ],
+            [
+              2.0,
+              48.0
+            ],
+            [
+              2.0,
+              46.0
+            ],
+            [
+              2.0,
+              44.0
+            ],
+            [
+              2.0,
+              42.0
+            ],
+            [
+              2.0,
+              40.0
+            ],
+            [
+              2.0,
+              38.0
+            ],
+            [
+              2.0,
+              36.0
+            ],
+            [
+              2.0,
+              34.0
+            ],
+            [
+              2.0,
+              32.0
+            ],
+            [
+              2.0,
+              30.0
+            ],
+            [
+              2.0,
+              28.0
+            ],
+            [
+              2.0,
+              26.0
+            ],
+            [
+              2.0,
+              24.0
+            ],
+            [
+              2.0,
+              22.0
+            ],
+            [
+              2.0,
+              20.0
+            ],
+            [
+              2.0,
+              18.0
+            ],
+            [
+              2.0,
+              16.0
+            ],
+            [
+              2.0,
+              14.0
+            ],
+            [
+              2.0,
+              12.0
+            ],
+            [
+              2.0,
+              10.0
+            ],
+            [
+              2.0,
+              8.0
+            ],
+            [
+              2.0,
+              6.0
+            ],
+            [
+              2.0,
+              4.0
+            ],
+            [
+              2.0,
+              2.0
+            ]
+          ],
+          "width_mm": 2.5
+        }
+      ],
+      "edges": [
+        {
+          "from": "bl",
+          "id": "bottom",
+          "to": "br"
+        },
+        {
+          "from": "br",
+          "id": "right",
+          "to": "tr"
+        },
+        {
+          "from": "tr",
+          "id": "top",
+          "to": "tl"
+        },
+        {
+          "from": "tl",
+          "id": "left",
+          "to": "bl"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0",
+          "id": "legacy-dark-green-wool-380",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-green-wool-380",
+            "name": "dark green wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.38
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00012
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 2000.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          17.0,
+          8.5
+        ],
+        [
+          17.0,
+          76.5
+        ]
+      ],
+      "id": "tunic::cuff_flap",
+      "internal": [
+        {
+          "closed": true,
+          "kind": "draw",
+          "label": "3 buttons",
+          "pts": [
+            [
+              23.5,
+              69.0
+            ],
+            [
+              22.63,
+              72.25
+            ],
+            [
+              20.25,
+              74.63
+            ],
+            [
+              17.0,
+              75.5
+            ],
+            [
+              13.75,
+              74.63
+            ],
+            [
+              11.37,
+              72.25
+            ],
+            [
+              10.5,
+              69.0
+            ],
+            [
+              11.37,
+              65.75
+            ],
+            [
+              13.75,
+              63.37
+            ],
+            [
+              17.0,
+              62.5
+            ],
+            [
+              20.25,
+              63.37
+            ],
+            [
+              22.63,
+              65.75
+            ],
+            [
+              23.5,
+              69.0
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              23.5,
+              42.5
+            ],
+            [
+              22.63,
+              45.75
+            ],
+            [
+              20.25,
+              48.13
+            ],
+            [
+              17.0,
+              49.0
+            ],
+            [
+              13.75,
+              48.13
+            ],
+            [
+              11.37,
+              45.75
+            ],
+            [
+              10.5,
+              42.5
+            ],
+            [
+              11.37,
+              39.25
+            ],
+            [
+              13.75,
+              36.87
+            ],
+            [
+              17.0,
+              36.0
+            ],
+            [
+              20.25,
+              36.87
+            ],
+            [
+              22.63,
+              39.25
+            ],
+            [
+              23.5,
+              42.5
+            ]
+          ]
+        },
+        {
+          "closed": true,
+          "kind": "draw",
+          "pts": [
+            [
+              23.5,
+              16.0
+            ],
+            [
+              22.63,
+              19.25
+            ],
+            [
+              20.25,
+              21.63
+            ],
+            [
+              17.0,
+              22.5
+            ],
+            [
+              13.75,
+              21.63
+            ],
+            [
+              11.37,
+              19.25
+            ],
+            [
+              10.5,
+              16.0
+            ],
+            [
+              11.37,
+              12.75
+            ],
+            [
+              13.75,
+              10.37
+            ],
+            [
+              17.0,
+              9.5
+            ],
+            [
+              20.25,
+              10.37
+            ],
+            [
+              22.63,
+              12.75
+            ],
+            [
+              23.5,
+              16.0
+            ]
+          ]
+        }
+      ],
+      "material": "shell",
+      "name": "CUFF FLAP",
+      "note": "Brandenburg flap: dark green, piped red on its edges; three buttons; stitch on the cuff's back.",
+      "outfit_layer": 1,
+      "sim": false,
+      "vertices": {
+        "bl": [
+          0.0,
+          0.0
+        ],
+        "br": [
+          34.0,
+          0.0
+        ],
+        "tl": [
+          0.0,
+          85.0
+        ],
+        "tr": [
+          34.0,
+          85.0
+        ]
+      }
+    },
+    {
+      "cut": {
+        "qty": 2,
+        "material": "dark green wool"
+      },
+      "decor": [
+        {
+          "kind": "soutache",
+          "pts": [
+            [
+              2.0,
+              2.0
+            ],
+            [
+              4.01,
+              2.0
+            ],
+            [
+              6.01,
+              2.0
+            ],
+            [
+              8.02,
+              2.0
+            ],
+            [
+              10.02,
+              2.0
+            ],
+            [
+              12.03,
+              2.0
+            ],
+            [
+              14.03,
+              2.0
+            ],
+            [
+              16.04,
+              2.0
+            ],
+            [
+              18.05,
+              2.0
+            ],
+            [
+              20.05,
+              2.0
+            ],
+            [
+              22.06,
+              2.0
+            ],
+            [
+              24.06,
+              2.0
+            ],
+            [
+              26.07,
+              2.0
+            ],
+            [
+              28.07,
+              2.0
+            ],
+            [
+              30.08,
+              2.0
+            ],
+            [
+              32.09,
+              2.0
+            ],
+            [
+              34.09,
+              2.0
+            ],
+            [
+              36.1,
+              2.0
+            ],
+            [
+              38.1,
+              2.0
+            ],
+            [
+              40.11,
+              2.0
+            ],
+            [
+              42.11,
+              2.0
+            ],
+            [
+              44.12,
+              2.0
+            ],
+            [
+              46.12,
+              2.0
+            ],
+            [
+              48.13,
+              2.0
+            ],
+            [
+              50.14,
+              2.0
+            ],
+            [
+              52.14,
+              2.0
+            ],
+            [
+              54.15,
+              2.0
+            ],
+            [
+              56.15,
+              2.0
+            ],
+            [
+              58.16,
+              2.0
+            ],
+            [
+              60.16,
+              2.0
+            ],
+            [
+              62.17,
+              2.0
+            ],
+            [
+              64.18,
+              2.0
+            ],
+            [
+              66.18,
+              2.0
+            ],
+            [
+              68.13,
+              2.14
+            ],
+            [
+              69.5,
+              3.6
+            ],
+            [
+              70.88,
+              5.06
+            ],
+            [
+              72.26,
+              6.51
+            ],
+            [
+              73.63,
+              7.97
+            ],
+            [
+              75.01,
+              9.43
+            ],
+            [
+              76.38,
+              10.89
+            ],
+            [
+              77.76,
+              12.35
+            ],
+            [
+              79.14,
+              13.81
+            ],
+            [
+              80.51,
+              15.27
+            ],
+            [
+              80.51,
+              16.73
+            ],
+            [
+              79.14,
+              18.19
+            ],
+            [
+              77.76,
+              19.65
+            ],
+            [
+              76.38,
+              21.11
+            ],
+            [
+              75.01,
+              22.57
+            ],
+            [
+              73.63,
+              24.03
+            ],
+            [
+              72.26,
+              25.49
+            ],
+            [
+              70.88,
+              26.94
+            ],
+            [
+              69.5,
+              28.4
+            ],
+            [
+              68.13,
+              29.86
+            ],
+            [
+              66.18,
+              30.0
+            ],
+            [
+              64.18,
+              30.0
+            ],
+            [
+              62.17,
+              30.0
+            ],
+            [
+              60.16,
+              30.0
+            ],
+            [
+              58.16,
+              30.0
+            ],
+            [
+              56.15,
+              30.0
+            ],
+            [
+              54.15,
+              30.0
+            ],
+            [
+              52.14,
+              30.0
+            ],
+            [
+              50.14,
+              30.0
+            ],
+            [
+              48.13,
+              30.0
+            ],
+            [
+              46.12,
+              30.0
+            ],
+            [
+              44.12,
+              30.0
+            ],
+            [
+              42.11,
+              30.0
+            ],
+            [
+              40.11,
+              30.0
+            ],
+            [
+              38.1,
+              30.0
+            ],
+            [
+              36.1,
+              30.0
+            ],
+            [
+              34.09,
+              30.0
+            ],
+            [
+              32.09,
+              30.0
+            ],
+            [
+              30.08,
+              30.0
+            ],
+            [
+              28.07,
+              30.0
+            ],
+            [
+              26.07,
+              30.0
+            ],
+            [
+              24.06,
+              30.0
+            ],
+            [
+              22.06,
+              30.0
+            ],
+            [
+              20.05,
+              30.0
+            ],
+            [
+              18.05,
+              30.0
+            ],
+            [
+              16.04,
+              30.0
+            ],
+            [
+              14.03,
+              30.0
+            ],
+            [
+              12.03,
+              30.0
+            ],
+            [
+              10.02,
+              30.0
+            ],
+            [
+              8.02,
+              30.0
+            ],
+            [
+              6.01,
+              30.0
+            ],
+            [
+              4.01,
+              30.0
+            ],
+            [
+              2.0,
+              30.0
+            ]
+          ],
+          "width_mm": 2.5
+        }
+      ],
+      "edges": [
+        {
+          "from": "a",
+          "id": "bottom",
+          "to": "b"
+        },
+        {
+          "from": "b",
+          "id": "point_lo",
+          "to": "tip"
+        },
+        {
+          "from": "tip",
+          "id": "point_hi",
+          "to": "c"
+        },
+        {
+          "from": "c",
+          "id": "top",
+          "to": "d"
+        },
+        {
+          "from": "d",
+          "id": "armhole_end",
+          "to": "a"
+        }
+      ],
+      "fabric": {
+        "material": {
+          "allow_estimates": true,
+          "expected_sha256": "8f730c85d1a7b16f3accce26e72c737b0bece8a1a4e9e6ad0f9e569f85f5d2f0",
+          "id": "legacy-dark-green-wool-380",
+          "overrides": {},
+          "record": {
+            "composition": [],
+            "composition_complete": false,
+            "form": "woven",
+            "id": "legacy-dark-green-wool-380",
+            "name": "dark green wool",
+            "properties": {
+              "areal_density": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "kg/m2",
+                "value": 0.38
+              },
+              "bending_rigidity": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N*m",
+                "value": 0.00012
+              },
+              "friction_self": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "friction_skin": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.4
+              },
+              "poisson_warp_weft": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "1",
+                "value": 0.0
+              },
+              "shear_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 2000.0
+              },
+              "thickness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 0.002
+              },
+              "warp_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "weft_stiffness": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "N/m",
+                "value": 10000.0
+              },
+              "width": {
+                "bounds": null,
+                "conditions": {},
+                "evidence": "estimate",
+                "method": "ftx-drape legacy fabric default carried over unchanged (UNCERTAIN)",
+                "source": "legacy",
+                "unit": "m",
+                "value": 1.5
+              }
+            },
+            "sources": {
+              "legacy": {
+                "accessed_on": "2026-12-11",
+                "note": "The pattern's legacy drape coefficients; not measured textile data",
+                "reference": "ftx-drape:legacy-fabric"
+              }
+            },
+            "structure": {}
+          },
+          "sources": {}
+        }
+      },
+      "grain": [
+        [
+          16.79987451805039,
+          16.0
+        ],
+        [
+          67.19949807220156,
+          16.0
+        ]
+      ],
+      "id": "tunic::shoulder_strap",
+      "internal": [
+        {
+          "closed": true,
+          "kind": "draw",
+          "label": "small button",
+          "pts": [
+            [
+              74.0,
+              16.0
+            ],
+            [
+              73.2,
+              19.0
+            ],
+            [
+              71.0,
+              21.2
+            ],
+            [
+              68.0,
+              22.0
+            ],
+            [
+              65.0,
+              21.2
+            ],
+            [
+              62.8,
+              19.0
+            ],
+            [
+              62.0,
+              16.0
+            ],
+            [
+              62.8,
+              13.0
+            ],
+            [
+              65.0,
+              10.8
+            ],
+            [
+              68.0,
+              10.0
+            ],
+            [
+              71.0,
+              10.8
+            ],
+            [
+              73.2,
+              13.0
+            ],
+            [
+              74.0,
+              16.0
+            ]
+          ]
+        }
+      ],
+      "material": "shell",
+      "name": "SHOULDER STRAP",
+      "note": "Dark green, piped red all round; the pointed end at the collar takes a small button, the square end is sewn into the armhole seam.",
+      "outfit_layer": 1,
+      "sim": false,
+      "vertices": {
+        "a": [
+          0.0,
+          0.0
+        ],
+        "b": [
+          67.99937259025195,
+          0.0
+        ],
+        "c": [
+          67.99937259025195,
+          32.0
+        ],
+        "d": [
+          0.0,
+          32.0
+        ],
+        "tip": [
+          83.99937259025195,
+          16.0
+        ]
+      }
+    }
+  ],
+  "schema": "fabric-pattern/1",
+  "seams": [
+    {
+      "a": "trousers::tr_front.R/crotch+cf",
+      "b": "trousers::tr_front.L/cf+crotch",
+      "id": "trousers::seam-0",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.R/inseam",
+      "b": "trousers::tr_back.R/inseam",
+      "id": "trousers::seam-1",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.L/inseam",
+      "b": "trousers::tr_back.L/inseam",
+      "id": "trousers::seam-2",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.R/outseam",
+      "b": "trousers::tr_back.R/outseam",
+      "id": "trousers::seam-3",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.L/outseam",
+      "b": "trousers::tr_back.L/outseam",
+      "id": "trousers::seam-4",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.R/hem",
+      "b": "trousers::cuff.R/top_front",
+      "id": "trousers::seam-5",
+      "kind": "gather",
+      "ratio": 1.6,
+      "ratio_band": [
+        1.4,
+        2.4
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.L/hem",
+      "b": "trousers::cuff.L/top_front",
+      "id": "trousers::seam-6",
+      "kind": "gather",
+      "ratio": 1.6,
+      "ratio_band": [
+        1.4,
+        2.4
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_back.R/hem",
+      "b": "trousers::cuff.R/top_back",
+      "id": "trousers::seam-7",
+      "kind": "gather",
+      "ratio": 1.6,
+      "ratio_band": [
+        1.4,
+        2.4
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_back.L/hem",
+      "b": "trousers::cuff.L/top_back",
+      "id": "trousers::seam-8",
+      "kind": "gather",
+      "ratio": 1.6,
+      "ratio_band": [
+        1.4,
+        2.4
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::cuff.R/end_r",
+      "b": "trousers::cuff.R/end_l",
+      "id": "trousers::seam-9",
+      "reverse": true
+    },
+    {
+      "a": "trousers::cuff.L/end_r",
+      "b": "trousers::cuff.L/end_l",
+      "id": "trousers::seam-10",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_back.R/cb+crotch",
+      "b": "trousers::tr_back.L/crotch+cb",
+      "id": "trousers::seam-11",
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_back.R/waist",
+      "b": "trousers::waistband/bot_bR",
+      "id": "trousers::seam-12",
+      "kind": "gather",
+      "ratio": 1.286,
+      "ratio_band": [
+        1.0,
+        2.0
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.R/waist",
+      "b": "trousers::waistband/bot_fR",
+      "id": "trousers::seam-13",
+      "kind": "gather",
+      "ratio": 1.286,
+      "ratio_band": [
+        1.0,
+        2.0
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_front.L/waist",
+      "b": "trousers::waistband/bot_fL",
+      "id": "trousers::seam-14",
+      "kind": "gather",
+      "ratio": 1.286,
+      "ratio_band": [
+        1.0,
+        2.0
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::tr_back.L/waist",
+      "b": "trousers::waistband/bot_bL",
+      "id": "trousers::seam-15",
+      "kind": "gather",
+      "ratio": 1.286,
+      "ratio_band": [
+        1.0,
+        2.0
+      ],
+      "reverse": true
+    },
+    {
+      "a": "trousers::waistband/end_r",
+      "b": "trousers::waistband/end_l",
+      "id": "trousers::seam-16",
+      "reverse": true
+    },
+    {
+      "a": "tunic::front.R/side",
+      "b": "tunic::back/side.R",
+      "id": "tunic::seam-0",
+      "reverse": true
+    },
+    {
+      "a": "tunic::front.L/side",
+      "b": "tunic::back/side.L",
+      "id": "tunic::seam-1",
+      "reverse": true
+    },
+    {
+      "a": "tunic::back/shoulder.R",
+      "b": "tunic::front.R/shoulder",
+      "id": "tunic::seam-2",
+      "kind": "ease",
+      "ratio": 1.0435,
+      "ratio_band": [
+        1.0,
+        1.08
+      ],
+      "reverse": true
+    },
+    {
+      "a": "tunic::back/shoulder.L",
+      "b": "tunic::front.L/shoulder",
+      "id": "tunic::seam-3",
+      "kind": "ease",
+      "ratio": 1.0435,
+      "ratio_band": [
+        1.0,
+        1.08
+      ],
+      "reverse": true
+    },
+    {
+      "a": "tunic::sleeve.R/cap_f",
+      "b": "tunic::front.R/armhole",
+      "id": "tunic::seam-4",
+      "kind": "ease",
+      "ratio_band": [
+        1.0,
+        1.08
+      ],
+      "reverse": true
+    },
+    {
+      "a": "tunic::sleeve.L/cap_f",
+      "b": "tunic::front.L/armhole",
+      "id": "tunic::seam-5",
+      "kind": "ease",
+      "ratio_band": [
+        1.0,
+        1.08
+      ],
+      "reverse": true
+    },
+    {
+      "a": "tunic::sleeve.R/cap_b",
+      "b": "tunic::back/armhole.R",
+      "id": "tunic::seam-6",
+      "kind": "ease",
+      "ratio_band": [
+        1.0,
+        1.08
+      ],
+      "reverse": true
+    },
+    {
+      "a": "tunic::sleeve.L/cap_b",
+      "b": "tunic::back/armhole.L",
+      "id": "tunic::seam-7",
+      "kind": "ease",
+      "ratio_band": [
+        1.0,
+        1.08
+      ],
+      "reverse": true
+    },
+    {
+      "a": "tunic::sleeve.R/under_f",
+      "b": "tunic::sleeve.R/under_b",
+      "id": "tunic::seam-8",
+      "reverse": true
+    },
+    {
+      "a": "tunic::sleeve.L/under_f",
+      "b": "tunic::sleeve.L/under_b",
+      "id": "tunic::seam-9",
+      "reverse": true
+    },
+    {
+      "a": "tunic::collar/neck_back.R",
+      "b": "tunic::back/neck.R",
+      "id": "tunic::seam-10",
+      "reverse": true
+    },
+    {
+      "a": "tunic::collar/neck_back.L",
+      "b": "tunic::back/neck.L",
+      "id": "tunic::seam-11",
+      "reverse": true
+    },
+    {
+      "a": "tunic::collar/neck_front.R",
+      "b": "tunic::front.R/neck",
+      "id": "tunic::seam-12",
+      "reverse": true
+    },
+    {
+      "a": "tunic::collar/neck_front.L",
+      "b": "tunic::front.L/neck",
+      "id": "tunic::seam-13",
+      "reverse": true
+    }
+  ],
+  "style": "JOINT_OUTFIT",
+  "units": "mm"
+}

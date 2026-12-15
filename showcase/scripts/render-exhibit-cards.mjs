@@ -142,7 +142,7 @@ try {
         return bar && !bar.disabled && bar.value === bar.max && document.querySelector('canvas[data-frame][data-pose="portrait"]');
       });
       const tag = await page.locator(".ow-drape-tag").innerText();
-      if (!/^(Whole outfit|Dress) ·/.test(tag)) throw Error(name + " has no complete costume on stage: " + tag);
+      if (!/^(Whole outfit|Lapped cut|Dress) ·/.test(tag)) throw Error(name + " has no complete costume on stage: " + tag);
       const portrait = async width => sharp(await stage.screenshot()).resize(width, card.height, { fit: "cover" }).png().toBuffer();
       // Fit the actual portrait aperture, including the outermost accessories.
       const canvas = page.locator(".ow-drape .mk-canvas");

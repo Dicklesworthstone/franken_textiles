@@ -12,19 +12,25 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   const opening = halfSpan / height > .42 ? 50 : halfSpan / height > .38 ? 45 : 35;
   const full = outfit.startsWith("zouave") || outfit === "landsknecht";
   const skirt = outfit === "renaissance-dress";
+  const seated = outfit === "generals-tunic";
   const angle = (degrees: number) => {
     const r = MathUtils.degToRad(degrees);
     return { sin: Math.sin(r), cos: Math.cos(r) };
   };
+  const straight = { sin: 0, cos: 1 };
   const arm = (side: number) => {
     const drum = skirt && side > 0;
-    const target = drum ? 24 : full || skirt ? 21 : outfit === "viking" ? 20 : 15;
+    const raised = outfit === "dress-tunic" && !toddler && side < 0;
+    const bent = outfit === "viking" && !toddler && side < 0;
+    const target = drum ? 31 : seated || raised ? 20 : full || skirt ? 21 : outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
-    const flex = drum ? 114 : outfit === "generals-tunic" ? 30 : 13;
+    const flex = drum ? 139 : raised ? 115 : bent ? 88 : seated ? (side > 0 ? 83 : 80) : side > 0 ? 10 : 15;
+    const cross = raised ? 35 : bent ? 43 : seated ? (side > 0 ? 48 : 34) : 0;
     const bend = angle(flex);
+    const turn = angle(cross);
     const elbow = angle(target);
     const ex = .112 + .21 * elbow.sin, ey = shoulder - .21 * elbow.cos;
-    const inward = angle(drum ? 13 : full || skirt ? 5 : 8);
+    const inward = angle(drum ? 5 : cross ? target : full || skirt ? 5 : 8);
     return (p: Float32Array, i: number, x: number, y: number, hand = false) => {
       // Follow the sleeve past the underarm, fading to zero across the sleeve cap.
       // Points on a welded edge receive the same transform on both sides.
@@ -40,17 +46,26 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       const down = inward.cos * (ey - v) + inward.sin * (u - ex);
       const handX = ex + inward.cos * (u - ex) - inward.sin * (ey - v);
       // Interpolating the end positions collapses the inside of a deep bend.
-      const joint = f === 1 ? bend : angle(flex * f);
+      const joint = f === 1 ? bend : f === 0 ? straight : angle(flex * f);
       const reach = ey - v + f * (down - (ey - v));
       // Beyond the knuckles, let the fingers curve towards the palm. The
       // wrist, thumb and end of the cuff stay with the forearm.
-      const fingers = hand ? MathUtils.smoothstep(reach, .17, .235) : 0;
-      const spread = (z - depth) * (1 - .26 * fingers);
-      const handY = ey - joint.cos * (reach - .01 * fingers) + joint.sin * spread;
-      const handZ = depth + joint.sin * (reach - .01 * fingers) + joint.cos * spread;
-      p[i] += side * height * w * (u - x + f * (handX - u) - .016 * fingers);
+      const curl = seated || raised || bent || drum;
+      const fingers = hand ? MathUtils.smoothstep(reach, curl ? .153 : .17, curl ? .222 : .235) : 0;
+      const spread = (z - depth) * (1 - (curl ? .59 : .47) * fingers);
+      const length = reach - (curl ? .024 : .01) * fingers;
+      const handY = ey - joint.cos * length + joint.sin * spread;
+      const handZ = depth + joint.sin * length + joint.cos * spread;
+      // Swing the forearm across the lap after flexion, keeping the elbow
+      // fixed. Forearm trim and the hand share the same local frame.
+      const across = !cross || f === 0 ? straight : f === 1 ? turn : angle(cross * f);
+      const outward = (u - ex + f * (handX - u)) * (1 - .22 * fingers) - .019 * fingers;
+      // Bring the elbows forward to clear the tunic over the seated thighs.
+      const forward = (seated ? (toddler ? .067 : .054) : drum ? .024 : bent ? .057 : 0)
+        * MathUtils.smoothstep(shoulder - v, .02, .22);
+      p[i] += side * height * w * (ex - x + across.cos * outward - across.sin * (handZ - depth));
       p[i+1] += height * w * (handY - y);
-      p[i+2] += height * w * (handZ - z);
+      p[i+2] += height * w * (forward + depth - z + across.sin * outward + across.cos * (handZ - depth));
     };
   };
   const left = arm(-1), right = arm(1);
@@ -64,11 +79,12 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     return p.map((v, i) => v - origin[i]);
   };
   const near = grip(-1), far = grip(1);
+  const carried = angle(25);
   const planted = /^(musket_|bayonet$|bayonet_blade$|halberd_)/;
   // Bringing the hand in translates the bottom of a long prop into the shoe.
   // Swing the whole assembly about the palm and re-seat its lowest point.
   // Accessory files still use solver Z for height at this point.
-  const tilt = angle(outfit === "prussian-tunic" ? (toddler ? 10 : 7) : outfit === "zouave" ? 2 : 0);
+  const tilt = angle(outfit.startsWith("prussian-") ? (toddler ? 10 : 7) : outfit === "zouave" ? 2 : 0);
   const pivotX = -(opening === 45 ? .38 : .32) * height;
   const pivotY = floor + (toddler ? .42 : .435) * height;
   let base = Infinity;
@@ -79,16 +95,84 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     }
   }
 
-  return (points: Float32Array, part = "form") => {
+  // A seated leg follows two circular arcs joined by a straight thigh.
+  // Integrating the tangent keeps the centre line at its original length
+  // and the two soles flat, even at the transition through the knee.
+  const hip = .563, hipRadius = .128, kneeRadius = .072, thigh = toddler ? .041 : .065;
+  const knee = hip - (hipRadius + kneeRadius) * Math.PI / 2 - thigh;
+  const lower = seated ? hip - hipRadius - kneeRadius - knee : 0;
+  function sit(p: Float32Array, i: number, y: number, z: number, cloth: boolean) {
+    const axis = toddler ? .077 : .062;
+    let d = hip - y;
+    const offset = z - axis;
+    if (d <= 0) return;
+    // A shorter inside arc gathers the cloth, with no surplus on the
+    // outside. Taper the ridges at the tangents and leave the form alone.
+    function inside(radius: number, inset: number, a: number) {
+      const r = radius - inset;
+      if (!cloth || inset <= 0 || r <= 0) return r;
+      const relief = Math.min(.2 * r, .009 * MathUtils.smoothstep(inset / radius, 0, .65));
+      return r - relief * Math.sin(2 * a) ** 2 * Math.sin(9 * a + 12 * p[i] / height) ** 2;
+    }
+    if (d < hipRadius * Math.PI / 2) {
+      const a = d / hipRadius;
+      const r = inside(hipRadius, offset, a);
+      y = hip - r * Math.sin(a);
+      z = axis + hipRadius - r * Math.cos(a);
+    } else if ((d -= hipRadius * Math.PI / 2) < thigh) {
+      y = hip - hipRadius + offset;
+      z = axis + hipRadius + d;
+    } else if (y > knee) {
+      const a = (y - knee) / kneeRadius;
+      const r = inside(kneeRadius, -offset, a);
+      y = hip - hipRadius - kneeRadius + r * Math.sin(a);
+      z = axis + hipRadius + thigh + r * Math.cos(a);
+    } else {
+      y += lower;
+      z += hipRadius + thigh + kneeRadius;
+    }
+    p[i+1] = floor + y * height;
+    p[i+2] = z * height;
+  }
+
+  const place = (points: Float32Array, part = "form", panels?: Record<string, [number, number]>) => {
     const standing = planted.test(part);
     const prop = part.startsWith("shield_") ? far : standing || part.startsWith("tool_") ? near : null;
     const sleeves = /^(form$|cloth$|applied_|embroidery_|epaulette_|shoulder_strap|bracer|fur_|gathered_frill|frill_edge|shirt_|cuff_flap|slashes_|sleeve_panes)/.test(part);
     const trousers = !skirt && outfit !== "viking";
     const legs = part === "form" || (trousers && (part === "cloth" || part.startsWith("applied_"))) ||
       /^(sole|shoe|gaiter|boot|stocking|hose|garter|vamp_|quarter_binding|welt|heel_|instep|latchet_edge)/.test(part);
-    if (!sleeves && !legs && !prop) return;
+    const draped = part === "cloth" || part.startsWith("applied_");
+    const ribbon = part === "bow" || part === "bow_selvedge";
+    if (!sleeves && !legs && !prop && !seated && !ribbon) return;
+    if (outfit === "prussian-tunic" && !toddler && part === "cloth" && panels) {
+      // Below the last fastening the older cut splays out by about 9° on
+      // each side. Swing the fronts in under the belt, fading to zero at
+      // the side seams. The trousers underneath retain their own shape.
+      for (const id of ["tunic::front.L", "tunic::front.R"]) {
+        const front = panels[id];
+        if (!front) continue;
+        for (let i = 3 * front[0]; i < 3 * front[1]; i += 3) {
+          const x = points[i] / height, y = (points[i+1] - floor) / height;
+          const hem = Math.max(0, .561 - y);
+          const weight = 1 - MathUtils.smoothstep(Math.abs(x), .029, .118);
+          const take = Math.min(.155 * hem, Math.max(0, Math.abs(x) - .001)) * weight;
+          points[i] -= Math.sign(x) * height * take;
+          points[i+2] += height * take * .32;
+        }
+      }
+    }
     for (let i = 0; i < points.length; i += 3) {
       if (prop) {
+        if (outfit === "viking" && !toddler && part.startsWith("tool_")) {
+          // The older portrait carries the costume prop diagonally across
+          // the chest. Turn all its pieces in the same rigid palm frame.
+          const a = points[i] + .326 * height, b = points[i+1] - floor - .416 * height;
+          const c = points[i+2] - .04 * height;
+          points[i] = -.326 * height - carried.sin * b + carried.cos * c;
+          points[i+1] = floor + .431 * height - carried.cos * b - carried.sin * c;
+          points[i+2] = .04 * height + a;
+        }
         if (standing && Number.isFinite(base)) {
           const dx = points[i] - pivotX, dy = points[i+1] - pivotY;
           points[i] = pivotX + tilt.cos * dx + tilt.sin * dy;
@@ -99,7 +183,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         points[i+2] += prop[2];
         continue;
       }
-      const x = points[i] / height, y = (points[i+1] - floor) / height;
+      const x = points[i] / height, y = (points[i+1] - floor) / height, z = points[i+2] / height;
       if (sleeves && y > .34 && y < .86 && Math.abs(x) > .085) {
         (x < 0 ? left : right)(points, i, Math.abs(x), y, part === "form");
       }
@@ -109,6 +193,36 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         const step = (full || toddler ? .036 : .045) * Math.min(1, (.40 - y) / .35);
         points[i] -= Math.sign(x) * height * Math.min(step, .65 * Math.abs(x));
       }
+      if (seated) {
+        if (legs && Math.abs(x) < .18) sit(points, i, y, z, draped);
+        points[i+1] -= height * lower;
+      }
+      if (skirt && draped && y < .594 && Math.abs(x) < .2) {
+        // Release the gathers below the sash. Use a continuous angular
+        // coordinate so the hem braid follows the folds across side seams.
+        const dz = z - .092;
+        const a = Math.atan2(x, dz), r = Math.hypot(x, dz);
+        const waist = 1 - MathUtils.smoothstep(y, .42, .594);
+        const wave = 10 * a + .8 * Math.sin(3 * a) + (y - .59) * Math.sin(4 * a);
+        // On this chart form the seat reaches .125 of stature. Start
+        // gathering only where there is space for an inward valley.
+        if (r > .137) {
+          // Spend circumference on the folds. The mean radial contraction
+          // offsets the leading arc-length increase of the two harmonics.
+          const amp = .009 * waist * MathUtils.smoothstep(r, .137, .177);
+          const relief = amp * (Math.cos(wave) - .18 * Math.cos(2 * wave)) - 28.24 * amp * amp / r;
+          points[i] += height * relief * x / r;
+          points[i+2] += height * relief * dz / r;
+        }
+      }
+      if (skirt && ribbon) {
+        const wing = MathUtils.smoothstep(Math.abs(x), .008, .079);
+        const tail = 1 - MathUtils.smoothstep(y, .54, .59);
+        points[i] += height * (.17 * x * wing + .012 * tail);
+        points[i+1] += height * ((y - .608) * (.65 * wing * (1 - tail) + .41 * tail));
+        points[i+2] += height * (.008 * wing + .055 * tail);
+      }
     }
   };
+  return Object.assign(place, { seatDrop: lower * height });
 }

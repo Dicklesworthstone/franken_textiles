@@ -1,0 +1,20 @@
+{
+  "child-5y": {
+    "source": "/exhibits/outfits/prussian-tunic/child-5y/lap-2ec58485a82a/drape",
+    "accessories": "/exhibits/outfits/prussian-tunic/child-5y/lap-2ec58485a82a/accessories-740f4f36f129.json",
+    "recording": {
+      "sourcePc2Sha256": "281e6139b8b2c80100e068c07ca2ee856a26b7c0c165aff8f540ced0cffee607",
+      "geometryIntegrity": "sha256-LsWEhagqejkpXQLifjAo2AFMrUzxqsxYKSGpefrRXJ0=",
+      "layoutIntegrity": "sha256-49U7JJJUiO1D9hxS1cPaqWM8Loa0spt2seVzxvRjRac="
+    }
+  },
+  "toddler-2y": {
+    "source": "/exhibits/outfits/prussian-tunic/toddler-2y/lap-818082e73013/drape",
+    "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/lap-818082e73013/accessories-5008286d8886.json",
+    "recording": {
+      "sourcePc2Sha256": "c73e930d3e456e80f8efe811d1c88a4f2d1f668ce4cbd507a54100313fd9b7fe",
+      "geometryIntegrity": "sha256-gYCC5zAT46wWSAw6FCdyvD+6iDudGvdBfU5Ivwx0a2I=",
+      "layoutIntegrity": "sha256-hDeitwNGBE+cRe6ZBlJoMpnvhWb4571iLUVFYebicaQ="
+    }
+  }
+}
