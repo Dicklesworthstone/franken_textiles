@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
-import init, { WebDrapeSession } from "../public/workbench/pkg/ftx_wasm.js";
+import { chromium } from "playwright-core";
+
+const root = new URL("../public/", import.meta.url);
+const pkg = process.env.FTX_WASM_PKG ? pathToFileURL(resolve(process.env.FTX_WASM_PKG) + "/") : new URL("workbench/pkg/", root);
+const workbench = new URL("../", pkg);
+const { default: init, WebDrapeSession } = await import(new URL("ftx_wasm.js", pkg));
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
 test("reopening the sewn bolero reproduces the arm lift and its final cloth", { timeout: 60_000 }, async () => {
-  const root = new URL("../public/", import.meta.url);
   const garment = new URL("live/bolero/", root);
   const read = (path, encoding) => readFileSync(path.startsWith("/")
     ? new URL(path.slice(1), root) : new URL(path, garment), encoding);
-  await init({ module_or_path: read("/workbench/pkg/ftx_wasm_bg.wasm") });
+  await init({ module_or_path: readFileSync(new URL("ftx_wasm_bg.wasm", pkg)) });
   const { source } = JSON.parse(read("garment.json", "utf8"));
   const s = source.session;
   const bytes = gunzipSync(read(s.state));
@@ -27,8 +35,13 @@ test("reopening the sewn bolero reproduces the arm lift and its final cloth", { 
       const start = session.cloth();
       const triangles = session.cloth_triangles();
       assert.ok(triangles.length && triangles.every(i => 3 * i < start.length));
+      const contact = session.ensure_motion_self_contact?.(1);
       const samples = session.advance_pose(s.left + 2.5, s.right, Float64Array.from(s.extra), 0.05);
-      const { substeps, line_search_failures } = JSON.parse(session.last_move());
+      const { substeps, line_search_failures, self_contact_mm } = JSON.parse(session.last_move());
+      if (contact !== undefined) {
+        assert.equal(contact, 1);
+        assert.equal(self_contact_mm, contact);
+      }
       assert.ok(substeps > 0 && line_search_failures.every(n => n === 0));
       const stride = start.length + 1;
       assert.equal(samples.length, stride * substeps);
@@ -41,7 +54,7 @@ test("reopening the sewn bolero reproduces the arm lift and its final cloth", { 
       assert.deepEqual(samples.slice(-start.length), end, "viewer receives the accepted state");
       assert.ok(end.some((v, i) => Math.abs(v - start[i]) > 0.001), "arm lift moves cloth by at least 1 mm");
       assert.deepEqual(session.cloth_triangles(), triangles);
-      assert.throws(() => session.checkpoint(), /pose the garment was sewn in/);
+      assert.throws(() => session.checkpoint(), contact === undefined ? /pose the garment was sewn in/ : /before enabling motion self-contact/);
       return { saved, samples };
     } finally {
       session.free();
@@ -50,4 +63,73 @@ test("reopening the sewn bolero reproduces the arm lift and its final cloth", { 
 
   const first = lift(state);
   assert.deepEqual(lift(first.saved).samples, first.samples, "same checkpoint and move must replay exactly");
+});
+
+// With a staged workbench, drive the actual module worker and its nested pool on a loopback origin.
+// Give the serial loader a missing gzip so this also tests its raw-byte fingerprint.
+for (const isolated of [false, true]) test(`posing worker resumes and reverses every cloth (${isolated ? "threads" : "serial"})`, {
+  skip: !process.env.CHROMIUM_EXECUTABLE && "set CHROMIUM_EXECUTABLE to run browser checks", timeout: 420_000,
+}, async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
+  await page.context().route("**/*", async route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/") return route.fulfill({ contentType: "text/html", body: "<title>Pose</title>",
+      headers: isolated ? { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } : {} });
+    if (!isolated && pathname.endsWith(".wasm.gz")) return route.fulfill({ status: 404 });
+    const path = pathname.startsWith("/workbench/") ? new URL(pathname.slice(11), workbench) : new URL(pathname.slice(1), root);
+    return route.fulfill({ path: fileURLToPath(path), headers: isolated ? { "Cross-Origin-Embedder-Policy": "require-corp" } : {},
+      contentType: /\.m?js$/.test(pathname) ? "text/javascript" :
+      pathname.endsWith(".wasm") ? "application/wasm" : "application/octet-stream" });
+  });
+  await page.goto("http://127.0.0.1/");
+  assert.equal(await page.evaluate(() => crossOriginIsolated), isolated);
+  const engine = sha(readFileSync(new URL((isolated ? "pkg-threads" : "pkg") + "/ftx_wasm_bg.wasm", workbench)));
+  for (const cloth of ["wool-lined", "silk", "shirting", "satin", "linen", "denim", "drill", "leather"]) {
+    await t.test(cloth, async cell => {
+      const stem = "pose-opening-35-35" + (cloth === "wool-lined" ? "" : "@" + cloth);
+      const h = JSON.parse(readFileSync(new URL(stem + ".json", workbench)));
+      assert.equal(h.cloth ?? "wool-lined", cloth);
+      assert.ok(h.checkpoint.engine_sha256.includes(engine));
+      const result = await page.evaluate(request => new Promise(resolve => {
+        const worker = new Worker("/labs/pose-worker.mjs", { type: "module" });
+        const log = { steps: [] };
+        const finish = error => { clearTimeout(timer); worker.terminate(); resolve({ ...log, error }); };
+        const timer = setTimeout(() => finish("no reply"), 45_000);
+        worker.onerror = e => finish(e.message || "worker error");
+        worker.onmessage = ({ data: d }) => {
+          if (d.type === "progress") {
+            if (d.line.startsWith("placing the pieces")) finish("fell back to a fresh sew");
+          } else if (d.type === "sewn") {
+            log.threads = d.threads;
+            log.resumed = d.resumed;
+            log.pose = [d.left, d.right];
+            log.buffers = [d.cloth, d.flat, d.triangles];
+            worker.postMessage({ type: "live", id: 1, left: 37.5, right: 35 });
+          } else if (d.type === "state") {
+            log.steps.push([d.id, d.left, d.right, d.selfContactMm, d.speed, d.substeps]);
+            if (!d.samples.every(Number.isFinite) || !d.cloth.every(Number.isFinite) ||
+                d.cloth.length !== log.buffers[0].length || !Number.isFinite(d.speed) || d.substeps < 1 ||
+                d.samples.length !== d.substeps * (1 + d.cloth.length)) return finish("invalid motion");
+            if (log.steps.length === 1) worker.postMessage({ type: "live", id: 2, left: 35, right: 35 });
+            if (d.id === 2) finish();
+          } else finish(d.message ?? d.type);
+        };
+        worker.postMessage(request);
+      }), { type: "sew", state: "/workbench/" + stem, body: "/exhibits/pose/child-520",
+        pattern: "/exhibits/poses/bolero-start.json", fit: "/exhibits/poses/fit-spec.json",
+        left: 35, right: 35, settings: h.settings, fabric: h.fabric });
+      const { buffers, ...log } = result;
+      cell.diagnostic(JSON.stringify({ browser: browser.version(), engine, cloth, ...log }));
+      assert.equal(result.error, undefined);
+      assert.equal(result.resumed, true);
+      assert.ok(isolated ? result.threads > 1 : result.threads === 0);
+      assert.deepEqual(result.pose, [35, 35]);
+      assert.deepEqual(buffers.map(sha), [h.cloth_sha256, h.checkpoint.flat_sha256, h.checkpoint.triangles_sha256]);
+      assert.deepEqual(result.steps[0].slice(0, 3), [1, 37.5, 35]);
+      assert.deepEqual(result.steps.at(-1).slice(0, 3), [2, 35, 35]);
+      assert.ok(result.steps.every(step => step[3] === 1));
+    });
+  }
 });
