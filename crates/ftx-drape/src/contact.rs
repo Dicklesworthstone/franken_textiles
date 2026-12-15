@@ -1554,7 +1554,8 @@ impl Contact {
     /// seam meets at a sharp angle, or a gathered seam creases a band), keeps its barrier at half its
     /// start distance instead: it cannot cross, and no motion is needed to satisfy it.
     /// Reapplying contact changes the law and rechecks clearance at the current pose.
-    /// Only the first binding can grant a start crease.
+    /// Only the first binding can grant a start crease. With an active adaptive policy,
+    /// the supplied stiffness must already be in its permitted range for the first solve.
     ///
     /// # Errors
     /// Invalid parameters or geometry, non-finite positions, or [`RefusalCode::IntersectingStart`]
@@ -1572,6 +1573,15 @@ impl Contact {
         *crossing = None;
         params.validate()?;
         let params = self.material_self_params(params)?;
+        if let Some(policy) = self.adaptive_barrier
+            && !(policy.kappa_min..=policy.kappa_max).contains(&params.kappa)
+        {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                "self-contact stiffness is outside the active adaptive barrier range",
+            )
+            .repair("use an in-range stiffness or bind self-contact before adaptive scaling"));
+        }
         if self.self_params.replace(params).is_none() {
             // The crease search reads every triangle, so the mesh is checked first.
             self.check_cloth(x)?;
@@ -4400,6 +4410,35 @@ mod tests {
             vec![[0, 1, 2], [3, 4, 5]],
             |a, b| (x[a] - x[b]).norm(),
         )
+    }
+
+    #[test]
+    fn self_contact_rebind_respects_the_active_barrier_range_before_the_first_step() {
+        let x = [Vec3::ZERO, Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.)];
+        let contact = Contact::new(Body::empty(), params(), vec![[0, 1, 2]], |_, _| 1.);
+        let policy = AdaptiveBarrierPolicy {
+            kappa_min: 5.,
+            kappa_max: 20.,
+            ..AdaptiveBarrierPolicy::default()
+        };
+        let bind = |c: &Contact, kappa| {
+            c.clone()
+                .with_self_contact(&x, ContactParams { kappa, ..params() })
+        };
+        assert_eq!(bind(&contact, 21.).unwrap().self_params.unwrap().kappa, 21.);
+        let adaptive = contact
+            .with_adaptive_barrier(policy, 1e-4, 100., 9.81)
+            .unwrap();
+        for base in [adaptive.clone(), bind(&adaptive, 10.).unwrap()] {
+            for k in [policy.kappa_min, policy.kappa_max] {
+                let c = bind(&base, k).unwrap();
+                assert_eq!(c.self_params.unwrap().kappa, k);
+                assert!(c.frozen_policy().matches(&c));
+            }
+            for k in [4., 21.] {
+                assert_eq!(bind(&base, k).unwrap_err().code, RefusalCode::OutOfRange);
+            }
+        }
     }
 
     #[test]
