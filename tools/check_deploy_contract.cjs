@@ -5,13 +5,16 @@ const assert = require("node:assert/strict");
 const { execFile, execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
+const { createHash } = require("node:crypto");
+const { gzipSync } = require("node:zlib");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
-function runScriptAsync(cmd, args) {
+function runScriptAsync(cmd, args, expectedCommit = "") {
   return new Promise((resolve) => {
-    execFile(cmd, args, { encoding: "utf8" }, (err, stdout, stderr) => {
+    const env = { ...process.env, FTX_EXPECTED_WASM_COMMIT: expectedCommit };
+    execFile(cmd, args, { encoding: "utf8", env }, (err, stdout, stderr) => {
       resolve({ status: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr });
     });
   });
@@ -25,6 +28,7 @@ const EXPECTED_STAMP = stampMatch[1];
 const EXPECTED_REV = EXPECTED_STAMP.split("/")[1];
 
 const GOOD_JS = [
+  "export class WebDrapeSession {\n    ensure_motion_self_contact(mm) { return mm; }\n}",
   "export function wasm_interface_stamp() { return '" + EXPECTED_STAMP + "'; }",
   "export function material_bench_kit() {}",
   "export function material_bench_check_design() {}",
@@ -73,8 +77,16 @@ function startMockSite(opts = {}) {
     workerRev = EXPECTED_REV,
     jsBody = GOOD_JS,
   } = opts;
+  const wasm = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  const gzip = gzipSync(opts.wrongGzip ? Buffer.from("different engine") : wasm);
+  const sha = value => createHash("sha256").update(value).digest("hex");
   const server = http.createServer((req, res) => {
     const url = req.url || "/";
+    if (/^\/live\/engine\/[\w-]+\.mjs$/.test(url) ||
+        /^\/exhibits\/(geometry-video-manifest\.json|poses\/ensemble-body\.bin\.gz|(bolero|trousers|poses\/ensemble)(\.assembly)?\.fp32z)$/.test(url)) {
+      const data = fs.readFileSync(path.join(repoRoot, "showcase/public", url));
+      return res.end(opts.htmlWindow && url === "/exhibits/bolero.fp32z" ? "<html/>" : data);
+    }
     if (url === "/no-such-page/") {
       res.writeHead(404);
       return res.end("not found");
@@ -83,11 +95,14 @@ function startMockSite(opts = {}) {
       res.writeHead(206, { "Content-Range": "bytes 0-99/1000", "Content-Type": "video/mp4" });
       return res.end(Buffer.alloc(100));
     }
+    if (url.endsWith("/ftx_wasm_bg.wasm.gz")) return res.end(gzip);
     if (url.endsWith("/ftx_wasm_bg.wasm")) {
       const headers = { "Content-Type": "application/wasm", "Cache-Control": "public, no-cache, no-transform" };
       if (url.includes("pkg-threads")) headers["Cross-Origin-Embedder-Policy"] = "require-corp";
       res.writeHead(200, headers);
-      return res.end(Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+      const body = Buffer.from(wasm);
+      if (opts.badBytes && url.includes("pkg-threads")) body[0] ^= 1;
+      return res.end(body);
     }
     if (url.endsWith("/manifest.json") && (url.includes("/pkg/") || url.includes("/pkg-threads/") || url.includes("/wasm/"))) {
       const flavor = url.includes("pkg-threads") ? "threads" : url.includes("/wasm/") ? "simd128" : "serial";
@@ -97,17 +112,18 @@ function startMockSite(opts = {}) {
           schema: "ftx-wasm-manifest/1",
           flavor,
           wasm_interface_stamp: manifestStamp,
-          wasm_bytes: 123456,
-          wasm_sha256: "a".repeat(64),
-          js_sha256: "b".repeat(64),
+          git_commit: (opts.mixed && flavor === "simd128" ? "b" : "a").repeat(40),
+          wasm_file: "ftx_wasm_bg.wasm", wasm_bytes: wasm.length, wasm_sha256: sha(wasm),
+          wasm_gz_file: "ftx_wasm_bg.wasm.gz", wasm_gz_bytes: gzip.length, wasm_gz_sha256: sha(gzip),
+          js_file: "ftx_wasm.js", js_bytes: Buffer.byteLength(jsBody), js_sha256: sha(jsBody),
         }),
       );
     }
-    if (url === "/workbench/pkg/ftx_wasm.js") {
-      res.writeHead(200, { "Content-Type": "application/javascript" });
+    if (url.endsWith("/ftx_wasm.js")) {
+      res.writeHead(200, { "Content-Type": "application/javascript", "Cross-Origin-Embedder-Policy": "require-corp" });
       return res.end(jsBody);
     }
-    if (url === "/workbench/pkg-threads/ftx_wasm.js" || url === "/labs/pose-worker.mjs") {
+    if (url === "/labs/pose-worker.mjs") {
       res.writeHead(200, {
         "Content-Type": "application/javascript",
         "Cross-Origin-Embedder-Policy": "require-corp",
@@ -154,8 +170,27 @@ test("check-deploy.sh passes on valid mock site and fails closed on stale stamp,
   {
     const { server, url } = await startMockSite();
     try {
-      const r = await runScriptAsync("sh", [script, url]);
+      const r = await runScriptAsync("sh", [script, url], "a".repeat(40));
       assert.equal(r.status, 0, `check-deploy.sh failed on valid mock:\n${r.stdout}\n${r.stderr}`);
+    } finally {
+      server.closeAllConnections?.();
+      server.close();
+    }
+  }
+
+  for (const [options, expected, pin] of [
+    [{ badBytes: true }, /pkg-threads\/ftx_wasm_bg\.wasm expected 8 bytes .*got 8 bytes/],
+    [{ wrongGzip: true }, /ftx_wasm_bg\.wasm\.gz decompressed bytes differ/],
+    [{ mixed: true }, /live\/engine\/wasm\/manifest\.json expected commit a{40}, got b{40}/],
+    [{}, /pkg\/manifest\.json expected commit c{40}, got a{40}/, "c".repeat(40)],
+    [{ jsBody: GOOD_JS.replace("ensure_motion_self_contact", "old_method") }, /pkg-threads\/ftx_wasm\.js missing WebDrapeSession\.ensure_motion_self_contact/],
+    [{ htmlWindow: true }, /FAIL  SHA-256 \/exhibits\/bolero\.fp32z/],
+  ]) {
+    const { server, url } = await startMockSite(options);
+    try {
+      const r = await runScriptAsync("sh", [script, url], pin);
+      assert.equal(r.status, 1);
+      assert.match(r.stdout + r.stderr, expected);
     } finally {
       server.closeAllConnections?.();
       server.close();

@@ -3,6 +3,7 @@
 # including all App Router routes, WASM provenance manifests (ftx-wasm-manifest/1), worker
 # WASM_INTERFACE_STAMP parity against crates/ftx-wasm/src/lib.rs, and required WASM exports.
 # Usage: sh scripts/check-deploy.sh [https://franken-textiles.com]
+# Set FTX_EXPECTED_WASM_COMMIT to the full release SHA to pin the common build.
 set -u
 site="${1:-https://franken-textiles.com}"
 site="${site%/}"
@@ -26,11 +27,25 @@ expected_rev="${expected_stamp#*/}"
 
 # A matching WASM stamp cannot detect an old collision shader or a missing
 # precision stream. Compare the actual published bytes to this checkout.
-node --input-type=module - "$site" "$repo_root/showcase/public" "$agent" <<'JS' || failed=1
+node --input-type=module - "$site" "$repo_root/showcase/public" "$agent" "$expected_stamp" <<'JS' || failed=1
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-const [site, root, agent] = process.argv.slice(2);
+import { gunzipSync } from "node:zlib";
+const [site, root, agent, stamp] = process.argv.slice(2);
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const limit = 25 * 1024 * 1024;
+async function download(path) {
+  const res = await fetch(site + path, { headers: { "user-agent": agent }, redirect: "error", signal: AbortSignal.timeout(30000) });
+  if (res.status !== 200) throw Error(path + " HTTP " + res.status);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > limit) throw Error(path + " exceeds 25 MiB");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 const paths = readdirSync(root + "/live/engine").filter(f => f.endsWith(".mjs")).sort().map(f => "/live/engine/" + f);
 paths.push("/exhibits/geometry-video-manifest.json", "/exhibits/poses/ensemble-body.bin.gz");
 for (const name of ["bolero", "trousers", "poses/ensemble"]) {
@@ -39,15 +54,55 @@ for (const name of ["bolero", "trousers", "poses/ensemble"]) {
 for (const path of paths) {
   try {
     const expected = hash(readFileSync(root + path));
-    const res = await fetch(site + path, { headers: { "user-agent": agent }, redirect: "error", signal: AbortSignal.timeout(30000) });
-    if (res.status !== 200) throw Error("HTTP " + res.status);
-    const actual = hash(new Uint8Array(await res.arrayBuffer()));
+    const actual = hash(await download(path));
     if (actual !== expected) throw Error(`expected ${expected}, got ${actual}`);
     console.log("ok    SHA-256", path);
   } catch (error) {
     console.error("FAIL  SHA-256", path, error.message);
     process.exitCode = 1;
   }
+}
+
+// Pin the URLs independently of the response. The posing room prefers the
+// precompressed engine, so both representations must identify the same solver.
+let revision = process.env.FTX_EXPECTED_WASM_COMMIT || null;
+function fail(path, message) {
+  console.log("FAIL ", path, message);
+  process.exitCode = 1;
+}
+for (const [flavor, dir] of [["serial", "/workbench/pkg"], ["threads", "/workbench/pkg-threads"], ["simd128", "/live/engine/wasm"]]) {
+  const path = dir + "/manifest.json";
+  try {
+    const m = JSON.parse(await download(path));
+    if (m.schema !== "ftx-wasm-manifest/1" || m.flavor !== flavor || m.wasm_interface_stamp !== stamp)
+      throw Error(`expected ftx-wasm-manifest/1 ${flavor} ${stamp}, got ${m.schema} ${m.flavor} ${m.wasm_interface_stamp}`);
+    if (!/^[0-9a-f]{40}$/.test(m.git_commit)) throw Error("invalid git_commit " + m.git_commit);
+    revision ??= m.git_commit;
+    if (m.git_commit !== revision) fail(path, `expected commit ${revision}, got ${m.git_commit}`);
+    console.log("build", path, m.git_commit);
+    for (const [key, file] of [["wasm","ftx_wasm_bg.wasm"], ["wasm_gz","ftx_wasm_bg.wasm.gz"], ["js","ftx_wasm.js"]]) {
+      const url = dir + "/" + file;
+      try {
+        if (m[key + "_file"] !== file) throw Error("expected filename " + file);
+        const bytes = await download(url);
+        const size = m[key + "_bytes"], expected = m[key + "_sha256"], actual = hash(bytes);
+        if (!bytes.length || bytes.length !== size || actual !== expected)
+          throw Error(`expected ${size} bytes ${expected}, got ${bytes.length} bytes ${actual}`);
+        if (key === "wasm_gz" && hash(gunzipSync(bytes, { maxOutputLength: limit })) !== m.wasm_sha256)
+          throw Error("decompressed bytes differ from raw Wasm");
+        if (key === "js") {
+          const glue = bytes.toString("utf8");
+          if (flavor !== "simd128" && !/^\s+ensure_motion_self_contact\(/m.test(glue))
+            fail(url, "missing WebDrapeSession.ensure_motion_self_contact");
+          if (flavor === "serial") {
+            for (const sym of ["wasm_interface_stamp", "material_bench_kit", "material_bench_check_design", "material_bench_ingest", "nedo_determinism_digest_json", "fold_up_configured"])
+              if (!new RegExp("^export (?:async )?function " + sym + "\\(", "m").test(glue)) fail(url, "missing export " + sym);
+          }
+        }
+        console.log("ok    SHA-256", url, bytes.length, actual);
+      } catch (error) { fail(url, error.message); }
+    }
+  } catch (error) { fail(path, error.message); }
 }
 JS
 
@@ -82,31 +137,12 @@ check "posing worker embedder policy" "require-corp" "$(header cross-origin-embe
 check "threaded engine embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/workbench/pkg-threads/ftx_wasm.js")"
 check "threaded wasm content type" "application/wasm" "$(header content-type "$site/workbench/pkg-threads/ftx_wasm_bg.wasm")"
 
-# Verify content-addressed ftx-wasm-manifest/1 on all 3 flavors + no-cache + stamp parity + 25 MiB cap.
-for spec in "serial:/workbench/pkg/manifest.json" "threads:/workbench/pkg-threads/manifest.json" "simd128:/live/engine/wasm/manifest.json"; do
-  flavor="${spec%%:*}"
-  mpath="${spec#*:}"
-  check "200 $mpath" 200 "$(code "$site$mpath")"
+# Cache policy for the three manifests verified above.
+for mpath in /workbench/pkg/manifest.json /workbench/pkg-threads/manifest.json /live/engine/wasm/manifest.json; do
   case "$(header cache-control "$site$mpath")" in
     *no-cache*) echo "ok    no-cache on $mpath";;
     *) echo "FAIL  no-cache missing on $mpath"; failed=1;;
   esac
-  mbody="$(curl -s -A "$agent" -m 30 "$site$mpath")"
-  if node -e '
-    const [body, flavor, stamp] = process.argv.slice(1);
-    const m = JSON.parse(body);
-    if (m.schema !== "ftx-wasm-manifest/1") process.exit(1);
-    if (m.flavor !== flavor) process.exit(2);
-    if (m.wasm_interface_stamp !== stamp) process.exit(3);
-    if (!(Number.isInteger(m.wasm_bytes) && m.wasm_bytes > 0 && m.wasm_bytes <= 26214400)) process.exit(4);
-    if (!/^[0-9a-f]{64}$/.test(m.wasm_sha256 || "")) process.exit(5);
-    if (!/^[0-9a-f]{64}$/.test(m.js_sha256 || "")) process.exit(6);
-  ' "$mbody" "$flavor" "$expected_stamp" 2>/dev/null; then
-    echo "ok    $mpath ($flavor, $expected_stamp)"
-  else
-    echo "FAIL  $mpath schema/flavor/stamp/sha256 mismatch (expected flavor=$flavor, stamp=$expected_stamp)"
-    failed=1
-  fi
 done
 
 # Verify live worker scripts carry matching WASM_INTERFACE_STAMP, cache-buster, and no-transform header.
@@ -123,15 +159,6 @@ for w in worker.js materials-worker.js knit-worker.js photo-worker.js trace-work
   case "$wbody" in
     *"?v=$expected_rev"*) echo "ok    /workbench/$w cache-buster ?v=$expected_rev";;
     *) echo "FAIL  /workbench/$w missing cache-buster ?v=$expected_rev"; failed=1;;
-  esac
-done
-
-# Verify live JS glue exports key post-Dec-9 APIs.
-glue="$(curl -s -A "$agent" -m 30 "$site/workbench/pkg/ftx_wasm.js")"
-for sym in wasm_interface_stamp material_bench_kit material_bench_check_design material_bench_ingest nedo_determinism_digest_json fold_up_configured; do
-  case "$glue" in
-    *"$sym"*) echo "ok    /workbench/pkg/ftx_wasm.js exports $sym";;
-    *) echo "FAIL  /workbench/pkg/ftx_wasm.js missing export $sym"; failed=1;;
   esac
 done
 
