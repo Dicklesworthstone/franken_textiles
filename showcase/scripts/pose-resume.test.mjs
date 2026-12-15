@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { chromium } from "playwright-core";
 
 const root = new URL("../public/", import.meta.url);
@@ -86,12 +86,48 @@ for (const isolated of [false, true]) test(`posing worker resumes and reverses e
   await page.goto("http://127.0.0.1/");
   assert.equal(await page.evaluate(() => crossOriginIsolated), isolated);
   const engine = sha(readFileSync(new URL((isolated ? "pkg-threads" : "pkg") + "/ftx_wasm_bg.wasm", workbench)));
-  for (const cloth of ["wool-lined", "silk", "shirting", "satin", "linen", "denim", "drill", "leather"]) {
-    await t.test(cloth, async cell => {
+  const cloths = ["wool-lined", "silk", "shirting", "satin", "linen", "denim", "drill", "leather"];
+  const controls = ["different engine", "settings", "wrong cloth", "missing", "truncated", "flipped face", "crossed cloth"];
+  for (const name of [...cloths, ...controls]) {
+    await t.test(name, async cell => {
+      const control = controls.includes(name);
+      const cloth = control ? "wool-lined" : name;
       const stem = "pose-opening-35-35" + (cloth === "wool-lined" ? "" : "@" + cloth);
       const h = JSON.parse(readFileSync(new URL(stem + ".json", workbench)));
       assert.equal(h.cloth ?? "wool-lined", cloth);
       assert.ok(h.checkpoint.engine_sha256.includes(engine));
+      const request = { type: "sew", state: "/workbench/" + stem, body: "/exhibits/pose/child-520",
+        pattern: "/exhibits/poses/bolero-start.json", fit: "/exhibits/poses/fit-spec.json",
+        left: 35, right: 35, settings: { ...h.settings }, fabric: h.fabric };
+      if (control) {
+        request.state = "/test/held";
+        const state = gunzipSync(readFileSync(new URL(stem + ".state.bin.gz", workbench)));
+        if (name === "settings") request.settings.max_settle_steps++;
+        if (name === "wrong cloth") request.fabric = JSON.parse(readFileSync(new URL(stem + "@denim.json", workbench))).fabric;
+        if (name === "different engine") h.checkpoint.engine_sha256 = ["0".repeat(64)];
+        if (name === "flipped face" || name === "crossed cloth") {
+          // Perturb an in-memory copy only. In state_to_flat the xyz triples follow 11 header doubles.
+          const values = new Float64Array(state.buffer, state.byteOffset, h.checkpoint.count);
+          if (name === "crossed cloth") values.copyWithin(11 + 3 * 3, 11, 14);
+          const header = readFileSync(new URL("exhibits/pose/child-520.json", root), "utf8");
+          const data = gunzipSync(readFileSync(new URL("exhibits/pose/child-520.bin.gz", root)));
+          const pattern = readFileSync(new URL("exhibits/poses/bolero-start.json", root), "utf8");
+          await init({ module_or_path: readFileSync(new URL("ftx_wasm_bg.wasm", pkg)) });
+          const session = WebDrapeSession.resume(header, data, pattern, JSON.stringify(h.settings), 35, 35, values);
+          try {
+            const faces = session.cloth_triangles();
+            if (name === "flipped face") [faces[0], faces[1]] = [faces[1], faces[0]];
+            h.checkpoint.triangles_sha256 = sha(faces);
+            h.cloth_sha256 = sha(session.cloth());
+            h.checkpoint.sha256 = sha(state);
+          } finally { session.free(); }
+        }
+        const { metadata_sha256, ...header } = h;
+        h.metadata_sha256 = sha(JSON.stringify(header));
+        await page.route("**/test/held.json", route => route.fulfill({ json: h }), { times: 1 });
+        await page.route("**/test/held.state.bin.gz", route => route.fulfill(name === "missing" ? { status: 404 } :
+          { body: gzipSync(name === "truncated" ? state.subarray(8) : state) }), { times: 1 });
+      }
       const result = await page.evaluate(request => new Promise(resolve => {
         const worker = new Worker("/labs/pose-worker.mjs", { type: "module" });
         const log = { steps: [] };
@@ -117,11 +153,20 @@ for (const isolated of [false, true]) test(`posing worker resumes and reverses e
           } else finish(d.message ?? d.type);
         };
         worker.postMessage(request);
-      }), { type: "sew", state: "/workbench/" + stem, body: "/exhibits/pose/child-520",
-        pattern: "/exhibits/poses/bolero-start.json", fit: "/exhibits/poses/fit-spec.json",
-        left: 35, right: 35, settings: h.settings, fabric: h.fabric });
+      }), request);
       const { buffers, ...log } = result;
-      cell.diagnostic(JSON.stringify({ browser: browser.version(), engine, cloth, ...log }));
+      cell.diagnostic(JSON.stringify({ browser: browser.version(), engine, cloth, name, ...log }));
+      if (control && name !== "crossed cloth") {
+        assert.equal(result.error, "fell back to a fresh sew");
+        assert.equal(result.resumed, undefined);
+        return;
+      }
+      if (name === "crossed cloth") {
+        assert.equal(result.resumed, true);
+        assert.match(result.error, /intersecting_start.*cloth triangles/);
+        assert.deepEqual(result.steps, []);
+        return;
+      }
       assert.equal(result.error, undefined);
       assert.equal(result.resumed, true);
       assert.ok(isolated ? result.threads > 1 : result.threads === 0);
