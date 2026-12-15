@@ -41,6 +41,17 @@ or a fez and send the actual pattern to the cutting table. Rendered films play a
 
 ## Honest status
 
+**December 15, 2026.** The [project reality check](docs/reality-check-2026-10-20.md#2026-12-15-project-reality-check)
+separates the signed release, this checkout and the public workbenches. The Linux x86-64 release
+and source build both passed the 920 mm reference bolero's flat round and 183 export checks.
+The source build also passed the default drape and the full-body replay check on all 49 physical
+frames. This synthetic case leaves a 22.7 mm chest shortfall on the fitted model. Real fit,
+material qualification and the M4 performance target remain open.
+
+The public posing room can sew from scratch, but none of the eight saved openings matched the
+served workbench engines in this check. Both engines lack the new motion self-contact method.
+The [release and build instructions](#install) below identify commands that require a source build.
+
 **Status.** Every crate has code: `ftx-core` (deterministic maths, geometry kernels), `ftx-body` (the Anny
 body model, poses, landmarks, tape fitting and nappy calibration), `ftx-pattern` (the pattern model,
 validation, drafting, alterations and the material catalogue/fitting/thermal platform; parity applies to
@@ -57,12 +68,13 @@ bands, fold-up animation, metrics and flags), `ftx-export` (every deliverable an
 | Is there a design? | **Yes**: [`COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md`](COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md) |
 | Is the reference behaviour specified? | **Yes**: four behaviour specifications extracted from the Python reference by running it, one for the Anny forward model, and one for the material/thermal platform ([`docs/spec/`](docs/spec/)), with fixture cases. The Anny spec was checked by re-implementing the model in NumPy from the text alone (agrees to 2e-15 m) |
 | Is there a Cargo workspace with code? | **Yes**: all ten crates (`ftx-core`, `ftx-body`, `ftx-pattern`, `ftx-measure`, `ftx-drape`, `ftx-export` with every deliverable and all 51 acceptance checks, `ftx-trace` with PNG/JPEG/WebP raster trace, adaptive threshold, annotate, scale-fit, round-0 audit and native review images, `ftx-cli`, `ftx-wasm` and `ftx-conformance`) are implemented and tested |
-| Can I run it? | **Yes**: `ftx draft`, `ftx validate`, `ftx export`, `ftx check`, `ftx alter`, `ftx measure`, `ftx trace`, `ftx annotate`, `ftx scale-fit`, `ftx audit`, `ftx qualify`, `ftx report`, `ftx viewer`, `ftx render`, `ftx inspect-pixel`, `ftx sim-points`, `ftx outfit`, `ftx materials`, `ftx knit`, `ftx dye`, `ftx nedo`, `ftx round`, and `ftx-materials` (including `bench-kit` and `bench-ingest`) run natively; `ftx drape PATTERN --measurements M --fit F --out DIR` fits an Anny body of the wearer's age and sex to their measurements, drapes the garment, and writes the fit flags and a self-contained 3D fold-up page; `ftx body` writes that body alone. All take `--json` (`ftx --help`). The fabric-pattern skill runs these through `ftx` when it is installed. In a browser: `tools/build_web.sh`, then serve `web/` (five local HTML workbenches: `index.html`, `materials.html`, `photo.html`, `trace.html`, `knit.html`, plus static calibration references in `web/calibration/`) |
+| Can I run it? | **Yes.** See the [command examples](#command-surface) for drafting, rounds, exports, tracing, materials, knitting and dyeing. `ftx drape PATTERN --measurements M --fit F --out DIR` fits the Anny model, drapes the garment and writes the flags and a self-contained 3D fold-up page. `ftx body` writes the fitted body alone. For local browser use run `tools/build_web.sh` and serve `web/` with its five workbenches and calibration references. |
 | Does the body model work? | **Yes, in Rust**: the Anny forward model matches the pinned Python package on 16 reference bodies (newborn to adult, extremes, local changes, two poses) to 1e-14 m, about 0.3–0.4 ms per body against 7 ms upstream. The drape poses (A-pose 35°/50°, arms up, seated, squat, with a ramp from rest and an optional nappy calibrated to a taped `seat_over_nappy` when present) match to 1e-15 m. The skin is checked for closed, outward-wound contact geometry. Fitting uses age, sex, stature, weight or BMI, and whichever of the **21** supported tape targets are supplied: stature; chest, waist, hip, thigh, knee, calf, ankle, upper-arm, wrist, neck-base and head girths; waist, crotch and knee heights; arm, back-neck-to-waist and shoulder lengths; across back; total crotch length; outseam. Targets are read the way a tape reads them (convex hulls of body sections, limbs across their own axes), by Levenberg–Marquardt in about two seconds, with priors that let Anny's scanned shape space explain the body before its hand-made blend shapes adjust it. Synthetic model-derived targets are recovered within 1.5 mm (`ftx-body/tests/fit_tape.rs`, requiring the converted model). Unmeasured values remain `MODEL_FIT`; synthetic recovery does not establish accuracy on a real person. A body fitted to stature alone was 62–75 mm too small round the chest, waist and hip of the 92 cm reference toddler |
 | Does the drape solver exist? | **Yes, and it drapes a drafted garment on a realistic body**: orthotropic membrane, hinge bending and Newton on a sparse LDLᵀ pass their known-answer tests (anisotropy; a Peirce cantilever within 1.5 % of the exact elastica). Barrier contact on the thickness-offset gap with Coulomb friction passes its own: a ring on a cylinder holds below 2πμT and slides above it, a ring on a cone slides iff tan α > μ, and tight and loose tubes settle at the predicted strain and clearance. Results are bit-identical native and in wasm. The garment mesh and start state match the reference (all 42,003 triangles; pre-sew and relaxation to 1e-12 m), and the drafted bolero and trousers sew and drape on an Anny toddler fitted to the wearer's tape (14 and 40 CPU seconds on a laptop with cloth self-contact; pictures below) with no fit flag. In the browser they take about 21 and 60 seconds and come out bit-identical. Compression is as stiff as tension except in gather zones, as in the reference. An elastic casing is simulated as one: on the trousers an elastic of 0.85, 0.95 or 1.0 × the waist grips the toddler (its friction carries the garment) and one of 1.2 × does not, and the report says so. The metrics and flags match the reference's to the bit on recorded drapes, and the fold-up animation plays in a self-contained page. Cloth self-contact holds layers at Blender's 2 mm |
 | Has anything been benchmarked? | **A bounded browser release workload**: 20 retained runs each, after three warmups, on an Apple M5 Ultra give bolero p50/p95 **16.66/17.43 s** and trousers **45.96/46.80 s**, with 2 mm self-contact and every Newton step converged. These are warm fold-click-to-result latencies on a shared desktop, not M4 native timings or a general speed comparison. Inputs, artifact hashes, spread and limits are in the [reality check](docs/reality-check-2026-10-20.md). Other historical timings above remain single observations; the plan's unmeasured numbers remain targets |
 
-**Current verification (2026-12-11; `v0.1.0` published on GitHub, `v0.1.1` G5 software gauntlet in progress).**
+**December 11 verification snapshot.** The revisions, test counts, timings and deployment results
+below describe that run. The `v0.1.1` software gauntlet remains open.
 - **Local-Anny & NeDO test execution (`tools/run_anny_tests.sh`):** Pre-flights pinned `anny-0.6.1-default.ftxbody` and `anny-0.6.1-full-vertices.bin` SHA-256s fail-closed (`tools/body-model/PIN.md`) and executes all 9 Anny-backed test binaries + NeDO conformance locally with a zero-run guard and JSON receipt. On `HEAD`, all **59/59 tests pass with 0 failed and 0 ignored** (`ftx-9l7e` resolved without relaxing physics gates): `ftx-body` **23/23** (`anny_parity` 4/4, `drape_poses` 4/4 incl. opt-in DQS volume-collapse checks, `fit_tape` 7/7 incl. all 21 chart targets within G1b tolerances, `independent_tape_qualification` 7/7, `knit_shell_anny` 1/1), `ftx-drape` **7/7** (`kat_elastic` 1/1 passing both `μ = 0.3` and `μ = 0.5` on nominal chart targets; `kat_fitted` 6/6 incl. re-certified `kat9_fitted_pipeline_digest` `9887c34a...` with `unconverged == 0`, `kat8` 800/920/1160 mm, and `kat10` 0.0 mm spread), `ftx-cli` **18/18** (`body_model_fit` 4/4, `round_workflow` 14/14), and `ftx-conformance::nedo_conformance` **11/11** (incl. pinned `2026-12-05.pt` PyTorch oracle parity), alongside `ftx-drape` `--lib` **727/727**, `kat` **6/6**, `kat_contact` **4/4**, and `self_contact` **4/4**.
 - **Colliders, start admission, knit shaping, spectral geometry video & bench trio:** Unified default `HandCollider::Convex` (`--hands`) + `FootCollider::Convex` (`--feet convex|ankle`) + opt-in `HandPose::Tucked` (`--hand-pose open|tucked`) and lapped-front/bloused-leg start admission (`77ec4f1a`/`a73f1761`) clear all 10 children's costumes (`/wardrobe/outfits/`) and the 385 mm `ftx-jnqs` sleeve against unmodified `body.display`. Computational V-bed knitting (`ftx knit`, `web/knit.html`, `/knitting/`) now defaults `kniterate-7e` to pitch-derived gauge with Viterbi DP width scheduling, $H_0$ micro-branch collapse, and child-safety half-gauge float bounds (`<= 12 mm`). Spectral `.ftxgv` v2 compression, 10-bit `.y4m` side-channel export, and 2D DCT-II wrinkle diagnostics (`ftx viewer --export-gv / --export-y4m / --diagnose-wrinkles`) are verified cross-language (display/compression only, no physical fit claim). The Plan §25.1 3-archetype physical bench-kit binder (`bench-kit --preset plan-25-trio`, `bench-ingest-trio`, `web/materials.html`) and hardware-independent solver-work roofline ledger (`crates/ftx-conformance/tests/solver_work_ledger.rs`) + fingerprinted native G2 harness (`tools/bench_native_g2.sh`, non-M4 EPYC smoke clearly labeled non-M4) are wired and tested.
 - **WASM bundles & live Cloudflare provenance (`ftx-wasm-manifest/1`):** All three `[profile.wasm-release]` browser bundles are rebuilt from one commit (`7159adaa`), verified under Cloudflare's 25 MiB cap (`serial` **21.90 MiB / `22,958,939 B`** raw, **6.88 MiB / `7,210,254 B`** gz, byte-identical between `web/pkg` and `showcase/public/workbench/pkg`; `threads` **22.00 MiB / `23,071,077 B`**; `simd128` **21.50 MiB / `22,540,158 B`**; stamp `ftx-wasm-interface/2026-12-08.1`; `8/8` bit-identical native-vs-`wasm32` NeDO/SubspaceVBD digests), published with `ftx-wasm-manifest/1` manifests, and verified live on `https://franken-textiles.com` via `showcase/scripts/check-deploy.sh`. Remaining software release gates (`ftx-g5-software-rc1-gauntlet-ruw7`: signed `v0.1.1` tag, `install.sh --require-signature`, 10-round sibling gauntlet) plus separate empirical `v1.0.0` gates (real-specimen physical lab characterization, real-wearer fit, and M4 native performance qualification) remain open. [Current garment results](FEATURE_PARITY.md)
@@ -258,7 +270,8 @@ the Blender sim could not answer:
 - **Does the elastic hold?** A ring on a cylinder holds iff the hanging weight is below `2πμT`; the solver
   reproduces that (KAT 4) and judges a waistband by it: the elastic's tension on the body against the
   garment's weight (KAT 7, the elastic ladder).
-- **Is it tight?** No collider inset, so clearance and hoop strain are exact.
+- **Is it tight?** Check simulated clearance and hoop strain against the fitted collider. Compare
+  the collider's girth with the target before drawing conclusions about the wearer.
 - **Is it settled?** Every Newton step must converge, and gravity draping requires three consecutive
   accepted endpoints at at most 1 mm/s. The legacy drift metric is reported separately. Optional paired
   sewing schedules expose sensitivity to sewing duration; perturbed-placement robustness remains unqualified.
@@ -358,6 +371,16 @@ barrier function, deterministic elementary functions) carries a provenance heade
 
 ## Install
 
+The installer selects the latest published release. On December 15 the signed Linux x86-64
+`v0.1.0` archive rejected `--feet`, `viewer --export-gv` and `bench-kit --preset`.
+For the command examples on `main`, build both binaries from the repository root and put
+them first on your path. Both builds can report version `0.1.0`.
+
+```sh
+cargo build --locked --release -p ftx-cli --bins
+export PATH="${CARGO_TARGET_DIR:-$PWD/target}/release:$PATH"
+```
+
 ```bash
 # Linux, macOS, Windows Git Bash: the prebuilt ftx and ftx-materials for this OS and CPU
 curl -fsSL "https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh?$(date +%s)" | bash
@@ -394,7 +417,9 @@ ftx body --measurements M.json --out DIR                       # fit Anny to tap
 ftx measure fit-body OBS.json --model MODEL.ftxbody --out accepted-fit.json  # prepared multi-frame observations
 ftx place P.json --measurements M.json --out NEW_DIR           # look before draping: stills and numbers of the wrap and the pre-sewn start, no solver
 ftx drape P.json --measurements M.json --fit F.json --out DIR  # garment drape (--hands convex|..., --feet convex|ankle)
-ftx viewer SIMDIR --export-gv out.ftxgv [--export-y4m out.y4m] [--diagnose-wrinkles] # spectral geometry-video & wrinkle bands
+ftx viewer SIMDIR --export-gv out.ftxgv                        # one viewer action per invocation
+ftx viewer SIMDIR --export-y4m out.y4m
+ftx viewer SIMDIR --diagnose-wrinkles
 ftx export all P.json --out DIR                                # all files + 51 acceptance checks
 ftx import garmentcode G.json --out NEW_DIR --annotations A.json # evaluated panels + optional sewing annotations
 ftx trace sheet.png --out DIR                                  # trace a PNG/JPEG/WebP pattern sheet
@@ -408,8 +433,10 @@ ftx nedo inspect WEIGHTS.ftxnedo --json                        # inspect .ftxned
 # Optional native-only AVX2+FMA CPU kernels for NeDO & sparse LDLT: cargo build --release --features frankentorch
 ```
 
-Every command prints human text and, with `--json`, a stable JSON envelope. The agent skill calls `ftx`
-subsystem by subsystem as each reaches parity.
+Use `ftx ... --json` for a stable CLI envelope. The separate `ftx-materials` tool emits JSON
+directly. For example, `ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR` rejects
+an added `--json` flag. Use `ftx materials bench-kit --preset plan-25-trio --out NEW_DIR --json`
+for the envelope.
 
 ### Import an evaluated GarmentCode pattern
 
@@ -574,8 +601,9 @@ WASM bit-identity). For interactive dragging in the exhibition, `/live/` (`showc
 runs a separate fixed-budget WebGPU vertex-block-descent preview (`docs/live-cloth-plan.md`), paired with
 "Check this pose" to hand any pose back to the certified WASM solver.
 
-**Does a converged round mean the garment fits?** No. It means the pattern is consistent, meets its fit
-contract on the flat, and sews together on the fitted body without gating flags. Make a muslin.
+**Does a converged round mean the garment fits?** No. Read the round's `basis`. A flat round can
+converge with `sim: "not run"`. Request `--sim` or `--stills` to check the simulated garment,
+and `--export` to check the files. Confirm fit with a muslin or a dressed photo.
 
 ---
 
