@@ -23,7 +23,7 @@ export type PoseStatus = {
   /** The fabric the jacket on show is sewn in (materials.ts id). */
   fabric?: string;
   /** Live posing: the pose being walked to (arms, and the trunk's channels), and the solver's pace so far. */
-  live?: { target: [number, number]; targetExtra?: number[]; steps: number; clothSeconds: number; wallSeconds: number; speedMs: number; settling: boolean; rested?: boolean; quiet?: boolean };
+  live?: { target: [number, number]; targetExtra?: number[]; steps: number; clothSeconds: number; wallSeconds: number; speedMs: number; selfContactMm?: number; settling: boolean; rested?: boolean; quiet?: boolean };
   /** The trunk's pose channels (bend, twist, side) the form and this tab's engine both have; absent otherwise. */
   channels?: { name: string; values: number[]; base: number }[];
   /** The channels' values on show, in `channels` order. */
@@ -119,15 +119,19 @@ function sampleMove(from: Float32Array, to: Float32Array, samples: Float32Array 
 async function readOpening(base: number): Promise<Sewn | null> {
   try {
     const stem = `${OPENING}-${base}-${base}`;
-    const [head, packed] = await Promise.all([
+    const [record, packed] = await Promise.all([
       fetch(stem + ".json").then(r => (r.ok ? r.json() : null)),
       fetch(stem + ".bin.gz").then(r => (r.ok && r.body ? r.body : null)),
     ]);
-    if (!packed || head?.schema !== "ftx-pose-opening/1" || head.cloth !== undefined ||
+    if (!record || !packed) return null;
+    const { metadata_sha256, ...head } = record;
+    const sha = async (data: BufferSource) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+      b => b.toString(16).padStart(2, "0")).join("");
+    if (head.schema !== "ftx-pose-opening/1" || head.cloth !== undefined ||
+        await sha(new TextEncoder().encode(JSON.stringify(head))) !== metadata_sha256 ||
         head.left !== base || head.right !== base || canonical(head.settings) !== canonical(SETTINGS)) return null;
     const bytes = await new Response(packed.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    if (Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") !== head.replay_sha256) return null;
+    if (await sha(bytes) !== head.replay_sha256) return null;
     const { cloth, flat, frames, triangles } = head.counts as Record<string, number>;
     if ((cloth + flat + frames + triangles) * 4 !== bytes.byteLength || cloth !== head.summary.cloth_vertices * 3 ||
         flat !== head.summary.cloth_vertices * 2 || frames !== head.summary.frames.count * cloth ||
@@ -399,8 +403,12 @@ export default function PoseScene({ onStatus, command }: {
       // A precomputed jacket left behind for another pose is off the form: its pose and warnings go with it, so
       // the readout does not describe a jacket nobody can see (the last live sew's time stays, which is true).
       if (status.precomputed && !settled) Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
-      // Another cloth: the warnings on show were the old cloth's.
-      if (force) status.flags = undefined;
+      // A cloth switch invalidates the previous sew, including its replay and readout.
+      if (force) {
+        opening = null;
+        Object.assign(status, { sewn: undefined, flags: undefined, sewSeconds: undefined, resumed: undefined });
+      }
+      status.fabric = fabric.id;
       Object.assign(status, { phase: "sewing", sewingSince: performance.now(), lines: [], message: undefined });
       publish();
       const own = fabric.id === DEFAULT_MATERIAL.id;
@@ -414,7 +422,6 @@ export default function PoseScene({ onStatus, command }: {
         // The opening's checkpoint in this cloth: the worker resumes that very sew when its engine and inputs match,
         // else sews.
         state: atBase ? `${OPENING}-${key}` : undefined });
-      status.fabric = fabric.id;
       // After the first sew the garment exists: a precomputed final cloth for this pose can go on at once (only
       // in the pattern's own fabric: no other is precomputed).
       standIn = null;
@@ -471,7 +478,7 @@ export default function PoseScene({ onStatus, command }: {
         status.sewn = [reply.left, reply.right];
         const l = status.live!;
         status.live = { ...l, steps: l.steps + 1, clothSeconds: l.clothSeconds + 0.05, wallSeconds: l.wallSeconds + reply.wall,
-          speedMs: reply.speed, settling: reply.settling && reply.id === liveId };
+          speedMs: reply.speed, selfContactMm: reply.selfContactMm, settling: reply.settling && reply.id === liveId };
         publish();
       } else if (reply.type === "rest") {
         if (!target || reply.id !== liveId) return;
@@ -913,7 +920,13 @@ export default function PoseScene({ onStatus, command }: {
         if (left !== status.shown[0] || right !== status.shown[1] || extra.length !== shownExtra.length ||
             extra.some((v, k) => v !== shownExtra[k])) setBody(left, right, extra);
         garment.update(toThree(blend, renderCloth));
-        if (f >= 1) { tween = null; if (target) showGhost(); else if (ghost) { ghost.mesh.visible = false; } }
+        if (f >= 1) {
+          tween = null;
+          if (target) showGhost();
+          else if (ghost) ghost.mesh.visible = false;
+          // A refusal or rest can arrive before the last displayed step reaches its endpoint.
+          publish();
+        }
         dirty = true;
       }
       if (sewn && garment && replay) {

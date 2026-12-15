@@ -153,8 +153,8 @@ export default function PoseRoom() {
             {(() => {
               const m = MATERIALS.find(x => x.id === status.fabric);
               return m ? <p className="pose-note pose-material-says">{m.says}
-                {m.openingSettleLimit && <> At the opening pose, this cloth gets up to {m.openingSettleLimit} extra
-                  settling steps. It must still stay at or below 1 mm/s for three consecutive steps.</>}
+                {m.openingSettleLimit && <> At the opening pose, the solver allows up to {m.openingSettleLimit} settling
+                  steps after the first 36 gravity steps. The cloth must still stay at or below 1 mm/s for three consecutive steps.</>}
               </p> : null;
             })()}
             {status.message && status.phase !== "failed" && <p className="pose-refused" role="alert">{status.message}</p>}
@@ -177,6 +177,9 @@ export default function PoseRoom() {
                     Number.isFinite(status.live.speedMs)
                       ? `fastest cloth point ${(status.live.speedMs * 1000).toFixed(0)} mm/s`
                       : "cloth velocity unavailable")}</dd></div>}
+              {status.live && status.live.steps > 0 && <div><dt>Cloth self-contact during motion</dt><dd>
+                {status.live.selfContactMm == null ? "Unverified by this solver" : `${status.live.selfContactMm} mm contact thickness`}
+              </dd></div>}
               <div><dt>Pose of the jacket</dt><dd>{status.sewn ? `left ${Math.round(status.sewn[0])}° · right ${Math.round(status.sewn[1])}°` : "…"}</dd></div>
               <div><dt>Solver warnings</dt><dd>{status.flags === undefined ? "…" : status.flags.length === 0 ? "None for this drape" :
                 <ul className="pose-flags">{status.flags.map(f => <li key={f}>{f}</li>)}</ul>}</dd></div>
@@ -200,8 +203,8 @@ export default function PoseRoom() {
               starts with the cloth near the form carried along with it and is accepted only after the
               solver&rsquo;s collision checks; it is drawn the moment it is solved, blended into the next over about as
               long as that step took, so the jacket moves continuously at the solver&rsquo;s pace. At the pose the steps
-              go on with the arms still, the cloth swinging and settling, until no point moves faster than 4 mm a
-              second (or after 2 s of cloth time).</li>
+              go on with the arms still until every point stays below 4 mm/s for three consecutive steps
+              or the solver reaches 2 s of settling time.</li>
             <li><b>The trunk bends, turns and leans.</b> The form&rsquo;s spine (five bones from the pelvis to the
               neck) takes a forward bend mostly low in the back, a turn mostly high and a side bend evenly. Each is
               baked every 11° to 15° and the form moves smoothly between those samples, exactly as the solver sees it.</li>
