@@ -35,6 +35,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$OUT_JSON" && ( -e "$OUT_JSON" || -L "$OUT_JSON" ) ]]; then
+  echo "REFUSED: benchmark report already exists at '$OUT_JSON'. Choose a new output path." >&2
+  exit 1
+fi
 if [[ ! -x "$FTX_BIN" ]]; then
   echo "REFUSED: ftx binary not executable at '$FTX_BIN'" >&2
   exit 1
@@ -109,13 +113,20 @@ def draft_garment(g):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return os.path.join(out_dir, "pattern.json"), os.path.join(out_dir, "fit_spec.json")
 
-def check_drape(payload, directory, label):
+with open(os.path.join(work, "ref920.json"), "rb") as measurements:
+    measurements_sha = hashlib.sha256(measurements.read()).hexdigest()
+
+def check_drape(payload, directory, label, pattern):
     if (payload.get("schema") != "ftx-cli/1" or payload.get("command") != "drape"
             or payload.get("ok") is not True or payload.get("exit") != 0):
         raise SystemExit(f"REFUSED: {label} missing successful drape envelope")
     with open(os.path.join(directory, "sim_report.json")) as f:
         saved = json.load(f)
-    for source, report in (("CLI", payload["result"]), ("sim_report.json", saved)):
+    result = payload["result"]
+    if (result.get("out") != directory or saved.get("pattern") != pattern
+            or saved.get("measurements_sha256") != measurements_sha):
+        raise SystemExit(f"REFUSED: {label} output, pattern or measurement identity mismatch")
+    for source, report in (("CLI", result), ("sim_report.json", saved)):
         contact = report.get("self_contact") or {}
         numerical = report.get("numerical") or {}
         # Null means no nearby pair. A signed gap already accounts for both layers' thickness.
@@ -126,17 +137,37 @@ def check_drape(payload, directory, label):
                 or contact.get("audit") != "passed" or contact.get("thickness_mm") != 2):
             raise SystemExit(f"REFUSED: {label} failed {source} gate (settled={report.get('settled')}, "
                              f"numerical={numerical.get('settled')}, gating={report.get('gating')}, contact={contact})")
-    # Read the delivered final positions outside the timed interval.
+    if any(result[key] != saved[key] for key in ("numerical", "self_contact")):
+        raise SystemExit(f"REFUSED: {label} CLI and saved solver reports disagree")
+    # Outside the timed interval, check the native OBJ's one-based triangles and finite v xyz [rgb].
     count = 0
+    faces, used = set(), set()
     with open(os.path.join(directory, "garment.obj")) as f:
-        for line in f:
-            if line.startswith("v "):
-                xyz = line.split()[1:4]
-                if len(xyz) != 3 or not all(math.isfinite(float(x)) for x in xyz):
-                    raise SystemExit(f"REFUSED: {label} invalid garment vertex {count + 1}")
+        for number, line in enumerate(f, 1):
+            fields = line.split()
+            if not fields or fields[0].startswith("#"):
+                continue
+            kind, *values = fields
+            if kind == "v":
+                if len(values) not in (3, 6) or not all(math.isfinite(float(v)) for v in values):
+                    raise SystemExit(f"REFUSED: {label} invalid garment vertex on line {number}")
                 count += 1
-    if not count or count != saved.get("vertices"):
+            elif kind == "f":
+                if len(values) != 3 or not all(v.isascii() and v.isdecimal() for v in values):
+                    raise SystemExit(f"REFUSED: {label} invalid garment face on line {number}")
+                face = tuple(sorted(map(int, values)))
+                if not 1 <= face[0] < face[1] < face[2] <= count or face in faces:
+                    raise SystemExit(f"REFUSED: {label} invalid or duplicate triangle on line {number}")
+                faces.add(face)
+                used.update(face)
+            else:
+                raise SystemExit(f"REFUSED: {label} unexpected garment record on line {number}")
+    if not count or type(saved.get("vertices")) is not int or count != saved["vertices"]:
         raise SystemExit(f"REFUSED: {label} exported {count} of {saved.get('vertices')} garment vertices")
+    if not faces or type(saved.get("faces")) is not int or len(faces) != saved["faces"]:
+        raise SystemExit(f"REFUSED: {label} exported {len(faces)} of {saved.get('faces')} garment faces")
+    if len(used) != count:
+        raise SystemExit(f"REFUSED: {label} {count - len(used)} garment vertices have no face")
 
 results = {}
 for g in garments:
@@ -158,7 +189,10 @@ for g in garments:
         dt = time.monotonic() - t0
         if proc.returncode != 0:
             raise SystemExit(f"REFUSED: {g} run {tag} exited {proc.returncode}: {proc.stderr or proc.stdout}")
-        check_drape(json.loads(proc.stdout), drape_out, f"{g} run {tag}")
+        try:
+            check_drape(json.loads(proc.stdout), drape_out, f"{g} run {tag}", pat)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise SystemExit(f"REFUSED: {g} run {tag} invalid drape output: {error}") from error
         if i >= warmups:
             samples.append(dt)
     xs = sorted(samples)
@@ -185,6 +219,7 @@ report = {
     "commit_sha": commit_sha,
     "ftx_binary_sha256": digest.hexdigest(),
     "anny_model_sha256": model_sha,
+    "measurements_sha256": measurements_sha,
     "hardware_fingerprint": {
         "cpu_model": cpu,
         "logical_cores": os.cpu_count(),
@@ -198,7 +233,7 @@ report = {
 }
 encoded = json.dumps(report, indent=2)
 if out_json:
-    with open(out_json, "w") as f:
+    with open(out_json, "x") as f:
         f.write(encoded + "\n")
 print(encoded)
 PY
