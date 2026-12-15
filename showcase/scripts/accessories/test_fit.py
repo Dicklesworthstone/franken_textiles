@@ -818,6 +818,13 @@ class CostumeFit(unittest.TestCase):
                 packed = {p["id"]: p for p in parts if p["id"].startswith("board_")}
                 self.assertEqual(set(packed), {"board_underlay", "board_gold", "board_silver", "board_stars", "board_button"})
                 self.assertEqual(len(m.parts["board_underlay"]["v"]), 2)
+                collar = d.cloth[d.piece("collar")]
+                for side, board in zip((-1, 1), m.parts["board_underlay"]["v"], strict=True):
+                    # Clearing the mesh by folding up the collar is still a broken board.
+                    self.assertGreater((side * board[:, 0]).min(), (side * collar[:, 0]).max())
+                    ridge = board[:-2].reshape(-1, 4, 3).mean(axis=1)
+                    dx, dz = np.diff(ridge[:, [0, 2]], axis=0).T
+                    self.assertTrue(np.all(np.abs(dz) < np.abs(dx)), "board turns upright")
                 for part in m.document():
                     with self.subTest(source=entry["source"], part=part["id"]):
                         self.assertEqual(packed[part["id"]], part)

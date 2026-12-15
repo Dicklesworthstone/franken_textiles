@@ -3686,12 +3686,17 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
     # nearly invisible on the stage): 34 mm wide, set a little forward of the crest
     length, width = 0.075 * scale, 0.034 * scale
     cloth = fig.d.cloth[fig.d.faces]
+    collar = fig.d.cloth[fig.d.piece("collar")]
     for side in (-1, 1):
         sh = fig.shoulder(side)
+        # Place the button outside the stand and run the full length out towards
+        # the sleeve. Keep the shoulder-height probe clear of the upright collar.
+        reach = 0.008
+        inner = (side * collar[:, 0]).max() + reach
         path = []
         for s in np.linspace(0.0, 1.0, 24):
-            q = np.array([sh[0] - side * length * s, sh[1] - 0.011 * scale, 0.0])
-            near = fig.dressed[(np.abs(fig.dressed[:, 0] - q[0]) < 0.008) & (np.abs(fig.dressed[:, 1] - q[1]) < 0.02)]
+            q = np.array([side * (inner + length * (1 - s)), sh[1] - 0.011 * scale, 0.0])
+            near = fig.dressed[(np.abs(fig.dressed[:, 0] - q[0]) < reach) & (np.abs(fig.dressed[:, 1] - q[1]) < 0.02)]
             q[2] = (near[:, 2].max() if len(near) else sh[2]) + 0.003
             path.append(q)
         path = np.array(path)
