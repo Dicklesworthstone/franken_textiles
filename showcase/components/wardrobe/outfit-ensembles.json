@@ -347,7 +347,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-5e0553a59ec9.json"
+   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-fb1157639b6c.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/generals-tunic/child-5y/outfit/drape-c8cc4c76ce5a",
@@ -379,7 +379,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-dc1c48fb5e10.json"
+   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-9f0af3dba61e.json"
   }
  },
  "dress-tunic": {
@@ -414,7 +414,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-5299ca043760.json"
+   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-663b36fd9e7c.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-129fb5abb380",
@@ -445,17 +445,17 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-0946f5e2acd8.json"
+   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-3114ef61d42a.json"
   }
  },
  "landsknecht": {
   "child-5y": {
-   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-528c379da1c2",
+   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-5a82d59b7fa2",
    "recording": {
-    "sourcePc2Sha256": "7fb2e944f2ffb2c5f0216dfa533e740cacc565cd40855d2ed0f5260bee3b1cfd",
-    "layoutIntegrity": "sha256-3SuwPkFK6Q9cb2xhvKkpERVXBl5DF8R2xE5L+gxH2EE=",
-    "geometryIntegrity": "sha256-EoqRICxmp6H+65gE7TO+bQZGatMT+3PcZIirBsUzs5E=",
-    "rise": "31 mm with arms at 35°"
+    "sourcePc2Sha256": "24d1e86ff394b44d2d92d71a708166c23b8b6822e3a85e5341be7164e37e6360",
+    "layoutIntegrity": "sha256-pkc8gu+j7nJeo4FkUklCvujsZz4jYRI5SLGK68BXa3k=",
+    "geometryIntegrity": "sha256-gV/iOY/KQPrSLmC0mIsPxYZvad1csiTKV+1v+al+cVc=",
+    "rise": "28 mm with arms at 35°"
    },
    "garments": [
     "pluderhose",
@@ -476,7 +476,7 @@
    },
    "head": "smooth",
    "crown": 1.165,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-fc1b7c6129c8.json"
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-bc789a35164b.json"
   }
  },
  "renaissance-dress": {},
@@ -493,7 +493,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-3de5e1380b1c.json",
+   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-6e57cd3552ab.json",
    "head": "smooth",
    "crown": 1.136,
    "cloths": {

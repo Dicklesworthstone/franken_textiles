@@ -175,7 +175,12 @@ def _ostrich(mesh, pid, colour, root, reach, *, length, rise=0.35, droop=0.45, s
     mesh.add(f"{pid}_shaft", "plume", colour, *tube(shaft, np.linspace(0.0022, 0.0007, len(shaft)), 5))
     tangent = np.gradient(shaft, axis=0)
     tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
-    side = np.cross(tangent, up)
+    # the vane lies in the frontal plane, so a plume hanging beside the head shows its full width from the front
+    # (taken square to the vertical, the side vanished where the shaft hangs straight down and the barbs collapsed
+    # into a strand)
+    side = np.cross(tangent, np.array([0.0, 1.0, 0.0]))
+    flat = np.linalg.norm(side, axis=1) < 0.2
+    side[flat] = np.cross(tangent[flat], up)
     side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
     verts, faces = [], []
     for s in np.linspace(0.04, 0.99, stations):
@@ -655,11 +660,13 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
             root = surface(.9, a) + up * 0.004
             # each arches a little out from the beret's side and falls to the shoulder (reaching out level, they
             # stood off the hat like antennae)
+            # both hang mostly down beside the head onto the shoulders, only a little out from the brim (arched up
+            # and out first, they read as antennae even after falling)
             if s_ < 0:  # the yellow falls past the right ear to the shoulder
-                reach, rise, droop = d * 0.6 + back * 0.15 - up * 0.62, 0.5 - 0.08 * j, 0.0
-            else:  # the red rises over the left side first, then cascades down to the shoulder
-                reach, rise, droop = d * 0.62 + back * 0.2 - up * 0.5, 0.78 - 0.12 * j, 0.0
-            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, root, reach, length=(0.29 - 0.04 * j) * big / .15,
+                reach, rise, droop = d * 0.38 + back * 0.1 - up * 0.92, 0.22 - 0.05 * j, 0.0
+            else:  # the red, a little fuller, curls over the left side down to the shoulder
+                reach, rise, droop = d * 0.42 + back * 0.12 - up * 0.88, 0.3 - 0.06 * j, 0.0
+            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, root, reach, length=(0.23 - 0.03 * j) * big / .15,
                      rise=rise, droop=droop, seed=5 + 3 * j + (s_ > 0), stations=44, barbs=4)
     return z0 + crown + 0.12
 
@@ -1044,13 +1051,11 @@ def parade_belt(mesh, fig, *, silver):
         for k, tone in enumerate(("#24212b", "#b72121") if silver else ("#936d32", "#ffde83")):
             row = ring(fig.axis, belt[3+sign*2]+.003, centre + sign*(width*.5-.004-.003*k))
             mesh.add(f"belt_lace_{k}", "cloth" if silver else "bullion", tone, *tube(np.vstack([row, row[0]]), .0014, 5))
-    p = np.r_[fig.axis, centre] + direction(0)*(r[0]+.006)
-    v, f = box((width*1.5, .005, width*1.06))
-    mesh.add("buckle_plate", "brass", "#d9b258", v+p, f)
-    for radius, colour in ((.42, "#8e6329"), (.31, "#f3d88f")):
-        v, f = _disc(width*radius, .003, 24)
-        _place(mesh, f"buckle_relief_{radius}", "bullion", colour, (v, f),
-               p + direction(0)*(.004 if radius > .4 else .006), [1,0,0], [0,0,1], [0,-1,0])
+    # the photos show the woven lace running unbroken across the front: the clasp is a flush panel of the same lace
+    # (a gilt plate with a white boss read as a buckle the photos do not have)
+    p = np.r_[fig.axis, centre] + direction(0)*(r[0]+.004)
+    v, f = box((width*1.2, .003, width*1.02))
+    mesh.add("buckle_plate", "bullion", metal, v+p, f)
 
 
 def brocade(mesh, fig, centre, gold, field="#93404a", plate_theta=0.1):
@@ -2135,7 +2140,8 @@ def pelt(mesh, fig, *, colour, head_colour):
     c = np.array([fig.axis[0], fig.axis[1], fig.neck_z - 0.03])
     r = fig.outer(fig.neck_z - 0.04, n=96)
     roll = []
-    for a in np.linspace(0.45, TAU - 0.45, 40):
+    # as worn in the photo: over the left shoulder and round the back only, the right shoulder bare
+    for a in np.linspace(0.45, math.pi + 0.55, 30):
         k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
         dip = 0.025 * (1 - math.cos(a)) / 2
         roll.append(np.array([c[0], c[1], c[2] - dip]) + direction(a) * (r[k] + 0.018))
@@ -2162,7 +2168,7 @@ def pelt(mesh, fig, *, colour, head_colour):
     half_widths = [.37, .40, .58, .60, .36, .20, .05]
     u = np.linspace(-1., 1., 25)
     rows = []
-    rear = roll[len(roll)//2][1]
+    rear = roll[int(np.argmin([abs(a - math.pi) for a in np.linspace(0.45, math.pi + 0.55, 30)]))][1]  # the back centre
     points = np.vstack((fig.d.body, fig.d.cloth))
     for s in np.union1d(stations, np.linspace(.42, 1., 26)):
         z = fig.neck_z - .052 - (s - .42) * length
@@ -3650,33 +3656,37 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
         sh = fig.shoulder(side)
         path = []
         for s in np.linspace(0.0, 1.0, 24):
-            q = np.array([sh[0] - side * length * s, sh[1] - 0.006 * scale, 0.0])
+            q = np.array([sh[0] - side * length * s, sh[1] - 0.011 * scale, 0.0])
             near = fig.dressed[(np.abs(fig.dressed[:, 0] - q[0]) < 0.008) & (np.abs(fig.dressed[:, 1] - q[1]) < 0.02)]
             q[2] = (near[:, 2].max() if len(near) else sh[2]) + 0.003
             path.append(q)
         path = np.array(path)
         for _ in range(3):
             path[1:-1] = (path[2:] + 2 * path[1:-1] + path[:-2]) / 4
-        across = np.array([0.0, 1.0, 0.0])
+        # tilted 35 deg to face forward and up (lying flat on the crest they were edge-on to the stage's front camera,
+        # where the photo, taken from above, shows them plainly): the back edge raised, the plait's normal forward
+        tilt = math.radians(35.0)
+        across = np.array([0.0, math.cos(tilt), math.sin(tilt)])
+        nrm = np.array([0.0, -math.sin(tilt), math.cos(tilt)])
         lo = [p - across * width / 2 for p in path]
         hi = [p + across * width / 2 for p in path]
-        rows = [np.array([a, b, b + up * 0.003, a + up * 0.003]) for a, b in zip(lo, hi)]
+        rows = [np.array([a, b, b + nrm * 0.003, a + nrm * 0.003]) for a, b in zip(lo, hi)]
         mesh.add("board_underlay", "cloth", underlay, *loft(rows, closed=True, cap_start=True, cap_end=True))
         turns = 3.5
         for i in range(4):
             cord = [p + across * (width * 0.36) * math.sin(TAU * turns * s + i * math.pi / 2)
-                    + up * (0.0062 + 0.0022 * math.cos(TAU * turns * s + i * math.pi / 2))
+                    + nrm * (0.0068 + 0.0024 * math.cos(TAU * turns * s + i * math.pi / 2))
                     for p, s in zip(path, np.linspace(0.0, 1.0, len(path)))]
             mesh.add("board_gold" if i % 2 == 0 else "board_silver", "bullion" if i % 2 == 0 else "silver",
-                     gold if i % 2 == 0 else silver, *tube(cord, 0.0039 * scale, 6))
+                     gold if i % 2 == 0 else silver, *tube(cord, 0.0048 * scale, 6))
         along = (path[-1] - path[0]) / np.linalg.norm(path[-1] - path[0])
         star = [(0.0, 0.0)] + [((0.0062 if k % 2 == 0 else 0.0026) * scale * math.cos(math.pi * k / 4),
                                 (0.0062 if k % 2 == 0 else 0.0026) * scale * math.sin(math.pi * k / 4)) for k in range(9)]
         for t in np.linspace(0.25, 0.55, stars):
-            at = path[int(t * (len(path) - 1))] + up * 0.0105
-            mesh.add("board_stars", "silver", silver, *_slab(star, at, along, across, up, 0.0016))
+            at = path[int(t * (len(path) - 1))] + nrm * 0.0122
+            mesh.add("board_stars", "silver", silver, *_slab(star, at, along, across, nrm, 0.0016))
         v, f = sphere(0.0042 * scale, 5, 10, squash=0.6)
-        mesh.add("board_button", "brass", gold, v + path[-1] + up * 0.009, f)
+        mesh.add("board_button", "brass", gold, v + path[-1] + nrm * 0.01, f)
 
 
 def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):

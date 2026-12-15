@@ -11,12 +11,12 @@
         "tr_back.L"
       ],
       "kind": "girth",
-      "label": "Seat fullness (design ease)",
+      "label": "Seat fullness (design ease: full panes hanging close)",
       "landmark": "hip",
       "target_mm": [
-        200,
-        320,
-        480
+        120.0,
+        175.0,
+        260.0
       ]
     },
     {
@@ -64,7 +64,7 @@
         "waistband/bot_fL",
         "waistband/bot_bL"
       ],
-      "scale": 0.75234,
+      "scale": 0.79403,
       "target_mm": [
         -67.2,
         -28.0,
