@@ -815,7 +815,77 @@ pub fn resume(
     opts: &DrapeOptions,
     state: &DrapeState,
 ) -> Result<Scene, Refusal> {
-    let invalid = |message: String| Refusal::new(RefusalCode::InvalidDocument, message);
+    let (scene, rounds) = restart_scene(pattern, body, opts)?;
+    admit_state(scene, rounds, state)
+}
+
+/// Start a new motion at rest from the last gravity frame of a native fold-up.
+/// PC2 stores unwelded f32 positions. It cannot restore velocity, accelerations or
+/// barrier history. Use [`resume`] with a checkpoint for step-for-step continuation.
+/// Pass the original pattern, body and options. The mesh map identifies sampled
+/// edges and seams, but cannot identify the fabric, wearer or interior rest lengths.
+///
+/// # Errors
+/// The same start, history and contact checks as [`resume`], plus a missing drape
+/// phase, mismatched frame counts or mesh map, or a seam split by the recording.
+pub fn restart_from_cache(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    cache: &crate::point_cache::PointCache<'_>,
+    mesh_map: &Value,
+) -> Result<Scene, Refusal> {
+    let invalid = |message: &str| Refusal::new(RefusalCode::InvalidDocument, message);
+    let frames = &mesh_map["frames"];
+    let count = ["fold", "zip", "sew", "drape"]
+        .iter()
+        .try_fold(0_u64, |n, &phase| n.checked_add(frames[phase].as_u64()?));
+    if count != Some(cache.frames() as u64) || frames["drape"].as_u64() == Some(0) {
+        return Err(invalid("expected a PC2 with a matching final drape phase"));
+    }
+    let (mut scene, rounds) = restart_scene(pattern, body, opts)?;
+    let expected = crate::animation::pattern_mesh_map(&scene.mesh);
+    if cache.points() != scene.weld.len()
+        || expected
+            .as_object()
+            .unwrap()
+            .iter()
+            .any(|(key, value)| mesh_map.get(key) != Some(value))
+    {
+        return Err(invalid(
+            "PC2 or mesh map disagrees with the rebuilt garment",
+        ));
+    }
+    let points = cache.frame(cache.frames() - 1)?;
+    let mut state = DrapeState::checkpoint(&mut scene);
+    for (&w, &point) in scene.weld.iter().zip(&points) {
+        state.x[w] = point;
+    }
+    // Every copy of a welded vertex must agree exactly. Averaging could hide
+    // a torn seam or introduce a new intersection across a narrow gap.
+    if scene
+        .weld
+        .iter()
+        .zip(&points)
+        .any(|(&w, &p)| state.x[w] != p)
+    {
+        return Err(invalid("PC2 final frame separates a welded seam"));
+    }
+    state.v.fill(Vec3::ZERO);
+    state.a = None;
+    state.gravity = Vec3::new(0., 0., -GRAVITY);
+    state.friction_rounds = rounds[1];
+    if let Some(contact) = &mut state.contact {
+        contact.thickness = scene.target_thickness;
+    }
+    admit_state(scene, rounds, &state)
+}
+
+fn restart_scene(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+) -> Result<(Scene, [usize; 2]), Refusal> {
     effective_arm_deg(body)?;
     let material = crate::material::resolve(pattern, opts)?;
     let elastics = elastic_casings(pattern, material.options.elastic_ea)?;
@@ -826,7 +896,7 @@ pub fn resume(
         simulated = casings_at_cut_length(pattern, &elastics);
         &simulated
     };
-    let (mut scene, _) = start_scene(
+    let (scene, _) = start_scene(
         pattern,
         body,
         &material,
@@ -841,6 +911,11 @@ pub fn resume(
              resumed from positions and velocities; sew and drape it from the start",
         ));
     }
+    Ok((scene, material.options.lag_rounds))
+}
+
+fn admit_state(mut scene: Scene, rounds: [usize; 2], state: &DrapeState) -> Result<Scene, Refusal> {
+    let invalid = |message: String| Refusal::new(RefusalCode::InvalidDocument, message);
     let n = scene.solver.x.len();
     if state.x.len() != n || state.v.len() != n || state.a.as_ref().is_some_and(|a| a.len() != n) {
         return Err(invalid(format!(
@@ -862,7 +937,7 @@ pub fn resume(
             "the state holds a non-finite position, velocity, acceleration or gravity",
         ));
     }
-    let most_rounds = material.options.lag_rounds.into_iter().max().unwrap_or(0);
+    let most_rounds = rounds[0].max(rounds[1]);
     if state.friction_rounds > most_rounds {
         return Err(invalid(format!(
             "the state asks for {} friction rounds a step; the options allow at most {most_rounds}",
@@ -2932,8 +3007,7 @@ mod self_contact_tests {
         assert!(opts.validate().is_ok());
     }
 
-    #[test]
-    fn xd85_sewn_band_qualifies_generalized_alpha_rho08_operating_domain() {
+    fn sewn_band(check: impl FnOnce(Pattern, DrapeBody<'_>)) {
         struct Form;
         impl PartFrames for Form {
             fn frame(&self, _: &str) -> Option<crate::start::PartFrame> {
@@ -2992,6 +3066,71 @@ mod self_contact_tests {
             "seams": [{"id": "join", "a": "band/right", "b": "band/left"}]
         }));
 
+        check(pat, body);
+    }
+
+    #[test]
+    fn cache_restart_checks_welds_mesh_phase_and_contact() {
+        use crate::animation::{mesh_map, pc2};
+        use crate::point_cache::PointCache;
+
+        sewn_band(|pat, body| {
+            let opts = DrapeOptions {
+                sew_steps: 4,
+                drape_steps: 6,
+                step: 0.001,
+                ..DrapeOptions::default()
+            };
+            let run = drape(&pat, &json!({}), &body, &opts, |_| {}).unwrap();
+            let map = mesh_map(&run.scene.mesh, &run.fold);
+            let mut frames = run.fold.frames;
+            let restart = |frames: &[Vec<Vec3>], map: &Value| {
+                let bytes = pc2(frames);
+                let cache = PointCache::read(&bytes).unwrap();
+                restart_from_cache(&pat, &body, &opts, &cache, map)
+            };
+            let scene = restart(&frames, &map).unwrap();
+            let bytes = pc2(&frames);
+            let cache = PointCache::read(&bytes).unwrap();
+            assert_eq!(scene.positions(), cache.frame(cache.frames() - 1).unwrap());
+            assert!(scene.solver.v.iter().all(|v| *v == Vec3::ZERO));
+            assert_eq!(scene.solver.gravity.z, -GRAVITY);
+            assert_eq!(scene.solver.friction_rounds, opts.lag_rounds[1]);
+            assert_eq!(
+                scene.solver.contact.as_ref().unwrap().params.thickness,
+                scene.target_thickness
+            );
+
+            let mut wrong = map.clone();
+            wrong["edges"] = json!({});
+            assert!(restart(&frames, &wrong).is_err());
+            wrong = map.clone();
+            wrong["frames"]["drape"] = json!(0);
+            wrong["frames"]["sew"] = json!(10);
+            assert!(restart(&frames, &wrong).is_err());
+            assert!(restart(&frames[1..], &map).is_err());
+            let (a, b) = scene.mesh.pairs[0];
+            frames.last_mut().unwrap()[a].z += 0.0001;
+            let err = restart(&frames, &map).err().unwrap();
+            assert!(err.message.contains("welded seam"));
+            let last = frames.last_mut().unwrap();
+            last[a] = last[b];
+            for p in last {
+                p.x += 0.005;
+            }
+            assert_eq!(
+                restart(&frames, &map).err().unwrap().code,
+                RefusalCode::IntersectingStart
+            );
+        });
+    }
+
+    #[test]
+    fn xd85_sewn_band_qualifies_generalized_alpha_rho08_operating_domain() {
+        sewn_band(check_rho08);
+    }
+
+    fn check_rho08(pat: Pattern, body: DrapeBody<'_>) {
         // 1. Coarse 10 ms step at rho_inf=0.8 retains its honest structured refusal and offers a
         // targeted repair pointing to smaller time steps or lower rho_inf.
         let coarse_err = drape(
