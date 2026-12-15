@@ -70,7 +70,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
     // The younger seated form has a shorter lap. Lift the palms above the trousers.
-    const lap = (side > 0 ? 83 : 80) + (toddler ? 16 : 0);
+    const lap = (side > 0 ? 85 : 82) + (toddler ? 8 : 0);
     const flex = drum ? 130 : raised ? 115 : bent ? 88 : sash ? 84 : seated ? lap : side > 0 ? 10 : 15;
     const cross = raised ? 35 : bent ? 43 : sash ? 46 : seated ? (side > 0 ? 48 : 34) : 0;
     const bend = angle(flex);
@@ -101,14 +101,28 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       // wrist, thumb and end of the cuff stay with the forearm.
       const curl = seated || raised || bent || drum || sash;
       const fingers = hand ? MathUtils.smoothstep(reach, curl ? .153 : .17, curl ? .222 : .235) : 0;
-      const spread = (z - depth) * (1 - (curl ? .59 : .47) * fingers);
-      const length = reach - (curl ? .024 : .01) * fingers;
+      let spread = (z - depth) * (1 - (curl ? .59 : .47) * fingers);
+      let length = reach - (curl ? .024 : .01) * fingers;
+      let outward = (u - ex + f * (handX - u)) * (1 - .22 * fingers) - .019 * fingers;
+      if (seated && hand && reach > .11) {
+        // Turn the palm down from the wrist. Curve the fingers around
+        // the knuckles in the palm frame, keeping their cross sections.
+        const wrist = MathUtils.smoothstep(reach, .11, .17);
+        const roll = angle((side > 0 ? 34 : 23) * wrist);
+        const arc = Math.max(0, reach - .174);
+        const radius = .032, theta = arc / radius;
+        const offset = handX - ex + .009 + .19 * arc;
+        const normal = (radius + offset) * Math.cos(theta) - radius - .009;
+        const width = (z - depth) * (1 - .41 * wrist);
+        outward = roll.cos * normal - roll.sin * width;
+        spread = roll.sin * normal + roll.cos * width;
+        length = reach - arc + (radius + offset) * Math.sin(theta);
+      }
       const handY = ey - joint.cos * length + joint.sin * spread;
       const handZ = depth + joint.sin * length + joint.cos * spread;
       // Swing the forearm across the lap after flexion, keeping the elbow
       // fixed. Forearm trim and the hand share the same local frame.
       const across = !cross || f === 0 ? straight : f === 1 ? turn : angle(cross * f);
-      const outward = (u - ex + f * (handX - u)) * (1 - .22 * fingers) - .019 * fingers;
       // Bring the elbows forward to clear the tunic over the seated thighs.
       const forward = (sash ? .098 : seated ? (toddler ? .067 : .054) : drum ? .024 : bent ? .057 : 0)
         * MathUtils.smoothstep(shoulder - v, .02, .22);
