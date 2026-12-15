@@ -33,6 +33,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   // dress has its own drape below the sash and an unaltered bodice.
   const waist = seated ? .09 : outfit === "viking" ? .10 : .14;
   const hipTake = zouave ? .19 : seated ? .09 : .105;
+  const belted = outfit === "dress-tunic" || outfit.startsWith("prussian-") || outfit === "hussar-pelisse";
   function silhouette(p: Float32Array, i: number) {
     if (skirt) return;
     const y = (p[i+1] - floor) / height + lower;
@@ -51,6 +52,11 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       p[i+2] -= (p[i+2] - axis * height) * taper * .63;
       // Lower the belt relative to the collar, easing into the legs.
       p[i+1] -= height * .016 * upper * MathUtils.smoothstep(y, .31, .55);
+      if (belted) {
+        // A worn belt hangs lower at the buckle than at the side seams.
+        const front = MathUtils.smoothstep(p[i+2] / height, axis, axis + .095);
+        p[i+1] -= height * .013 * front * (1 - MathUtils.smoothstep(Math.abs(y - .59), .035, .145));
+      }
     }
   }
   const arm = (side: number) => {
@@ -185,6 +191,9 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const draped = part === "cloth" || part.startsWith("applied_");
     const ribbon = part === "bow" || part === "bow_selvedge";
     if (skirt && !sleeves && !legs && !ribbon) return;
+    const shako = part.startsWith("shako_") || part === "peak" || part === "peak_binding";
+    const fez = outfit === "zouave" && part.startsWith("fez");
+    const bonnet = outfit === "landsknecht" && part.startsWith("bonnet_");
     if (outfit === "prussian-tunic" && !toddler && part === "cloth" && panels) {
       // Below the last fastening the older cut splays out by about 9° on
       // each side. Swing the fronts in under the belt, fading to zero at
@@ -224,6 +233,29 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         continue;
       }
       const x = points[i] / height, y = (points[i+1] - floor) / height, z = points[i+2] / height;
+      // Shape the hat, binding, plume and insignia in the same local frame.
+      // The arched shako front rises above the peak, with a wider bell on
+      // the hussar. Leave the hatband's fit over the form intact.
+      if (shako) {
+        const bell = outfit === "hussar-dolman";
+        const rise = MathUtils.smoothstep(y, .935, bell ? 1.08 : 1.03);
+        const arch = 1 - Math.min(1, (x / .09) ** 2);
+        const front = MathUtils.smoothstep(z, .065, .155);
+        points[i] += height * x * (bell ? .1 + .14 * rise : .045);
+        // Carry the crown's arc through to the back, tapering just the visor.
+        points[i+1] += height * (.011 * arch * front - .003 * (1 - arch) + rise * (.018 * arch - .008));
+        continue;
+      }
+      if (fez) {
+        const crown = Math.max(0, y - .935);
+        points[i] += height * (.085 * x + .105 * crown);
+        points[i+1] -= height * (.155 * crown + .055 * x);
+        continue;
+      }
+      if (bonnet) {
+        points[i+1] -= height * .095 * x;
+        continue;
+      }
       if (sleeves && y > .34 && y < .86 && Math.abs(x) > .085) {
         (x < 0 ? left : right)(points, i, Math.abs(x), y, part === "form");
       }
@@ -259,7 +291,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         const wing = MathUtils.smoothstep(Math.abs(x), .008, .079);
         const tail = 1 - MathUtils.smoothstep(y, .54, .59);
         points[i] += height * (.17 * x * wing + .012 * tail);
-        points[i+1] += height * ((y - .608) * (.65 * wing * (1 - tail) + .41 * tail));
+        points[i+1] += height * ((y - .608) * (1.05 * wing * (1 - tail) + .41 * tail));
         points[i+2] += height * (.008 * wing + .055 * tail);
       }
       silhouette(points, i);
