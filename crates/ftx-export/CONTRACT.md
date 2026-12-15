@@ -142,6 +142,15 @@ minimum-step limits retain feasible incumbents without claiming continuous-domai
 global optimality, empirical fit, or unavailable uncertainty. Tests: `design_study/adaptive`,
 canonical `validate::raw_point_tests`, and native/portable accepted-body adaptive workflow.
 
+Opt-in `interpolate_fit_bands` intersects the linear endpoint estimates of every explicit fit
+band before proposing an interior alteration. Different endpoints may fail different points;
+no single LOW-to-HIGH crossing is required when a common interval exists. A crossed band's
+nominal target is retained when it lies in that interval, otherwise its midpoint is proposed.
+If another coordinate prevents a common interval, the existing single-target progress step
+remains available. These are proposals only: every actual alteration must pass the complete
+canonical geometry, selected-body and production gates within the same unique-trial budget.
+Nonlinear geometry and missing readings never become interpolated fit evidence.
+
 **Consumer-guided adaptive design** (`design_adaptive.objective: consumer_comparison`, `ftx-ds2`).
 One exact nominated `material_key` and one existing nominal or supported reported-range comparison
 objective guide production polling after the same canonical geometry/body-fit admission. Ordinary comparison constraints,

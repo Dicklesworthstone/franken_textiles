@@ -78,8 +78,9 @@ pub struct Request {
     /// qualification and consume the same unique-trial allowance; no intermediate is admitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polling: Option<Polling>,
-    /// Between polled endpoints on opposite sides of an authored fit band, also evaluate a
-    /// secant estimate of its nominal ease. Every proposal uses the same unique trial budget.
+    /// Between polled endpoints, inspect a common estimated interval of all authored fit bands.
+    /// Prefer a crossed band's nominal ease when it lies inside that interval; otherwise use
+    /// its midpoint. Every proposal is canonically rechecked within the same unique trial budget.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interpolate_fit_bands: bool,
     /// After flat qualification, intersect linear estimates of every declared consumer guard
@@ -1909,7 +1910,7 @@ impl<T> Discovery<'_, '_, '_, T> {
         }
     }
 
-    // A neighbor can bracket a narrow fit band even when neither actual geometry passes. Try
+    // A neighbor can bracket narrow fit bands even when neither actual geometry passes. Try
     // one interior point, spending the same budget and retaining both original trial receipts.
     fn inspect_neighbor(
         &mut self,
@@ -1931,12 +1932,29 @@ impl<T> Discovery<'_, '_, '_, T> {
         }
         let (a, b) = (&self.rows[center], &self.rows[end]);
         // A raw reading obtained solely for seam restoration cannot establish a bracket.
-        a.score()?;
-        b.score()?;
+        if a.score()?.0 == 0.0 || b.score()?.0 == 0.0 {
+            return None;
+        }
+        let (left, right) = (a.raw_fit.value()?, b.raw_fit.value()?);
+        if left.is_empty() || left.len() != right.len() {
+            return None;
+        }
+        let mut common = Some([0.0, 1.0]);
         let mut best = None;
         let mut largest_violation = 0.0;
-        for (left, right) in a.raw_fit.value()?.iter().zip(b.raw_fit.value()?) {
+        for (left, right) in left.iter().zip(right) {
             let (p, q) = (&left.measurement, &right.measurement);
+            if left.id != right.id || p.target_mm != q.target_mm || p.body_mm != q.body_mm {
+                return None;
+            }
+            if let Some(interval) = &mut common
+                && (restrict_segment(interval, p.ease_mm, q.ease_mm, p.target_mm[0], true)
+                    .is_none()
+                    || restrict_segment(interval, p.ease_mm, q.ease_mm, p.target_mm[2], false)
+                        .is_none())
+            {
+                common = None;
+            }
             if !((p.residual_mm < 0.0 && q.residual_mm > 0.0)
                 || (p.residual_mm > 0.0 && q.residual_mm < 0.0))
             {
@@ -1950,7 +1968,21 @@ impl<T> Discovery<'_, '_, '_, T> {
                 best = Some(fraction);
             }
         }
-        segment_point(&self.coordinates[center], &self.coordinates[end], best?)
+        // Different endpoints can fail different points without any one band crossing from LOW
+        // to HIGH. Preserve the original nominal proposal when it satisfies every estimated
+        // band; otherwise the common interval's midpoint gives each bound numerical headroom.
+        // If another variable must move before all bands can agree, retain the original crossed
+        // nominal proposal as a progress step, never as evidence of feasibility.
+        let fraction = if left.len() == 1 {
+            // Keep the single-point secant arithmetic and exact requested coordinate unchanged.
+            best?
+        } else if let Some([lo, hi]) = common {
+            best.filter(|value| (lo..=hi).contains(value))
+                .unwrap_or_else(|| lo + (hi - lo) * 0.5)
+        } else {
+            best?
+        };
+        segment_point(&self.coordinates[center], &self.coordinates[end], fraction)
     }
 
     fn constraint_interpolation(&self, center: usize, end: usize) -> Option<Vec<f64>> {

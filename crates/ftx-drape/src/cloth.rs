@@ -4602,6 +4602,24 @@ impl Solver {
                             }
                         }
                     }
+                    for &(pi, slot_u8) in &vbd.vert_panels[v] {
+                        let p_n = self.model.panel_bending_patches()[pi].v.len();
+                        let ld = 3 * p_n;
+                        let base = 3 * (slot_u8 as usize);
+                        if let Some(mut l) = damping.rayleigh_panel_local(&self.model, pi, &self.x)
+                        {
+                            if !l.psd {
+                                project_psd_translation_free(&mut l.hess, p_n);
+                            }
+                            for r in 0..3 {
+                                gv[r] += l.grad[base + r];
+                                let row = (base + r) * ld + base;
+                                for c in 0..3 {
+                                    hv[r][c] += l.hess[row + c];
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Cached active contact gradient + 3×3 block
@@ -9097,6 +9115,210 @@ mod strategy_and_integrator_tests {
             .step_with_guess(0.01, Some(&x))
             .expect_err("step_with_guess must refuse authored creases under Quadratic bending");
         assert_eq!(err.code, RefusalCode::InvalidDocument);
+    }
+
+    fn vbd_rayleigh_panel_model(normal: bool) -> (ClothModel, Vec<Vec3>) {
+        use ftx_pattern::material_bending::BendingTensor;
+
+        let (rest, triangles) = grid(0.12, 0.08, 5, 4, Vec2::ZERO);
+        let flat = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
+        let mut model = ClothModel::new(
+            rest.clone(),
+            &triangles,
+            Membrane::orthotropic(500.0, 300.0, 0.2, 60.0, 1.0),
+            1e-5,
+            0.15,
+        )
+        .unwrap();
+        let mut law = BendingTensor::new(0.002, 0.005, 0.0004, 0.003).unwrap();
+        if normal {
+            law = law.normal_projected();
+        }
+        model
+            .set_panel_bending(
+                &rest,
+                &triangles,
+                &(0..rest.len()).collect::<Vec<_>>(),
+                &vec![Some(law); triangles.len()],
+            )
+            .unwrap();
+        assert!((0..model.hinges.len()).all(|i| model.hinge_rigidity(i) == 0.0));
+        (model, flat)
+    }
+
+    #[test]
+    fn vbd_colored_sweep_retains_source_panel_rayleigh_force() {
+        for normal in [false, true] {
+            let (model, flat) = vbd_rayleigh_panel_model(normal);
+            let previous: Vec<_> = flat
+                .iter()
+                .map(|p| {
+                    Vec3::new(
+                        p.x,
+                        p.y,
+                        0.7 * p.x * p.x + 0.4 * p.y * p.y - 0.2 * p.x * p.y,
+                    )
+                })
+                .collect();
+            let mut solver = Solver::new(
+                model,
+                flat.clone(),
+                &vec![[true, true, false]; flat.len()],
+                Vec3::ZERO,
+            );
+            solver.damping.rayleigh_bending_s = 0.02;
+            let h = 0.01;
+            let damping = DampingStep::build(
+                &solver.model,
+                solver.damping,
+                &previous,
+                h,
+                VelocityMap::ImplicitEuler {
+                    x0: &previous,
+                    inv_h: 1.0 / h,
+                },
+            )
+            .unwrap();
+            let ctx = StepContext::ImplicitEuler {
+                xt: &flat,
+                h,
+                damping: damping.as_ref(),
+            };
+            // Flat rest and its coincident inertial target exert no force. Only the rate
+            // relative to the previous bent state resists this trial flattening. Confirm
+            // a descent direction from potential values, independently of local assembly.
+            let energy = solver.potential_ctx(&flat, ctx).unwrap();
+            assert!(energy > 1e-6);
+            let directional_energy = |scale: f64| {
+                let candidate: Vec<_> = flat
+                    .iter()
+                    .zip(&previous)
+                    .map(|(&p, &old)| p + (old - p) * scale)
+                    .collect();
+                solver.potential_ctx(&candidate, ctx).unwrap()
+            };
+            let fd = (directional_energy(1e-5) - directional_energy(-1e-5)) / 2e-5;
+            assert!(fd < -energy, "normal={normal}: rate derivative {fd}");
+
+            let vbd = VbdStructure::build(&solver.model, &solver.free, 1);
+            let mut dx = vec![Vec3::ZERO; flat.len()];
+            let mut trial = flat.clone();
+            let after = solver
+                .vbd_colored_sweep(
+                    ctx,
+                    &vbd,
+                    energy,
+                    &mut dx,
+                    &mut trial,
+                    &mut SolveReport::default(),
+                )
+                .unwrap();
+            assert!(
+                after < energy * 0.99,
+                "normal={normal}: panel rate force must drive the local sweep: {energy} -> {after}"
+            );
+            assert!(
+                solver
+                    .x
+                    .iter()
+                    .zip(&flat)
+                    .any(|(p, q)| (p.z - q.z).abs() > 1e-6)
+            );
+            for (p, q) in solver.x.iter().zip(&flat) {
+                assert_eq!((p.x, p.y), (q.x, q.y));
+            }
+        }
+    }
+
+    #[test]
+    fn vbd_colored_sweep_uses_source_panel_rayleigh_tangent_for_both_integrators() {
+        for normal in [false, true] {
+            for generalized_alpha in [false, true] {
+                let (model, flat) = vbd_rayleigh_panel_model(normal);
+                let vertex = 2 * 6 + 2;
+                let mut fixed = vec![[true; 3]; flat.len()];
+                fixed[vertex][2] = false;
+                // At flat rest, the bending tangent comes from the independently evaluated
+                // panel energy; the membrane has no first-order out-of-plane stiffness.
+                let bending_energy = |z: f64| {
+                    let mut x = flat.clone();
+                    x[vertex].z = z;
+                    model
+                        .panel_bending_patches()
+                        .iter()
+                        .map(|p| p.energy(&x))
+                        .sum::<f64>()
+                };
+                let delta = 1e-7;
+                let stiffness = (bending_energy(delta) + bending_energy(-delta)
+                    - 2.0 * bending_energy(0.0))
+                    / (delta * delta);
+                assert!(stiffness > 0.0);
+                let mut solver = Solver::new(model, flat.clone(), &fixed, Vec3::ZERO);
+                solver.damping.rayleigh_bending_s = 0.02;
+                let h = 0.01;
+                let drive = 1e-6;
+                let mut xt = flat.clone();
+                xt[vertex].z = drive;
+                let params = GeneralizedAlphaParams::new(0.4).unwrap();
+                let velocity = if generalized_alpha {
+                    VelocityMap::GeneralizedAlpha {
+                        x0: &flat,
+                        v_base: vec![Vec3::ZERO; flat.len()],
+                        c_v: params.elastic_weight() * params.gamma / (params.beta * h),
+                    }
+                } else {
+                    VelocityMap::ImplicitEuler {
+                        x0: &flat,
+                        inv_h: 1.0 / h,
+                    }
+                };
+                let damping =
+                    DampingStep::build(&solver.model, solver.damping, &flat, h, velocity).unwrap();
+                let (ctx, mass_scale, elastic_weight) = if generalized_alpha {
+                    (
+                        StepContext::GeneralizedAlpha {
+                            x0: &flat,
+                            xt: &xt,
+                            h,
+                            params,
+                            damping: damping.as_ref(),
+                        },
+                        params.mass_coeff(h),
+                        params.elastic_weight(),
+                    )
+                } else {
+                    (
+                        StepContext::ImplicitEuler {
+                            xt: &xt,
+                            h,
+                            damping: damping.as_ref(),
+                        },
+                        1.0 / (h * h),
+                        1.0,
+                    )
+                };
+                let inertia = solver.model.mass[vertex] * mass_scale;
+                let expected = inertia * drive
+                    / (inertia
+                        + stiffness * (elastic_weight + solver.damping.rayleigh_bending_s / h));
+                let vbd = VbdStructure::build(&solver.model, &solver.free, 1);
+                let energy = solver.potential_ctx(&flat, ctx).unwrap();
+                let mut dx = vec![Vec3::ZERO; flat.len()];
+                let mut trial = flat.clone();
+                let mut report = SolveReport::default();
+                let after = solver
+                    .vbd_colored_sweep(ctx, &vbd, energy, &mut dx, &mut trial, &mut report)
+                    .unwrap();
+                assert_eq!(report.halvings, 0);
+                assert!(after < energy);
+                assert!(
+                    (solver.x[vertex].z - expected).abs() < expected * 1e-5,
+                    "normal={normal}, generalized_alpha={generalized_alpha}: got {}, expected {expected}",
+                    solver.x[vertex].z
+                );
+            }
+        }
     }
 
     #[test]
