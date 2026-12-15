@@ -10,7 +10,8 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   const depth = toddler ? .056 : .046;
   // Three different shoulder openings occur in the packaged recordings.
   const opening = halfSpan / height > .42 ? 50 : halfSpan / height > .38 ? 45 : 35;
-  const full = outfit.startsWith("zouave") || outfit === "landsknecht";
+  const zouave = outfit.startsWith("zouave");
+  const full = zouave || outfit === "landsknecht";
   const skirt = outfit === "renaissance-dress";
   const seated = outfit === "generals-tunic";
   const angle = (degrees: number) => {
@@ -18,19 +19,54 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     return { sin: Math.sin(r), cos: Math.cos(r) };
   };
   const straight = { sin: 0, cos: 1 };
+  // Keep the inside radius larger than the trouser back's .075 offset
+  // from the younger knee. A tighter turn folds the cloth over itself.
+  const hip = .563, hipRadius = .128, kneeRadius = toddler ? .088 : .072, thigh = toddler ? .025 : .065;
+  const knee = hip - (hipRadius + kneeRadius) * Math.PI / 2 - thigh;
+  const lower = seated ? hip - hipRadius - kneeRadius - knee : 0;
+  const axis = toddler ? .077 : .062;
+
+  // Art direction in fractions of the chart form. Fit the outline by
+  // station, leaving the crown, shoulder line, soles and camera scale alone.
+  // The coat waist and the fullness below it vary independently. In
+  // particular the gathered hose should fall down from the hips. The
+  // dress has its own drape below the sash and an unaltered bodice.
+  const waist = seated ? .09 : outfit === "viking" ? .10 : .14;
+  const hipTake = zouave ? .19 : seated ? .09 : .105;
+  function silhouette(p: Float32Array, i: number) {
+    if (skirt) return;
+    const y = (p[i+1] - floor) / height + lower;
+    if (y >= .806) return;
+    const x = p[i] / height;
+    const upper = 1 - MathUtils.smoothstep(y, .585, .806);
+    const belt = MathUtils.smoothstep(y, .41, .585);
+    const leg = MathUtils.smoothstep(y, .07, .31);
+    const taper = upper * (waist * belt + hipTake * (1 - belt) * leg);
+    // Carry the cuffs inward without flattening the hands. The same
+    // continuous field moves the form, cloth and applied decoration.
+    const lateral = Math.min(Math.abs(x), zouave ? .21 : .17);
+    const stance = seated ? 0 : .019 * (1 - MathUtils.smoothstep(y, .07, .43)) * MathUtils.smoothstep(Math.abs(x), 0, .055);
+    p[i] -= Math.sign(x) * height * (lateral * taper + stance);
+    if (!seated) {
+      p[i+2] -= (p[i+2] - axis * height) * taper * .63;
+      // Lower the belt relative to the collar, easing into the legs.
+      p[i+1] -= height * .016 * upper * MathUtils.smoothstep(y, .31, .55);
+    }
+  }
   const arm = (side: number) => {
     const drum = skirt && side > 0;
+    const sash = outfit === "zouave-turban" && side > 0;
     const raised = outfit === "dress-tunic" && !toddler && side < 0;
     const bent = outfit === "viking" && !toddler && side < 0;
     // Keep room under the younger form's arms and clear the Zouaves'
     // balloon trousers with the inside cuff.
-    const target = drum ? 31 : toddler && outfit.startsWith("zouave") ? 26 : full || skirt ? 21
+    const target = drum ? 31 : zouave ? (toddler ? 26 : 24) : full || skirt ? 21
       : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
     // The younger seated form has a shorter lap. Lift the palms above the trousers.
     const lap = (side > 0 ? 83 : 80) + (toddler ? 16 : 0);
-    const flex = drum ? 130 : raised ? 115 : bent ? 88 : seated ? lap : side > 0 ? 10 : 15;
-    const cross = raised ? 35 : bent ? 43 : seated ? (side > 0 ? 48 : 34) : 0;
+    const flex = drum ? 130 : raised ? 115 : bent ? 88 : sash ? 84 : seated ? lap : side > 0 ? 10 : 15;
+    const cross = raised ? 35 : bent ? 43 : sash ? 46 : seated ? (side > 0 ? 48 : 34) : 0;
     const bend = angle(flex);
     const turn = angle(cross);
     const elbow = angle(target);
@@ -48,7 +84,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       const u = .112 + upper.cos * dx - upper.sin * dy;
       const v = shoulder - upper.cos * dy - upper.sin * dx;
       // The deeper bends need room for both sides of the sleeve at the elbow.
-      const reachOfBend = drum ? .11 : raised ? .09 : .055;
+      const reachOfBend = drum ? .11 : raised || sash ? .09 : .055;
       const f = MathUtils.smoothstep(ey - v, -reachOfBend, reachOfBend);
       const down = inward.cos * (ey - v) + inward.sin * (u - ex);
       const handX = ex + inward.cos * (u - ex) - inward.sin * (ey - v);
@@ -57,7 +93,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       const reach = ey - v + f * (down - (ey - v));
       // Beyond the knuckles, let the fingers curve towards the palm. The
       // wrist, thumb and end of the cuff stay with the forearm.
-      const curl = seated || raised || bent || drum;
+      const curl = seated || raised || bent || drum || sash;
       const fingers = hand ? MathUtils.smoothstep(reach, curl ? .153 : .17, curl ? .222 : .235) : 0;
       const spread = (z - depth) * (1 - (curl ? .59 : .47) * fingers);
       const length = reach - (curl ? .024 : .01) * fingers;
@@ -68,7 +104,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       const across = !cross || f === 0 ? straight : f === 1 ? turn : angle(cross * f);
       const outward = (u - ex + f * (handX - u)) * (1 - .22 * fingers) - .019 * fingers;
       // Bring the elbows forward to clear the tunic over the seated thighs.
-      const forward = (seated ? (toddler ? .067 : .054) : drum ? .024 : bent ? .057 : 0)
+      const forward = (sash ? .098 : seated ? (toddler ? .067 : .054) : drum ? .024 : bent ? .057 : 0)
         * MathUtils.smoothstep(shoulder - v, .02, .22);
       p[i] += side * height * w * (ex - x + across.cos * outward - across.sin * (handZ - depth));
       p[i+1] += height * w * (handY - y);
@@ -83,6 +119,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const p = new Float32Array([side*x*height, floor+y*height, depth*height]);
     const origin = p.slice();
     (side < 0 ? left : right)(p, 0, x, y);
+    silhouette(p, 0);
     return p.map((v, i) => v - origin[i]);
   };
   const near = grip(-1), far = grip(1);
@@ -105,13 +142,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   // A seated leg follows two circular arcs joined by a straight thigh.
   // Integrating the tangent keeps the centre line at its original length
   // and the two soles flat, even at the transition through the knee.
-  // The younger trouser back runs .075 of stature behind the centre
-  // line. A tighter radius than that inverts the inside of the knee.
-  const hip = .563, hipRadius = .128, kneeRadius = toddler ? .088 : .072, thigh = toddler ? .025 : .065;
-  const knee = hip - (hipRadius + kneeRadius) * Math.PI / 2 - thigh;
-  const lower = seated ? hip - hipRadius - kneeRadius - knee : 0;
   function sit(p: Float32Array, i: number, y: number, z: number, cloth: boolean) {
-    const axis = toddler ? .077 : .062;
     let d = hip - y;
     const offset = z - axis;
     if (d <= 0) return;
@@ -153,7 +184,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       /^(sole|shoe|gaiter|boot|stocking|hose|garter|vamp_|quarter_binding|welt|heel_|instep|latchet_edge)/.test(part);
     const draped = part === "cloth" || part.startsWith("applied_");
     const ribbon = part === "bow" || part === "bow_selvedge";
-    if (!sleeves && !legs && !prop && !seated && !ribbon) return;
+    if (skirt && !sleeves && !legs && !ribbon) return;
     if (outfit === "prussian-tunic" && !toddler && part === "cloth" && panels) {
       // Below the last fastening the older cut splays out by about 9° on
       // each side. Swing the fronts in under the belt, fading to zero at
@@ -231,6 +262,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         points[i+1] += height * ((y - .608) * (.65 * wing * (1 - tail) + .41 * tail));
         points[i+2] += height * (.008 * wing + .055 * tail);
       }
+      silhouette(points, i);
     }
   };
   return Object.assign(place, { seatDrop: lower * height });
