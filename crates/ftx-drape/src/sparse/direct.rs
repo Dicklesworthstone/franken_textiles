@@ -56,8 +56,9 @@
 //! operations or their order.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
-use super::Csr;
+use super::{Csr, CsrPattern};
 
 /// Fill-reducing ordering strategy for [`SymbolicLdlt::analyze`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,7 +257,6 @@ impl std::error::Error for LdltError {}
 /// error; [`SymbolicLdlt::analyze`] refuses with a typed error first).
 #[must_use]
 #[allow(clippy::needless_range_loop)] // index-parallel arrays throughout
-#[allow(clippy::too_many_lines)] // one quotient-graph elimination loop; splitting hides invariants
 pub fn amd_order(a: &Csr) -> Vec<usize> {
     assert_eq!(a.nrows(), a.ncols(), "amd_order: matrix must be square");
     let n = a.nrows();
@@ -281,7 +281,16 @@ pub fn amd_order(a: &Csr) -> Vec<usize> {
             }
         }
     }
-    for l in &mut adj {
+    amd_symmetric_graph(adj)
+}
+
+/// The cloth solver already has an undirected vertex graph. It needs no
+/// numerical matrix to order it. Repeated neighbours and loops are allowed.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn amd_symmetric_graph(mut adj: Vec<Vec<usize>>) -> Vec<usize> {
+    let n = adj.len();
+    for (i, l) in adj.iter_mut().enumerate() {
+        l.retain(|&v| v != i);
         l.sort_unstable();
         l.dedup();
     }
@@ -423,8 +432,7 @@ pub struct SymbolicLdlt {
     /// nnz(L) including the unit diagonal.
     nnz_l: usize,
     /// Exact pattern the analysis was computed for (mismatch guard).
-    pat_row_ptr: Vec<usize>,
-    pat_col_idx: Vec<usize>,
+    pattern: Arc<CsrPattern>,
 }
 
 impl SymbolicLdlt {
@@ -465,13 +473,21 @@ impl SymbolicLdlt {
             });
         }
         let n = a.nrows();
-        // Structural symmetry: every (r,c) needs its mirror.
+        // Rows arrive in order, so each mirror search continues where the
+        // previous one stopped. Preserve the first missing (row, column).
+        let mut next = vec![0; n];
         for r in 0..n {
             let (cols, _) = a.row(r);
             for &c in cols {
-                if !a_contains(a, c, r) {
+                let mirror = a.pattern().columns(c);
+                let k = &mut next[c];
+                while *k < mirror.len() && mirror[*k] < r {
+                    *k += 1;
+                }
+                if mirror.get(*k) != Some(&r) {
                     return Err(LdltError::StructurallyAsymmetric { row: r, col: c });
                 }
+                *k += 1;
             }
         }
         assert_eq!(
@@ -541,15 +557,13 @@ impl SymbolicLdlt {
             }
         }
         let nnz_l = n + colstruct.iter().map(Vec::len).sum::<usize>();
-        let (pat_row_ptr, pat_col_idx) = pattern_of(a);
         Ok(SymbolicLdlt {
             n,
             perm,
             iperm,
             snodes,
             nnz_l,
-            pat_row_ptr,
-            pat_col_idx,
+            pattern: Arc::clone(a.pattern()),
         })
     }
 
@@ -601,8 +615,7 @@ impl SymbolicLdlt {
                 field: "zero_pivot_rel must be positive",
             });
         }
-        let (rp, ci) = pattern_of(a);
-        if rp != self.pat_row_ptr || ci != self.pat_col_idx {
+        if a.pattern() != &self.pattern {
             return Err(LdltError::PatternMismatch);
         }
         let n = self.n;
@@ -2261,19 +2274,6 @@ struct FrontWork {
     update_len: usize,
 }
 
-fn pattern_of(a: &Csr) -> (Vec<usize>, Vec<usize>) {
-    let n = a.nrows();
-    let mut row_ptr = Vec::with_capacity(n + 1);
-    let mut col_idx = Vec::with_capacity(a.nnz());
-    row_ptr.push(0);
-    for r in 0..n {
-        let (cols, _) = a.row(r);
-        col_idx.extend_from_slice(cols);
-        row_ptr.push(col_idx.len());
-    }
-    (row_ptr, col_idx)
-}
-
 /// Lower-triangular adjacency in elimination order: for permuted row `i`,
 /// the sorted permuted neighbors `j < i`.
 fn build_lower_adj(a: &Csr, iperm: &[usize]) -> Vec<Vec<usize>> {
@@ -3317,6 +3317,31 @@ mod tests {
     }
 
     #[test]
+    fn mirror_walk_reports_the_first_missing_entry_even_with_empty_rows() {
+        for bits in 0..512 {
+            let mut entries = Coo::new(3, 3);
+            let present = |i: usize| (bits & (1 << i)) != 0;
+            for i in (0..9).filter(|&i| present(i)) {
+                entries.push(i / 3, i % 3, 1.);
+            }
+            let a = entries.assemble();
+            let result = SymbolicLdlt::analyze(&a, DirectOrdering::Natural);
+            let missing = (0..9).find(|&i| present(i) && !present(i % 3 * 3 + i / 3));
+            if let Some(i) = missing {
+                assert_eq!(
+                    result.unwrap_err(),
+                    LdltError::StructurallyAsymmetric {
+                        row: i / 3,
+                        col: i % 3
+                    }
+                );
+            } else {
+                assert!(Arc::ptr_eq(&result.unwrap().pattern, a.pattern()));
+            }
+        }
+    }
+
+    #[test]
     fn symbolic_reuse_rejects_pattern_mismatch() {
         let a = tridiag(10);
         let sym = SymbolicLdlt::analyze(&a, DirectOrdering::Amd).unwrap();
@@ -3329,6 +3354,14 @@ mod tests {
             sym.factor(&b, &LdltOptions::default()).unwrap_err(),
             LdltError::PatternMismatch
         );
+        // An unused trailing column changes the domain, but neither index array.
+        let identity = Csr::identity(2);
+        let sym = SymbolicLdlt::analyze(&identity, DirectOrdering::Natural).unwrap();
+        let wide = Csr::from_parts(2, 3, vec![0, 1, 2], vec![0, 1], vec![1., 1.]);
+        assert!(matches!(
+            sym.factor(&wide, &LdltOptions::default()),
+            Err(LdltError::PatternMismatch)
+        ));
     }
 
     #[test]

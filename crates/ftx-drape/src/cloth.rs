@@ -32,6 +32,7 @@ use crate::par;
 use crate::sparse::advanced::{
     Precond, SteihaugConfig, eisenstat_walker, ilu0_spd_shifted, steihaug_cg,
 };
+use crate::sparse::direct::amd_symmetric_graph;
 use crate::sparse::precond::{PcgFailure, pcg, pcg_matvec, pcg_matvec_inexact_spd};
 use crate::sparse::{
     Coo, Csr, CsrFill, CsrPattern, LdltFactor, LdltOptions, SymbolicLdlt, amd_order,
@@ -1911,32 +1912,66 @@ impl Solver {
         ]
     }
 
-    /// The positions [`Solver::assemble`] pushes before any contact block: every pair of free DOFs of
-    /// each membrane, hinge and elastic, and each free DOF's mass.
-    fn element_blocks_pattern(&self) -> Csr {
-        let mut coo = Coo::new(self.nfree, self.nfree);
-        let mut block = |vs: &[usize]| {
-            let dofs: Vec<usize> = vs
-                .iter()
-                .flat_map(|&v| (0..3).filter_map(move |k| self.free[3 * v + k]))
-                .collect();
-            for &a in &dofs {
-                for &b in &dofs {
-                    coo.push(a, b, 0.0);
-                }
+    // The ordering graph includes pinned vertices. Leave duplicates until
+    // the caller has added the elastic or current contact couplings.
+    fn element_neighbors(&self, split: bool, masks: &[u16]) -> Vec<Vec<usize>> {
+        let mut graph = vec![Vec::new(); self.model.rest.len()];
+        let mut link = |vs: &[usize]| {
+            for &v in vs {
+                graph[v].extend_from_slice(vs);
             }
         };
-        self.model.membranes.iter().for_each(|e| block(&e.v));
-        self.model.hinges.iter().for_each(|h| block(&h.v));
-        self.model
-            .panel_bending_patches()
-            .iter()
-            .for_each(|p| block(&p.v));
-        self.model.elastics.iter().for_each(|e| block(&e.v));
-        for f in self.free.iter().flatten() {
-            coo.push(*f, *f, 0.0);
+        self.model.membranes.iter().for_each(|e| link(&e.v));
+        for (i, h) in self.model.hinges.iter().enumerate() {
+            if !split || self.model.hinge_rigidity(i) != 0.0 {
+                link(&h.v);
+            }
         }
-        coo.assemble()
+        for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
+            let mask = if split {
+                masks.get(i).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            for (ia, &va) in p.v.iter().enumerate() {
+                for (ib, &vb) in p.v.iter().enumerate() {
+                    if mask == 0 || !knit_pair_is_split(mask, ia, ib) {
+                        graph[va].push(vb);
+                    }
+                }
+            }
+        }
+        graph
+    }
+
+    /// Expand each distinct vertex pair once, in free-coordinate order.
+    /// An isolated vertex has only its mass diagonal, no cross-axis entries.
+    fn element_blocks_pattern(&self) -> Csr {
+        let mut graph = self.element_neighbors(false, &[]);
+        for e in &self.model.elastics {
+            for &v in &e.v {
+                graph[v].extend_from_slice(&e.v);
+            }
+        }
+        let mut rows = Vec::with_capacity(self.nfree + 1);
+        let mut cols = Vec::new();
+        rows.push(0);
+        for (v, neighbors) in graph.iter_mut().enumerate() {
+            neighbors.sort_unstable();
+            neighbors.dedup();
+            for &row in self.free[3 * v..3 * v + 3].iter().flatten() {
+                if neighbors.is_empty() {
+                    cols.push(row);
+                } else {
+                    for &w in neighbors.iter() {
+                        cols.extend(self.free[3 * w..3 * w + 3].iter().flatten());
+                    }
+                }
+                rows.push(cols.len());
+            }
+        }
+        let values = vec![0.; cols.len()];
+        Csr::from_parts(self.nfree, self.nfree, rows, cols, values)
     }
 
     fn audit_self_contact(&self) -> Result<(), Refusal> {
@@ -3610,53 +3645,29 @@ impl Solver {
                 std::sync::Arc::new(Vec::new())
             };
             // Order the vertex graph, then expand each free vertex's DOFs in place.
-            let n = self.model.rest.len();
-            let mut vcoo = Coo::new(n, n);
-            let mut link = |vs: &[usize]| {
-                for &a in vs {
-                    for &b in vs {
-                        vcoo.push(a, b, 1.0);
-                    }
-                }
-            };
-            self.model.membranes.iter().for_each(|e| link(&e.v));
-            for (i, h) in self.model.hinges.iter().enumerate() {
-                if !(skip_knit_wings && self.model.hinge_rigidity(i) == 0.0) {
-                    link(&h.v);
-                }
-            }
-            for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
-                let mask = if skip_knit_wings {
-                    split_masks.get(i).copied().unwrap_or(0)
-                } else {
-                    0
-                };
-                for (ia, &va) in p.v.iter().enumerate() {
-                    for (ib, &vb) in p.v.iter().enumerate() {
-                        if mask == 0 || !knit_pair_is_split(mask, ia, ib) {
-                            vcoo.push(va, vb, 1.0);
-                        }
-                    }
-                }
-            }
+            let mut graph = self.element_neighbors(skip_knit_wings, &split_masks);
             if self.dynamic_contact() {
-                // Order the actual contact graph too, not only the rest-mesh adjacency.
+                // Free coordinates of a vertex are contiguous, including after
+                // partial pinning. Visit every row but stage a vertex pair once.
                 let mut vertex = vec![0; self.nfree];
                 for (dof, free) in self.free.iter().enumerate() {
                     if let Some(f) = free {
                         vertex[*f] = dof / 3;
                     }
                 }
+                let mut seen = vec![usize::MAX; graph.len()];
                 for r in 0..a.nrows() {
+                    let v = vertex[r];
                     for &c in a.row(r).0 {
-                        vcoo.push(vertex[r], vertex[c], 1.0);
+                        let w = vertex[c];
+                        if seen[w] != v {
+                            graph[v].push(w);
+                            seen[w] = v;
+                        }
                     }
                 }
             }
-            for i in 0..n {
-                vcoo.push(i, i, 1.0);
-            }
-            let order = amd_order(&vcoo.assemble());
+            let order = amd_symmetric_graph(graph);
             let free = &self.free;
             let perm: Vec<usize> = order
                 .iter()
@@ -7881,6 +7892,32 @@ mod self_contact_tests {
         solver.tol = 1e-7;
         solver.max_newton = 200;
         solver
+    }
+
+    #[test]
+    fn element_pattern_matches_triplets_with_mixed_pins_elastic_and_isolated_mass() {
+        let Solver {
+            mut model, mut x, ..
+        } = layers(false);
+        model.elastics.push(ElasticSegment {
+            v: [1, 4],
+            rest: 0.005,
+            ea: 10.,
+        });
+        model.rest.push(Vec2::ZERO);
+        model.mass.push(0.001);
+        x.push(Vec3::ZERO);
+        let mut fixed = [[false; 3]; 7];
+        fixed[0] = [true; 3];
+        fixed[1][1] = true;
+        fixed[4][0] = true;
+        let s = Solver::new(model, x, &fixed, Vec3::ZERO);
+        let (_, fresh) = s.assemble(&s.x, Some((&s.x, 0.01)), true);
+        let pattern = s.element_blocks_pattern();
+        assert!(pattern.same_structure(&fresh));
+        for row in s.nfree - 3..s.nfree {
+            assert_eq!(pattern.row(row).0, &[row]);
+        }
     }
 
     #[test]
