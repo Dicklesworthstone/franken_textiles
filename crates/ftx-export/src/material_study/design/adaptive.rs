@@ -1978,7 +1978,7 @@ impl<T> Discovery<'_, '_, '_, T> {
             best?
         } else if let Some([lo, hi]) = common {
             best.filter(|value| (lo..=hi).contains(value))
-                .unwrap_or_else(|| lo + (hi - lo) * 0.5)
+                .unwrap_or(lo + (hi - lo) * 0.5)
         } else {
             best?
         };
