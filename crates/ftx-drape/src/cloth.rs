@@ -1736,8 +1736,8 @@ impl Solver {
 
     /// Adds contact with a static body. The cloth must start clear of it (IPC needs an
     /// intersection-free start). Replacing a collider retains source-bound sheet assignments and
-    /// original self-contact crease offsets, but resets friction history. Changed cloth topology
-    /// requires rebinding.
+    /// original self-contact crease offsets. A static replacement resets friction history,
+    /// acceleration and optimizer state. Changed cloth topology requires rebinding.
     ///
     /// # Errors
     /// [`RefusalCode::IntersectingStart`] when some cloth–body gap is not positive, an edge of either
@@ -1813,18 +1813,14 @@ impl Solver {
             contact.retain_self_contact(previous, &self.x)?;
         }
         self.contact = Some(contact);
-        self.symbolic = None;
-        self.pattern = None;
-        self.precond = None;
-        self.element_pattern = self
-            .dynamic_contact()
-            .then(|| self.element_blocks_pattern());
+        self.reset_after_contact_change();
         Ok(self)
     }
 
     /// Enables cloth–cloth contact, with or without a body collider. `params.thickness` is the sum
     /// of the two cloth half-thicknesses; body and self-contact friction remain independent. All
     /// non-incident point–triangle and edge–edge pairs participate, including across separate pieces.
+    /// Enabling a new contact law resets tracked acceleration and optimizer state.
     ///
     /// # Errors
     /// Invalid parameters, non-finite geometry, or [`RefusalCode::IntersectingStart`] when the
@@ -1851,11 +1847,20 @@ impl Solver {
             )
         })?;
         self.contact = Some(contact.with_self_contact_observed(&self.x, params, crossing)?);
+        self.reset_after_contact_change();
+        Ok(())
+    }
+
+    // A discontinuous force change invalidates the old initial acceleration, even on an
+    // unchanged mesh. Continuous body motion refits the collider and keeps its history.
+    fn reset_after_contact_change(&mut self) {
         self.symbolic = None;
         self.pattern = None;
-        self.precond = None;
-        self.element_pattern = Some(self.element_blocks_pattern());
-        Ok(())
+        self.forget_reused_factor();
+        self.reset_acceleration();
+        self.element_pattern = self
+            .dynamic_contact()
+            .then(|| self.element_blocks_pattern());
     }
 
     fn dynamic_contact(&self) -> bool {
@@ -8541,6 +8546,35 @@ mod strategy_and_integrator_tests {
     }
 
     #[test]
+    fn static_collider_swap_starts_from_the_new_contact_force() {
+        let mut sheet = generalized_alpha_contact_sheet();
+        assert!(sheet.step(0.0002).unwrap().converged);
+        let old = sheet.initialized_acceleration().unwrap().to_vec();
+        let contact = sheet.contact.as_ref().unwrap();
+        let params = contact.params;
+        let mut raised = contact.body.clone();
+        let vertices = raised
+            .vertices
+            .iter()
+            .map(|p| *p + Vec3::new(0., 0., 0.0033))
+            .collect();
+        raised.refit_vertices(vertices).unwrap();
+        let mut swapped = sheet.with_contact(raised, params).unwrap();
+        let mut fresh = swapped.clone();
+        fresh.reset_acceleration();
+        let expected = -fresh.nodal_reactions()[0] / fresh.model.mass[0];
+        assert!((expected - old[0]).norm() > 1.);
+        assert!(fresh.step(0.0002).unwrap().converged);
+        assert!(swapped.step(0.0002).unwrap().converged);
+        assert_eq!(swapped.x, fresh.x);
+        assert_eq!(swapped.v, fresh.v);
+        assert_eq!(swapped.acceleration(), fresh.acceleration());
+
+        let rebound = swapped.with_self_contact(params).unwrap();
+        assert!(rebound.initialized_acceleration().is_none());
+    }
+
+    #[test]
     fn generalized_alpha_carried_start_uses_accepted_body_acceleration_and_preserves_resets() {
         let mut actual = generalized_alpha_contact_sheet();
         let near_body: Vec<_> = actual
@@ -10344,6 +10378,15 @@ mod strategy_and_integrator_tests {
             assert!(c.first_intersection(&sf.x).is_none());
             assert!(c.min_gap(&sf.x, 0.1).unwrap() > 0.0);
         }
+        assert!(sf.nedo_runtime.is_some());
+        let mut rebound = sf
+            .with_contact(flat_body_plate(-0.001, 0.5), params)
+            .unwrap();
+        assert!(rebound.nedo_runtime.is_none());
+        assert!(rebound.step(0.01).unwrap().nedo_fixed_budget);
+        assert!(rebound.nedo_runtime.is_some());
+        let rebound = rebound.with_self_contact(params).unwrap();
+        assert!(rebound.nedo_runtime.is_none());
     }
 
     #[test]
