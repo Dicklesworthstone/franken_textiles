@@ -1,13 +1,14 @@
 //! Continue a standing chart outfit through a prescribed seated bend.
-//! cargo run --release -p ftx-drape --example seated -- DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP]
+//! cargo run --release -p ftx-drape --example seated -- DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]]
 //! Steps 1..=48 bend over one second. By default the cloth then settles for up to
-//! another second. A partial run is useful for inspecting the first bad pose.
+//! another second. To continue an interrupted run, give a fresh directory,
+//! the desired last step and the old progress.jsonl. Output covers this segment.
 //! The legs follow the wardrobe chart proxy. No chair, floor or arm motion.
 
 use std::error::Error;
 use std::f64::consts::FRAC_PI_2;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
 use ftx_body::{
@@ -17,16 +18,45 @@ use ftx_body::{
 use ftx_core::{Vec3, det::sin_cos, np::percentile, receipt::sha256_hex};
 use ftx_drape::animation::{ReplayContact, pc2, seam_colours};
 use ftx_drape::motion::{MotionOptions, advance_body_carried};
-use ftx_drape::point_cache::PointCache;
+use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
-use ftx_drape::run::{DrapeBody, DrapeOptions, restart_from_cache};
+use ftx_drape::run::{DrapeBody, DrapeOptions, DrapeState, restart_from_cache};
 use ftx_drape::start::{edge_strain, face_edges};
 use ftx_drape::{ContactParams, material};
 use ftx_pattern::Pattern;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const STEPS: usize = 48;
 const DT: f64 = 1. / STEPS as f64;
+
+// This example always uses implicit Euler, constant barriers and a history-free
+// material. Each completed line holds a whole accepted step, in welded order.
+#[derive(Serialize, Deserialize)]
+struct Progress {
+    source: String,
+    step: usize,
+    x: Vec<Vec3>,
+    v: Vec<Vec3>,
+}
+
+fn latest(input: impl BufRead) -> Result<Progress, Box<dyn Error>> {
+    let mut previous = Vec::new();
+    let mut line = Vec::new();
+    let mut reader = input;
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line)?;
+        if !line.ends_with(b"\n") {
+            if !line.is_empty() {
+                eprintln!("incomplete last checkpoint, reading the previous complete step");
+            }
+            break;
+        }
+        std::mem::swap(&mut previous, &mut line);
+    }
+    Ok(serde_json::from_slice(&previous)?)
+}
 
 // Chart proportions from showcase/components/atelier3d/portrait.ts, in the
 // solver's frame (+z up, -y forwards). Integrate the rotating tangent along
@@ -65,8 +95,11 @@ fn bend(p: Vec3, floor: f64, height: f64, fraction: f64) -> Vec3 {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().collect();
-    if !(5..=6).contains(&args.len()) {
-        return Err("expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP]".into());
+    if !(5..=7).contains(&args.len()) {
+        return Err(
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]]"
+                .into(),
+        );
     }
     let last = match args.get(5) {
         Some(n) => n.to_string_lossy().parse::<usize>()?,
@@ -131,7 +164,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         arm_deg,
         arm_pose: None,
     };
-    let pattern = Pattern::new(serde_json::from_slice(&read("outfit_pattern.json")?)?);
+    let cut = read("outfit_pattern.json")?;
+    let pattern = Pattern::new(serde_json::from_slice(&cut)?);
     let opts = DrapeOptions {
         self_contact: Some(ContactParams {
             thickness: 0.002,
@@ -156,28 +190,65 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("the cloth mass or body offset changed".into());
     }
     let standing = scene.positions();
-    let mesh = &scene.mesh;
-    let edges = face_edges(&mesh.faces);
-    let strain = |x| {
-        let values = edge_strain(x, &mesh.verts2d, &edges);
-        json!({"p05": percentile(&values, 5.), "p95": percentile(&values, 95.)})
-    };
+    let garment = read_obj(&fs::read_to_string(dir.join("garment.obj"))?)?;
+    if garment.triangles != scene.mesh.faces
+        || garment.vertices.len() != standing.len()
+        || garment
+            .vertices
+            .iter()
+            .zip(&standing)
+            .any(|(v, p)| [v.x, v.y, v.z].map(|x| x as f32 as f64) != [p.x, p.y, p.z])
+    {
+        return Err("the cut or PC2 disagrees with the standing garment".into());
+    }
     let moving_body = |vertices: &[Vec3], t| {
         vertices
             .iter()
             .map(|&p| bend(p, floor, height, t))
             .collect::<Vec<_>>()
     };
+    let pc2_hash = sha256_hex(&recording);
+    let source = sha256_hex(&serde_json::to_vec(&(
+        &pc2_hash,
+        sha256_hex(&cut),
+        sha256_hex(&bytes),
+        &inputs.report["assignment_sha256"],
+        arm_deg,
+        STEPS,
+    ))?);
+    let mut start = 0;
+    if let Some(path) = args.get(6) {
+        let saved = latest(BufReader::new(fs::File::open(path)?))?;
+        if saved.source != source
+            || !(1..last).contains(&saved.step)
+            || saved.x.len() != scene.solver.x.len()
+            || saved.v.len() != scene.solver.v.len()
+        {
+            return Err("expected an earlier checkpoint of this chart and cut".into());
+        }
+        start = saved.step;
+        let fraction = start.min(STEPS) as f64 * DT;
+        full.vertices = moving_body(&original.vertices, fraction);
+        let contact = scene.solver.contact.as_mut().ok_or("missing collider")?;
+        contact
+            .body
+            .refit_vertices(moving_body(&skin.vertices, fraction))?;
+        // The next advance audits the restored collider, cloth and self contact
+        // before solving anything. The starting display is checked separately.
+        scene.solver.x = saved.x;
+        scene.solver.v = saved.v;
+    }
     let mut samples = Vec::new();
-    let mut cloth = vec![standing.clone()];
+    let mut cloth = vec![scene.positions()];
     let mut quiet = 0;
-    ReplayContact::new(&full.vertices, &full.triangles)?.check(&standing, &mesh.faces, 0)?;
+    ReplayContact::new(&full.vertices, &full.triangles)?.check(&cloth[0], &scene.mesh.faces, 0)?;
     fs::create_dir(out)?;
+    let mut progress = fs::File::create_new(out.join("progress.jsonl"))?;
     let options = MotionOptions {
         max_step_s: DT,
         ..MotionOptions::default()
     };
-    for i in 1..=last {
+    for i in start + 1..=last {
         let fraction = i.min(STEPS) as f64 * DT;
         let target = moving_body(&skin.vertices, fraction);
         let motion = advance_body_carried(&mut scene.solver, &target, DT, options, 0.1)?;
@@ -193,13 +264,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             let positions: Vec<_> = scene.weld.iter().map(|&w| sample.cloth[w]).collect();
             ReplayContact::new(&display, &full.triangles)?.check(
                 &positions,
-                &mesh.faces,
+                &scene.mesh.faces,
                 cloth.len(),
             )?;
             samples.push(json!({
                 "step": i, "time_s": (i - 1) as f64 * DT + sample.time_s,
                 "max_speed_m_s": sample.max_speed_m_s, "solve": sample.solve,
             }));
+            if cloth.len() >= (MAX_CACHE_BYTES - 32) / (12 * positions.len()) {
+                return Err("motion exceeds PC2 budget, continue in a fresh segment".into());
+            }
             cloth.push(positions);
             quiet = if i > STEPS && sample.max_speed_m_s <= 0.001 {
                 quiet + 1
@@ -208,11 +282,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
         }
         full.vertices = end;
+        let state = DrapeState::checkpoint(&mut scene);
+        let saved = Progress {
+            source: source.clone(),
+            step: i,
+            x: state.x,
+            v: state.v,
+        };
+        writeln!(progress, "{}", serde_json::to_string(&saved)?)?;
         eprintln!("step {i}/{last}, {} accepted samples", samples.len());
         if quiet >= 3 {
             break;
         }
     }
+    let mesh = &scene.mesh;
+    let edges = face_edges(&mesh.faces);
+    let strain = |x| {
+        let values = edge_strain(x, &mesh.verts2d, &edges);
+        json!({"p05": percentile(&values, 5.), "p95": percentile(&values, 95.)})
+    };
     let final_x = cloth.last().unwrap();
     let mut compared = 0;
     let mut changed = 0;
@@ -227,14 +315,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    let mut gating = Vec::new();
+    if last < STEPS {
+        gating.push("partial pose");
+    } else if quiet < 3 {
+        gating.push("fewer than three quiet substeps after the bend");
+    }
+    let contact = scene.solver.contact.as_ref().ok_or("missing collider")?;
     let result = json!({
-        "standing_pc2_sha256": sha256_hex(&recording),
+        "standing_pc2_sha256": pc2_hash, "initial_step": start,
         "source_flags": report["flags"], "source_gating": report["gating"],
         "source_simulation_scope": report["simulation_scope"],
         "standing_edge_strain": strain(&standing), "final_edge_strain": strain(final_x),
         "triangle_edges_above_1mm": compared, "changed_over_20_pct": changed,
         "bend_fraction": last.min(STEPS) as f64 * DT, "quiet_substeps": quiet,
-        "samples_after_standing": samples,
+        "motion_gating": gating, "quiet_speed_m_s": 0.001,
+        "gap_query_range_m": 0.001,
+        "final_nearby_body_gap_m": contact.min_gap(&scene.solver.x, 0.001),
+        "final_nearby_self_gap_m": contact.min_self_gap(&scene.solver.x, 0.001),
+        "samples_after_initial_frame": samples,
         "scope": "At-rest restart, prescribed chart legs and fixed arm pose. No chair, floor, fit or static equilibrium claim.",
     });
     let colours = seam_colours(mesh, pattern.raw()["style"].as_str().unwrap_or(""));
@@ -250,4 +349,48 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::File::create_new(out.join("motion.json"))?
         .write_all(&serde_json::to_vec_pretty(&result)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bend_keeps_the_torso_fixed_and_the_leg_axis_inextensible() {
+        for (height, axis) in [(0.87, 0.077), (1.10, 0.062)] {
+            let floor = -height / 2.;
+            let point = |z: f64| Vec3::new(0.06 * height, -axis * height, floor + height * z);
+            assert_eq!(bend(point(0.), floor, height, 0.), point(0.));
+            for fraction in [DT, 0.5, 1.] {
+                let at = |z| bend(point(z), floor, height, fraction);
+                assert_eq!(at(0.6), point(0.6));
+                assert!(at(0.).y < point(0.).y);
+                assert!((at(0.).y - at(0.1).y).abs() < 1e-12);
+                let mut previous = at(0.);
+                for i in 1..=600 {
+                    let next = at(i as f64 / 1000.);
+                    assert!(((next - previous).norm() - height / 1000.).abs() < 1e-8);
+                    previous = next;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_write_keeps_only_complete_steps() {
+        let state = Progress {
+            source: "test".into(),
+            step: 3,
+            x: vec![Vec3::new(0., 1. / 3., -0.1)],
+            v: vec![Vec3::new(0.04, 0., 0.)],
+        };
+        let line = serde_json::to_string(&state).unwrap();
+        let file = format!("{line}\n{{");
+        let saved = latest(file.as_bytes()).unwrap();
+        assert_eq!(saved.step, 3);
+        assert_eq!(saved.x, state.x);
+        assert_eq!(saved.v, state.v);
+        assert!(latest(line.as_bytes()).is_err());
+        assert!(latest(format!("{line}\n{{}}\n").as_bytes()).is_err());
+    }
 }

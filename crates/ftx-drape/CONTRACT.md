@@ -489,6 +489,22 @@ complete request continues to bind the motion path identity. Omission preserves 
 No turbulence, shielding, thermal convection or measured drag calibration is inferred. See
 `docs/motion-wind.md` for the original JSON and guided authoring workflow.
 
+**Starting motion from a recorded garment.** `run::restart_from_cache` reads the final
+gravity frame in metres from a native PC2 fold-up and its mesh map. It checks the phase
+counts, rebuilt panel ranges, sampled edges, corners, seam indices and exact agreement of
+welded copies before the same contact and material-history checks as `run::resume`.
+This starts a new motion at rest. The PC2 has single-precision positions and cannot restore
+velocities or barrier history. The mesh map alone cannot authenticate the cut or wearer.
+
+The `seated` example checks the two wardrobe chart heights, original body, cut triangulation,
+recorded endpoint, mass and material assignment. It drives only a prescribed leg proxy
+under gravity, with fixed arms and no chair or floor. It checks each accepted cloth sample
+against the displayed body. Its local `progress.jsonl` stores welded positions and velocities
+after complete keyframes for this history-free implicit Euler configuration. Continue into
+a fresh directory. Each segment's `motion.pc2` begins at its own initial step and the
+following frame times are in `motion.json`. Partial poses and insufficient rest are reported
+separately from the source garment's flags. No anatomical, static equilibrium or fit claim.
+
 **Articulated garment continuation.** A material-study motion keyframe may add
 `leg_pose: {posture: "seated" | "squat", fraction: 0..1}` or independent
 `leg_joint_pose: {left_hip_deg, left_knee_deg, left_ankle_deg, right_hip_deg, right_knee_deg, right_ankle_deg[, left_hip_abduction_deg, right_hip_abduction_deg]}`
