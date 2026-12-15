@@ -1149,16 +1149,8 @@ pub fn audit_image(
                 .filter_map(Value::as_str)
             {
                 text_ok(r)?;
-                if let Some(id) = r.strip_prefix("seam:") {
-                    if let Some(s) = doc.seams().iter().find(|s| s.id() == Some(id)) {
-                        for key in ["a", "b"] {
-                            if let Some(side) = s.side_ref(key) {
-                                paths.extend(highlight(layout, side));
-                            }
-                        }
-                    }
-                } else {
-                    paths.extend(highlight(layout, r));
+                if let Ok(reference) = refs::measurement_ref(doc, r) {
+                    paths.extend(highlight(layout, reference));
                 }
             }
             for path in paths {
@@ -1186,7 +1178,7 @@ pub fn audit_image(
         false,
     );
     let title = format!(
-        "T {} S {} M {} | scale basis {} | uppercase stroke labels; exact refs in JSON",
+        "T {} S {} M {} | scale basis {} | uppercase stroke labels | exact refs in JSON",
         report["summary"]["T"],
         report["summary"]["S"],
         report["summary"]["M"],
@@ -1205,7 +1197,7 @@ pub fn audit_image(
     let mut total = 0usize;
     for f in findings {
         let text = format!(
-            "{} [{}/{}] {}",
+            "{} ({}/{}) {}",
             f["id"].as_str().unwrap_or("?"),
             f["class"].as_str().unwrap_or("?"),
             f["severity"].as_str().unwrap_or("?"),
@@ -1426,6 +1418,23 @@ mod tests {
         );
         assert!(highlight(&layout, "missing/e1").is_empty());
     }
+    #[test]
+    fn audit_marks_the_measured_seam_side_only() {
+        let mut doc = document();
+        doc.seams = serde_json::from_value(json!([{"id":"s","a":"p1/e1","b":"p1/e2"}])).unwrap();
+        let report = json!({"schema":"fabric-round0-audit/1","summary":{"T":0,"S":0,"M":1},"scale_basis":{"kind":"NOMINAL"},"findings":[
+            {"id":"F1","class":"M","severity":"error","refs":["seam:s:b"],"message":"Wrong length"}
+        ]});
+        let img = load_png(&audit_image(&doc, &report, None).unwrap()).unwrap();
+        let layout = Layout::new(&doc, None).unwrap();
+        let pixel = |point| {
+            let p = layout.map(&layout.panels[0], point);
+            img.at(p.x.round() as usize, p.y.round() as usize)
+        };
+        assert_eq!(pixel(Vec2::new(80.0, 35.0)), RED);
+        assert_ne!(pixel(Vec2::new(45.0, 10.0)), RED);
+    }
+
     #[test]
     fn malformed_geometry_still_gets_a_text_only_audit_not_a_fake_drawing() {
         let mut doc = document();

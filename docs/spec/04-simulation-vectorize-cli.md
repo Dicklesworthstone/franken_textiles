@@ -1408,6 +1408,10 @@ Piece ids must be unique after renaming.
 
 **Checks:** id defaults to `k{k}`. Refs containing `/` are resolved; other refs are kept as given.
 
+Native input checks (ftx-cnrx) require arrays for any supplied `seams` and `checks`.
+Each check side must be a nonempty array of reference strings. Otherwise a malformed
+declaration could silently become an empty list and both sides would sum to zero.
+
 **Meta:** `meta.annotated = {garment, piece_map, notes, convention: "pieces are the WEARER'S RIGHT, public side up
 (drawn_side L pieces were mirrored)"}`, plus `meta.garment`.
 
@@ -1424,7 +1428,7 @@ Piece ids must be unique after renaming.
 | `PIECE:cA-cB` | straight distance (split at the `-` where both halves are vertex ids) |
 | `PIECE:cA-cB:x` / `:y` | horizontal / vertical span (what AI dimension arrows measure) |
 | `PIECE:width` / `PIECE:height` | outline bounding box |
-| `seam:ID[:a\|:b]` | that seam side (default a) |
+| `seam:ID[:a\|:b]` | that seam side (default a). Native measurement refuses ambiguous IDs and extra or unknown selectors so scale fitting cannot select an arbitrary side or metadata field (ftx-cnrx). |
 
 **Side shorthand** (resolve_side, used by annotate and checks):
 
@@ -1496,6 +1500,13 @@ The audit never emits S; the agent routes style itself.
 | `label_unparseable` | T if the text contains "cut", else M; warn | `metadata or garble, not geometry` |
 
 - **Joins** for inventory are a graph over piece stems built from seams and checks.
+- **Native audit safeguards (ftx-cnrx).** Keep lengths by seam position so repeated or missing IDs
+  cannot replace or suppress a measurement. Flag missing or blank IDs. An explicit `ease_ratio`
+  on a gather counts as a target. Require positive finite targets and ordered positive bands
+  when used. A null seam ratio retains the default from spec 01. An empty band previously
+  passed on equal sides. A zero-length seam side has no usable ratio, including on an
+  untargeted gather. Unresolved seam sides cannot establish a join. For checks, both lists
+  must resolve to positive finite totals before they can establish a join. Invalid declarations are errors.
 - **Summary:** counts of T, S and M excluding info; `ok` = no error-severity finding.
 - **Report:** `{schema: fabric-round0-audit/1, pattern, scale_status (default FITTED), scale_basis, tol_mm, seams
   [rows], labels, findings, summary, suggested_scale?}`. `suggested_scale` appears only when UNSCALED and the consensus

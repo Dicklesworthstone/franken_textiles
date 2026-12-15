@@ -303,6 +303,10 @@ fn degrees(x: f64) -> f64 {
 struct Findings(Vec<Value>);
 
 impl Findings {
+    fn invalid(&mut self, kind: &str, message: String, refs: Vec<Value>) {
+        self.add("T", kind, message, refs, "error", vec![]);
+    }
+
     fn add(
         &mut self,
         class: &str,
@@ -324,6 +328,38 @@ impl Findings {
             f.insert(k.into(), v);
         }
         self.0.push(Value::Object(f));
+    }
+}
+
+// A band takes precedence over the nominal ratio. A point target is a zero-width band.
+fn ratio_bounds(band: Option<&Value>, declared: Option<&Value>) -> Option<(f64, f64)> {
+    let positive = |v: &Value| v.as_f64().filter(|r| r.is_finite() && *r > 0.0);
+    let Some(band) = band else {
+        let r = declared.map_or(Some(1.0), positive)?;
+        return Some((r, r));
+    };
+    let [lo, hi] = band.as_array()?.as_slice() else {
+        return None;
+    };
+    let (lo, hi) = (positive(lo)?, positive(hi)?);
+    (lo <= hi).then_some((lo, hi))
+}
+
+fn invalid_target(
+    band: Option<&Value>,
+    declared: Option<&Value>,
+) -> (&'static str, &'static str, Value) {
+    match band {
+        Some(b) => (
+            "band",
+            "an ordered pair of positive ratios [lo, hi]",
+            json!({"band": b}),
+        ),
+        None => (
+            "ratio",
+            "a positive numeric ratio",
+            json!({"ratio": declared}),
+        ),
     }
 }
 
@@ -357,35 +393,18 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
     let lab = labels
         .filter(|l| !l.is_empty())
         .map(|l| label_consensus(&pattern, l, o.label_tol));
-    let seams: Vec<&Map<String, Value>> = pattern
+    // IDs can be missing or repeated in the very documents being audited.
+    // Keep measurements beside the declaration, never keyed by an unchecked ID.
+    let seams: Vec<_> = pattern
         .seams()
         .iter()
         .map(|s| &s.0)
         .filter(|s| !truthy(s.get("twin_of")))
+        .map(|s| {
+            let sides = ["a", "b"].map(|key| pattern.side_length(s.get(key)?.as_str()?).ok());
+            (s, sides)
+        })
         .collect();
-    let key = |s: &Map<String, Value>| s.get("id").map(Value::to_string);
-    let mut lens: Vec<((String, &str), f64)> = Vec::new();
-    for s in &seams {
-        for k in ["a", "b"] {
-            let Some(r) = s.get(k).and_then(Value::as_str) else {
-                continue;
-            };
-            let Ok(l) = pattern.side_length(r) else {
-                continue;
-            };
-            let Some(id) = key(s) else { continue };
-            match lens.iter_mut().find(|(x, _)| x.0 == id && x.1 == k) {
-                Some(slot) => slot.1 = l,
-                None => lens.push(((id, k), l)),
-            }
-        }
-    }
-    let len_of = |s: &Map<String, Value>, k: &str| -> Option<f64> {
-        let id = key(s)?;
-        lens.iter()
-            .find(|(x, _)| x.0 == id && x.1 == k)
-            .map(|(_, l)| *l)
-    };
     let unscaled = meta.get("scale_status").and_then(Value::as_str) == Some("UNSCALED");
     let lab_scale = lab
         .as_ref()
@@ -404,12 +423,14 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
             json!({"kind": "LABELS", "mm_per_unit": sc, "n_labels": n}),
         )
     } else {
-        let mut ref_len: Vec<f64> = lens
+        let mut ref_len: Vec<f64> = seams
             .iter()
-            .map(|(_, l)| *l)
+            .flat_map(|(_, sides)| *sides)
+            .flatten()
             .filter(|l| l.is_finite() && *l > 0.0)
             .collect();
-        if ref_len.is_empty() {
+        let use_edges = ref_len.is_empty();
+        if use_edges {
             for inst in &pattern.instances {
                 for e in &inst.edges {
                     if let Ok(l) = inst.edge_length(&e.id)
@@ -429,7 +450,7 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
         let mpu = o.median_seam_mm / med;
         let note = format!(
             "median {} ({} units) taken as {} mm",
-            if lens.is_empty() { "edge" } else { "seam side" },
+            if use_edges { "edge" } else { "seam side" },
             py::fixed(med, 1),
             py::fixed(o.median_seam_mm, 0)
         );
@@ -441,8 +462,18 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
     let eq = if unscaled { "-equiv" } else { "" };
 
     let mut seam_rows: Vec<Value> = Vec::new();
-    for s in &seams {
-        let (Some(la), Some(lb)) = (len_of(s, "a"), len_of(s, "b")) else {
+    for (s, sides) in seams {
+        if s.get("id")
+            .and_then(Value::as_str)
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            f.invalid(
+                "structure",
+                "A seam needs a nonempty string ID.".into(),
+                vec![],
+            );
+        }
+        let [Some(la), Some(lb)] = sides else {
             continue;
         };
         let (sa, sb) = (
@@ -451,68 +482,57 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
         );
         let (ta, tb) = (py_str(s.get("a")), py_str(s.get("b")));
         let id = py_str(s.get("id"));
-        let ratio = if lb == 0.0 { f64::INFINITY } else { la / lb };
-        let band = if s.contains_key("ratio_band") {
-            s.get("ratio_band")
-        } else {
-            s.get("band")
-        };
-        let r = s
+        let ratio = la / lb;
+        if !ratio.is_finite() || ratio <= 0.0 {
+            f.invalid(
+                "seam_length",
+                format!("Seam {id} needs two positive lengths with a finite ratio."),
+                vec![sa, sb],
+            );
+            continue;
+        }
+        let band = s
+            .get("ratio_band")
+            .or_else(|| s.get("band"))
+            .filter(|b| !b.is_null());
+        let declared = s
             .get("ratio")
+            .filter(|r| !r.is_null())
             .or_else(|| s.get("ease_ratio"))
-            .and_then(Value::as_f64)
-            .unwrap_or(1.0);
+            .filter(|r| !r.is_null());
         let gather = matches!(
             s.get("kind").and_then(Value::as_str),
             Some("gather" | "gathered")
         );
-        if band.is_none_or(Value::is_null) && gather && !s.contains_key("ratio") {
+        if band.is_none() && gather && declared.is_none() {
             seam_rows.push(json!({"id": s.get("id"), "a": sa, "b": sb, "len_a": la, "len_b": lb, "ratio": ratio,
                                   "expected": "gathered (design ratio, not checked)", "ok": true}));
             continue;
         }
-        let band_raw = band.filter(|b| truthy(Some(b)));
-        let (target, dev_units, expected, lo_hi) = match band_raw {
-            Some(b) => {
-                let parsed = b.as_array().filter(|a| a.len() == 2).and_then(|a| {
-                    let lo = a[0].as_f64()?;
-                    let hi = a[1].as_f64()?;
-                    (lo.is_finite() && hi.is_finite() && lo <= hi).then_some((lo, hi))
-                });
-                let Some((lo, hi)) = parsed else {
-                    seam_rows.push(json!({
-                        "id": s.get("id"), "a": sa, "b": sb,
-                        "len_a": py::round(la, 3), "len_b": py::round(lb, 3),
-                        "len_a_mm": py::round(la * mpu, 1), "len_b_mm": py::round(lb * mpu, 1),
-                        "ratio": py::round(ratio, 4), "expected": {"band": b},
-                        "dev_mm": Value::Null, "dev_pct": Value::Null, "ok": false
-                    }));
-                    f.add(
-                        "T",
-                        "seam_band",
-                        format!("Seam {id}: ratio_band must be an ordered numeric pair [lo, hi]."),
-                        vec![sa, sb],
-                        "error",
-                        vec![],
-                    );
-                    continue;
-                };
-                let target = ratio.clamp(lo, hi);
-                (
-                    target,
-                    la - target * lb,
-                    json!({"band": [lo, hi]}),
-                    Some((lo, hi)),
-                )
-            }
-            None => (r, la - r * lb, json!({"ratio": r}), None),
+        let Some((lo, hi)) = ratio_bounds(band, declared) else {
+            let (kind, reason, expected) = invalid_target(band, declared);
+            seam_rows.push(json!({
+                "id": s.get("id"), "a": sa, "b": sb,
+                "len_a": py::round(la, 3), "len_b": py::round(lb, 3),
+                "len_a_mm": py::round(la * mpu, 1), "len_b_mm": py::round(lb * mpu, 1),
+                "ratio": py::round(ratio, 4), "expected": expected,
+                "dev_mm": Value::Null, "dev_pct": Value::Null, "ok": false
+            }));
+            f.invalid(
+                &format!("seam_{kind}"),
+                format!("Seam {id} needs {reason}."),
+                vec![sa, sb],
+            );
+            continue;
         };
-        let dev_mm = dev_units * mpu;
-        let dev_pct = if target == 0.0 {
-            0.0
+        let target = ratio.clamp(lo, hi);
+        let expected = if band.is_some() {
+            json!({"band": [lo, hi]})
         } else {
-            (ratio / target - 1.0) * 100.0
+            json!({"ratio": target})
         };
+        let dev_mm = (la - target * lb) * mpu;
+        let dev_pct = (ratio / target - 1.0) * 100.0;
         let ok = dev_mm.is_finite() && dev_mm.abs() <= o.tol_mm;
         seam_rows.push(json!({"id": s.get("id"), "a": sa, "b": sb, "len_a": py::round(la, 3),
             "len_b": py::round(lb, 3), "len_a_mm": py::round(la * mpu, 1), "len_b_mm": py::round(lb * mpu, 1),
@@ -522,7 +542,7 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
             continue;
         }
         let word = if dev_mm > 0.0 { "longer" } else { "shorter" };
-        let msg = if let Some((lo, hi)) = lo_hi {
+        let msg = if band.is_some() {
             format!(
                 "Seam {id}: {ta} is {} x {tb}, outside the declared {}-{} band ({} mm{eq} too {} ease). Re-true the curve in the vectors.",
                 py::fixed(ratio, 3),
@@ -531,7 +551,7 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
                 py::fixed(dev_mm.abs(), 0),
                 if dev_mm > 0.0 { "much" } else { "little" }
             )
-        } else if (r - 1.0).abs() < 1e-9 {
+        } else if (target - 1.0).abs() < 1e-9 {
             format!(
                 "Seam {id} does not walk: {ta} is {} mm{eq} {word} than {tb} ({} %). True the seam lengths in the vector pattern, not by regenerating the image.",
                 py::fixed(dev_mm.abs(), 0),
@@ -541,7 +561,7 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
             format!(
                 "Seam {id}: {ta}/{tb} = {} but {} was declared ({} mm{eq} off). Adjust the vector edges.",
                 py::fixed(ratio, 3),
-                py::fixed(r, 3),
+                py::fixed(target, 3),
                 py::fixed(dev_mm.abs(), 0)
             )
         };
@@ -558,74 +578,74 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
         );
     }
 
-    let checks: Vec<Value> = doc
-        .extra
-        .get("checks")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for c in &checks {
+    let checks = match doc.extra.get("checks") {
+        Some(Value::Array(list)) => list.as_slice(),
+        None => &[],
+        Some(_) => {
+            f.invalid("check_ref", "Checks must be a list.".into(), vec![]);
+            &[]
+        }
+    };
+    let mut resolved_checks = Vec::new();
+    for c in checks {
         let sum = |k: &str| -> Result<(f64, Vec<String>), PyError> {
             let list = c.get(k).ok_or_else(|| PyError::Key(k.to_string()))?;
-            let refs: Vec<String> = list
-                .as_array()
-                .map_or_else(Vec::new, |a| a.iter().map(|r| py_str(Some(r))).collect());
+            let list = list.as_array().filter(|a| !a.is_empty()).ok_or_else(|| {
+                PyError::Value(format!("side {k} needs a nonempty list of references"))
+            })?;
+            let mut refs = Vec::with_capacity(list.len());
             let mut total = 0.0;
-            for r in &refs {
+            for item in list {
+                let r = item
+                    .as_str()
+                    .ok_or_else(|| PyError::Value(format!("side {k} needs reference strings")))?;
                 total += measure_ref(&pattern, r)?;
+                refs.push(r.to_string());
+            }
+            if !total.is_finite() || total <= 0.0 {
+                return Err(PyError::Value(format!(
+                    "side {k} must have a positive finite length"
+                )));
             }
             Ok((total, refs))
         };
         let ((la, ra), (lb, rb)) = match sum("a").and_then(|a| sum("b").map(|b| (a, b))) {
             Ok(x) => x,
             Err(e) => {
-                f.add(
-                    "T",
+                f.invalid(
                     "check_ref",
                     format!("Check {}: {e}", py_str(c.get("id"))),
-                    vec![],
-                    "error",
                     vec![],
                 );
                 continue;
             }
         };
-        let ratio = if lb == 0.0 { f64::INFINITY } else { la / lb };
-        let (lo, hi, target) = match c.get("band").filter(|b| truthy(Some(b))) {
-            Some(b) => {
-                let parsed = b.as_array().filter(|a| a.len() == 2).and_then(|a| {
-                    let lo = a[0].as_f64()?;
-                    let hi = a[1].as_f64()?;
-                    (lo.is_finite() && hi.is_finite() && lo <= hi).then_some((lo, hi))
-                });
-                let Some((lo, hi)) = parsed else {
-                    seam_rows.push(json!({
-                        "id": c.get("id"), "a": c.get("a"), "b": c.get("b"),
-                        "len_a": py::round(la, 3), "len_b": py::round(lb, 3),
-                        "ratio": py::round(ratio, 4), "expected": {"band": b},
-                        "dev_mm": Value::Null, "ok": false, "check": true
-                    }));
-                    let refs: Vec<Value> = ra.iter().chain(&rb).map(|r| json!(r)).collect();
-                    f.add(
-                        "T",
-                        "check_band",
-                        format!(
-                            "Check {}: band must be an ordered numeric pair [lo, hi].",
-                            py_str(c.get("id"))
-                        ),
-                        refs,
-                        "error",
-                        vec![],
-                    );
-                    continue;
-                };
-                (lo, hi, ratio.clamp(lo, hi))
-            }
-            None => {
-                let r = c.get("ratio").and_then(Value::as_f64).unwrap_or(1.0);
-                (r, r, r)
-            }
+        let ratio = la / lb;
+        if !ratio.is_finite() || ratio <= 0.0 {
+            f.invalid(
+                "check_ref",
+                format!("Check {} has an undefined ratio.", py_str(c.get("id"))),
+                ra.iter().chain(&rb).map(|r| json!(r)).collect(),
+            );
+            continue;
+        }
+        let band = c.get("band").filter(|b| !b.is_null());
+        let Some((lo, hi)) = ratio_bounds(band, c.get("ratio")) else {
+            let (kind, reason, expected) = invalid_target(band, c.get("ratio"));
+            seam_rows.push(json!({
+                "id": c.get("id"), "a": ra, "b": rb,
+                "len_a": py::round(la, 3), "len_b": py::round(lb, 3),
+                "ratio": py::round(ratio, 4), "expected": expected,
+                "dev_mm": Value::Null, "ok": false, "check": true
+            }));
+            f.invalid(
+                &format!("check_{kind}"),
+                format!("Check {} needs {reason}.", py_str(c.get("id"))),
+                ra.iter().chain(&rb).map(|r| json!(r)).collect(),
+            );
+            continue;
         };
+        let target = ratio.clamp(lo, hi);
         let dev_mm = (la - target * lb) * mpu;
         let ok = dev_mm.is_finite() && dev_mm.abs() <= o.tol_mm;
         seam_rows.push(
@@ -657,6 +677,7 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
                 vec![("dev_mm", json!(py::round(dev_mm, 2)))],
             );
         }
+        resolved_checks.push((ra, rb));
     }
 
     // on-fold pieces: the edges that meet the fold must be square to it
@@ -820,23 +841,28 @@ pub fn audit(doc: &PatternDoc, labels: Option<&[Value]>, o: &AuditOptions) -> Va
         }
     }
     for s in pattern.seams() {
-        let (a, b) = (stem(&py_str(s.0.get("a"))), stem(&py_str(s.0.get("b"))));
+        let [Some(a), Some(b)] = ["a", "b"].map(|key| s.0.get(key)?.as_str()) else {
+            continue;
+        };
+        if !errs.is_empty() && (pattern.side(a).is_err() || pattern.side(b).is_err()) {
+            continue;
+        }
+        let (a, b) = (stem(a), stem(b));
         join(a.clone(), std::slice::from_ref(&b), &mut joined);
         join(b, std::slice::from_ref(&a), &mut joined);
     }
-    for c in &checks {
-        let set = |k: &str| -> Vec<String> {
-            let mut v: Vec<String> = c
-                .get(k)
-                .and_then(Value::as_array)
-                .map_or_else(Vec::new, |a| {
-                    a.iter().map(|r| stem(&py_str(Some(r)))).collect()
-                });
+    for (ra, rb) in resolved_checks {
+        let set = |refs: &[String]| -> Vec<String> {
+            let mut v: Vec<String> = refs
+                .iter()
+                .filter_map(|r| crate::refs::measurement_ref(doc, r).ok())
+                .map(stem)
+                .collect();
             v.sort();
             v.dedup();
             v
         };
-        let (sa, sb) = (set("a"), set("b"));
+        let (sa, sb) = (set(&ra), set(&rb));
         for a in &sa {
             join(a.clone(), &sb, &mut joined);
         }
@@ -1098,8 +1124,137 @@ mod tests {
     }
 
     #[test]
+    fn audit_checks_each_seam_even_if_ids_are_missing_or_repeated() {
+        let mut doc = square_doc();
+        doc.seams = serde_json::from_value(json!([
+            {"a":"p1/e1","b":"p1/e2","ratio":1.5}
+        ]))
+        .unwrap();
+        let report = audit(&doc, None, &AuditOptions::default());
+        assert_eq!(report["summary"]["ok"], false, "{report}");
+        assert_eq!(report["seams"][0]["ok"], false);
+        doc.seams = serde_json::from_value(json!([
+            {"id":"s","a":"p1/e1+e2","b":"p1/e3"},
+            {"id":"s","a":"p1/e3","b":"p1/e4"}
+        ]))
+        .unwrap();
+        let report = audit(&doc, None, &AuditOptions::default());
+        assert_eq!(report["seams"][0]["ratio"], 2.0, "{report}");
+        assert_eq!(report["seams"][1]["ratio"], 1.0);
+    }
+
+    #[test]
+    fn audit_honours_explicit_gather_ease_and_skips_only_unspecified_gathers() {
+        let mut doc = square_doc();
+        doc.seams = serde_json::from_value(json!([
+            {"id":"s","a":"p1/e1","b":"p1/e2","kind":"gather","ratio":null,"ease_ratio":1.5},
+            {"id":"t","a":"p1/e3","b":"p1/e4","kind":"gathered"}
+        ]))
+        .unwrap();
+        let report = audit(&doc, None, &AuditOptions::default());
+        assert_eq!(report["seams"][0]["ok"], false, "{report}");
+        assert_eq!(report["seams"][0]["expected"]["ratio"], 1.5);
+        assert_eq!(report["seams"][1]["ok"], true);
+        assert!(report["seams"][1]["expected"].is_string());
+    }
+
+    #[test]
+    fn zero_length_gathers_and_invalid_point_targets_are_errors() {
+        let mut doc = square_doc();
+        doc.seams = serde_json::from_value(json!([
+            {"id":"s","a":"p1/e1","b":"p1/e2","kind":"gather"},
+            {"id":"t","a":"p1/e3","b":"p1/e4","ratio":"oops"}
+        ]))
+        .unwrap();
+        doc.pieces[0].vertices.insert("c2", Vec2::ZERO);
+        let report = audit(&doc, None, &AuditOptions::default());
+        let findings = report["findings"].as_array().unwrap();
+        for kind in ["seam_length", "seam_ratio"] {
+            assert!(findings.iter().any(|f| f["kind"] == kind), "{report}");
+        }
+    }
+
+    #[test]
+    fn null_seam_ratio_defaults_to_one_and_null_band_overrides_legacy_band() {
+        let mut doc = square_doc();
+        doc.seams = serde_json::from_value(json!([
+            {"id":"s","a":"p1/e1","b":"p1/e2","ratio":null,"ratio_band":null,"band":[1.5,2]}
+        ]))
+        .unwrap();
+        let report = audit(&doc, None, &AuditOptions::default());
+        assert_eq!(report["seams"][0]["ok"], true, "{report}");
+        assert_eq!(report["seams"][0]["expected"]["ratio"], 1.0);
+    }
+
+    #[test]
+    fn audit_does_not_pass_missing_or_undefined_ratio_checks() {
+        let mut doc = square_doc();
+        for checks in [
+            json!({}),
+            json!([{"a":"p1/e1","b":"p1/e2"}]),
+            json!([{"a":[],"b":[]}]),
+            json!([{"a":["p1:c1-c2:y"],"b":["p1:c1-c2:y"]}]),
+            json!([{"a":["p1/e1"],"b":["p1/e2"],"ratio":"bad"}]),
+        ] {
+            doc.extra.insert("checks".into(), checks);
+            let report = audit(&doc, None, &AuditOptions::default());
+            assert_eq!(report["summary"]["ok"], false, "{report}");
+        }
+    }
+
+    #[test]
+    fn an_unresolved_side_cannot_supply_a_sleeves_armhole_partner() {
+        let mut doc = square_doc();
+        doc.pieces[0].role = Some("sleeve".into());
+        let mut front = doc.pieces[0].clone();
+        front.id = "front".into();
+        front.role = Some("bodice_front".into());
+        doc.pieces.push(front);
+        let check_partner = |doc: &PatternDoc, missing: bool| {
+            let report = audit(doc, None, &AuditOptions::default());
+            let findings = report["findings"].as_array().unwrap();
+            assert_eq!(
+                findings.iter().any(|f| f["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no armhole partner")),
+                missing,
+                "{report}"
+            );
+        };
+        for (edge, missing) in [("front/bad", true), ("front/e1", false)] {
+            doc.seams = serde_json::from_value(json!([{"id":"cap","a":"p1/e1","b":edge}])).unwrap();
+            check_partner(&doc, missing);
+            doc.seams = None;
+            doc.extra.insert(
+                "checks".into(),
+                json!([{"id":"cap", "a":["p1/e1"], "b":[edge]}]),
+            );
+            check_partner(&doc, missing);
+            doc.extra.remove("checks");
+        }
+        // A check may refer to a measured edge via a seam local to the front.
+        doc.seams = serde_json::from_value(json!([
+            {"id":"local","a":"front/e1","b":"front/e2"}
+        ]))
+        .unwrap();
+        doc.extra.insert(
+            "checks".into(),
+            json!([{"id":"cap","a":["p1/e1"],"b":["seam:local:b"]}]),
+        );
+        check_partner(&doc, false);
+    }
+
+    #[test]
     fn audit_flags_malformed_or_inverted_ratio_bands_instead_of_silently_passing() {
-        for bad_band in [json!([1.0]), json!(["bad", "bad"]), json!([1.2, 0.8])] {
+        for bad_band in [
+            json!([1.0]),
+            json!(["bad", "bad"]),
+            json!([1.2, 0.8]),
+            json!([]),
+            json!(false),
+            json!([-1, 1]),
+        ] {
             let mut doc = square_doc();
             doc.meta = Some(
                 json!({"scale_status": "FITTED"})

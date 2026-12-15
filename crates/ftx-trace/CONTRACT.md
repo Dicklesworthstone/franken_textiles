@@ -69,12 +69,14 @@ residuals, rms, the 2 % warning) is also stored as `meta.scale_fit`.
 
 **audit** (spec 04 §10.12–10.13). Scale basis FITTED, LABELS (a non-weak consensus) or NOMINAL (the median
 seam side, or instance edge, as 250 mm); findings in the reference's order and words: structure, seam
-mismatch (band, declared ratio, plain walk; gathers unchecked), ratio checks and bad check refs, fold
+mismatch (band, declared ratio, plain walk; only untargeted gathers unchecked), ratio checks and bad check refs, fold
 squareness (Richardson-extrapolated end tangents), declared symmetry (GEOS's discrete Hausdorff distance
 over 41 axis offsets, with `DistanceToPoint`'s alternating segment ends), cut-off pieces, inventory,
 unsewn pieces, no seams, and the label findings. The label consensus is exhaustive RANSAC over the labels'
 implied scales (ties by the smallest log spread; a disjoint group as large makes it weak), the scale the
 geometric median of the winners. Logs, exponentials and angles go through `ftx_core::det`.
+Malformed constraint lists fail annotation. The audit reports missing seam IDs, undefined
+check lengths and invalid targets as errors, even on otherwise matching geometry (ftx-cnrx).
 
 **Parity.** `tests/fixtures/oracle/trace/post.json` (captured by `tools/oracle/capture_tracing.py` from
 drafts the reference traced off its own synthetic test sheets: plain, navy and filled) is reproduced

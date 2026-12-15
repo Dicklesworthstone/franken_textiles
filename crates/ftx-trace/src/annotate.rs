@@ -403,6 +403,17 @@ pub(crate) fn annotate_twins(
     draft: &PatternDoc,
     names: &Names,
 ) -> Result<(PatternDoc, Vec<bool>), String> {
+    if !matches!(names, OValue::Object(_)) {
+        return Err("annotate failed: names.json must be an object".into());
+    }
+    for key in ["seams", "checks"] {
+        if names
+            .get(key)
+            .is_some_and(|v| !matches!(v, OValue::Array(_)))
+        {
+            return Err(format!("annotate failed: {key} must be a list"));
+        }
+    }
     let mut data = draft.clone();
     let mut twins: Vec<bool> = Vec::new();
     let specs: Vec<(&str, &OValue)> = names.get("pieces").map(OValue::entries).unwrap_or_default();
@@ -683,14 +694,21 @@ pub(crate) fn annotate_twins(
         };
         let refs = |key: &str| -> Result<Vec<Value>, PyError> {
             let list = c.get(key).ok_or_else(|| PyError::Key(key.to_string()))?;
+            if list.items().is_empty() {
+                return Err(PyError::Value(format!(
+                    "side {key} needs a nonempty list of references"
+                )));
+            }
             list.items()
                 .iter()
                 .map(|r| {
-                    let r = py_str(r);
+                    let r = r.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+                        PyError::Value(format!("side {key} needs nonempty reference strings"))
+                    })?;
                     if r.contains('/') {
-                        resolve_side(&data, &r, &piece_map, &edge_maps).map(|x| Value::String(x.0))
+                        resolve_side(&data, r, &piece_map, &edge_maps).map(|x| Value::String(x.0))
                     } else {
-                        Ok(Value::String(r))
+                        Ok(Value::String(r.into()))
                     }
                 })
                 .collect()
@@ -764,6 +782,21 @@ mod tests {
             }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn annotation_does_not_drop_malformed_constraint_lists() {
+        for names in [
+            json!([]),
+            json!({"seams":{"a":"p1/e1","b":"p1/e2"}}),
+            json!({"checks":false}),
+            json!({"checks":[{"a":"p1/e1","b":"p1/e2"}]}),
+            json!({"checks":[{"a":[],"b":[]}]}),
+            json!({"checks":[{"a":[7],"b":["p1/e1"]}]}),
+        ] {
+            let result = annotate(&square_doc(), &Names::from_value(&names));
+            assert!(result.is_err(), "{names}");
+        }
     }
 
     #[test]

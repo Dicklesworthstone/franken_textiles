@@ -283,6 +283,13 @@ evidence that the authored catalog garment is complete or fits a person.
 | Round-0 audit | 04 §10.13 | present | oracle `trace/post`: 18 reports covering every finding kind and scale basis, bit-identical; `ftx audit` also writes `round0_audit.png` with referenced geometry and a complete legend (`trace_review.rs`; deliberate non-OpenCV visual font/sampling exception below; JSON verdicts bit-identical) |
 | Scale-fit | 04 §10.14 | present | oracle `trace/post`: 7 cases incl. a disagreeing pair and refusals, bit-identical; `ftx scale-fit` |
 
+Native exception `ftx-cnrx` for malformed tracing inputs and declared gather ease (spec 04
+§10.10–10.13). Annotation refuses malformed constraint lists. Seam references select only
+`a` or `b` on a unique seam. The review PNG marks the measured side. The audit keeps
+separate measurements even for invalid IDs, checks an explicit
+gather `ease_ratio`, and flags invalid targets and undefined ratios. Covered by
+`ftx-trace` unit tests in `annotate`, `refs`, `review` and `audit`. The pinned fixtures are unchanged.
+
 ## CLI and browser (`ftx-cli`, `ftx-wasm`, spec 04 §11–12)
 
 | Feature | Spec | Status | Fixtures |

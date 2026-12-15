@@ -239,25 +239,26 @@ fn split_pair<'a>(piece: &Piece, s: &'a str) -> Result<(&'a str, &'a str), PyErr
     )))
 }
 
-/// The length (pattern units) of a reference: `INST/eA[+eB]` a seam side as sewn, `PIECE/eA[+eB]` edges as
-/// drawn (fold edges allowed), `PIECE:cA-cB[:x|:y]` a vertex distance or its horizontal / vertical span,
-/// `PIECE:width` / `PIECE:height` the outline's bounding box, `seam:ID[:a|:b]` a seam side.
-///
-/// # Errors
-/// The reference's `KeyError` / `ValueError` texts.
-pub fn measure_ref(pattern: &Pattern, r: &str) -> Result<f64, PyError> {
-    let doc = pattern
-        .doc
-        .as_ref()
-        .ok_or_else(|| PyError::Value("the pattern is not a fabric-pattern/1 document".into()))?;
+/// Measurement, inventory and the review image must all use the same seam side.
+pub(crate) fn measurement_ref<'a>(doc: &'a PatternDoc, r: &'a str) -> Result<&'a str, PyError> {
     if let Some(rest) = r.strip_prefix("seam:") {
-        let parts: Vec<&str> = std::iter::once("seam").chain(rest.split(':')).collect();
-        let seam = pattern
-            .seams()
-            .iter()
-            .find(|s| s.0.get("id").and_then(serde_json::Value::as_str) == Some(parts[1]))
-            .ok_or_else(|| PyError::Key(format!("no seam {}", py::repr_str(parts[1]))))?;
-        let key = parts.get(2).copied().unwrap_or("a");
+        let (id, key) = rest.split_once(':').unwrap_or((rest, "a"));
+        if id.trim().is_empty() || !matches!(key, "a" | "b") {
+            return Err(PyError::Value(format!(
+                "cannot parse seam reference {}",
+                py::repr_str(r)
+            )));
+        }
+        let mut matches = doc.seams().iter().filter(|s| s.id() == Some(id));
+        let seam = matches
+            .next()
+            .ok_or_else(|| PyError::Key(format!("no seam {}", py::repr_str(id))))?;
+        if matches.next().is_some() {
+            return Err(PyError::Value(format!(
+                "ambiguous seam {}",
+                py::repr_str(id)
+            )));
+        }
         let side = seam
             .0
             .get(key)
@@ -271,8 +272,23 @@ pub fn measure_ref(pattern: &Pattern, r: &str) -> Result<f64, PyError> {
                 py::repr_str(side)
             )));
         }
-        return measure_ref(pattern, side);
+        return Ok(side);
     }
+    Ok(r)
+}
+
+/// The length (pattern units) of a reference: `INST/eA[+eB]` a seam side as sewn, `PIECE/eA[+eB]` edges as
+/// drawn (fold edges allowed), `PIECE:cA-cB[:x|:y]` a vertex distance or its horizontal / vertical span,
+/// `PIECE:width` / `PIECE:height` the outline's bounding box, `seam:ID[:a|:b]` a seam side.
+///
+/// # Errors
+/// The reference's `KeyError` / `ValueError` texts.
+pub fn measure_ref(pattern: &Pattern, r: &str) -> Result<f64, PyError> {
+    let doc = pattern
+        .doc
+        .as_ref()
+        .ok_or_else(|| PyError::Value("the pattern is not a fabric-pattern/1 document".into()))?;
+    let r = measurement_ref(doc, r)?;
     if let Some((inst_id, path)) = r.split_once('/') {
         let is_piece = doc.pieces.iter().any(|p| p.id == inst_id);
         if pattern.instance(inst_id).is_some() && !is_piece {
@@ -366,11 +382,17 @@ mod tests {
                 }
             ],
             "seams": [
-                {"id": "valid", "a": "front/e0", "b": "front/e2"},
+                {"id": "valid", "a": "front/e0", "b": "front/e1", "note": "front/e2"},
+                {"id": "repeat", "a": "front/e0", "b": "front/e1"},
+                {"id": "repeat", "a": "front/e1", "b": "front/e0"},
                 {"id": "cycle", "a": "seam:cycle:a", "b": "front/e0"}
             ]
         }));
         assert!((measure_ref(&pat, "seam:valid").unwrap() - 100.0).abs() < 1e-12);
+        assert!((measure_ref(&pat, "seam:valid:b").unwrap() - 80.0).abs() < 1e-12);
+        for bad in ["seam:valid:note", "seam:valid:a:b", "seam:repeat"] {
+            assert!(measure_ref(&pat, bad).is_err(), "{bad}");
+        }
         assert!((measure_ref(&pat, "front:width").unwrap() - 100.0).abs() < 1e-12);
         assert!((measure_ref(&pat, "front:height").unwrap() - 80.0).abs() < 1e-12);
         assert!(matches!(
