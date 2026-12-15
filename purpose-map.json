@@ -1,0 +1,128 @@
+{
+  "purpose": "Help makers turn measurements into sewing patterns that join correctly, examine drape and produce usable print, cutting and machine files while keeping fit and safety claims separate.",
+  "sources": [
+    "README.md and FEATURE_PARITY.md",
+    "COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md sections 9, 11, 12, 15 and 19",
+    "docs/spec/01 through 06, web/index.html and showcase/package.json reviewed 2026-12-15",
+    "Owner asked 2026-12-15, priorities unconfirmed"
+  ],
+  "accepted": [
+    "showcase/scripts/render-costume-studies.mjs: the standalone browser capture installs a route in its own Playwright context. The mapped Node package tests import no capture code.",
+    "tools/check_body_starts.cjs: isolated Playwright body-start driver, outside the Node test imports and runner setup.",
+    "tools/check_body_targets.cjs: serves a body-target page script only to its own browser, outside the package tests.",
+    "tools/check_capture_setup.cjs: the capture setup driver supplies its page script to a separate browser.",
+    "tools/check_materials_frontend.cjs: this large standalone lifecycle suite uses DOM and WASM doubles in its own VM. No mapped test imports it or its check_trace_frontend runner.",
+    "tools/check_photo_web.cjs: its date override belongs to a separate photo page. The mapped tests use explicit public API dates.",
+    "tools/check_web.cjs: its Playwright request handlers are local to that script. The Node tests read the staged JS and WASM directly from disk."
+  ],
+  "flows": [
+    {
+      "id": "F1", "priority": "critical", "name": "Draft a chart-size garment with chosen ease",
+      "door": "The staged workbench package run and WebRound downloads",
+      "real_inputs": "92 cm reference chart and the bolero program with a custom chest ease",
+      "effects": "The downloaded measurements, pattern and flat validation reflect that size and ease with the reference gate intact.",
+      "tests": [{
+        "id": "showcase/scripts/workbench-round.test.mjs::test::chart measurements and chosen ease reach the bolero draft",
+        "read_on": "2026-12-15",
+        "proof": {"breaks": ["SIZE", "EASE"], "caught": ["SIZE", "EASE"], "report": "suite-proof/sabotage.json"}
+      }]
+    },
+    {
+      "id": "F2", "priority": "critical", "name": "Recheck a pattern before sewing",
+      "door": "Workbench run with a supplied pattern and fit specification",
+      "real_inputs": "A previously drafted garment with a seam altered on just one side",
+      "effects": "Reopening the original passes. The mismatched seam fails and its residual is reported in the saved validation.",
+      "tests": [{
+        "id": "showcase/scripts/workbench-round.test.mjs::test::rechecking a lengthened front reports both side seam residuals",
+        "read_on": "2026-12-15",
+        "proof": {"breaks": ["STALE", "TOL"], "caught": ["STALE", "TOL"], "report": "suite-proof/sabotage.json"}
+      }]
+    },
+    {
+      "id": "F3", "priority": "critical", "name": "Print a pattern at scale",
+      "door": "Workbench round file downloads",
+      "real_inputs": "A multi-piece bolero tiled on A4 paper",
+      "effects": "Actual PDF pages have A4 dimensions, calibration marks and usable tile joins.",
+      "tests": [{
+        "id": "showcase/scripts/workbench-round.test.mjs::test::the A4 download preserves physical scale and tile joins",
+        "read_on": "2026-12-15",
+        "proof": {"breaks": ["PAPER", "SHORT"], "caught": ["PAPER", "SHORT"], "report": "suite-proof/sabotage.json"}
+      }]
+    },
+    {
+      "id": "F4", "priority": "critical", "name": "Send metric pattern geometry to production",
+      "door": "Workbench round DXF and plotter downloads",
+      "real_inputs": "A chart bolero with a cut-on-fold back and seam allowance",
+      "effects": "Metric DXF blocks and inserts cover all pieces. The unfolded DXF and on-fold plotter hem agree with the flat draft in millimetres.",
+      "tests": [{
+        "id": "showcase/scripts/workbench-round.test.mjs::test::metric DXF and plotter paths carry the drafted back hem",
+        "read_on": "2026-12-15",
+        "proof": {"breaks": ["UNITS", "ROTATE"], "caught": ["UNITS", "ROTATE"], "report": "suite-proof/sabotage.json"}
+      }]
+    },
+    {
+      "id": "F5", "priority": "critical", "name": "Settle a garment on a fitted body with contact",
+      "door": "ftx drape and its solver report",
+      "real_inputs": "Anny public-prior bolero and trousers, material data and welded seams",
+      "effects": "Read settled positions, contact, convergence and residual flags against the G2 criteria.",
+      "tests": [], "gap": "The native G2 benchmark checks both reports and the exported mesh on demand. It needs a pinned model and release binary and is outside the default suite."
+    },
+    {
+      "id": "F6", "priority": "important", "name": "Cut an edited garment from stock",
+      "door": "Cutting studio planCut using the staged roll_job engine",
+      "real_inputs": "Two muslin boleros with an edited chest allowance",
+      "effects": "Marker bounds and used area change and the original marker remains reusable.",
+      "tests": [{
+        "id": "showcase/scripts/cut-handoff.test.mjs::test::a changed draft supplies the cutting geometry and leaves the stock specimen reusable",
+        "read_on": "2026-12-15",
+        "proof": {"breaks": ["STOCK", "CACHE"], "caught": ["STOCK", "CACHE"], "report": "suite-proof/sabotage.json"}
+      }]
+    },
+    {
+      "id": "F7", "priority": "important", "name": "Install and run a native round",
+      "door": "Installed ftx command on PATH", "real_inputs": "A fresh workspace and a reference draft",
+      "effects": "A new complete round is written without modifying the previous one.",
+      "tests": [], "gap": "No clean install and repeated round in the measured build."
+    },
+    {
+      "id": "F8", "priority": "important", "name": "Fit a body to measurements",
+      "door": "Body fitting command or local photo workbench", "real_inputs": "Pinned model and synthetic tape targets",
+      "effects": "Girth and length residuals meet G1, inferred values retain their source.",
+      "tests": [], "gap": "A model fit during the drape does not check recovery of known synthetic tape targets or their source labels."
+    },
+    {
+      "id": "F9", "priority": "important", "name": "Trace and review a scanned sheet",
+      "door": "Local trace workbench", "real_inputs": "Calibrated raster pattern with multiple outlines",
+      "effects": "Reviewed pattern reopens with the correct scale, geometry and warnings.",
+      "tests": [], "gap": "Oracle fixtures alone do not exercise the review handoff."
+    },
+    {
+      "id": "F10", "priority": "important", "name": "Compare textile and thermal scenarios",
+      "door": "Materials workbench", "real_inputs": "Source-bearing catalog selections and a layered assembly",
+      "effects": "Reopen the thermal report with source, uncertainty and layer results preserved.",
+      "tests": [], "gap": "The served thermal exhibit agrees with the native examples. Reopening the exported report still lacks a proven default check."
+    },
+    {
+      "id": "F11", "priority": "important", "name": "Prepare knitting and dyeing instructions",
+      "door": "Knit workbench swatch, export and dye handoff", "real_inputs": "Gauged panel, machine and target colour sequence",
+      "effects": "Read back the stitch graph, machine output and matching yarn instructions with qualification limits.",
+      "tests": [], "gap": "Studio graph tests do not cover the downstream dye and machine handoff."
+    },
+    {
+      "id": "F12", "priority": "important", "name": "Move a dressed model from a saved pose",
+      "door": "Staged WebDrapeSession resume and motion API", "real_inputs": "Published opening pose, body and cloth checkpoint",
+      "effects": "Reopening the sewn checkpoint reproduces the same timed arm lift and cloth positions. A checkpoint away from the sewn pose is refused.",
+      "tests": [{
+        "id": "showcase/scripts/pose-resume.test.mjs::test::reopening the sewn bolero reproduces the arm lift and its final cloth",
+        "read_on": "2026-12-15",
+        "proof": {"breaks": ["CLOCK", "STATE"], "caught": ["CLOCK", "STATE"], "report": "suite-proof/sabotage.json"}
+      }]
+    },
+    {
+      "id": "F13", "priority": "important", "name": "Inspect a costume in motion and on replay",
+      "door": "Served gallery and live WebGPU viewer", "real_inputs": "Baked garments, FTGV stream and NeDO weights",
+      "effects": "Rotating, playing and rewinding show the correct layers, seams, pose and detail without stale frames.",
+      "tests": [], "gap": "Browser rotation and replay checks run separately. The default suite lacks fault verification of the final pixels."
+    }
+  ]
+}

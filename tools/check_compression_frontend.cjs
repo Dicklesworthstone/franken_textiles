@@ -36,6 +36,7 @@ async function workerModule() {
 
 class Element {
   constructor() { this.value = ''; this.files = []; this.children = []; this.handlers = {}; this.checked = false; this.disabled = false; }
+  get selectedOptions() { return this.children.filter(option => option.selected); }
   addEventListener(name, fn) { this.handlers[name] = fn; }
   append(...items) { this.children.push(...items); }
   replaceChildren(...items) { this.children = items; }
@@ -117,11 +118,16 @@ test('stack layer selection uses ordinary bindings and edits cancel stale in-fli
   p.emit({ pattern: {}, pattern_json: '{}', pieces: [], pattern_sha256: 'new' });
   p.e.compressionLayer.value = 'outer'; p.e.compressionLayer.handlers.input();
   assert.equal(p.e.assign.disabled, true);
-  const delay = deferred(); p.e.compressionRequest.files[0].text = () => delay.promise;
+  const delay = deferred();
+  let reading = false;
+  p.e.compressionRequest.files[0].arrayBuffer = () => { reading = true; return delay.promise; };
   const old = p.current(), running = p.e.pressure.onclick();
+  assert.ok(reading, 'the original file read is in flight before changing layers');
   p.e.compressionLayer.value = 'inner'; p.e.compressionLayer.handlers.input(); p.ready();
-  delay.resolve('{"schema":"ftx-compression-stack/1"}'); await running;
+  delay.resolve(new TextEncoder().encode('{"schema":"ftx-compression-stack/1"}').buffer);
+  await running;
   assert.equal(old.dead, true);
   assert.equal(old.messages.filter(m => m.type === 'pressure').length, 1); // earlier completed request only
+  assert.equal(p.current().messages.filter(m => m.type === 'pressure').length, 0);
 });
 

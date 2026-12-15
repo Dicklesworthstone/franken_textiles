@@ -17,6 +17,7 @@ WARMUPS=3
 RUNS=20
 GARMENTS="bolero,trousers"
 OUT_JSON=""
+KEEP_WORK=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -25,8 +26,9 @@ while [[ $# -gt 0 ]]; do
     --runs) RUNS="${2:?missing --runs}"; shift 2 ;;
     --garments) GARMENTS="${2:?missing --garments}"; shift 2 ;;
     --out) OUT_JSON="${2:?missing --out}"; shift 2 ;;
+    --keep-work) KEEP_WORK="${2:?missing --keep-work directory}"; shift 2 ;;
     -h|--help)
-      echo "Usage: $0 [--bin PATH] [--warmups N] [--runs N] [--garments bolero,trousers] [--out BENCH.json]"
+      echo "Usage: $0 [--bin PATH] [--warmups N] [--runs N] [--garments bolero,trousers] [--out BENCH.json] [--keep-work NEW_DIR]"
       exit 0
       ;;
     *) echo "ERROR: unknown option '$1'" >&2; exit 2 ;;
@@ -47,21 +49,27 @@ if [[ "$MODEL_SHA" != "$EXPECTED_ANNY_SHA256" ]]; then
   exit 1
 fi
 
-TMP_WORK="$(mktemp -d)"
-trap 'rm -rf "$TMP_WORK"' EXIT
+if [[ -n "$KEEP_WORK" ]]; then
+  mkdir -- "$KEEP_WORK"
+  TMP_WORK="$KEEP_WORK"
+else
+  TMP_WORK="$(mktemp -d)"
+  trap 'rm -rf "$TMP_WORK"' EXIT
+fi
 
 export FTX_ANNY_MODEL="$ANNY_MODEL"
 "$FTX_BIN" measure reference --stature-mm 920 --age-months 30 --out "$TMP_WORK/ref920.json" >/dev/null
 
 python3 - "$FTX_BIN" "$TMP_WORK" "$WARMUPS" "$RUNS" "$GARMENTS" "$MODEL_SHA" "$OUT_JSON" <<'PY'
-import json, math, os, platform, subprocess, sys, time
+import hashlib, json, math, os, platform, subprocess, sys, time
 
 ftx_bin, work, warmups_s, runs_s, garments_s, model_sha, out_json = sys.argv[1:]
+ftx_bin = os.path.abspath(ftx_bin)
 warmups = int(warmups_s)
 runs = int(runs_s)
 garments = [g.strip() for g in garments_s.split(",") if g.strip()]
-if runs < 1 or warmups < 0:
-    raise SystemExit("REFUSED: --runs must be >= 1 and --warmups >= 0")
+if runs < 1 or warmups < 0 or not garments or len(set(garments)) != len(garments):
+    raise SystemExit("REFUSED: need distinct garments, --runs >= 1 and --warmups >= 0")
 
 def cpu_model():
     if os.path.exists("/proc/cpuinfo"):
@@ -76,6 +84,10 @@ def cpu_model():
 cpu = cpu_model()
 is_m4 = ("Apple M4" in cpu) or (platform.system() == "Darwin" and platform.machine() == "arm64" and "M4" in cpu)
 commit_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+with open(ftx_bin, "rb") as binary:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+        digest.update(chunk)
 
 def percentile(sorted_xs, p):
     if len(sorted_xs) == 1:
@@ -95,11 +107,36 @@ def draft_garment(g):
         raise SystemExit(f"REFUSED: unsupported garment '{g}' (expected bolero or trousers)")
     cmd = [ftx_bin, "draft", prog, "--measurements", os.path.join(work, "ref920.json"), "--out", out_dir]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
-    pat_files = [f for f in os.listdir(out_dir) if f.endswith(".json") and "fit" not in f]
-    fit_files = [f for f in os.listdir(out_dir) if f.endswith(".json") and "fit" in f]
-    pat_path = os.path.join(out_dir, "pattern.json") if os.path.exists(os.path.join(out_dir, "pattern.json")) else os.path.join(out_dir, sorted(pat_files)[0])
-    fit_path = os.path.join(out_dir, "fit_spec.json") if os.path.exists(os.path.join(out_dir, "fit_spec.json")) else (os.path.join(out_dir, sorted(fit_files)[0]) if fit_files else None)
-    return pat_path, fit_path
+    return os.path.join(out_dir, "pattern.json"), os.path.join(out_dir, "fit_spec.json")
+
+def check_drape(payload, directory, label):
+    if (payload.get("schema") != "ftx-cli/1" or payload.get("command") != "drape"
+            or payload.get("ok") is not True or payload.get("exit") != 0):
+        raise SystemExit(f"REFUSED: {label} missing successful drape envelope")
+    with open(os.path.join(directory, "sim_report.json")) as f:
+        saved = json.load(f)
+    for source, report in (("CLI", payload["result"]), ("sim_report.json", saved)):
+        contact = report.get("self_contact") or {}
+        numerical = report.get("numerical") or {}
+        # Null means no nearby pair. A signed gap already accounts for both layers' thickness.
+        gap = contact.get("nearby_min_final_gap_mm", math.nan)
+        if (report.get("settled") is not True or report.get("gating") != []
+                or numerical.get("settled") is not True or contact.get("enabled") is not True
+                or (gap is not None and (type(gap) not in (float, int) or not math.isfinite(gap) or gap <= 0))
+                or contact.get("audit") != "passed" or contact.get("thickness_mm") != 2):
+            raise SystemExit(f"REFUSED: {label} failed {source} gate (settled={report.get('settled')}, "
+                             f"numerical={numerical.get('settled')}, gating={report.get('gating')}, contact={contact})")
+    # Read the delivered final positions outside the timed interval.
+    count = 0
+    with open(os.path.join(directory, "garment.obj")) as f:
+        for line in f:
+            if line.startswith("v "):
+                xyz = line.split()[1:4]
+                if len(xyz) != 3 or not all(math.isfinite(float(x)) for x in xyz):
+                    raise SystemExit(f"REFUSED: {label} invalid garment vertex {count + 1}")
+                count += 1
+    if not count or count != saved.get("vertices"):
+        raise SystemExit(f"REFUSED: {label} exported {count} of {saved.get('vertices')} garment vertices")
 
 results = {}
 for g in garments:
@@ -111,23 +148,17 @@ for g in garments:
         cmd = [
             ftx_bin, "drape", pat,
             "--measurements", os.path.join(work, "ref920.json"),
+            "--fit", fit_spec,
             "--self-contact-mm", "2",
             "--out", drape_out,
             "--json",
         ]
-        if fit_spec:
-            cmd.extend(["--fit", fit_spec])
         t0 = time.monotonic()
         proc = subprocess.run(cmd, capture_output=True, text=True)
         dt = time.monotonic() - t0
         if proc.returncode != 0:
             raise SystemExit(f"REFUSED: {g} run {tag} exited {proc.returncode}: {proc.stderr or proc.stdout}")
-        payload = json.loads(proc.stdout)
-        rep = payload.get("result", payload)
-        gating = rep.get("gating_flags", rep.get("gating", []))
-        settled = rep.get("settled", True)
-        if gating or not settled:
-            raise SystemExit(f"REFUSED: {g} run {tag} failed drape gate (settled={settled}, gating={gating})")
+        check_drape(json.loads(proc.stdout), drape_out, f"{g} run {tag}")
         if i >= warmups:
             samples.append(dt)
     xs = sorted(samples)
@@ -152,6 +183,7 @@ for g in garments:
 report = {
     "schema": "ftx-native-g2-benchmark/1",
     "commit_sha": commit_sha,
+    "ftx_binary_sha256": digest.hexdigest(),
     "anny_model_sha256": model_sha,
     "hardware_fingerprint": {
         "cpu_model": cpu,

@@ -48,10 +48,15 @@ async function runCases(page, fixtureUrl, weightsUrl) {
           net.step();
           const out = await net.read();
           const ref = step.expected_update.flat();
+          if (!ref.length || ref.length !== c.num_verts * 3 || out.update.length !== ref.length ||
+              out.logScale.length !== 3 || step.expected_log_scale.length !== 3) {
+            throw Error(`${m.id}/${c.name} step ${s} has incomplete update or log-scale data`);
+          }
           let worst = 0, worstAt = -1, scale = 0;
           for (let k = 0; k < ref.length; k++) scale = Math.max(scale, Math.abs(ref[k]));
           for (let k = 0; k < ref.length; k++) {
             const e = Math.abs(out.update[k] - ref[k]);
+            if (!Number.isFinite(e)) throw Error(`${m.id}/${c.name} step ${s} has invalid update component ${k}`);
             if (e > worst) { worst = e; worstAt = k; }
           }
           const lsErr = Math.max(...out.logScale.map((v, a) => Math.abs(v - step.expected_log_scale[a])));

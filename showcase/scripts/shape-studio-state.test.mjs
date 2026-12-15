@@ -16,6 +16,18 @@ const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const baked = JSON.parse(readFileSync(resolve(root, "public/exhibits/knit/shape.json"), "utf8"));
 
+// Only the compiled functions are shared. Each mount gets fresh exports and worker bindings.
+const compiled = new Map();
+function moduleBody(file) {
+  if (!compiled.has(file)) {
+    const code = ts.transpileModule(readFileSync(file, "utf8"), {
+      fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    compiled.set(file, new Function("require", "module", "exports", code));
+  }
+  return compiled.get(file);
+}
+
 async function mount(t, options = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const pending = [], published = [], programs = [];
@@ -43,9 +55,6 @@ async function mount(t, options = {}) {
     if (cache.has(file)) return cache.get(file).exports;
     const mod = { exports: {} };
     cache.set(file, mod);
-    const code = ts.transpileModule(readFileSync(file, "utf8"), {
-      fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
-    }).outputText;
     const localRequire = id => {
       if (id === "../site/workerEngine") return { createWorkerEngine: () => engine };
       if (id === "./engine") return { readArchive: options.readArchive ?? (async () => ";!knitout-2\n") };
@@ -56,7 +65,7 @@ async function mount(t, options = {}) {
       assert.ok(found, `unresolved source import ${id}`);
       return load(found);
     };
-    new Function("require", "module", "exports", code)(localRequire, mod, mod.exports);
+    moduleBody(file)(localRequire, mod, mod.exports);
     return mod.exports;
   }
   const Studio = load(resolve(root, "components/knit/ShapeStudio.tsx")).default;

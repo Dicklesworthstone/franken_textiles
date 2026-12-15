@@ -3,7 +3,7 @@
 // production element functions) at the exported state and at a deterministically perturbed one; the WebGPU kernels
 // (cloth-gpu.mjs) compute the same terms on the exported model in headless Chromium (SwiftShader).
 // The sundress exercises the principal-strain compression softening and the Discrete Shells hinges.
-//   LIVE_PKG=/path/to/wasm-bindgen-web-pkg [LIVE_GARMENT=sundress] [LIVE_CLOTH=denim] node --test scripts/live-gradient-parity.test.mjs
+//   [LIVE_PKG=/path/to/wasm-bindgen-web-pkg] [LIVE_GARMENT=sundress] [LIVE_CLOTH=denim] node --test scripts/live-gradient-parity.test.mjs
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,19 +13,17 @@ import { launchWebGpu, startServer, webGpuPage, SHOWCASE } from "./live/webgpu-h
 import { STAGED } from "./stage-nedo-weights.mjs";
 import { upgradedSessionSettings } from "../public/live/engine/cloth-mesh.mjs";
 
-const PKG = process.env.LIVE_PKG;
+const PKG = path.resolve(process.env.LIVE_PKG ?? path.join(SHOWCASE, "public/workbench/pkg"));
 const GARMENT = process.env.LIVE_GARMENT ?? "bolero";
 const DIR = path.join(SHOWCASE, "public/live", GARMENT);
-const skip = (!PKG && "set LIVE_PKG to a wasm package with live_elastic_gradient") || (!existsSync(STAGED) && "weights not staged")
-  || (!existsSync(path.join(DIR, "manifest.json")) && `${GARMENT} not baked`);
-const CLOTH = skip ? null : (() => {
-  const cloths = JSON.parse(readFileSync(path.join(DIR, "manifest.json"), "utf8")).cloths;
-  return cloths.find(c => c.id === process.env.LIVE_CLOTH) ?? cloths[0];
-})();
+const { cloths } = JSON.parse(readFileSync(path.join(DIR, "manifest.json"), "utf8"));
+const requested = process.env.LIVE_CLOTH ?? cloths[0]?.id;
+const CLOTH = cloths.find(c => c.id === requested);
+assert.ok(CLOTH, `Unknown cloth "${requested}" for ${GARMENT}. Available fabrics include ${cloths.map(c => c.id).join(", ")}`);
 
 let server, base, browser;
 before(async () => {
-  if (skip) return;
+  assert.ok(existsSync(STAGED), "Stage the NeDO weights with bun run live-weights");
   ({ server, base } = await startServer());
   browser = await launchWebGpu();
 });
@@ -34,7 +32,7 @@ after(async () => {
   server?.close();
 });
 
-for (const live of [false, true]) test(`GPU membrane + hinge gradient equals production on the ${live ? "live" : "baked"} ${GARMENT}`, { skip, timeout: 600_000 }, async () => {
+for (const live of [false, true]) test(`GPU membrane + hinge gradient equals production on the ${live ? "live" : "baked"} ${GARMENT}`, { timeout: 600_000 }, async () => {
   // Reference: the production gradient, from the same session the live garment was exported from.
   const wasm = await import(path.join(PKG, "ftx_wasm.js"));
   globalThis.ftxProgress = () => {};
@@ -81,10 +79,14 @@ for (const live of [false, true]) test(`GPU membrane + hinge gradient equals pro
       pass.end();
       device.queue.submit([enc.finish()]);
       const g = await sim.readGradient();
+      if (!x.length || g.length !== x.length || reference.length !== x.length) {
+        throw Error(`Expected ${x.length} gradient components, got ${g.length} GPU and ${reference.length} production`);
+      }
       let worst = 0, scale = 0, at = -1;
       for (let k = 0; k < reference.length; k++) {
         scale = Math.max(scale, Math.abs(reference[k]));
         const e = Math.abs(g[k] - reference[k]);
+        if (!Number.isFinite(e)) throw Error(`Invalid gradient component ${k} (GPU ${g[k]}, production ${reference[k]})`);
         if (e > worst) { worst = e; at = k; }
       }
       out.push({ worst, scale, at, got: g[at], want: reference[at] });

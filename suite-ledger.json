@@ -1,0 +1,40 @@
+{
+  "scope": "Showcase build and release. Before this change there was no package test script. The comparison baseline is the same seven existing fast test files run manually. Cargo test selection is unchanged.",
+  "default_tier": {
+    "command": "cd showcase && bun run test",
+    "runs_when": "Every bun run build after staging the workbench, before Next.js packaging"
+  },
+  "optional_tier": {
+    "command": "cd showcase && bun run test:optional",
+    "runs_when": "Every bun run deploy after the build and before the first Wrangler deployment. Hosts with CHROMIUM_EXECUTABLE set also run bun run test:gpu.",
+    "review_by": "2027-02-15",
+    "activated": [
+      "scripts/geometry-video.test.mjs",
+      "scripts/live-rig.test.mjs"
+    ],
+    "with_chromium": ["scripts/live-gradient-parity.test.mjs", "scripts/live-nedo-parity.test.mjs"],
+    "reason": "The replay corpus and live rig accounted for 86% of summed case time in the nine-file sample. GPU parity needs a Chromium binary. Added to release without dropping any existing test."
+  },
+  "entries": [
+    {
+      "match": "showcase/scripts/cut-handoff.test.mjs::*",
+      "action": "keep",
+      "reason": "Detects both ignoring the edited draft and retaining it in the stock cache."
+    },
+    {
+      "match": "showcase/scripts/knit-*.test.mjs::*",
+      "action": "keep",
+      "reason": "The staged engine tests exercise the stitch graph. Isolated worker tests also check refusals and do not establish F11."
+    },
+    {
+      "match": "showcase/scripts/shape-*.test.mjs::*",
+      "action": "keep",
+      "reason": "Session round trips and out-of-order replies matter. Saved work by reusing compiled functions with fresh bindings per mount."
+    },
+    {
+      "match": "showcase/scripts/seam-pair.test.mjs::*",
+      "action": "keep",
+      "reason": "Edge lengths and split hems have distinct failure cases. No equivalent replacement demonstrated."
+    }
+  ]
+}

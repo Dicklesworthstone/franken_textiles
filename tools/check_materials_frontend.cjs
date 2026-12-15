@@ -8656,7 +8656,11 @@ test('compiled WASM finished elastic bands inventory, stage, bind and replay fro
     const q=await pageModule();await reopenSavedStudy(q,raw);await q.e.runSavedStudy.onclick();
     assert.deepEqual(savedMessageInputs(q.current().messages.at(-1)),bundle.request);
     const replay=await w.send(q.current().messages.at(-1));assert.equal(replay.type,'result',replay.message);q.current().emit(replay);
-    assert.deepEqual(plain(replay.result),JSON.parse(ftx.material_study(source,bundle.request.studyRequest)));
+    // JSON stringification erases the sign of zero. Check the exact download and
+    // the structured-cloned result the UI receives across the worker boundary.
+    const expected=ftx.material_study(source,bundle.request.studyRequest);
+    assert.equal(replay.files.find(f=>f.name==='material-study.json')?.text,expected);
+    assert.deepEqual(structuredClone(replay.result),JSON.parse(expected));
     const changed=replay.result.alternatives.find(row=>row.key==='firm band'),baseline=replay.result.alternatives.find(row=>row.key==='baseline');
     for(const row of [baseline,changed]){assert.equal(row.binding.status,'available');assert.equal(row.cutting.status,'available');}
     assert.deepEqual(plain(changed.binding.result.pattern.pieces),pattern.pieces);

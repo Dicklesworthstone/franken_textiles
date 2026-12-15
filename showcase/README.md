@@ -102,6 +102,24 @@ It uses `gzip` to package a smaller download of the same module for the drafting
 For a prebuilt release from this checkout, set `FTX_WASM_ARTIFACT` to its absolute
 `ftx_wasm.wasm` path.
 
+## Check the staged site
+
+Run `bun run test` here after staging. It uses Node's test runner and the serial package
+in `public/workbench/pkg`. The build runs it before Next.js packaging. The checks open
+real round downloads, measure print and machine geometry, recheck edited seams, cut a
+changed draft, reopen a bolero checkpoint and exercise the knitting studio.
+
+`bun run test:optional` exercises the live rig and the larger geometry-video corpus.
+Deployment runs it after building and before publishing. Set `CHROMIUM_EXECUTABLE` to
+include the WebGPU comparisons with the production cloth gradient and pinned NeDO
+oracles. Run those comparisons alone with `bun run test:gpu` after `bun run live-weights`.
+The gradient test defaults to the staged bolero. For a different sample, use
+`LIVE_GARMENT=sundress LIVE_CLOTH=denim bun run test:gpu`.
+
+A full wardrobe stage also runs `python3 -IB -m unittest discover -s scripts/accessories`
+against the packed meshes. Use that command after staging a subset of costumes. It needs
+NumPy in the same Python installation used to generate the accessories.
+
 ## Publish on Cloudflare
 
 ```sh

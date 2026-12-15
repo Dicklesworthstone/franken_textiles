@@ -1,0 +1,387 @@
+{
+ "out": "/data/tmp/ftx-suite.u8DI4rCV/faults",
+ "runs": 2,
+ "breaks": [
+  {
+   "id": "SIZE",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Chart request uses the next size up",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "chart measurements and chosen ease reach the bolero draft": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "EASE",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Lose user ease on the way into the engine",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "chart measurements and chosen ease reach the bolero draft": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "STALE",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Ignore front hem edits on recheck",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "rechecking a lengthened front reports both side seam residuals": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "TOL",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Misread the seam tolerance in millimetres",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "rechecking a lengthened front reports both side seam residuals": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "PAPER",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Serve US Letter for A4",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "the A4 download preserves physical scale and tile joins": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "SHORT",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Download stops halfway through the tile data",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "the A4 download preserves physical scale and tile joins": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "UNITS",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Misroute AAMA geometry to the vector preview",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "metric DXF and plotter paths carry the drafted back hem": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "ROTATE",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Turn the plotter paths through ninety degrees on an unrotated job",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "metric DXF and plotter paths carry the drafted back hem": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "STOCK",
+   "file": "public/labs/cut-worker.mjs",
+   "claim": "Ignore the edited pattern when planning the marker",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "a changed draft supplies the cutting geometry and leaves the stock specimen reusable": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "AssertionError [ERR_ASSERTION]: Expected \"actual\" not to be strictly deep-equal to:"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "CACHE",
+   "file": "public/labs/cut-worker.mjs",
+   "claim": "Poison the stock pattern cache with the edited garment",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "a changed draft supplies the cutting geometry and leaves the stock specimen reusable": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "CLOCK",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Simulate half the requested time",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "reopening the sewn bolero reproduces the arm lift and its final cloth": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  },
+  {
+   "id": "STATE",
+   "file": "public/workbench/pkg/ftx_wasm.js",
+   "claim": "Drop the final checkpoint entry on export",
+   "tripwire": true,
+   "tripwire_at_top_level": false,
+   "void": false,
+   "tests": {
+    "reopening the sewn bolero reproduces the arm lift and its final cloth": {
+     "reading": "NOTICED",
+     "failed": 2,
+     "runs": 2,
+     "reached": true,
+     "message": "}"
+    }
+   },
+   "suite": null,
+   "left_behind": null,
+   "withdrawn": []
+  }
+ ],
+ "baseline": {
+  "chart measurements and chosen ease reach the bolero draft": {
+   "status": "ok",
+   "failed": 0,
+   "runs": 2
+  },
+  "rechecking a lengthened front reports both side seam residuals": {
+   "status": "ok",
+   "failed": 0,
+   "runs": 2
+  },
+  "the A4 download preserves physical scale and tile joins": {
+   "status": "ok",
+   "failed": 0,
+   "runs": 2
+  },
+  "metric DXF and plotter paths carry the drafted back hem": {
+   "status": "ok",
+   "failed": 0,
+   "runs": 2
+  },
+  "a changed draft supplies the cutting geometry and leaves the stock specimen reusable": {
+   "status": "ok",
+   "failed": 0,
+   "runs": 2
+  },
+  "reopening the sewn bolero reproduces the arm lift and its final cloth": {
+   "status": "ok",
+   "failed": 0,
+   "runs": 2
+  }
+ },
+ "final": {
+  "named_not_passing": {}
+ },
+ "restored": true,
+ "left_behind_listed": null,
+ "reading": {
+  "chart measurements and chosen ease reach the bolero draft": {
+   "tags": [],
+   "noticed": [
+    "SIZE",
+    "EASE"
+   ],
+   "noticed_sometimes": [],
+   "failed_without_running_it": [],
+   "invalid": [],
+   "ran_and_missed": [],
+   "reach_unknown": [],
+   "never_ran": [],
+   "alone_on": [],
+   "a_real_test_also_failed_on": [],
+   "only_other_tests_failed_on": [],
+   "covered_by": {}
+  },
+  "rechecking a lengthened front reports both side seam residuals": {
+   "tags": [],
+   "noticed": [
+    "STALE",
+    "TOL"
+   ],
+   "noticed_sometimes": [],
+   "failed_without_running_it": [],
+   "invalid": [],
+   "ran_and_missed": [],
+   "reach_unknown": [],
+   "never_ran": [],
+   "alone_on": [],
+   "a_real_test_also_failed_on": [],
+   "only_other_tests_failed_on": [],
+   "covered_by": {}
+  },
+  "the A4 download preserves physical scale and tile joins": {
+   "tags": [],
+   "noticed": [
+    "PAPER",
+    "SHORT"
+   ],
+   "noticed_sometimes": [],
+   "failed_without_running_it": [],
+   "invalid": [],
+   "ran_and_missed": [],
+   "reach_unknown": [],
+   "never_ran": [],
+   "alone_on": [],
+   "a_real_test_also_failed_on": [],
+   "only_other_tests_failed_on": [],
+   "covered_by": {}
+  },
+  "metric DXF and plotter paths carry the drafted back hem": {
+   "tags": [],
+   "noticed": [
+    "UNITS",
+    "ROTATE"
+   ],
+   "noticed_sometimes": [],
+   "failed_without_running_it": [],
+   "invalid": [],
+   "ran_and_missed": [],
+   "reach_unknown": [],
+   "never_ran": [],
+   "alone_on": [],
+   "a_real_test_also_failed_on": [],
+   "only_other_tests_failed_on": [],
+   "covered_by": {}
+  },
+  "a changed draft supplies the cutting geometry and leaves the stock specimen reusable": {
+   "tags": [],
+   "noticed": [
+    "STOCK",
+    "CACHE"
+   ],
+   "noticed_sometimes": [],
+   "failed_without_running_it": [],
+   "invalid": [],
+   "ran_and_missed": [],
+   "reach_unknown": [],
+   "never_ran": [],
+   "alone_on": [],
+   "a_real_test_also_failed_on": [],
+   "only_other_tests_failed_on": [],
+   "covered_by": {}
+  },
+  "reopening the sewn bolero reproduces the arm lift and its final cloth": {
+   "tags": [],
+   "noticed": [
+    "CLOCK",
+    "STATE"
+   ],
+   "noticed_sometimes": [],
+   "failed_without_running_it": [],
+   "invalid": [],
+   "ran_and_missed": [],
+   "reach_unknown": [],
+   "never_ran": [],
+   "alone_on": [],
+   "a_real_test_also_failed_on": [],
+   "only_other_tests_failed_on": [],
+   "covered_by": {}
+  }
+ }
+}

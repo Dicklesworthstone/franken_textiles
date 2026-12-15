@@ -6,8 +6,11 @@
     "workbench": "sh scripts/stage-workbench.sh",
     "live-engine": "sh scripts/stage-live-engine.sh",
     "live-weights": "node scripts/stage-nedo-weights.mjs --ensure",
-    "build": "bun run workbench && bun run live-engine && bun run live-weights && next build",
-    "deploy": "bun run build && wrangler deploy && wrangler deploy --config www-redirect/wrangler.jsonc",
+    "test": "FTX_WASM_PKG=public/workbench/pkg node --test --test-concurrency=2 scripts/cut-handoff.test.mjs scripts/knit-studio-engine.test.mjs scripts/knit-silhouette.test.mjs scripts/seam-pair.test.mjs scripts/shape-session.test.mjs scripts/shape-studio-state.test.mjs scripts/knit-worker.test.mjs scripts/workbench-round.test.mjs scripts/pose-resume.test.mjs",
+    "test:optional": "node --test --test-concurrency=2 scripts/live-rig.test.mjs scripts/geometry-video.test.mjs && if [ -n \"$CHROMIUM_EXECUTABLE\" ]; then bun run test:gpu; else echo 'GPU parity not run. Set CHROMIUM_EXECUTABLE to include it.'; fi",
+    "test:gpu": "node --test --test-concurrency=1 scripts/live-gradient-parity.test.mjs scripts/live-nedo-parity.test.mjs",
+    "build": "bun run workbench && bun run live-engine && bun run live-weights && bun run test && next build",
+    "deploy": "bun run build && bun run test:optional && wrangler deploy && wrangler deploy --config www-redirect/wrangler.jsonc",
     "films": "node scripts/render-films.mjs"
   },
   "dependencies": {
