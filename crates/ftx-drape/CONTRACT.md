@@ -501,12 +501,17 @@ recorded endpoint, mass and material assignment. It drives only a prescribed leg
 under gravity, with fixed arms and no chair or floor. It checks each accepted cloth sample
 against the displayed body. Its local `progress.jsonl` stores welded positions, velocities,
 and the quiet count after each completed request for this history-free implicit Euler
-configuration. Continue into a fresh directory. Appending `--split-next` samples the next
+configuration. The default bend runs linearly for 48 steps over one second. Appending
+`--slow-bend` uses a two-second cubic ramp with zero endpoint slopes over 96 steps.
+Either schedule allows 48 additional settling steps. Continue into a fresh directory
+using the same schedule as the checkpoint. Appending `--split-next` samples the next
 bend interval in eighths, changing the time discretization and saving progress within the
 interval. The checkpoint counts whole intervals plus elapsed eighths. A restart inside an
 interval completes its remaining eighths automatically. Each segment's `motion.pc2` begins
-at its own initial pose and the
-following frame times are in `motion.json`. Partial poses and insufficient rest are reported
+at its own initial pose. The schedule and following frame times are in `motion.json`.
+Run `ftx render NEW_DIR` for the endpoint seam and strain views. Both OBJs use
+the same final positions and faces. Strain uses the flat cut as its reference.
+Partial poses and insufficient rest are reported
 separately from the source garment's flags. No anatomical, static equilibrium or fit claim.
 
 **Articulated garment continuation.** A material-study motion keyframe may add

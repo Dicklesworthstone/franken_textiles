@@ -1,16 +1,19 @@
 //! Continue a standing chart outfit through a prescribed seated bend.
 //! cargo run --release -p ftx-drape --example seated -- DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]]
 //! Steps 1..=48 bend over one second. By default the cloth then settles for up to
-//! another second. To continue an interrupted run, give a fresh directory,
+//! another second. Append --slow-bend for a two-second bend with eased endpoints
+//! (steps 1..=96), followed by the same settling time. Keep this choice on restart.
+//! To continue an interrupted run, give a fresh directory,
 //! the desired last step and the old progress.jsonl. Output covers this segment.
 //! Append --split-next to solve the next bend interval in eight smaller steps.
 //! Resuming inside such an interval automatically finishes it in eighths.
+//! Use ftx render NEW_DIR to inspect the endpoint seams and strain.
 //! The legs follow the wardrobe chart proxy. No chair, floor or arm motion.
 
 use std::error::Error;
 use std::f64::consts::FRAC_PI_2;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 
 use ftx_body::{
@@ -18,7 +21,7 @@ use ftx_body::{
     fit_tape, pose_deltas, skin_mesh, tape_targets,
 };
 use ftx_core::{Vec3, det::sin_cos, np::percentile, receipt::sha256_hex};
-use ftx_drape::animation::{ReplayContact, pc2, seam_colours};
+use ftx_drape::animation::{ReplayContact, pc2, seam_colours, strain_colours};
 use ftx_drape::motion::{MotionOptions, advance_body_carried};
 use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
@@ -33,6 +36,34 @@ const STEPS: usize = 48;
 const DT: f64 = 1. / STEPS as f64;
 const PARTS: usize = 8;
 const TICK_S: f64 = DT / PARTS as f64;
+const QUIET_SPEED_M_S: f64 = 0.001;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bend {
+    Linear,
+    Eased,
+}
+
+impl Bend {
+    fn steps(self) -> usize {
+        match self {
+            Self::Linear => STEPS,
+            Self::Eased => 2 * STEPS,
+        }
+    }
+
+    fn fraction(self, tick: usize) -> f64 {
+        let elapsed = tick.min(self.steps() * PARTS) as f64 * TICK_S;
+        match self {
+            Self::Linear => elapsed,
+            Self::Eased => {
+                // Cubic with zero endpoint slopes. Only the body target is prescribed.
+                let u = elapsed * 0.5;
+                u * u * (3. - 2. * u)
+            }
+        }
+    }
+}
 
 // This example always uses implicit Euler, constant barriers and a history-free
 // material. Each completed line holds a whole accepted step, in welded order.
@@ -50,12 +81,13 @@ struct Progress {
 }
 
 impl Progress {
-    fn tick(&self, last: usize) -> Option<usize> {
+    fn tick(&self, last: usize, schedule: Bend) -> Option<usize> {
         if self.step >= last
             || self.eighth >= PARTS
-            || (self.step >= STEPS && self.eighth != 0)
-            || (self.step <= STEPS && self.quiet != 0)
+            || (self.step >= schedule.steps() && self.eighth != 0)
+            || (self.step <= schedule.steps() && self.quiet != 0)
             || self.quiet >= 3
+            || (self.quiet > 0 && !self.v.iter().all(|v| v.norm() <= QUIET_SPEED_M_S))
         {
             return None;
         }
@@ -127,22 +159,32 @@ fn bend(p: Vec3, floor: f64, height: f64, fraction: f64) -> Vec3 {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args: Vec<_> = std::env::args_os().collect();
-    let split = args.last().is_some_and(|arg| arg == "--split-next");
-    if split {
+    let mut split = false;
+    let mut schedule = Bend::Linear;
+    while args.len() > 5 {
+        match args.last().and_then(|s| s.to_str()) {
+            Some("--split-next") if !split => split = true,
+            Some("--slow-bend") if schedule == Bend::Linear => schedule = Bend::Eased,
+            Some(flag) if flag.starts_with("--") => {
+                return Err(format!("unknown or repeated option {flag}").into());
+            }
+            _ => break,
+        }
         args.pop();
     }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend]"
                 .into(),
         );
     }
+    let end_step = schedule.steps() + STEPS;
     let last = match args.get(5) {
         Some(n) => n.to_string_lossy().parse::<usize>()?,
-        None => STEPS * 2,
+        None => end_step,
     };
-    if !(1..=STEPS * 2).contains(&last) {
-        return Err("LAST_STEP must be in 1..=96".into());
+    if !(1..=end_step).contains(&last) {
+        return Err(format!("LAST_STEP must be in 1..={end_step}").into());
     }
     let dir = Path::new(&args[1]);
     let out = Path::new(&args[4]);
@@ -250,7 +292,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         sha256_hex(&bytes),
         &inputs.report["assignment_sha256"],
         arm_deg,
-        STEPS,
+        schedule.steps(),
     ))?);
     let mut start = 0;
     let mut quiet = 0;
@@ -260,13 +302,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             || saved.x.len() != scene.solver.x.len()
             || saved.v.len() != scene.solver.v.len()
         {
-            return Err("expected an earlier checkpoint of this chart and cut".into());
+            return Err("expected a checkpoint of this chart, cut and bend schedule".into());
         }
         start = saved
-            .tick(last)
-            .ok_or("expected an earlier unfinished step")?;
+            .tick(last, schedule)
+            .ok_or("expected an earlier unfinished step with a consistent quiet count")?;
         quiet = saved.quiet;
-        let fraction = start.min(STEPS * PARTS) as f64 * TICK_S;
+        let fraction = schedule.fraction(start);
         full.vertices = moving_body(&original.vertices, fraction);
         let contact = scene.solver.contact.as_mut().ok_or("missing collider")?;
         contact
@@ -277,7 +319,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         scene.solver.x = saved.x;
         scene.solver.v = saved.v;
     }
-    if split && start >= STEPS * PARTS {
+    if split && start >= schedule.steps() * PARTS {
         return Err("--split-next only applies during the bend".into());
     }
     let mut samples = Vec::new();
@@ -294,7 +336,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let next = next_tick(tick, split && tick == start);
         let dt = (next - tick) as f64 * TICK_S;
         let i = next.div_ceil(PARTS);
-        let fraction = next.min(STEPS * PARTS) as f64 * TICK_S;
+        let fraction = schedule.fraction(next);
         let target = moving_body(&skin.vertices, fraction);
         let motion = advance_body_carried(&mut scene.solver, &target, dt, options, 0.1)?;
         let end = moving_body(&original.vertices, fraction);
@@ -320,7 +362,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err("motion exceeds PC2 budget, continue in a fresh segment".into());
             }
             cloth.push(positions);
-            quiet = if i > STEPS && sample.max_speed_m_s <= 0.001 {
+            quiet = if i > schedule.steps() && sample.max_speed_m_s <= QUIET_SPEED_M_S {
                 quiet + 1
             } else {
                 0
@@ -368,7 +410,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut gating = Vec::new();
-    if last < STEPS {
+    if tick < schedule.steps() * PARTS {
         gating.push("partial pose");
     } else if quiet < 3 {
         gating.push("fewer than three quiet substeps after the bend");
@@ -381,21 +423,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         "source_simulation_scope": report["simulation_scope"],
         "standing_edge_strain": strain(&standing), "final_edge_strain": strain(final_x),
         "triangle_edges_above_1mm": compared, "changed_over_20_pct": changed,
-        "bend_fraction": tick.min(STEPS * PARTS) as f64 * TICK_S, "quiet_substeps": quiet,
-        "motion_gating": gating, "quiet_speed_m_s": 0.001,
+        "bend_steps": schedule.steps(), "bend_duration_s": schedule.steps() as f64 * DT,
+        "bend_profile": if schedule == Bend::Eased { "smoothstep" } else { "linear" },
+        "bend_fraction": schedule.fraction(tick), "quiet_substeps": quiet,
+        "motion_gating": gating, "quiet_speed_m_s": QUIET_SPEED_M_S,
         "gap_query_range_m": 0.001,
         "final_nearby_body_gap_m": contact.min_gap(&scene.solver.x, 0.001),
         "final_nearby_self_gap_m": contact.min_self_gap(&scene.solver.x, 0.001),
         "samples_after_initial_frame": samples,
         "scope": "At-rest restart, prescribed chart legs and fixed arm pose. No chair, floor, fit or static equilibrium claim.",
     });
-    let colours = seam_colours(mesh, pattern.raw()["style"].as_str().unwrap_or(""));
-    let mut file = fs::File::create_new(out.join("garment.obj"))?;
-    for (p, [r, g, b]) in final_x.iter().zip(colours) {
-        writeln!(file, "v {} {} {} {r} {g} {b}", p.x, p.y, p.z)?;
-    }
-    for [a, b, c] in &mesh.faces {
-        writeln!(file, "f {} {} {}", a + 1, b + 1, c + 1)?;
+    let style = pattern.raw()["style"].as_str().unwrap_or("");
+    for (name, colours) in [
+        ("garment.obj", seam_colours(mesh, style)),
+        ("garment_strain.obj", strain_colours(mesh, final_x)),
+    ] {
+        let mut file = BufWriter::new(fs::File::create_new(out.join(name))?);
+        for (p, [r, g, b]) in final_x.iter().zip(colours) {
+            writeln!(file, "v {} {} {} {r} {g} {b}", p.x, p.y, p.z)?;
+        }
+        for [a, b, c] in &mesh.faces {
+            writeln!(file, "f {} {} {}", a + 1, b + 1, c + 1)?;
+        }
+        file.flush()?;
     }
     fs::File::create_new(out.join("body.obj"))?.write_all(full.to_obj().as_bytes())?;
     fs::File::create_new(out.join("motion.pc2"))?.write_all(&pc2(&cloth))?;
@@ -443,7 +493,7 @@ mod tests {
         let file = format!("{line}\n{{");
         let saved = latest(file.as_bytes()).unwrap();
         assert_eq!(saved.step, 3);
-        assert_eq!(saved.tick(4), Some(29));
+        assert_eq!(saved.tick(4, Bend::Linear), Some(29));
         assert_eq!(saved.x, state.x);
         assert_eq!(saved.v, state.v);
         assert!(latest(line.as_bytes()).is_err());
@@ -464,17 +514,42 @@ mod tests {
         }
         let mut state =
             latest(b"{\"step\":0,\"x\":[],\"v\":[],\"source\":\"test\"}\n".as_slice()).unwrap();
-        assert_eq!(state.tick(1), None);
+        assert_eq!(state.tick(1, Bend::Linear), None);
         state.eighth = 1;
-        assert_eq!(state.tick(1), Some(1));
+        assert_eq!(state.tick(1, Bend::Linear), Some(1));
         state.eighth = PARTS;
-        assert_eq!(state.tick(2), None);
+        assert_eq!(state.tick(2, Bend::Linear), None);
+        state.eighth = 1;
+        state.step = STEPS;
+        assert_eq!(state.tick(96, Bend::Linear), None);
+        assert_eq!(state.tick(96, Bend::Eased), Some(STEPS * PARTS + 1));
         state.eighth = 0;
         state.step = STEPS + 1;
         state.quiet = 2;
-        assert_eq!(state.tick(96), Some((STEPS + 1) * PARTS));
-        assert_eq!(state.tick(state.step), None);
+        state.v = vec![Vec3::new(0.0008, 0.0008, 0.)];
+        assert_eq!(state.tick(96, Bend::Linear), None);
+        state.v = vec![Vec3::new(0., 0., 0.001)];
+        assert_eq!(state.tick(96, Bend::Linear), Some((STEPS + 1) * PARTS));
+        assert_eq!(state.tick(96, Bend::Eased), None);
+        assert_eq!(state.tick(state.step, Bend::Linear), None);
         state.quiet = 3;
-        assert_eq!(state.tick(96), None);
+        assert_eq!(state.tick(96, Bend::Linear), None);
+    }
+
+    #[test]
+    fn eased_bend_reaches_the_same_pose_and_stays_there_for_settling() {
+        let end = 2 * STEPS * PARTS;
+        let fraction = |tick| Bend::Eased.fraction(tick);
+        assert_eq!(fraction(0), 0.);
+        assert_eq!(fraction(end / 2), 0.5);
+        assert_eq!(fraction(end), 1.);
+        assert_eq!(fraction(end + PARTS), 1.);
+        assert!(fraction(PARTS) < DT * 0.02);
+        assert!(1. - fraction(end - PARTS) < DT * 0.02);
+        for tick in 1..=end {
+            let increment = fraction(tick) - fraction(tick - 1);
+            assert!(increment > 0. && increment <= 0.75 * TICK_S);
+            assert_eq!(Bend::Linear.fraction(tick), (tick as f64 * TICK_S).min(1.));
+        }
     }
 }
