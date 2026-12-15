@@ -220,6 +220,14 @@ function finishSize(outfit, wearer, pieces, joint) {
   finishRecording(joint, outfit, wearer);
 }
 
+// These tests read both manifests and the exact rounded meshes the wardrobe loads.
+function checkAccessories() {
+  const run = spawnSync("python3", ["-IB", "-m", "unittest", "discover", "-s", "scripts/accessories"],
+    { cwd: SITE, stdio: "inherit" });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error("Staged costume geometry failed the accessory checks");
+}
+
 if (root === "--accessories-only") {
   const file = name => path.join(SITE, "components/wardrobe/outfit-" + name + ".json");
   const garments = json(file("data")), staged = json(file("ensembles"));
@@ -233,6 +241,7 @@ if (root === "--accessories-only") {
   }
   writeFileSync(file("data"), JSON.stringify(garments, null, 1) + "\n");
   writeFileSync(file("ensembles"), JSON.stringify(staged, null, 1) + "\n");
+  if (!selected.size) checkAccessories();
   process.exit(0);
 }
 
@@ -389,4 +398,5 @@ for (const [outfit, { garments }] of Object.entries(OUTFITS)) {
 writeFileSync(path.join(SITE, "components/wardrobe/outfit-data.json"), JSON.stringify(data, null, 1) + "\n");
 writeFileSync(path.join(SITE, "components/wardrobe/outfit-ensembles.json"), JSON.stringify(ensembles, null, 1) + "\n");
 console.log("wrote components/wardrobe/outfit-data.json and outfit-ensembles.json");
+if (!only.size) checkAccessories();
 rmSync(TMP, { recursive: true, force: true }); // this run's own scrubbed pattern copies

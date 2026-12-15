@@ -3644,6 +3644,40 @@ def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope
         mesh.add("drum_lugs", "brass", "#b99653", v + lug, f)
 
 
+def _seat_board(path, half_span, slope, cloth):
+    """Clear the whole tilted underside, including seams between sparse shoulder samples."""
+    y = path[0, 1]
+    low, high = cloth.min(axis=1), cloth.max(axis=1)
+    near = (low[:, 1] <= y + half_span) & (high[:, 1] >= y - half_span)
+    lift = np.zeros(len(path))
+    for i, (p, q) in enumerate(pairwise(path)):
+        left, right = sorted((p[0], q[0]))
+        along = (q[2] - p[2]) / (q[0] - p[0])
+        for face in cloth[near & (low[:, 0] <= right) & (high[:, 0] >= left)]:
+            # Cloth height minus board height is affine on each clipped triangle.
+            # Its maximum occurs at a vertex, including new ones at the footprint edges.
+            poly = face
+            for axis, bound, sign in ((0, left, 1), (0, right, -1), (1, y-half_span, 1), (1, y+half_span, -1)):
+                if not len(poly):
+                    break
+                out = []
+                a = poly[-1]
+                for b in poly:
+                    if (a[axis] < bound) != (b[axis] < bound):
+                        out.append(a + (b-a) * ((bound-a[axis]) / (b[axis]-a[axis])))
+                    if sign * (b[axis]-bound) >= 0:
+                        out.append(b)
+                    a = b
+                poly = out
+            for x, v, z in poly:
+                gap = z + .001 - (p[2] + (x-p[0])*along + (v-y)*slope)
+                lift[i:i+2] = np.maximum(lift[i:i+2], gap)
+    # Bridge dips without lowering a required support. Plait, button and stars share this path.
+    for _ in range(3):
+        lift[1:-1] = np.maximum(lift[1:-1], (lift[2:] + lift[:-2]) / 2)
+    path[:, 2] += lift
+
+
 def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
     """A general's shoulder boards: plaited gold and silver cord over a red underlay, along the top of each shoulder from
     its tip toward the collar, following the dressed surface; silver stars on the plait and a small button at the
@@ -3651,7 +3685,7 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
     # photo: wide flat boards of woven gold, plain to see from the front (26 mm boards on the shoulder's crest were
     # nearly invisible on the stage): 34 mm wide, set a little forward of the crest
     length, width = 0.075 * scale, 0.034 * scale
-    up = np.array([0.0, 0.0, 1.0])
+    cloth = fig.d.cloth[fig.d.faces]
     for side in (-1, 1):
         sh = fig.shoulder(side)
         path = []
@@ -3668,6 +3702,7 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
         tilt = math.radians(35.0)
         across = np.array([0.0, math.cos(tilt), math.sin(tilt)])
         nrm = np.array([0.0, -math.sin(tilt), math.cos(tilt)])
+        _seat_board(path, across[1] * width / 2, math.tan(tilt), cloth)
         lo = [p - across * width / 2 for p in path]
         hi = [p + across * width / 2 for p in path]
         rows = [np.array([a, b, b + nrm * 0.003, a + nrm * 0.003]) for a, b in zip(lo, hi)]

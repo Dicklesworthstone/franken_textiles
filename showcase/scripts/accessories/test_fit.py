@@ -11,7 +11,7 @@ import numpy as np
 from figure import Figure
 from geometry import Mesh, TAU, angles
 from items import (aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum,
-                   frills, gaiters, lacing, medal, pelt,
+                   frills, gaiters, general_boards, lacing, medal, pelt,
                    prussian_facings, sash, shoes, slung_pelisse, waistband, zouave_buttonholes, zouave_waist,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
                    _clip_strip, _egg_band, _map_flat, _piece_to_board)
@@ -82,19 +82,24 @@ class CostumeFit(unittest.TestCase):
             older = size == "child-5y"
             fig = Figure(Drape(str(SITE / "public")+entry["source"]), 1.1 if older else .87)
             m = Mesh()
+            # The display spreads the 110 × 60 mm relief over the crown with
+            # different horizontal and vertical scales for the two hats.
             if older:
-                jaeger_shako(m, fig, felt="#173", band_colour="#111", piping="#911", height=.095)
+                jaeger_shako(m, fig, felt="#173", band_colour="#111", piping="#911", height=.112)
                 crown, plate = "shako_body", "shako_eagle"
-                width, height, bottom = .110, .060, .0099
+                width, height, bottom = .110*1.08, .060*1.12, .056-.030*1.12
             else:
                 pickelhaube(m, fig, leather="#111", brass="#fb0")
                 crown, plate = "helmet_skull", "helmet_eagle"
-                width, height, bottom = .07388, .044, .018
+                width, height, bottom = .110*.98, .060*1.02, .042-.030*1.02
                 strap = m.parts["helmet_chin_strap"]["v"]
                 self.assertEqual(len(strap), 2)
                 for side in strap:
                     np.testing.assert_allclose(side.reshape(5, -1, 3)[2, :, 2]-side.reshape(5, -1, 3)[1, :, 2], .015)
             relief = np.vstack(m.parts[plate]["v"])
+            packed = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]
+            self.assertEqual(next(p for p in packed if p["id"] == plate)["positions"],
+                             next(p for p in m.document() if p["id"] == plate)["positions"])
             np.testing.assert_allclose(np.ptp(relief[:, [0, 2]], axis=0), [width, height], atol=.001)
             rings = m.parts[crown]["v"][0][:-1].reshape(-1, 96, 3)
             self.assertAlmostEqual(relief[:, 2].min()-rings[0, 0, 2], bottom, delta=.0005)
@@ -258,7 +263,7 @@ class CostumeFit(unittest.TestCase):
         d = Drape(str(SITE/"public")+entry["source"])
         fig, m = Figure(d, .87), Mesh()
         frills(m, fig, "#f3f0e8", shirt=True, depth=.009, plain_collar=True)
-        closed_vest(m, fig, "#2f5592")
+        closed_vest(m, fig, "#1b2f62")
         parts = {p["id"]: p for p in json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]}
         triangles = {}
         for p in m.document():
@@ -781,10 +786,11 @@ class CostumeFit(unittest.TestCase):
         for outfit in ("generals-tunic", "zouave"):
             for size, entry in ENSEMBLES[outfit].items():
                 with self.subTest(outfit=outfit, size=size):
-                    self.check_fastened_shoes(size, entry, low=outfit=="generals-tunic" and size=="toddler-2y")
+                    self.check_fastened_shoes(size, entry, low=outfit=="generals-tunic")
 
     def check_fastened_shoes(self, size, entry, low):
         fig = Figure(Drape(str(SITE/"public")+entry["source"]), 1.1 if size=="child-5y" else .87)
+        self.assertEqual(fig.d.cloth[:, 2].min() < fig.ankle_z + .012, low, "trouser hem clearance")
         m = Mesh()
         shoes(m, fig, colour="#111", hose="#222")
         # The low quarter has room for three pairs of eyelets per foot.
@@ -798,6 +804,26 @@ class CostumeFit(unittest.TestCase):
             points = np.array(part["positions"]).reshape(-1, 3)
             a, b, c = points[np.array(part["indices"]).reshape(-1, 3)].transpose(1, 0, 2)
             self.assertGreater(np.linalg.norm(np.cross(b-a, c-a), axis=1).min(), 1e-13, part["id"])
+
+    def test_general_boards_fit_each_published_shoulder(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for size, outfit in ENSEMBLES["generals-tunic"].items():
+            older = size == "child-5y"
+            for entry in (outfit, data["generals-tunic"][size]["tunic"]["drape"]):
+                d = Drape(str(SITE/"public")+entry["source"])
+                m = Mesh()
+                general_boards(m, Figure(d, 1.1 if older else .87), gold="#d4b25c", silver="#c9cbd0",
+                               underlay="#b3171d", scale=1 if older else .8)
+                parts = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]
+                packed = {p["id"]: p for p in parts if p["id"].startswith("board_")}
+                self.assertEqual(set(packed), {"board_underlay", "board_gold", "board_silver", "board_stars", "board_button"})
+                self.assertEqual(len(m.parts["board_underlay"]["v"]), 2)
+                for part in m.document():
+                    with self.subTest(source=entry["source"], part=part["id"]):
+                        self.assertEqual(packed[part["id"]], part)
+                        points = np.array(part["positions"]).reshape(-1, 3)
+                        faces = np.array(part["indices"]).reshape(-1, 3)
+                        self.assertFalse(crosses(points[faces], d.cloth[d.faces]))
 
     def test_single_tunic_uses_its_own_shoulders_for_the_decoration(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
