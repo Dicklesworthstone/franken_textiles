@@ -81,6 +81,10 @@ struct Progress {
     quiet: usize,
     x: Vec<Vec3>,
     v: Vec<Vec3>,
+    // Keep the accepted solves if a later interval fails before motion.json is written.
+    // They are evidence for this interval only, never inputs to a resumed solve.
+    #[serde(skip_deserializing)]
+    accepted_samples: Vec<Value>,
 }
 
 impl Progress {
@@ -395,6 +399,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let target = moving_body(&skin.vertices, fraction);
         let motion = advance_body_carried(&mut scene.solver, &target, dt, options, 0.1)?;
         let end = moving_body(&original.vertices, fraction);
+        let first_sample = samples.len();
         for sample in motion.samples {
             let u = sample.time_s / dt;
             let display: Vec<_> = full
@@ -433,6 +438,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             quiet,
             x: state.x,
             v: state.v,
+            accepted_samples: samples[first_sample..].to_vec(),
         };
         writeln!(progress, "{}", serde_json::to_string(&saved)?)?;
         eprintln!(
@@ -488,7 +494,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "final_nearby_body_gap_m": contact.min_gap(&scene.solver.x, 0.001),
         "final_nearby_self_gap_m": contact.min_self_gap(&scene.solver.x, 0.001),
         "samples_after_initial_frame": samples,
-        "scope": "At-rest restart, prescribed chart legs and fixed arm pose. Rayleigh overrides are uncalibrated. No chair, floor, fit or static equilibrium claim.",
+        "initial_state": if start == 0 { "standing PC2 at rest" } else { "checkpoint positions and velocities" },
+        "scope": "Prescribed chart legs and fixed arm pose. Rayleigh overrides are uncalibrated. No chair, floor, fit or static equilibrium claim.",
     });
     let style = pattern.raw()["style"].as_str().unwrap_or("");
     for (name, colours) in [
@@ -584,10 +591,14 @@ mod tests {
             quiet: 0,
             x: vec![Vec3::new(0., 1. / 3., -0.1)],
             v: vec![Vec3::new(0.04, 0., 0.)],
+            accepted_samples: vec![json!({"time_s": 0.07}), json!({"time_s": 29. * TICK_S})],
         };
         let line = serde_json::to_string(&state).unwrap();
+        let record: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(record["accepted_samples"], json!(state.accepted_samples));
         let file = format!("{line}\n{{");
         let saved = latest(file.as_bytes()).unwrap();
+        assert!(saved.accepted_samples.is_empty());
         assert_eq!(saved.step, 3);
         assert_eq!(saved.tick(4, Bend::Linear), Some(29));
         assert_eq!(saved.x, state.x);

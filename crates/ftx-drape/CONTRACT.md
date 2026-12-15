@@ -501,7 +501,9 @@ recorded endpoint, mass and material assignment. It drives only a prescribed leg
 under gravity, with fixed arms and no chair or floor. It checks each accepted cloth sample
 against the displayed body. Its local `progress.jsonl` stores welded positions, velocities,
 and the quiet count after each completed request for this history-free implicit Euler
-configuration. The default bend runs linearly for 48 steps over one second. Appending
+configuration. Each line also records that request's `accepted_samples`, including physical
+times, peak speeds and solve residuals. Restart ignores those diagnostics and accepts
+older lines without them. The default bend runs linearly for 48 steps over one second. Appending
 `--slow-bend` uses a two-second cubic ramp with zero endpoint slopes over 96 steps.
 Either schedule allows 48 additional settling steps. The example carries forward
 the standing report's air drag and Rayleigh damping, disabled when absent.
