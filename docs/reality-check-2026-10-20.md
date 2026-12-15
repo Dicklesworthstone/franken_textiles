@@ -1,6 +1,6 @@
 # FrankenTextiles reality check — 2026-10-20
 
-**Latest assessment** [December 11, 2026](#2026-12-11-project-reality-check). Earlier [December 10](#2026-12-10-comprehensive-reality-check), [December 9](#2026-12-09-full-10-crate-verification-matrix-audit-fixes-and-four-claims-scorecard-ftx-g5-software-rc1-gauntlet-ruw7) and [December 8](#2026-12-08-comprehensive-reality-check) results retain their own revisions and limitations.
+**Latest assessment** [December 15, 2026](#2026-12-15-project-reality-check). Earlier [December 11](#2026-12-11-project-reality-check), [December 10](#2026-12-10-comprehensive-reality-check), [December 9](#2026-12-09-full-10-crate-verification-matrix-audit-fixes-and-four-claims-scorecard-ftx-g5-software-rc1-gauntlet-ruw7) and [December 8](#2026-12-08-comprehensive-reality-check) results retain their own revisions and limitations.
 The [2026-11-17 assessment (`2c08309e`)](#2026-11-17-comprehensive-reality-check) and [November 17 implementation follow-through](#2026-11-17-implementation-follow-through) record
 the subsequent repairs, fresh browser results and remaining qualification failures. The later
 [trouser-start repair](#2026-11-17-default-trousers-start-recovery-ftx-onn) restores both default browser garments.
@@ -4837,3 +4837,214 @@ assets after publication. The public probe still failed on six module hashes and
 FPZ1 windows after the remote reached `529e246b`. Native changes to closures and placement
 landed concurrently. The earlier workspace results do not qualify those changes or certify
 a single G5 revision. No measured fabric match, physical fit or hardware frame rate is established.
+
+## 2026-12-15 project reality check
+
+**Use it to choose a cut for a muslin. Keep the release gate open.** A sewist can draft a bolero,
+inspect the sewn cuff, trace it to the flat sleeve, compare two cuts on the same body and export
+the better candidate. The difference between those cuts exposes a failure that a visual review
+alone would miss. The signed download, local source and public browser also deliver different
+capabilities. A user needs to know which one produced a result.
+
+The starting point was `a25fd22e` on main, 446 commits beyond `v0.1.0`. Evidence below separates
+new runs on synthetic inputs from earlier results, code inspection and required future trials.
+The reference points are the [plan](../COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md)
+§§7–20 and 25, [six specifications](spec/), crate contracts, [parity ledger](../FEATURE_PARITY.md)
+and the [live](live-cloth-plan.md), [NeDO](nedo-solver-plan.md) and [knitting](knitting-integration-plan.md)
+plans. An active checkout with concurrent edits cannot certify one release candidate.
+
+### What changes a sewing decision
+
+The signed Linux x86-64 archive and a source build both identify as 0.1.0. Each independently
+created the same reference measurements, SHA-256 `8c7b066d501573304608eb3335fa1ed491f8ea487804f60fb2e7611e621e47d0`.
+Each initial round reported `READY_REFERENCE`, flat `CONVERGED`, simulation `not run` and 183/183
+export check instances across the generated files. Those instances exercise a catalogue of 51 checks.
+The saved pattern and fit specification matched byte for byte. Nine export files initially differed
+across creation times. Repeating both rounds in the same minute gave 26/26 byte-identical files
+under `exports/`, including the manifest, PDFs and DXFs.
+The archive rejected `--feet`, `viewer --export-gv` and `bench-kit --preset` at option parsing.
+Use the [source build](../README.md#install) for the following study.
+
+The 920 mm, 30-month reference is synthetic. Fitting the 21 targets gave stature +0.1 mm,
+chest −22.7 mm (517.3 vs 540), shoulder length −9.2 mm and crotch height +16.6 mm.
+The smaller model chest can make the garment look roomier than the draft target suggests. An unmeasured dimension
+remains `MODEL_FIT`. Success recovering model-generated targets cannot resolve this mismatch.
+
+| Same measurements, fit file, posed body and convex hands | Short sleeve | Long sleeve |
+|---|---|---|
+| Draft length and `sleeve_extra` in mm | 335 and 15 | 385 and 65 |
+| Flat assessment | Passed | Failed, 30 mm above the allowed extra |
+| Solver | Settled, zero unconverged steps | Settled, zero unconverged steps |
+| Body thickness ramp, target 1.5 mm | 1.500 mm | **0.591 mm**, gating flag |
+| Full-body replay of physical frames 87–135 | 49 clear | 49 clear |
+| Front pixel → nearest pattern edge | (578,399) → sleeve.L hem, 17.95 mm | (597,415) → sleeve.L hem, 7.14 mm |
+| Round decision | Exit 0, no gating or advisory flags | Exit 2, keep for diagnosis |
+
+Choose 335 mm for the next physical check. The ramp records the solver's achieved offset parameter.
+Both reports set `collider_tightness_qualified` to false. Replay checks crossings at sampled frames, leaving the spaces
+between frames and the target offset unproved. The longer cut used an earlier relaxation checkpoint
+(475 of 600), so the trajectories need not share their starting strain. The archived wrist-collider
+crossings at frame 87 still stand for those recordings. See the [paired experiment](../.agents/skills/visual-pattern-fitting/SKILL.md#reproduce-the-sleeve-example).
+
+### What a visitor receives
+
+On December 15 the public [site](https://franken-textiles.com) matched all 18 checked playback
+and engine assets, including the six previously missing precision windows. The old deployment
+check exited 0 with 122 successes. Its local positive fixture failed by serving HTML for those paths.
+After repairing that fixture and verifying the actual delivered JS, raw Wasm and gzip payloads,
+the local controls pass and the public check exits 1 with **three failures**.
+
+| Delivered bundle | Raw Wasm bytes | Manifest revision | Result |
+|---|---:|---|---|
+| Workbench serial | 22,958,939 | `7159adaa` | Missing `WebDrapeSession.ensure_motion_self_contact` |
+| Workbench threads | 23,071,077 | `7159adaa` | Same missing method |
+| Live SIMD | 22,607,610 | `97cc97b2` | Different source revision |
+
+Sizes and hashes agreed with each bundle's own manifest, including expanded gzip. A common
+`2026-12-08.1` interface stamp concealed the split. The freshly built serial binding has the method.
+Separately, **zero of eight** served `opening-35-35*.json` records admit either served workbench
+engine digest in `checkpoint.engine_sha256`. The [pose worker](../showcase/public/labs/pose-worker.mjs)
+rejects those checkpoints before resume, falls back to sewing and has a legacy motion warning.
+This conclusion follows from delivered bytes and the admission branch. Actual interaction on
+both engines still needs testing. The posing room and the WebGPU animation at `/live/` are distinct.
+
+### What is covered, what is missing
+
+Numbers identify individual requirements. Tracker IDs below omit the common `ftx-` prefix.
+“Observed” describes the scope of this review. Earlier evidence retains its original limits.
+
+| # | Requirement | Evidence and remaining decision | Work |
+|---|---|---|---|
+| 1 | Core, pattern and alteration, specs 01–02 | Oracle and property tests pass. Check derived pieces, ease and notches after any proposed alteration. Automated choice of a sewn revision remains partial. | ds2 |
+| 2 | G1 Anny, spec 05 | 23 pinned body tests pass, covering poses, tape recovery, independent qualification and knit shell. The chart residuals above limit use on a wearer. | onn.12 |
+| 3 | Photos and measurement, §10 | Fusion, calibration and prepared-frame selection exist. Compare against an independent ruler and withheld tapes in private. No fresh real-camera accuracy result. | onn.12 |
+| 4 | G2 cloth, §11.9 | 32 known-answer, contact, self-contact and realism tests pass. The short bolero reaches its settings. The long cut shows why each solve needs a gate. | t3e9, onn |
+| 5 | G3 round and manufacturing files, specs 03–04 | Both binaries pass the flat export path. Source adds the inspected simulation. Check a printed scale and actual cut before relying on machine output. | kc8t, 6gcl, tm7.5 |
+| 6 | Tracing, §13 | Fresh browser trace edits, scale, replay, refusal, cancellation and explicit Workbench transfer pass. An unknown scan still needs scale and edge review. | onn |
+| 7 | G4 local browser | Fresh serial bolero fold-up matches native bytes. Native/Wasm NeDO digests agree in eight cases. These results do not cover all three served bundles. | g5-software-rc1-gauntlet-ruw7 |
+| 8 | Delivery and saved poses | The probe now detects split builds. Restore eight valid openings, prove real resume, movement and reversal, then check a staged candidate. | 4135, erpj, vnhc, 0owi, g9y0 |
+| 9 | Solver alternatives and playback | NeDO oracle tests and 51 showcase tests pass. Compare live VBD, native contact and reconstructed folds on matched motions. A decoded recording is display evidence. | w384, poj2 |
+| 10 | Device budget, §§11.7 and 19 | Historical M5 Ultra browser samples do not answer native M4 or physical GPU questions. Capture input identity, geometry, warmups, spread, clearances and failures on target devices. | t3e9, ghx5 |
+| 11 | Joint outfits | Retained exhibits play. Seated tunics, the folded pocket, undershirt start and headgear each need their own admitted joint solve. | 7h6j, eken, q1pf, szt7 |
+| 12 | Real fit | No private muslin was evaluated. Predeclare a prediction, test it on the wearer and retain misses privately. | onn.15 |
+| 13 | Catalogue and fixed jacket, §25.1 | 449 records, zero with an empty `mechanics_missing` list. Trio planning succeeds. Ingestion without linen observations refuses. Characterize linen, leather and performance knit before substitution. | tm0, tm2, tm8 |
+| 14 | Source quality | Resolve specimen identity, units, raw cylinder histories and test conditions before fitting mechanical laws. | tm2.1, md1, fj1, ms3 |
+| 15 | Construction response | Calibrate nonlinear knit, relaxation, recovery, permanent stretch and treated assemblies with independent histories. | tm4, ki1, ki4, rc1, rc2, ps1, care1, care1.2 |
+| 16 | Held-out folds | Cotton, linen and silk require a separate blind comparison with native, live and displayed folds. The jacket trio cannot substitute. | lln2 → c75j |
+| 17 | Thermal validation | Synthetic step imbalance peaked at 8.17 × 10⁻¹⁴ J. Comfort and empirical flags stayed false. Match meter geometry and raw observations, then test held-out coupons and sewn layers. | tma, tme → tmf, tm2.4 |
+| 18 | Layer interaction | Measure pressure response and couple compression, contact, air gaps, thermal topology, thickness and neoprene loading. | tmb, tm5, cp2, np1, tm7.2 |
+| 19 | Moving textiles | Validate moisture, energy, mass and momentum through motion, remapping and source-oriented exposure. | tmc, vc2, vc2.3, ex2, ex3, op1 |
+| 20 | Material selection | Scenario analysis exists. Qualify objectives, lot identity, comparable supplier history and real stock before recommending purchases. | ms2, tm6, sr2, pq1 |
+| 21 | Production | Check cut coupons, timings, recipes, handling and fixture changes against specific equipment. Digital checks alone leave these open. | tm7, tm7.5, sp2, pb2, pb2.2 |
+| 22 | Knit and dye | Native swatch commands and browser knit checks work. Physical and hardware flags remain false. Measure stepped knit drift and dye bleed, then repeat upstream parity. | knit-dye-gk5-gk6-lab-sync-1viw, knit-dye-gk6-dual-repo-sync-9n66 |
+| 23 | G5 release, §§17.6 and 19 | No single pinned, fully qualified release emerged here. Keep the sibling gauntlet, signed installer and private trials distinct. | g5-software-rc1-gauntlet-ruw7, onn |
+
+### Would completing the backlog deliver the vision?
+
+**No.** At intake 642 closed, 44 open and 12 in progress described work, not acceptance.
+The existing items covered the hard experiments. They did not require a working positive deployment
+fixture, a signed-download comparison with the guide, or proof that the actual distributed engines
+could resume their saved states. A prior proposal in `t3e9` did not supply that proof. Even after
+adding those requirements, an experiment can finish with a failed garment, unsuitable material
+or missed budget. Publish the failed cell and retain the relevant fallback.
+
+1. **P1, completed locally.** `4135 → erpj` checks actual delivery and restores the positive and
+   negative controls. `kc8t → 6gcl` separates the signed install from source examples and tests
+   both. These remove two misleading signals without changing the solver or any oracle.
+2. **P1, next.** `vnhc → 0owi → g9y0`. Recreate openings from the pinned solver and original
+   inputs. Match a fresh sew, including the cloth choice and mesh winding. Exercise both workers
+   through first motion, quick reversal, stale replies, wrong state and genuine refusal. Stage
+   three flavors from one commit. After authorized publication repeat the pinned probe and
+   browser tests on the delivered bytes. A fresh sew cannot count as a successful resume.
+3. **Release in parallel.** Re-run the software matrix from one candidate, including trousers,
+   paired starts, offline use and the signed installer. Complete at least ten independent gauntlet
+   rounds, the last two clean, with no unresolved findings. Keep the Blender fallback until the
+   full §19 G2 conjunction, including the identified-device budget, is demonstrated.
+4. **Prioritize evidence that could change the cut.** Start the private measurement and muslin
+   sequence and acquire the three jacket specimens before expanding the catalogue. Compare
+   against withheld observations and report uncertainty. Defer general fit, comfort, purchasing,
+   machine-readiness and speed claims until their respective rows pass.
+
+### Reproducing the evidence
+
+For the [v0.1.0 archive](https://github.com/Dicklesworthstone/franken_textiles/releases/tag/v0.1.0),
+both `minisign -Vm SHA256SUMS -p "$root/minisign.pub"` and
+`minisign -Vm ftx-x86_64-unknown-linux-gnu.tar.xz -p "$root/minisign.pub"` passed.
+`sha256sum --check --ignore-missing SHA256SUMS` verified the archive,
+`4b4930645a23bfb1573026deb584c1e704d6d5fed2e2d6a40461a24434fd3eca`.
+Use a new directory for each build, with its own binaries first on PATH. Run the first three
+commands with both builds. Continue with source and the pinned local model.
+
+```sh
+ftx measure reference --stature-mm 920 --age-months 30 --out ref.json --json
+ftx draft zouave_bolero --measurements ref.json --out d --json
+ftx round ws --pattern d/pattern.json --measurements ref.json --export --json
+ftx body --measurements ref.json --out body --json
+ftx round ws --pattern d/pattern.json --measurements ref.json --fit d/fit_spec.json \
+  --stills --feet convex --res 840x620 --export --json
+ftx inspect-pixel ws/rounds/001 --view front --pixel 578,399 --json
+ftx viewer ws/rounds/001/sim --check-contact --view front --json
+ftx materials list --json
+ftx-materials bench-kit --preset plan-25-trio --out trio
+ftx-materials bench-ingest-trio trio --pattern d/pattern.json --measurements ref.json --out study
+```
+
+The last command intentionally fails without observations. For the other cut use
+`--style long.json` containing `{"sleeve_extra":65}` and a fresh draft directory. Repeat the
+simulated round with that draft, explicit `--self-contact-mm 2` and no export. Use its returned
+directory. Here an interrupted attempt retained 002 and the completed retry used 003.
+Run viewer actions separately. Combining exports refused with exit 3. Separate `--export-gv`,
+`--export-y4m` and `--diagnose-wrinkles` worked. Standalone `ftx-materials` rejected an extra
+`--json` while `ftx materials bench-kit --preset plan-25-trio --out NEW --json` succeeded.
+
+**Checks on the checkout.** Scratch targets were under the configured temporary root.
+`sbh check --need 20G` reported 16.9 GiB free. After remote capacity problems, scoped builds
+and local retries used the pinned toolchain, converted assets and offline cache. No Rust,
+oracle, model, production deployment or release changes were needed.
+
+```sh
+bash tools/run_anny_tests.sh --preflight-only
+cargo fmt --check
+cargo build --locked --offline --release -p ftx-cli --bins
+cargo build --offline --locked --profile wasm-release --target wasm32-unknown-unknown -p ftx-wasm
+wasm-bindgen --target web --remove-name-section --remove-producers-section --out-name ftx_wasm \
+  --out-dir "$RC/pkg" "$RC/browser/wasm32-unknown-unknown/wasm-release/ftx_wasm.wasm"
+cargo test --offline --locked --release -p ftx-conformance --no-fail-fast -- --include-ignored --test-threads=2
+cargo test --offline --locked --release -p ftx-body -p ftx-conformance -p ftx-drape -p ftx-cli \
+  --test anny_parity --test fit_tape --test drape_poses --test independent_tape_qualification \
+  --test knit_shell_anny --test kat --test kat_contact --test self_contact --test kat_realism \
+  --test kat_fitted --test kat_elastic --test body_model_fit --test round_workflow \
+  --test nedo_conformance --no-fail-fast -- --include-ignored --test-threads=3
+```
+
+Preflight, formatting and builds passed. The new serial Wasm was 23,083,018 bytes.
+All 113 conformance tests passed with zero ignored, including 11 NeDO tests. The combined
+command stopped with SIGTERM after the five body suites passed. Separate release test binaries
+with `--include-ignored` passed `kat` (6), `kat_contact` (4), `self_contact` (4),
+`kat_realism` (18) and `kat_fitted` (6), including the trouser start and two sewing schedules.
+
+**Browser and delivery.** Chromium 159 used the repository's Playwright module. `$RC/web`
+was a private staging directory using the newly built serial package. Set `FTX_WASM_PKG` to
+`$RC/pkg` and `FTX_NATIVE_BIN` to the release-profile `ftx` for comparisons.
+
+```sh
+node --experimental-vm-modules tools/check_nedo_wasm.cjs
+node --experimental-vm-modules tools/check_knit_wasm.cjs
+node tools/check_web.cjs
+node tools/check_web.cjs --web-dir "$RC/web" --trace-edits --ftx "$FTX_NATIVE_BIN"
+node tools/check_web.cjs --web-dir "$RC/web" --alterations --ftx "$FTX_NATIVE_BIN"
+node tools/check_web.cjs --web-dir "$RC/web" --model "$FTX_ANNY_MODEL" --ftx "$FTX_NATIVE_BIN"
+(cd showcase && node --test scripts/geometry-video.test.mjs)
+node tools/check_doc_truth.mjs
+sh -n showcase/scripts/check-deploy.sh
+node --test tools/check_deploy_contract.cjs
+sh showcase/scripts/check-deploy.sh
+```
+
+NeDO (8 comparisons), knit (16 exports plus workflows), the existing local package (26 checks),
+trace edits and handoff, all five alteration operations with matching native patterns and round
+ZIPs, 51 geometry-video tests, documentation checks and shell syntax passed. The deployment
+test went from 1/2 to 2/2. It now exercises a valid site, changed bytes of equal length, wrong
+gzip contents, mixed and unexpected commits, missing bindings, stale workers, stale stamps,
+incorrect caching and an HTML response in place of a precision window. The public failures above
+remain actionable. Use `FTX_EXPECTED_WASM_COMMIT` with a full commit hash for candidate checks.
