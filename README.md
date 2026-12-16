@@ -371,16 +371,30 @@ downloads. For model-based comparisons use both original ZIPs and the same local
 For one cut or a matching pair, **Download muslin worksheet** saves a separate HTML file
 with the seam walk and any corners that need truing. Identical walks appear once for both cuts.
 Keep it with each round ZIP and labelled piece map. Open it offline to print a blank sheet or
-enter repeated finished-garment readings in millimetres, one per line. It shows the range, mean,
-observed minus predicted length and the change between cuts. Keep the worksheet private because
-it includes dimensions and ease. Save a PDF before reloading or closing the page to retain entries.
-These readings check construction. Assess fit separately on the wearer.
+enter repeated finished-garment readings in millimetres, one per line. The worksheet shows the
+finished range implied by the ease targets, the mean and spread of your readings, and how far
+the sewn dimension differs from the prediction. It counts readings below, inside and above
+the range separately. Readings within 0.05 mm of a limit are marked for review because the
+reported body dimension, including any scale and offset, is rounded to 0.1 mm. Check the
+uncertainty of the original body measurement separately.
+
+For two cuts, compare the observed change with the predicted change. A sleeve predicted to
+lengthen by 50 mm that actually lengthens by 53 mm has a +3 mm difference. A missing or
+invalid reading leaves the comparison unavailable. The flat verdict stays as originally checked.
+Assess fit separately on the wearer.
+
+Choose **Save editable copy** to keep the readings and notes in a new, self-contained HTML file.
+Reopen that file to continue. Keep both the blank and filled worksheets private. Nothing is
+saved automatically. Use **Print or save as PDF** for a paper record.
 
 To compare drapes, fold a single-material garment and select
 **Keep this fold to compare cuts**. Change the cut, run the checks and fold again. Keep the same
 fit contract, simulated pieces and seams, measurements, body, pose, material and fold settings.
 The comparison shows changes in flat dimensions and ease alongside simulated hem rise and band
-shift. Check each drape gate even when the cloth settles. Physical fit still needs a muslin.
+shift. To take these predictions to the sewing table, keep both the flat pattern and its fold
+before changing the cut. Fold the second cut, then download the muslin worksheet. It includes
+matching folds, flags and settling evidence. A changed comparison basis withholds paired fold
+predictions. Check each drape gate even when the cloth settles. Physical fit still needs a muslin.
 The reference stays in this tab until you choose **Forget reference** or leave the page.
 
 To reshape a curved seam while keeping its endpoints fixed, move an individual Bézier control in

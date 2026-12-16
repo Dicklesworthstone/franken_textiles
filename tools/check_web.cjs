@@ -164,6 +164,7 @@ async function directAlterations(browser, origin) {
     assert.ok(copy.includes(baseline)&&copy.includes(await patternHash(drafted)));
     assert.match(copy,/Vertical distance on sleeve.R from top to hem_f/);
     assert.match(copy,/Ease 0 to 35 mm \(target 15 mm\)/);
+    assert.match(copy,/Finished range ≈ 320–355 mm · nominal 335 mm/);
     assert.match(copy,/385 mm · ease 65 mm · 30 mm above limit/);
     assert.doesNotMatch(copy,/fabric-measurements\/1|bootstrap.seed/);
     await readings.first().fill("334,5\n333.5");
@@ -172,8 +173,47 @@ async function directAlterations(browser, origin) {
     await readings.last().fill("388\n386");
     assert.match(await sleeve.textContent(),/observed minus predicted \+2 mm/);
     assert.equal(await sleeve.locator(".change").textContent(),"Observed change +53 mm");
+    assert.match(await sleeve.innerText(),/Mean ease ≈ \+14 mm · inside range/);
+    assert.match(await sleeve.innerText(),/Mean ease ≈ \+67 mm · 32.0 mm above range/);
+    assert.match(await sleeve.innerText(),/change minus prediction \+3 mm/);
+    const saveSheet=async (tab,name)=>{
+      const waiting=tab.waitForEvent("download");await tab.click("#saveCopy");
+      const download=await waiting;
+      assert.match(download.suggestedFilename(),/^muslin-readings-[a-f0-9]{12}(-[a-f0-9]{12})?\.html$/);
+      const file=path.join(work,name+".html");await download.saveAs(file);
+      const saved=await context.newPage();saved.on("pageerror",e=>errors.push(String(e)));
+      await saved.setViewportSize({width:390,height:844});await saved.goto(pathToFileURL(file).href);
+      assert.ok(await saved.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      return saved;
+    };
+    const hostile="\n</textarea><img src=x onerror=alert(1)> & <script>throw Error(1)</script>";
+    await sheet.fill("#notes",hostile);
+    const resumed=await saveSheet(sheet,"resumed");
+    const edited=resumed.locator("section").filter({hasText:"Sleeve length"});
+    assert.equal(await resumed.locator("img").count(),0);
+    assert.equal(await resumed.locator("script").count(),1);
+    assert.equal(await resumed.inputValue("#notes"),hostile);
+    assert.equal(await edited.locator("textarea").first().inputValue(),"334,5\n333.5");
+    assert.match(await edited.innerText(),/change minus prediction \+3 mm/);
+    await edited.locator("textarea").last().fill("319\n355.05\n356\n334");
+    assert.match(await edited.innerText(),/1 below, 1 inside, 1 above, 1 near a limit/);
+    assert.match(await edited.innerText(),/Current · HIGH/);
+    await edited.locator("textarea").last().fill("355");
+    assert.match(await edited.innerText(),/near a limit, check rounding/);
+    await edited.locator("textarea").last().fill("317");
+    assert.match(await edited.innerText(),/Mean ease ≈ -3 mm · 3.0 mm below range/);
+    await edited.locator("textarea").last().fill("317\nbad");
+    assert.equal(await edited.locator(".response").textContent(),"");
+    const draft=await saveSheet(resumed,"partial");
+    const row=draft.locator("section").filter({hasText:"Sleeve length"});
+    assert.equal(await row.locator("textarea").last().inputValue(),"317\nbad");
+    assert.match(await row.innerText(),/Invalid reading/);
+    assert.match(await row.innerText(),/Observed change unavailable/);
+    assert.equal(await draft.inputValue("#notes"),hostile);
+    await draft.close();await resumed.close();
     await sheet.fill("#notes","Synthetic <test> & instrument note");
     await sheet.emulateMedia({media:"print"});
+    assert.equal(await sheet.isVisible("#saveCopy"),false);
     assert.equal(await sheet.isVisible("#written"),true);
     assert.equal(await sheet.textContent("#written"),"Synthetic <test> & instrument note");
     assert.equal(await readings.first().isVisible(),false);
@@ -282,11 +322,16 @@ async function directAlterations(browser, origin) {
     assert.equal(await manual.isVisible("#results"),false);
     console.log("PASS saved ZIP and source trio reopen exactly, refuse damaged or incomplete inputs, and yield to newer edits");
     const alteredFit=JSON.parse(fit);
+    alteredFit.points[0].body_scale=0.5;alteredFit.points[0].body_offset_mm=12;
     alteredFit.points[0].label="</section><img src=x onerror=alert(1)>";
     alteredFit.points.push({id:"missing",label:"No matching path",kind:"path",body:"chest",target_mm:"unknown"});
     await upload(manual,"fitFile",JSON.stringify(alteredFit));await round(manual,pattern);
     assert.match(await manual.textContent("#resPoints"),/UNMEASURABLE/);
     const single=await worksheet(manual,"one-cut");
+    const scaled=single.locator("section").first();
+    assert.equal(await scaled.locator("textarea").getAttribute("data-body"),"282"); // 540 × 0.5 + 12
+    await scaled.locator("textarea").fill("382");
+    assert.match(await scaled.innerText(),/Mean ease ≈ \+100 mm · inside range/);
     assert.equal(await single.locator("img").count(),0);
     assert.match(await single.textContent("h2"),/<img src=x/);
     assert.match(await single.locator("section").last().textContent(),/UNMEASURABLE/);
@@ -1303,6 +1348,21 @@ async function offlineViewer(browser, file) {
         check(sha(viewer) === sha(native), `${program} fold-up equals ftx drape's, byte for byte (${sha(native).slice(0, 12)})`);
         const originalStyle = await page.inputValue("#style");
         if (program === "zouave_bolero") {
+          const foldSheet=async label=>{
+            const waiting=page.waitForEvent("download");
+            await page.click("#saveMuslin");
+            const file=path.join(dir,label+".html");
+            await (await waiting).saveAs(file);
+            const sheet=await page.context().newPage();
+            try {
+              await sheet.setViewportSize({width:390,height:844});
+              await sheet.goto(pathToFileURL(file).href);
+              check(await sheet.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),
+                label+" fits a phone without horizontal scrolling");
+              return await sheet.locator("#predictedFold article").allTextContents();
+            } finally {await sheet.close();}
+          };
+          await page.click("#keepFlat");
           await page.click("#keepCut");
           check(await page.isVisible("#cutReference"), "the reference stays local while the cut is edited");
           await page.locator("#twoStart").check();
@@ -1352,7 +1412,16 @@ async function offlineViewer(browser, file) {
             && row("Drape gates")[2] === longer.gating.join(" · ")
             && row("Body offset")[2] === (longer.numerical.drape.thickness * 1000).toFixed(3) + " / 1.5 mm"
             && row("Front − back")[3] === "+4.2", "settled but gated sleeve preserves achieved offset and signed hem change");
+          const predictions=await foldSheet("muslin-pair");
+          check(predictions.length===2 && [report,longer].every((run,i)=>
+            predictions[i].includes("Drape gates · "+(run.gating.join(" · ")||"none")) &&
+            Object.entries(run.hem_rise_mm).every(([name,mm])=>predictions[i].includes("Hem rise · "+name+" · "+mm+" mm"))),
+            "the printed cuts retain their own simulation gates and individual hem predictions");
           await page.locator("#selfContact").uncheck();
+          const retired=await foldSheet("muslin-after-edit");
+          check(retired[0]===predictions[0] && retired[1]?.includes("No matching fold held.") && !retired[1].includes("Hem rise"),
+            "a policy edit withdraws the current fold from the worksheet while preserving its reference");
+          await page.click("#forgetFlat");
           check(!await page.textContent("#cutComparison") && !await page.isVisible("#keepCut"),
             "edits withdraw the cut comparison immediately");
           await page.click("#forgetCut");
