@@ -1013,6 +1013,7 @@ const server=http.createServer((req,res)=>{
         assert.equal(result.trials.length,marks.length);
         for(const r of JSON.parse(result.report).records) assert.equal(r.sigma_terms_mm.depth_offset,0);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+        assert.equal(await page.locator("#rulerTable").evaluate(t=>t.parentElement.scrollWidth<=t.parentElement.clientWidth),true);
         await absent(); return result;
       };
       const marks=[[879,245],[879,525]];
