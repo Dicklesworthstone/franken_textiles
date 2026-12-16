@@ -220,6 +220,28 @@ unconditional exponential stress/dissipation history. Numerical model lowering o
 <h3>Identify behavior from swatch measurements</h3>
 <label>Response to identify <select id="calibrationMode"><option value="nonlinear">Nonlinear stretch, shear and optional area response</option><option value="linear">Linear orthotropic stretch and shear</option><option value="bending">Directional bending and preferred curvature</option><option value="friction_pair">Kinetic friction between two materials</option><option value="friction_self">Same-material kinetic friction</option><option value="friction_body">Kinetic friction against a declared body counterface</option><option value="relaxation">Relaxation, creep and recovery</option><option value="membrane_plasticity">Permanent stretch and hardening</option><option value="clamped_strip">Clamped strip forces and transverse widths</option></select></label>
 <label>Source-bearing swatch or complete history JSON <input id="calibrationRequest" type="file" accept=".json,application/json"></label>
+<div id="recoveryControls" hidden>
+  <label><input type="checkbox" id="compareRecovery"> Compare directional recovery models for this history</label>
+  <div id="recoveryFields" hidden>
+    <p>Use one <code>ftx-relaxation-calibration/1</code> history without a time policy.
+      To replay a complete comparison file, leave this option off.</p>
+    <p>Give each model a name and either 1–8 increasing times in seconds (0.3, 2, 8)
+      or 1–3 separate search ranges (0.1 to 0.9, 1 to 4, 5 to 24). Leave unused rows empty.</p>
+    <div><label>Model 1 <input id="recoveryName1"></label> <label>Times or ranges (s) <input id="recoveryTimes1"></label></div>
+    <div><label>Model 2 <input id="recoveryName2"></label> <label>Times or ranges (s) <input id="recoveryTimes2"></label></div>
+    <div><label>Model 3 <input id="recoveryName3"></label> <label>Times or ranges (s) <input id="recoveryTimes3"></label></div>
+    <div><label>Model 4 <input id="recoveryName4"></label> <label>Times or ranges (s) <input id="recoveryTimes4"></label></div>
+    <label>Allowed difference in scaled FIT RMS <input id="recoveryTolerance" type="number" min="0" step="any"></label>
+    <label>Zero stiffness threshold (N/m) <input id="recoveryZero" type="number" min="0" step="any" value="0"></label>
+    <label>Decision before held-out checks <select id="recoveryChoice">
+      <option value="">Require a unique FIT result</option>
+      <option value="1">Require model 1</option><option value="2">Require model 2</option>
+      <option value="3">Require model 3</option><option value="4">Require model 4</option>
+    </select></label>
+    <p class="note">Declare any explicit choice independently of the held-out results.
+      A failed check rejects that choice. Save the comparison and its input before editing.</p>
+  </div>
+</div>
 <label><input id="calibrationEstimates" type="checkbox"> Admit the fitted material or interface estimates</label>
 <button id="calibrate" data-command="calibrate" disabled>Identify material behavior</button>
 <p class="note">Linear swatches use <code>ftx-swatch-calibration/1</code> with observed deformation gradients and nominal force per reference width.

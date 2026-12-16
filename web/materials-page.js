@@ -686,6 +686,8 @@ function controls() {
   viscoControls();
   $("lowerVisco").disabled ||= viscoMode() !== "form" && !has("viscoRequest");
   $("calibrate").disabled ||= !has("calibrationRequest");
+  $("recoveryControls").hidden = $("calibrationMode").value !== "relaxation";
+  $("recoveryFields").hidden = !$("compareRecovery").checked;
   $("stageInterface").disabled ||= !source || !interfaceReady || !calibratedPair;
   $("replaceCalibratedInterface").disabled = !!pending || !calibratedPair;
   for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"]) $(op).disabled ||= !has(`${op}Request`);
@@ -6086,6 +6088,46 @@ function finiteField(id, label) {
   if (!raw || !Number.isFinite(Number(raw))) throw Error(`Supply a finite ${label}.`);
   return Number(raw);
 }
+function recoveryComparisonRequest(history) {
+  const source = JSON.parse(history);
+  if (source?.schema !== "ftx-relaxation-calibration/1" || source.orthotropic != null ||
+      (source.time_bounds_seconds !== undefined && !(Array.isArray(source.time_bounds_seconds) && !source.time_bounds_seconds.length))) {
+    throw Error("Choose a relaxation history without a time policy, or turn off comparison to use a complete request.");
+  }
+  const tolerance = finiteField("recoveryTolerance", "scaled FIT RMS tolerance");
+  const threshold = finiteField("recoveryZero", "zero stiffness threshold");
+  if (tolerance < 0 || threshold < 0) throw Error("The FIT tolerance and stiffness threshold must be nonnegative.");
+  const choice = $("recoveryChoice").value;
+  const candidates = [];
+  let selected;
+  for (let i = 1; i <= 4; i++) {
+    const id = $("recoveryName" + i).value.trim(), raw = $("recoveryTimes" + i).value.trim();
+    if (!id && !raw) continue;
+    if (!id || !raw || candidates.some(c => c.id === id)) throw Error("Give each recovery model a distinct name and its times or ranges.");
+    const rows = raw.split(",").map(entry => entry.trim().split(/\s+to\s+/i).map(token => {
+      const value = Number(token);
+      if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token) || !Number.isFinite(value) || value <= 0) {
+        throw Error("Use positive seconds, separated by commas. Write a search range as 0.1 to 0.9.");
+      }
+      return value;
+    }));
+    const ranges = rows[0].length === 2;
+    if (rows.length > (ranges ? 3 : 8) || rows.some(row => row.length !== (ranges ? 2 : 1))) {
+      throw Error("Use up to eight fixed times or up to three ranges in each model.");
+    }
+    // Rust checks ordering, excitation and trial outcomes under one shared work budget.
+    const orthotropic = ranges ? { time_bounds_seconds: rows } : { times_seconds: rows.flat() };
+    orthotropic.zero_threshold_n_m = threshold;
+    candidates.push({ id, orthotropic });
+    if (choice === String(i)) selected = id;
+  }
+  if (candidates.length < 2) throw Error("Supply at least two recovery models.");
+  if (choice && !selected) throw Error("The selected model row is empty.");
+  // Embed the unchanged acquisition so numbers such as -0.0 keep their source identity.
+  const policy = JSON.stringify({ schema: "ftx-relaxation-model-comparison/1", candidates,
+    fit_rms_equivalence_scaled: tolerance, select_candidate_id: selected });
+  return policy.slice(0, -1) + ',"calibration":' + history + '}';
+}
 function exteriorControls(prefix, active, filmPrefix, barePrefix = null) {
   const enabled = $(prefix + "Enabled").checked, radiation = $(prefix + "Radiation").value;
   $(prefix + "Controls").hidden = !enabled;
@@ -8654,6 +8696,9 @@ async function execute(op, studio = null) {
       msg.calibrationMode = $("calibrationMode").value;
       msg.allowEstimates = $("calibrationEstimates").checked;
       msg.calibrationRequest = await read("calibrationRequest");
+      if (msg.calibrationMode === "relaxation" && $("compareRecovery").checked) {
+        msg.calibrationRequest = recoveryComparisonRequest(msg.calibrationRequest);
+      }
     }
     else if (["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"].includes(op)) msg.stripRequest = await read(`${op}Request`);
     else if (op === "benchKit" || op === "benchCheckDesign") {
@@ -10006,9 +10051,12 @@ $("saveRollOptions").onclick = () => {
     link("rollOptionsDraft", $("rollOptionsFiles"), { name: "roll-options.json", text, mime: "application/json" });
   } catch (e) { error(String(e.message || e)); }
 };
+const recoveryInputs = ["recoveryTolerance", "recoveryZero", ...[1,2,3,4].flatMap(i => ["recoveryName" + i, "recoveryTimes" + i])];
 for (const [id, operation] of [["compressionRequest", "pressure"], ["compressionLayer", "pressure"], ["calibrationRequest", "calibrate"],
-  ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"]]) {
-  $(id).addEventListener(id === "compressionLayer" ? "input" : "change", () => {
+  ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"],
+  ["compareRecovery", "calibrate"], ["recoveryChoice", "calibrate"], ...recoveryInputs.map(id => [id, "calibrate"])]) {
+  $(id).addEventListener(id === "compressionLayer" || recoveryInputs.includes(id) ? "input" : "change", () => {
+    if (recoveryInputs.includes(id) || ["calibrationRequest", "calibrationMode", "compareRecovery"].includes(id)) $("recoveryChoice").value = "";
     if (preparedBy === operation) {
       resetOriginSource();
       ++selectionRead; preparedBy = null; inspected = null;
