@@ -582,6 +582,9 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   inspect an ID-based or self-contained selection through the same source/capability report as the
   browser. Inputs use the existing 64 MiB material limit. The file owns estimate consent and digest
   locks; missing capabilities remain separate refusals. No pattern binding or output file is required.
+- Both CLIs accept `thermal-at --selection SELECTION.json TEMPERATURE-C` for the same bounded
+  selection file as `inspect`. The file supplies the estimate decision and any digest lock.
+  Only the catalog-ID form accepts `--allow-estimates`. Both use the browser's thermal point solver.
 - `ftx materials sew-cell-svg PATTERN OPTIONS CELL OPERATION NEW.svg [--json]` and
   `ftx-materials sew-cell-svg PATTERN OPTIONS CELL OPERATION NEW.svg` rebuild the full sewing job
   and render the explicitly selected cell's actual machine/recipe stations. Frozen machine and

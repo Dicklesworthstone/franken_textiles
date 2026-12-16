@@ -1,0 +1,38 @@
+{
+  "schema": "ftx-hfm-import/1",
+  "runs": [{
+    "id": "synthetic/hfm/two-ply",
+    "name": "Synthetic two-ply temperature example",
+    "form": "sheet",
+    "path": "run.tst",
+    "sha256": "25015a510b16793c0d47350bde2d3cdd439a8f8659e8bb944edccf36202893c0",
+    "sample_name": "synthetic_Cotton_HFM_Dry_conductivity_R1",
+    "source": {
+      "reference": "local:synthetic-hfm",
+      "accessed_on": "2026-10-15",
+      "note": "Original synthetic conductivity example"
+    },
+    "conditioning": "synthetic dry protocol",
+    "temperature_grouping": {
+      "method": "within_run_nearest_integer_c",
+      "maximum_deviation_c": 0.1
+    },
+    "retention_note": "Synthetic instrument readings for offline replay",
+    "matched_capacity": {
+      "path": "synthetic-capacity.tst",
+      "sha256": "c7a5e4a7ab26435d648bee32145e91f2124e7b8e565eb6d643018e2c51f11659",
+      "sample_name": "synthetic_Cotton_HFM_Dry_capacity_R1",
+      "conditioning": "synthetic dry protocol",
+      "source": {
+        "reference": "local:synthetic-hfm-capacity-v1",
+        "accessed_on": "2026-12-15",
+        "note": "Invented volumetric heat capacities for arithmetic checks"
+      },
+      "retention_note": "Synthetic instrument readings for offline replay",
+      "geometry": {
+        "path": "synthetic-geometry.json",
+        "sha256": "b6880d0787c76fc3e3934968f7318a042141d2116aa5ba82c50bfffbdb8eecab"
+      }
+    }
+  }]
+}

@@ -169,6 +169,7 @@ const USAGE: &str = "usage:
   ftx materials treatment-pattern PATTERN.json REQUEST.json [NEW-PATTERN.json] [--json]
   ftx materials thermal|thermal-transient STACK.json [--json]
   ftx materials thermal-at ID TEMPERATURE-C [--allow-estimates] [--json]
+  ftx materials thermal-at --selection SELECTION.json TEMPERATURE-C [--json]
   ftx materials thermal-surface SIM_REPORT.json CONDITIONS.json [--json]
   ftx materials thermal-coverage SIM_REPORT.json COVERAGE.json CONDITIONS.json [--json]
   ftx materials thermal-map SIM_REPORT.json BODY.obj PROJECTION.json [--json]

@@ -1,10 +1,10 @@
 # Source-locked HFM textile acquisition
 
 `import_hfm_textiles.py` imports **individual Wintherm conductivity runs** into the
-existing `ftx-textile-catalog/1` schema. It is not another materials authority. The
-catalog contains ordinary `Material` records with source-bearing thickness and
-`thermal_response.conductivity`, ready for the existing selection/normalization path.
-No mass, specific heat, friction, composition, pressure or ply count is invented.
+existing `ftx-textile-catalog/1` schema. Each record carries instrument thickness and
+`thermal_response.conductivity`. An optional matched capacity export and a separate
+geometry record supply the mass and storage terms for dry heating and cooling.
+The importer leaves unreported properties absent.
 
 ```sh
 python3 scripts/import_hfm_textiles.py \
@@ -38,10 +38,68 @@ Both inspection commands share the browser's report and read estimate consent fr
 They do not need a pattern or create output files. Use the actual selection path from the importer's
 output and a new destination when binding a pattern. Rust
 still validates and normalizes the record and produces its ordinary frozen digest.
-The importer does not compute that digest or grant estimate consent:
-`allow_estimates` remains false. Interpolation requires the existing explicit
-estimate policy, and missing mass, specific heat, mechanics and unloaded clearance
-remain unavailable. The catalog and acquisition receipt keep their existing formats.
+Estimate consent defaults to false. The importer's optional `--allow-estimates`
+switch applies to **all selections in the new batch**. It records that choice in
+the acquisition receipt and leaves the source observations unchanged. Use separate
+batches if different runs require different policies.
+
+## From paired exports to a dry layer history
+
+The [synthetic matched example](../tests/fixtures/materials/hfm/synthetic-matched.json)
+shows the required inputs. Run it with a new output directory and use its printed
+selection path in either CLI.
+
+```sh
+python3 scripts/import_hfm_textiles.py tests/fixtures/materials/hfm/synthetic-matched.json \
+  --out hfm-example --allow-estimates
+ftx materials thermal-at --selection hfm-example/selections/*.json 30 --json
+ftx-materials thermal-at --selection hfm-example/selections/*.json 30
+```
+
+The wildcard here matches one file. Both commands accept an imported selection or
+the frozen selection downloaded after evaluation. They honor its estimate consent
+and check any stored digest. Combining `--selection` with `--allow-estimates` refuses.
+
+In the Material Workbench, load that selection, enter **30 °C** and evaluate.
+Check **Start a one-layer history**. For a synthetic heating run use area **0.04 m²**,
+inside/outside **40 / 20 °C**, inside/outside film resistances **0.1 / 0.2 m² K/W**,
+one cell, four 1 s steps and record every step. Change the inside temperature
+to **20 °C** for cooling. Download the replay for `ftx-materials thermal-transient
+thermal-history-replay.json` or turn off one-layer mode and load the replay file.
+Cooling should give a negative stored energy change. These examples exercise the
+solver and carry no physical qualification.
+
+### Matching and units
+
+* Put the second Wintherm export under `matched_capacity`. It must have the SI
+  columns Mean Temp (°C), Enthalpy (J/m³) and Spc Heat (J/(m³ K)), one row per
+  interval between setpoints. Only the last column supplies volumetric capacity.
+  Keep the sample names exactly as printed in their respective files.
+* Lock `matched_capacity.geometry` to a separate JSON record by SHA-256. That
+  record must in turn identify **both** instrument files by SHA-256. Review the
+  actual specimen, lot, replicate, through-thickness direction, ply count, plate
+  pressure and mass basis under the same conditions. The three thicknesses
+  and conditioning descriptions must agree. The importer archives the geometry
+  under `evidence/<sha256>.json` alongside the two retained exports.
+  A hash identifies bytes. The experimenter must establish that
+  the same specimen and loading conditions apply.
+* Provide the conditioned full-stack `mass_kg` and actual footprint `area_m2`,
+  or replace both with a directly measured `areal_density_kg_m2`. The importer
+  refuses mixed inputs. A nominal catalog weight cannot stand in for this specimen.
+* Set geometry evidence to `estimate` for synthetic data. Use `measured` only
+  for a documented set of matched measurements. Specific heat remains a derived
+  estimate either way. The importer divides the full-stack areal density by
+  plate thickness in metres, then divides each volumetric
+  mean and within-run sample SD by this bulk density. Geometry uncertainty is
+  excluded from that SD. The full stack is one thermal layer, even with several plies.
+* For this example 0.006 kg / 0.04 m² gives 0.15 kg/m². At 0.30 mm the density
+  is 500 kg/m³. At 30 °C, 600000 J/(m³ K) gives 1200 J/(kg K) and 180 J/(m² K).
+  The common temperature interval is 15–50 °C. The two series must overlap over
+  a nonzero interval. Rust checks every evaluation and transient step.
+
+The import receipt makes no readiness claim. Inspect the generated selection in
+Rust for applicable capabilities. Loaded plate thickness cannot qualify sewing or
+cutter clearance, and the importer supplies no mechanical law.
 
 ## Manifest and acquisition boundary
 
@@ -89,10 +147,8 @@ name. `conditions.gauge_scope` marks this contact-plate observation for the shar
 unloaded-clearance guard: it cannot supply free-sheet sewing or cutter clearance.
 Its thermal observation remains available. Existing frozen selections stay immutable;
 re-importing carries the corrected qualification into a new selection.
-In particular, HFM `Spc Heat` in **J/(m3 K)** is volumetric heat capacity, not the
-specific heat **J/(kg K)** consumed by the transient model; that table deliberately
-refuses this conductivity importer. A source-backed conversion needs matched density
-and its conditioning/geometry evidence.
+The conductivity slot refuses a heat-capacity table. Only the matched path above
+converts volumetric observations to the specific heat used by the transient model.
 
 ## Bundled, individually identified source runs
 

@@ -84,17 +84,39 @@ Changing the selected source resets this confirmation. Changing approximation in
 <button id="linearizeOrigin" data-command="linearizeOrigin" disabled>Prepare bounded membrane law</button>
 </details>
 <h3>Material temperature and dry heating / cooling</h3>
+<a href="#selectionFile">Load or edit a material selection</a>
 <label>Material temperature (°C) <input id="thermalPointTemperature" type="number" step="any" placeholder="50"></label>
 <button id="thermalPoint" data-command="thermalPoint" disabled>Evaluate selected material at this temperature</button>
+<a id="thermalPointReview" href="#thermalPointResult" hidden>View thermal properties and frozen selection</a>
 <p class="note">Uses the exact selection above, including its estimate policy. Inspect effective thermal resistance,
 areal heat capacity and the common source temperature interval. Download the source report and frozen selection for reuse;
 temperature-dependent laws refuse extrapolation and missing heat capacity stays unavailable.</p>
+<label><input id="thermalFromPoint" type="checkbox"> Start a one-layer history from this evaluated material</label>
+<div id="thermalLayerForm" hidden>
+<p id="thermalInitial" class="note" aria-live="polite"></p>
+<p class="note">Enter the exposed area, air temperatures on each side and thermal resistances of the two air films.
+The layer uses the exact frozen selection and starts at the evaluated temperature.</p>
+<div class="study-fields">
+<label>Area (m²) <input id="layerArea" type="number" step="any"></label>
+<label>Cells through thickness <input id="layerCells" type="number" min="1" value="1"></label>
+<label>Inside air (°C) <input id="layerInside" type="number" step="any"></label>
+<label>Outside air (°C) <input id="layerOutside" type="number" step="any"></label>
+<label>Inside film (m² K/W) <input id="layerInsideFilm" type="number" step="any" min="0"></label>
+<label>Outside film (m² K/W) <input id="layerOutsideFilm" type="number" step="any" min="0"></label>
+<label>Time step (s) <input id="layerStep" type="number" step="any" value="1"></label>
+<label>Steps <input id="layerSteps" type="number" min="1" value="60"></label>
+<label>Record every N steps <input id="layerRecord" type="number" min="1" value="1"></label>
+</div>
+</div>
+<div id="thermalFileForm">
 <label>Dry layer heating / cooling request JSON (<code>ftx-thermal-transient/1</code>) <input id="thermalRequest" type="file" accept=".json,application/json"></label>
-<button id="thermalHistory" data-command="thermalHistory" disabled>Run dry heating / cooling history</button>
 <p class="note">The file supplies its own ordered material selections, interface resistances, area, reservoir temperatures,
 separate films, initial material temperature, cells per layer, time step, step count and trace interval.
-Optional source-qualified <code>exterior_exchange</code> or validity-gated <code>microclimate_exterior</code> (a model estimate requiring explicit consent) is retained. This runs without a garment or body model and does not use the selection editor.
-Inspect signed heat and stored energy, browse every retained time and cell, and download the exact report, original input and frozen replay.
+Optional source-qualified <code>exterior_exchange</code> or validity-gated <code>microclimate_exterior</code> (a model estimate requiring explicit consent) is retained. File mode ignores the selection editor.</p>
+</div>
+<button id="thermalHistory" data-command="thermalHistory" disabled>Run dry heating / cooling history</button>
+<a id="thermalHistoryReview" href="#thermalHistoryResult" hidden>View heat, temperatures and replay files</a>
+<p class="note">Inspect signed heat and stored energy, browse every retained time and cell, and download the exact report, original input and frozen replay.
 Refine the time step and cell count to assess numerical convergence. These dry one-dimensional results do not establish garment warmth,
 comfort, moisture transport or seam heat storage.</p>
 <h3>Compression and heat histories</h3>

@@ -879,6 +879,24 @@ test('compiled WASM standalone thermal points and heating/cooling histories reac
     assert.equal(ftx.thermal_at(frozen,50),pointRaw);
     assert.deepEqual(plain(point.result.temperature_domain_c),[20,70]);
     assert.equal(section(p,'Material at the stated temperature').hidden,false);
+    p.e.thermalFromPoint.checked=true;p.e.thermalFromPoint.handlers.change();
+    assert.equal(p.e.thermalFileForm.hidden,true);
+    assert.match(p.e.thermalInitial.textContent,/cotton-duck-linear-cp at 50 °C/);
+    for(const [key,value] of Object.entries({Area:0.04,Inside:60,Outside:55,InsideFilm:0.1,OutsideFilm:0.2,
+      Cells:2,Step:1,Steps:4,Record:1}))p.e['layer'+key].value=String(value);
+    for(const cooling of [false,true]){
+      if(cooling){p.e.layerInside.value='25';p.e.layerInside.handlers.input();}
+      await p.e.thermalHistory.onclick();
+      const msg=p.current().messages.at(-1),source=JSON.parse(msg.thermalRequest);
+      assert.ok(msg.thermalRequest.includes(frozen));
+      assert.deepEqual(source.layers,[JSON.parse(frozen)]);
+      assert.equal(source.initial_temperature_c,50);
+      const run=await w.send(msg);assert.equal(run.type,'result',run.message);p.current().emit(run);
+      assert.equal(run.result.stored_energy_change_j<0,cooling);
+      assert.equal(ftx.thermal_transient(run.result.replay_request_json),ftx.thermal_transient(msg.thermalRequest));
+    }
+    p.e.thermalFromPoint.checked=false;p.e.thermalFromPoint.handlers.change();
+    assert.equal(section(p,'Dry heating and cooling history').hidden,true);
     const fixture=fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/nist-7282-transient.json'),'utf8')
       .replace('nist/7282/aralite','nist/7282/cotton-duck-linear-cp');
     for (const cooling of [false,true]) {
@@ -5143,6 +5161,36 @@ test('material temperature points use the visible selection and invalidate chang
   p.select('selectionFile',selection);await p.e.selectionFile.onchange();assert.equal(s.hidden,true);
   p.e.thermalPointTemperature.value='';p.e.thermalPointTemperature.handlers.input();
   await p.e.thermalPoint.onclick();assert.match(p.e.error.textContent,/finite material temperature/);assert.equal(s.hidden,true);
+});
+test('one-layer thermal history refuses invalid inputs and cancels linked work on edits',async()=>{
+  const p=await pageModule(),e=p.e;
+  p.select('thermalRequest',thermalHistoryInput);e.thermalRequest.handlers.change();
+  e.thermalFromPoint.checked=true;e.thermalFromPoint.handlers.change();
+  assert.equal(e.thermalHistory.disabled,true);
+  e.selection.value='{}';e.selection.handlers.input();e.thermalPointTemperature.value='50';
+  e.thermalPointTemperature.handlers.input();await e.thermalPoint.onclick();
+  p.emit(thermalPointReport(),[{name:'thermal-point-frozen-selection.json',text:thermalFrozenSelection,mime:'application/json'}]);
+  const fields={Area:1,Inside:30,Outside:5,InsideFilm:0.1,OutsideFilm:0.2,Cells:1,Step:2,Steps:3,Record:1};
+  for(const [key,value] of Object.entries(fields))e['layer'+key].value=String(value);
+  for(const [key,bad] of [['Area','0'],['Inside',''],['OutsideFilm','-1'],['Step','0'],['Cells','1.5'],['Record','0']]){
+    const field=e['layer'+key],before=p.current().messages.length;
+    field.value=bad;field.handlers.input();await e.thermalHistory.onclick();
+    assert.equal(p.current().messages.length,before);assert.equal(e.error.hidden,false);
+    field.value=String(fields[key]);field.handlers.input();
+  }
+  await e.thermalHistory.onclick();p.emit(thermalHistoryReport(),[]);
+  const s=section(p,'Dry heating and cooling history');assert.equal(s.hidden,false);
+  assert.equal(s.id,'thermalHistoryResult');assert.equal(e.thermalHistoryReview.hidden,false);
+  assert.equal(e.thermalPointReview.hidden,false);
+  e.layerStep.handlers.input();assert.equal(s.hidden,true);assert.equal(e.thermalHistory.disabled,false);
+  assert.equal(e.thermalHistoryReview.hidden,true);assert.equal(e.thermalPointReview.hidden,false);
+  await e.thermalHistory.onclick();const old=p.current(),id=old.messages.at(-1).request;
+  e.thermalPointTemperature.value='52';e.thermalPointTemperature.handlers.input();
+  assert.equal(old.dead,true);old.emit({type:'result',request:id,result:thermalHistoryReport(),files:[]});p.ready();
+  assert.equal(s.hidden,true);assert.equal(e.thermalHistory.disabled,true);assert.equal(p.live.size,0);
+  assert.equal(e.thermalPointReview.hidden,true);
+  e.thermalFromPoint.checked=false;e.thermalFromPoint.handlers.change();await e.thermalHistory.onclick();
+  assert.equal(p.current().messages.at(-1).thermalRequest,thermalHistoryInput);
 });
 test('dry thermal history pages every retained sample and cell with signed energy and exact downloads', async () => {
   const p=await pageModule(),r=thermalHistoryReport(),raw=` ${JSON.stringify(r)}\n`;

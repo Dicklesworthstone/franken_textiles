@@ -8,18 +8,24 @@ use serde_json::Value;
 use super::{invalid, read};
 
 pub(super) fn point(id: &str, temperature: &str, allow_estimates: bool) -> Result<Value, Refusal> {
+    let selection = Selection {
+        id: id.into(),
+        allow_estimates,
+        ..Selection::default()
+    };
+    evaluate_point(&selection, temperature)
+}
+
+pub(super) fn selection_point(path: &str, temperature: &str) -> Result<Value, Refusal> {
+    // A saved selection owns both its estimate consent and its frozen source digest.
+    evaluate_point(&read(path)?, temperature)
+}
+
+fn evaluate_point(selection: &Selection, temperature: &str) -> Result<Value, Refusal> {
     let t: f64 = temperature
         .parse()
         .map_err(|_| invalid("temperature must be in degrees Celsius"))?;
-    request::point(
-        &Selection {
-            id: id.into(),
-            allow_estimates,
-            ..Selection::default()
-        },
-        t,
-        &catalog()?,
-    )
+    request::point(selection, t, &catalog()?)
 }
 
 fn evaluate(input: Input) -> Result<Value, Refusal> {

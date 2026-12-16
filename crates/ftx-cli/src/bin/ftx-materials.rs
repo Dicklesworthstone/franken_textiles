@@ -77,6 +77,7 @@ ftx-materials bind-changes PATTERN.json CHANGES.json NEW-PATTERN.json
 ftx-materials price PATTERN.json QUOTES.json SCOPE.json
 ftx-materials thermal STACK.json
 ftx-materials thermal-at ID TEMPERATURE-C [--allow-estimates]
+ftx-materials thermal-at --selection SELECTION.json TEMPERATURE-C
 ftx-materials pressure-condition REQUEST.json
 ftx-materials compression-stack REQUEST.json
 ftx-materials treatment REQUEST.json
@@ -363,6 +364,10 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
         ["stock-svg", pattern, request, index, out] => {
             finite_stock::preview(pattern, request, index, out)
         }
+        ["thermal-at", "--selection", path, t] => thermal_transient::selection_point(path, t),
+        ["thermal-at", "--selection", ..] => Err(invalid(
+            "thermal-at --selection SELECTION.json TEMPERATURE-C uses estimate consent from the file",
+        )),
         ["thermal-at", id, t] => thermal_transient::point(id, t, false),
         ["thermal-at", id, t, "--allow-estimates"] => thermal_transient::point(id, t, true),
         ["calibrate-bending", path] => bending_calibration::run(path, false),

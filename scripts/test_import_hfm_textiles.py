@@ -45,6 +45,127 @@ def manifest(e=None):
     return {"schema": "ftx-hfm-import/1", "runs": [entry() if e is None else e]}
 
 
+class MatchedHfmTests(unittest.TestCase):
+    base = Path(__file__).resolve().parents[1] / "tests/fixtures/materials/hfm"
+    path = base / "synthetic-matched.json"
+
+    def setUp(self):
+        self.run = load_json(self.path.read_bytes())["runs"][0]
+        self.spec = self.run["matched_capacity"]
+        self.k = (self.base / self.run["path"]).read_bytes()
+        self.cap = (self.base / self.spec["path"]).read_bytes()
+        self.geometry = (self.base / self.spec["geometry"]["path"]).read_bytes()
+
+    def test_full_stack_conversion_and_exact_retention(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "batch"
+            receipt = publish(self.path, out)["runs"][0]
+            paired = receipt["matched_capacity"]
+            for raw, ext in [(self.k, "tst"), (self.cap, "tst"), (self.geometry, "json")]:
+                name = f"{hashlib.sha256(raw).hexdigest()}.{ext}"
+                self.assertEqual((out / "evidence" / name).read_bytes(), raw)
+            selection = load_json((out / "selections" / (self.run["sha256"] + ".json")).read_bytes())
+            self.assertFalse(selection["allow_estimates"])
+            material = selection["record"]
+            self.assertEqual(set(material["sources"]), {"hfm", "capacity", "geometry"})
+            self.assertEqual(set(material["properties"]), {"areal_density", "thickness"})
+            self.assertEqual(paired["rows"][1], (30.01, 16800000, 600000))
+            self.assertEqual(paired["groups"][-1]["source_row_indices"], [2, 3])
+            self.assertEqual(paired["groups"][-1]["run_count"], 1)
+            self.assertEqual(paired["common_temperature_c"], [15, 50])
+            self.assertAlmostEqual(paired["bulk_density_kg_m3"], 500)
+            mass = material["properties"]["areal_density"]
+            self.assertEqual(mass["value"], 0.15)
+            cp = material["thermal_response"]["specific_heat"]
+            self.assertEqual(cp["unit"], "J/(kg*K)")
+            for point, expected in zip(cp["points"], (960, 1200, 1500), strict=True):
+                self.assertAlmostEqual(point["mean"], expected)
+            self.assertIsNone(cp["points"][0]["standard_deviation"])
+            self.assertAlmostEqual(cp["points"][-1]["standard_deviation"], math.sqrt(20000))
+            self.assertAlmostEqual(mass["value"] * cp["points"][1]["mean"], 180)
+            for prop in (mass, cp, material["properties"]["thickness"], material["thermal_response"]["conductivity"]):
+                self.assertEqual(prop["evidence"], "estimate")
+                conditions = prop["conditions"]
+                self.assertEqual(conditions["geometry_sha256"], paired["geometry_sha256"])
+                self.assertEqual(conditions["ply_count"], "2")
+                self.assertEqual(float(conditions["pressure_pa"]), 500)
+                self.assertIn("gauge_scope", conditions)
+            for field in ("mechanics_ready", "physical_validation_claimed", "transient_ready"):
+                self.assertFalse(receipt[field])
+
+    def test_consent_is_explicit_and_does_not_reclassify_observations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(__file__).with_name("import_hfm_textiles.py")
+            out = Path(tmp) / "batch"
+            result = subprocess.run([sys.executable, script, self.path, "--out", out, "--allow-estimates"],
+                                    check=True, capture_output=True, timeout=15)
+            selection = load_json(Path(json.loads(result.stdout)["selections"][0]["path"]).read_bytes())
+            self.assertIs(selection["allow_estimates"], True)
+            self.assertEqual(selection["record"], prepare(manifest(self.run), self.base)[0]["materials"][0])
+            self.assertTrue(load_json((out / "acquisition.json").read_bytes())["selection_allow_estimates"])
+
+    def with_geometry(self, raw):
+        self.spec["geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
+        return convert(self.run, self.k, capacity_raw=self.cap, geometry_raw=raw)
+
+    def test_direct_areal_measurement_is_an_exclusive_alternative(self):
+        geometry = load_json(self.geometry)
+        geometry["areal_density_kg_m2"] = 0.15
+        for field in ("mass_kg", "area_m2"):
+            with self.assertRaises(ValueError):
+                self.with_geometry(json.dumps(geometry).encode())
+            geometry.pop(field)
+        material, receipt = self.with_geometry(json.dumps(geometry).encode())
+        areal = material["properties"]["areal_density"]
+        self.assertEqual(areal["value"], 0.15)
+        self.assertIn("Source-reported", areal["method"])
+        self.assertNotIn("area_m2", areal["conditions"])
+        self.assertNotIn("mass_kg", receipt["matched_capacity"]["geometry"])
+        self.assertAlmostEqual(material["thermal_response"]["specific_heat"]["points"][1]["mean"], 1200)
+        for value in (False, 0, -0.1, "150 g/m²"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.with_geometry(json.dumps({**geometry, "areal_density_kg_m2": value}).encode())
+
+    def test_no_cross_borrowing_or_silent_geometry_defaults(self):
+        for key, value in [("conductivity_sha256", "0" * 64), ("capacity_sha256", self.run["sha256"]),
+                           ("pressure_pa", 0), ("ply_count", True), ("ply_count", 1.5), ("mass_kg", -1),
+                           ("area_m2", False), ("direction", "in_plane"), ("conditioning", "wet"),
+                           ("lot", ""), ("replicate", None), ("specimen", " "), ("source", {}),
+                           ("evidence", "assumed"), ("retention_note", "")]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.with_geometry(json.dumps({**load_json(self.geometry), key: value}).encode())
+        with self.assertRaisesRegex(ValueError, "instrument thickness"):
+            self.with_geometry(self.geometry.replace(b"0.3,", b"0.30000000000000001,"))
+        material, _ = self.with_geometry(self.geometry.replace(b'"estimate"', b'"measured"'))
+        self.assertEqual(material["properties"]["areal_density"]["evidence"], "measured")
+        self.assertEqual(material["thermal_response"]["specific_heat"]["evidence"], "estimate")
+
+    def test_capacity_identity_custody_and_paths(self):
+        for key, value in [("sample_name", "wrong"), ("conditioning", "wet"), ("sha256", "a" * 64),
+                           ("source", {}), ("retention_note", ""), ("path", "run.tst"),
+                           ("geometry", {"path": "../synthetic-variable-thermal.json", "sha256": "b" * 64}),
+                           ("geometry", {**self.spec["geometry"], "sha256": "1" * 64})]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                prepare(manifest({**self.run, "matched_capacity": {**self.spec, key: value}}), self.base)
+        with self.assertRaises(ValueError):
+            convert(self.run, self.k, capacity_raw=self.cap)
+
+    def test_invalid_capacity_tables_refuse_even_with_updated_source_hashes(self):
+        original = self.cap.decode()
+        for old, new in [("J/(m³K)", "J/(kgK)"), ("Enthalpy", "Temperature"), ("5\nResults", "6\nResults"),
+                         ("0.300mm", "0.27mm"), ("0.300mm", "0.30000000000000001mm"),
+                         ("from instrument", "manual"), ("Results", "Warning: aborted\nResults"),
+                         ("600000", "0"), ("600000", ""), ("30.01", "30.49"), ("30.01", "-274")]:
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                self.cap = original.replace(old, new).encode()
+                self.spec["sha256"] = hashlib.sha256(self.cap).hexdigest()
+                self.with_geometry(json.dumps({**load_json(self.geometry), "capacity_sha256": self.spec["sha256"]}).encode())
+        self.cap = original.replace("30.01", "12.01").replace("49.99", "13.99").replace("50.02", "15.02").encode()
+        self.spec["sha256"] = hashlib.sha256(self.cap).hexdigest()
+        with self.assertRaisesRegex(ValueError, "common nonzero"):
+            self.with_geometry(json.dumps({**load_json(self.geometry), "capacity_sha256": self.spec["sha256"]}).encode())
+
+
 class HfmImportTests(unittest.TestCase):
     def test_utf16_endianness_bom_and_utf8(self):
         expected = parse_conductivity(SOURCE.encode())

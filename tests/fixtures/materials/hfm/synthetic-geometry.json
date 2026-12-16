@@ -1,0 +1,21 @@
+{
+  "conductivity_sha256": "25015a510b16793c0d47350bde2d3cdd439a8f8659e8bb944edccf36202893c0",
+  "capacity_sha256": "c7a5e4a7ab26435d648bee32145e91f2124e7b8e565eb6d643018e2c51f11659",
+  "specimen": "synthetic-stack-1",
+  "lot": "synthetic-A",
+  "replicate": "R1",
+  "conditioning": "synthetic dry protocol",
+  "ply_count": 2,
+  "pressure_pa": 500,
+  "direction": "through_thickness",
+  "thickness_mm": 0.3,
+  "mass_kg": 0.006,
+  "area_m2": 0.04,
+  "source": {
+    "reference": "local:synthetic-geometry-v1",
+    "accessed_on": "2026-12-15",
+    "note": "Invented two-ply software example. The full stack weighs 6 g over 400 cm²."
+  },
+  "retention_note": "Synthetic arithmetic example for offline replay",
+  "evidence": "estimate"
+}

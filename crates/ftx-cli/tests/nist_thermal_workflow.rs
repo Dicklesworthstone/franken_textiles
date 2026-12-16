@@ -36,7 +36,7 @@ fn fixture() -> Value {
     ))
     .unwrap()
 }
-fn transient(input: &Value) -> (Output, PathBuf) {
+fn write_input(input: &Value) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "ftx-nist-{}-{}-{}.json",
@@ -47,15 +47,63 @@ fn transient(input: &Value) -> (Output, PathBuf) {
             .as_nanos(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let bytes = serde_json::to_vec(input).unwrap();
-    fs::write(&path, &bytes).unwrap();
+    let file = fs::File::create_new(&path).unwrap();
+    serde_json::to_writer(file, input).unwrap();
+    path
+}
+
+fn transient(input: &Value) -> (Output, PathBuf) {
+    let path = write_input(input);
     let out = Command::new(env!("CARGO_BIN_EXE_ftx-materials"))
         .arg("thermal-transient")
         .arg(&path)
         .output()
         .unwrap();
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(input).unwrap());
     (out, path)
+}
+
+#[test]
+fn both_thermal_point_commands_preserve_embedded_selection_consent_and_digest() {
+    let input: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/materials/synthetic-variable-thermal.json"
+    ))
+    .unwrap();
+    let selection = &input["layers"][0];
+    let file = write_input(selection);
+    let args = ["thermal-at", "--selection", file.to_str().unwrap(), "20"];
+    let main = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ftx"))
+            .arg("materials")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
+    let point = success(&command(&args));
+    assert_eq!(success(&main(&args))["result"], point);
+    near(point["areal_heat_capacity_j_m2_k"].as_f64().unwrap(), 280.);
+    let mut frozen = point["selection"].clone();
+    let locked = write_input(&frozen);
+    let replay = ["thermal-at", "--selection", locked.to_str().unwrap(), "20"];
+    assert_eq!(success(&command(&replay))["selection"], frozen);
+    frozen["record"]["properties"]["areal_density"]["value"] = json!(0.4);
+    let changed = write_input(&frozen);
+    let mut denied = selection.clone();
+    denied["allow_estimates"] = json!(false);
+    let denied = write_input(&denied);
+    for extra in [
+        vec![changed.to_str().unwrap(), "20"],
+        vec![denied.to_str().unwrap(), "20"],
+        vec![denied.to_str().unwrap(), "20", "--allow-estimates"],
+        vec![file.to_str().unwrap(), "1000"],
+        vec![file.to_str().unwrap(), "nist/7282/aralite", "20"],
+    ] {
+        let mut flags = vec!["thermal-at", "--selection"];
+        flags.extend(extra);
+        refused(&command(&flags));
+        assert!(!main(&flags).status.success());
+    }
 }
 
 #[test]

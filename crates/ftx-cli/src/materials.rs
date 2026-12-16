@@ -407,17 +407,19 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         return Ok((result, 0, text));
     }
     if action == "thermal-at" {
-        known_options(args, "materials", &["allow-estimates"])?;
-        let [id, temperature] = &args.positional[2..] else {
-            return Err(bad_input(
-                "usage: ftx materials thermal-at ID TEMPERATURE-C [--allow-estimates] [--json]",
-            ));
+        known_options(args, "materials", &["allow-estimates", "selection"])?;
+        let allow = args.options.contains_key("allow-estimates");
+        let result = match (args.options.get("selection"), &args.positional[2..]) {
+            (Some(path), [temperature]) if !allow => {
+                thermal_transient::selection_point(path, temperature)?
+            }
+            (None, [id, temperature]) => thermal_transient::point(id, temperature, allow)?,
+            _ => {
+                return Err(bad_input(
+                    "use thermal-at ID TEMPERATURE-C [--allow-estimates] or thermal-at --selection SELECTION.json TEMPERATURE-C with consent from the file",
+                ));
+            }
         };
-        let result = thermal_transient::point(
-            id,
-            temperature,
-            args.options.contains_key("allow-estimates"),
-        )?;
         let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
         return Ok((result, 0, text));
     }

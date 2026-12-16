@@ -18,6 +18,7 @@ const operations = [...boundOperations, "screen", "study", "scenario", "pressure
   "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "benchTrio", "outfit", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
 const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
+let thermalInitial = null;
 let source = null, inspected = null, bound = null, drape = null;
 let patternTransfer = null;
 let preparedBy = null;
@@ -243,7 +244,7 @@ const guidedRequired = [
 let studyCandidateSequence = 0;
 const outfitTargets = new Map();
 const sections = new Map();
-const benchReviews = ["benchKit", "benchCheckDesign", "benchIngest"];
+const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalPoint", "thermalHistory"];
 for (const op of operations) {
   const section = document.createElement("div"); section.hidden = true;
   const title = document.createElement("h3"); title.textContent = ({ screen: "Source-qualified screening",
@@ -263,9 +264,10 @@ for (const op of operations) {
   const summary = document.createElement("pre"), links = document.createElement("div"); links.className = "links";
   const comparison = document.createElement("div"); comparison.className = "comparison";
   section.append(title, summary, comparison, links);
-  if (benchReviews.includes(op)) {
+  if (linkedResults.includes(op)) {
     section.id = op + "Result";
-    const back = document.createElement("a"); back.href = "#" + op; back.textContent = "Back to bench controls";
+    const back = document.createElement("a"); back.href = "#" + op;
+    back.textContent = op.startsWith("thermal") ? "Back to temperature controls" : "Back to bench controls";
     section.append(back);
   }
   $("outputs").append(section);
@@ -680,7 +682,12 @@ function controls() {
   $("vapor").disabled ||= !has("vaporRequest");
   $("thermalPoint").disabled ||= !$("selection").value.trim() || !$("thermalPointTemperature").value.trim() ||
     !Number.isFinite(Number($("thermalPointTemperature").value));
-  $("thermalHistory").disabled ||= !has("thermalRequest");
+  const fromPoint = $("thermalFromPoint").checked;
+  $("thermalFileForm").hidden = fromPoint;
+  $("thermalLayerForm").hidden = !fromPoint;
+  $("thermalInitial").textContent = thermalInitial ?
+    `Start ${thermalInitial.id} at ${thermalInitial.temperature} °C.` : "Evaluate a material at its starting temperature above.";
+  $("thermalHistory").disabled ||= fromPoint ? !thermalInitial : !has("thermalRequest");
   microclimateControls();
   $("microclimate").disabled ||= microclimateMode() !== "form" && !has("microclimateRequest");
   viscoControls();
@@ -693,7 +700,7 @@ function controls() {
   for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"]) $(op).disabled ||= !has(`${op}Request`);
   benchObservationControls();
   const benchPreset = $("benchKitPreset")?.value || "";
-  for (const op of benchReviews) $(op + "Review").hidden = sections.get(op).section.hidden;
+  for (const op of linkedResults) $(op + "Review").hidden = sections.get(op).section.hidden;
   $("benchSpecimen").hidden = benchPreset !== "specimen";
   $("benchKitFileField").hidden = $("benchDesignFileField").hidden = !!benchPreset;
   $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
@@ -757,6 +764,13 @@ function controls() {
   microclimateAdoptionControls();
 }
 function clear(keys) {
+  if (keys.includes("thermalPoint")) {
+    thermalInitial = null;
+    if ($("thermalFromPoint").checked) {
+      if (pending?.op === "thermalHistory") start();
+      if (!keys.includes("thermalHistory")) keys = [...keys, "thermalHistory"];
+    }
+  }
   if (studySavedFor && keys.includes(studySavedFor)) keys = [...keys, "studySave"];
   if (keys.includes("bind") && !keys.includes("treatment")) keys = [...keys, "treatment"];
   if (keys.includes("sew") && !keys.includes("sewPreview")) keys = [...keys, "sewPreview"];
@@ -5917,6 +5931,9 @@ function show(op, msg, request) {
         next: "Review the prepared selection's capabilities, then assign it to the pattern above." } : r;
     s.summary.textContent = text(summary);
     for (const f of msg.files) {
+      if (op === "thermalPoint" && f.name === "thermal-point-frozen-selection.json" && f.text) {
+        thermalInitial = { frozen: f.text, id: r.selection.id, temperature: r.temperature_c };
+      }
       const url = link(op, s.links, f);
       if (op === "fold" && f.mime === "text/html") { $("viewer").src = url; $("viewer").hidden = false; }
       if (op === "cut" && f.mime === "image/svg+xml") {
@@ -6087,6 +6104,25 @@ function finiteField(id, label) {
   const raw = $(id).value.trim();
   if (!raw || !Number.isFinite(Number(raw))) throw Error(`Supply a finite ${label}.`);
   return Number(raw);
+}
+function singleLayerRequest() {
+  if (!thermalInitial) throw Error("Evaluate the selected material at its starting temperature first.");
+  const count = (id, label) => {
+    const value = finiteField(id, label);
+    if (!Number.isSafeInteger(value) || value < 1) throw Error(`Supply a positive whole number for ${label}.`);
+    return value;
+  };
+  const input = { schema: "ftx-thermal-transient/1", initial_temperature_c: thermalInitial.temperature,
+    interface_resistance_m2_k_w: [], area_m2: finiteField("layerArea", "area in square metres"),
+    inside_c: finiteField("layerInside", "inside temperature"), outside_c: finiteField("layerOutside", "outside temperature"),
+    inside_resistance_m2_k_w: finiteField("layerInsideFilm", "inside film resistance"),
+    outside_resistance_m2_k_w: finiteField("layerOutsideFilm", "outside film resistance"),
+    cells_per_layer: count("layerCells", "cells through thickness"), step_seconds: finiteField("layerStep", "time step"),
+    steps: count("layerSteps", "steps"), record_every: count("layerRecord", "recording interval") };
+  if (input.area_m2 <= 0 || input.step_seconds <= 0) throw Error("Area and time step must be positive.");
+  if (input.inside_resistance_m2_k_w < 0 || input.outside_resistance_m2_k_w < 0) throw Error("Film resistances cannot be negative.");
+  // Preserve the worker's exact Rust serialization, including any signed zero in the locked record.
+  return JSON.stringify(input).slice(0, -1) + ',"layers":[' + thermalInitial.frozen + ']}';
 }
 function recoveryComparisonRequest(history) {
   const source = JSON.parse(history);
@@ -8644,7 +8680,8 @@ async function execute(op, studio = null) {
       if (!$("thermalPointTemperature").value.trim() || !Number.isFinite(Number($("thermalPointTemperature").value))) throw Error("Supply a finite material temperature in degrees Celsius.");
       msg.selection = $("selection").value; msg.temperatureC = Number($("thermalPointTemperature").value);
     }
-    else if (op === "thermalHistory") msg.thermalRequest = await read("thermalRequest");
+    else if (op === "thermalHistory") msg.thermalRequest = $("thermalFromPoint").checked ?
+      singleLayerRequest() : await read("thermalRequest");
     else if (op === "bodyCheck") {
       if (!has("measurements") && (photoEvidence || photoTransfer || photoProblem || $("supplementalFiles").files.length)) throw Error("Choose primary measurements before adding evidence.");
       msg.measurements = has("measurements") ? await measurementInput(msg) : "{}";
@@ -10214,7 +10251,16 @@ $("clearBodyFit").onclick = () => {
 $("studyOnBody").addEventListener("change", () => invalidate(["study"], true));
 $("studyBodySource").addEventListener("change", () => invalidate(["scenario", ...(studyUsesBody() ? ["study"] : [])], true));
 $("thermalPointTemperature").addEventListener("input", invalidateThermalPoint);
-$("thermalRequest").addEventListener("change", () => invalidate(["thermalHistory"]));
+$("thermalFromPoint").addEventListener("change", () => invalidate(["thermalHistory"], true));
+$("thermalRequest").addEventListener("change", () => {
+  if (!$("thermalFromPoint").checked) invalidate(["thermalHistory"], true);
+});
+for (const id of ["layerArea", "layerCells", "layerInside", "layerOutside", "layerInsideFilm",
+  "layerOutsideFilm", "layerStep", "layerSteps", "layerRecord"]) {
+  $(id).addEventListener("input", () => {
+    if ($("thermalFromPoint").checked) invalidate(["thermalHistory"], true);
+  });
+}
 $("clearCoverageBridges").onclick = () => { $("coverageBridges").value = ""; invalidate(["coverage"]); };
 $("coverageBridges").addEventListener("change", () => invalidate(["coverage"]));
 function showReceivedBody() {
