@@ -1,5 +1,34 @@
-// Observation authoring only. Native bench ingestion owns reduction, uncertainty and CHECK admission.
+// Native bench code owns the protocol, reduction, uncertainty and CHECK admission.
 export const MAX_BENCH_OBSERVATION_BYTES = 4 * 1024 * 1024;
+export const KIT_FIELDS = ["Material", "Name", "Form", "Lot", "Supplier", "Date", "Construction", "Finish",
+  "Surface", "Width", "Gauge", "Repeats"];
+
+export function buildBenchKitRequest(fields) {
+  const read = (key, label) => {
+    const value = fields[key].trim();
+    if (!value || value.length > 2048) throw Error(`Supply the ${label} (at most 2048 characters).`);
+    return value;
+  };
+  const request = {
+    material_id: read("Material", "material ID"), name: read("Name", "material name"),
+    form: read("Form", "sheet form"), lot_id: read("Lot", "lot ID"), supplier_id: read("Supplier", "supplier ID"),
+    test_date: read("Date", "planned test date"), body_counterface: read("Surface", "body or form surface"),
+    structure: {}, include_bias_45: true,
+  };
+  for (const key of ["Construction", "Finish"]) {
+    if (fields[key].trim()) request.structure[key.toLowerCase()] = read(key, key.toLowerCase());
+  }
+  // Omit blank settings so both Rust entry points use the same defaults.
+  for (const [key, property, label] of [["Width", "strip_width_mm", "strip width"],
+    ["Gauge", "strip_gauge_mm", "free gauge"], ["Repeats", "min_repeats", "FIT repeat count"]]) {
+    if (fields[key].trim()) request[property] = number(fields[key], label, true, true);
+  }
+  if (request.min_repeats !== undefined && !Number.isSafeInteger(request.min_repeats)) {
+    throw Error("Use a whole number of FIT repeats.");
+  }
+  return JSON.stringify(request, null, 2) + "\n";
+}
+
 export const BENCH_FIELDS = [
   ["Humidity", "conditioning.relative_humidity_pct", "number", "relative humidity", 10, 95],
   ["Temperature", "conditioning.temperature_c", "number", "conditioning temperature", 5, 45],
@@ -129,7 +158,7 @@ export function openBenchObservations(raw, mode = "template") {
   if (typeof raw !== "string" || new TextEncoder().encode(raw).byteLength > MAX_BENCH_OBSERVATION_BYTES) {
     throw Error("Bench observations are limited to 4 MiB of UTF-8 JSON.");
   }
-  if (!["template", "observations"].includes(mode)) throw Error("Choose a blank template or recorded observations.");
+  if (!["template", "specimen", "observations"].includes(mode)) throw Error("Choose a blank template or recorded observations.");
   const doc = JSON.parse(raw); object(doc, "bench observations");
   if (doc.schema !== "ftx-bench-observations/1") throw Error("Choose an ftx-bench-observations/1 template or observation file.");
   for (const key of ["material_id", "name", "form"]) if (typeof doc[key] !== "string" || !doc[key].trim()) throw Error(`Missing specimen ${key}.`);
@@ -144,15 +173,18 @@ export function openBenchObservations(raw, mode = "template") {
   }
   if (doc.thickness.acquisition_mode !== "unloaded_stack_caliper") throw Error("The guided recorder requires unloaded stack-caliper thickness.");
   if (doc.unlike_friction !== undefined && !Array.isArray(doc.unlike_friction)) throw Error("Unlike-material friction must be an array.");
-  if (mode === "template" && doc.unlike_friction?.length) throw Error("Use recorded-observation mode to retain existing unlike-material friction, or the advanced file workflow to author it.");
+  const blank = mode !== "observations";
+  if (blank && doc.unlike_friction?.length) throw Error("Use recorded-observation mode to retain existing unlike-material friction, or the advanced file workflow to author it.");
   const document = clone(doc), fields = {};
   for (const [key, path, kind] of BENCH_FIELDS) {
-    if (mode === "template") set(document, path, ["fit", "check", "bending", "strips"].includes(kind) ? [] : ["text", "date"].includes(kind) ? "" : null);
+    // A locally planned specimen can carry its identity, never a planned date or instrument settings.
+    const keepIdentity = mode === "specimen" && ["Lot", "Supplier", "BodyCounterface", "SelfCounterface"].includes(key);
+    if (blank && !keepIdentity) set(document, path, ["fit", "check", "bending", "strips"].includes(kind) ? [] : ["text", "date"].includes(kind) ? "" : null);
     const value = get(document, path);
     if (["fit", "check", "bending", "strips"].includes(kind) && !Array.isArray(value)) throw Error(`Missing ${path} array.`);
     fields[key] = display(value, kind);
   }
-  if (mode === "template") document.conditioning.notes = {};
+  if (blank) document.conditioning.notes = {};
   return { raw, document, fields };
 }
 export function buildBenchObservations(source, fields, { complete = true, confirmed = false } = {}) {

@@ -662,6 +662,7 @@ self.onmessage = async ({ data: msg }) => {
           file("bench-kit-worksheet.json", raw),
           file("bench-kit-checklist.svg", result.gauge_checklist_svg, "image/svg+xml"),
           file("bench-observations-template.json", JSON.stringify(result.observation_template, null, 2)),
+          file("bench-kit-request.json", msg.benchRequest),
         ];
         break;
       }
@@ -681,7 +682,7 @@ self.onmessage = async ({ data: msg }) => {
         result = json(raw);
         files = [file("bench-ingest-report.json", raw), file("bench-observations-input.json", msg.benchRequest)];
         if (typeof result.selection_json === "string") {
-          files.push(file("bench-measured-selection.json", result.selection_json));
+          files.push(file(result.report?.synthetic_lab_only ? "bench-synthetic-selection.json" : "bench-measured-selection.json", result.selection_json));
         }
         break;
       }

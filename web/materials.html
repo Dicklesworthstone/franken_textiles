@@ -42,6 +42,7 @@ small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{wid
 <p id="error" role="alert" hidden></p>
 <div class="grid">
 <section id="materialCatalog"><h2>1. Inspect materials</h2>
+<a href="#benchKitPreset">Plan a swatch test or record measurements</a>
 <div class="wb-example-row"><p class="wb-sample">Studio example · Softened linen on a bolero</p><button type="button" id="loadMaterialExample">Restore linen example</button></div>
 <label>Search the built-in catalog <input id="query" type="search" placeholder="linen, wool, leather, knit…"></label>
 <button id="search" data-command="catalog">Search</button>
@@ -338,11 +339,35 @@ never promotes pressure-specific <code>reported_thickness</code> to unloaded con
 missing body friction, unobserved permanent-deformation properties or clamp-slip mechanics.</p>
 </details>
 <details><summary>Self-serve bench characterization protocol &amp; D-optimal excitation advisor</summary>
-<label>Plan §25.1 archetype preset <select id="benchKitPreset"><option value="">Custom JSON file</option><option value="plan-25-trio">All three materials — complete bench binder &amp; certificates (ZIP)</option><option value="woven_linen">Woven linen (0° warp / 90° weft / 45° bias)</option><option value="bovine_leather">Bovine leather (0° backbone / 90° belly / 45° bias)</option><option value="performance_knit">Performance knit (0° wale / 90° course / 45° bias)</option></select></label>
-<label>Bench kit request JSON (<code>ftx-bench-kit/1</code> worksheet + printable SVG ruler) <input id="benchKitRequest" type="file" accept=".json,application/json"></label>
+<label>Plan a bench test <select id="benchKitPreset"><option value="">Custom JSON file</option><option value="specimen">My own specimen and lot</option><option value="plan-25-trio">All three materials — complete bench binder &amp; certificates (ZIP)</option><option value="woven_linen">Woven linen (0° warp / 90° weft / 45° bias)</option><option value="bovine_leather">Bovine leather (0° backbone / 90° belly / 45° bias)</option><option value="performance_knit">Performance knit (0° wale / 90° course / 45° bias)</option></select></label>
+<fieldset id="benchSpecimen" hidden><legend>Plan cuts for one lot</legend>
+<p class="note">Give each lot its own ID. Use source codes without personal details. The design check uses planning assumptions only.</p>
+<div class="study-fields">
+<label>Material ID <input id="kitMaterial" type="text" maxlength="2048" required></label>
+<label>Material name <input id="kitName" type="text" maxlength="2048" required></label>
+<label>Lot / batch <input id="kitLot" type="text" maxlength="2048" required></label>
+<label>Supplier / source ID <input id="kitSupplier" type="text" maxlength="2048" required></label>
+<label>Form <select id="kitForm" required><option value="">Choose a form</option><option value="woven">Woven</option><option value="knit">Knit</option><option value="hide">Hide</option><option value="nonwoven">Nonwoven</option><option value="laminate">Laminate</option><option value="sheet">Other sheet</option></select></label>
+<label>Planned test date <input id="kitDate" type="date" required></label>
+<label>Construction (optional) <input id="kitConstruction" type="text" maxlength="2048" placeholder="e.g. plain weave"></label>
+<label>Finish (optional) <input id="kitFinish" type="text" maxlength="2048"></label>
+</div>
+<label>Body or form surface for friction test <input id="kitSurface" type="text" maxlength="2048" placeholder="e.g. silicone form A" required></label>
+<div class="study-fields">
+<label>Strip width (mm) <input id="kitWidth" type="text" inputmode="decimal" placeholder="50"></label>
+<label>Free gauge (mm) <input id="kitGauge" type="text" inputmode="decimal" placeholder="150"></label>
+<label>Minimum FIT repeats <input id="kitRepeats" type="text" inputmode="numeric" placeholder="5"></label>
+</div>
+<p class="note">Blank settings use 50 mm width, 150 mm free gauge and 5 FIT repeats. Keep separate CHECK samples for validation.
+Compare the actual counts and dimensions with your plan. Ingestion checks the recorded data independently of this worksheet.
+Generate the worksheet, then choose “Record or edit observations here” to start with these specimen IDs. Verify the lot and surfaces before recording.</p>
+</fieldset>
+<label id="benchKitFileField">Bench kit request JSON (<code>ftx-bench-kit/1</code> worksheet + printable SVG ruler) <input id="benchKitRequest" type="file" accept=".json,application/json"></label>
 <button id="benchKit" data-command="benchKit" disabled>Generate bench worksheet &amp; SVG checklist</button>
-<label>Protocol design JSON (<code>ftx-doe-design/1</code>, <code>ftx-strip-calibration/1</code>, or bench request) <input id="benchCheckDesignRequest" type="file" accept=".json,application/json"></label>
+<a id="benchKitReview" href="#benchKitResult" hidden>View cuts and downloads</a>
+<label id="benchDesignFileField">Protocol design JSON (<code>ftx-doe-design/1</code>, <code>ftx-strip-calibration/1</code>, or bench request) <input id="benchCheckDesignRequest" type="file" accept=".json,application/json"></label>
 <button id="benchCheckDesign" data-command="benchCheckDesign" disabled>Check Fisher-information excitation (D-optimal)</button>
+<a id="benchCheckDesignReview" href="#benchCheckDesignResult" hidden>Review the test design</a>
 <label>Enter bench observations <select id="benchObservationMode"><option value="file">Use a complete observations file (advanced)</option>
 <option value="form">Record or edit observations here</option></select></label>
 <label id="benchIngestFileField">Measured bench observations JSON (<code>ftx-bench-observations/1</code>) <input id="benchIngestRequest" type="file" accept=".json,application/json"></label>
@@ -358,6 +383,7 @@ missing body friction, unobserved permanent-deformation properties or clamp-slip
 conditioning, instrument uncertainties and CHECK limits. Reopen mode retains your recorded values, evidence classes and synthetic-data flag;
 it does not verify them. Opening a valid source explicitly replaces the current draft. Invalid files leave your draft intact.</p>
 <p id="benchObservationIdentity" role="status">No specimen template selected.</p>
+<label><input id="benchPractice" type="checkbox" disabled> Synthetic practice data only. This marks the whole draft and stays set when reopened.</label>
 <p id="benchObservationUnits" class="note"></p>
 <div id="benchObservationSourceFiles" class="links"></div>
 <fieldset><legend>Actual specimen and conditioning</legend><div class="study-fields">
@@ -416,13 +442,14 @@ Leave the final column empty when width was not measured. No force, extension or
 <p class="note">Scalar reading lists accept commas, spaces or newlines. Keep FIT and held-out CHECK readings independent.
 The source's material identity, composition, construction and evidence classes are retained. Existing unlike-material friction and
 apparatus notes survive reopening unchanged; use the complete-file workflow to author those optional fields.</p>
-<label><input id="benchObservedConsent" type="checkbox"> I checked these recorded observations, their units, uncertainty and independent CHECK limits; stack thickness was measured unloaded</label>
+<label><input id="benchObservedConsent" type="checkbox"> I checked the data origin, units, uncertainty and independent CHECK limits. Stack thickness represents an unloaded stack.</label>
 <button id="benchSaveObservations" type="button" disabled>Save current observations / incomplete draft</button>
 <p id="benchObservationSaveStatus" class="note" role="status"></p><div id="benchObservationFiles" class="links"></div>
 <p class="note">A draft preserves blank numeric fields as <code>null</code> and cannot be ingested until completed.
 Saving a record does not qualify a material. The existing native ingestion performs reduction and held-out checks before returning a frozen selection.</p>
 </div>
 <button id="benchIngest" data-command="benchIngest" disabled>Ingest bench measurements into frozen selection</button>
+<a id="benchIngestReview" href="#benchIngestResult" hidden>Review held-out errors and properties</a>
 <p>Have all three observation files? <a href="#studyMode">Choose “Compare three bench materials”</a> to try them on the same pattern.</p>
 <p class="note">Choose all three materials to download one ZIP with linen, leather and knit worksheets, printable checklists,
 blank observations and all three Fisher certificates. Each certificate checks a planning protocol; it does not contain measured fabric properties.

@@ -9,7 +9,7 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   buildWorkbenchStudyBundle, parseWorkbenchStudyBundle,
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
-import { BENCH_FIELDS, MAX_BENCH_OBSERVATION_BYTES, openBenchObservations, buildBenchObservations } from "./materials-bench-builder.js";
+import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations, buildBenchObservations } from "./materials-bench-builder.js";
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
@@ -243,6 +243,7 @@ const guidedRequired = [
 let studyCandidateSequence = 0;
 const outfitTargets = new Map();
 const sections = new Map();
+const benchReviews = ["benchKit", "benchCheckDesign", "benchIngest"];
 for (const op of operations) {
   const section = document.createElement("div"); section.hidden = true;
   const title = document.createElement("h3"); title.textContent = ({ screen: "Source-qualified screening",
@@ -261,7 +262,13 @@ for (const op of operations) {
     garmentcode: "Imported GarmentCode pattern — review required", bodyCheck: "Body target comparison" })[op] || op;
   const summary = document.createElement("pre"), links = document.createElement("div"); links.className = "links";
   const comparison = document.createElement("div"); comparison.className = "comparison";
-  section.append(title, summary, comparison, links); $("outputs").append(section);
+  section.append(title, summary, comparison, links);
+  if (benchReviews.includes(op)) {
+    section.id = op + "Result";
+    const back = document.createElement("a"); back.href = "#" + op; back.textContent = "Back to bench controls";
+    section.append(back);
+  }
+  $("outputs").append(section);
   sections.set(op, { section, summary, comparison, links, study: null, adoptions: [] });
 }
 const text = value => JSON.stringify(value, null, 2);
@@ -684,6 +691,9 @@ function controls() {
   for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"]) $(op).disabled ||= !has(`${op}Request`);
   benchObservationControls();
   const benchPreset = $("benchKitPreset")?.value || "";
+  for (const op of benchReviews) $(op + "Review").hidden = sections.get(op).section.hidden;
+  $("benchSpecimen").hidden = benchPreset !== "specimen";
+  $("benchKitFileField").hidden = $("benchDesignFileField").hidden = !!benchPreset;
   $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
   $("benchCheckDesign").disabled ||= benchPreset === "plan-25-trio" || (!benchPreset && !has("benchCheckDesignRequest"));
   $("benchKitRequest").disabled = !!benchPreset;
@@ -883,10 +893,13 @@ function benchObservationControls() {
   $("benchIngest").disabled ||= form ? !benchObservationSource || !$("benchObservedConsent").checked : !has("benchIngestRequest");
   $("benchGeneratedTemplate").disabled = !benchGeneratedTemplates.length;
   $("benchUseGenerated").disabled = !form || !benchGeneratedTemplates.length;
+  $("benchUseGenerated").textContent = $("benchKitPreset").value === "specimen" ?
+    "Start a blank record with this lot and surfaces" : "Start a blank record from this kit";
   $("benchOpenSource").disabled = !form || !has("benchObservationSource");
   $("benchSaveObservations").disabled = !form || !benchObservationSource;
   for (const [key] of BENCH_FIELDS) $("bench" + key).disabled = !form || !benchObservationSource;
   $("benchObservedConsent").disabled = !form || !benchObservationSource;
+  $("benchPractice").disabled = !form || !benchObservationSource || benchObservationSource.document.synthetic_lab_only === true;
 }
 function benchObservationFields() {
   return Object.fromEntries(BENCH_FIELDS.map(([key]) => [key, $("bench" + key).value]));
@@ -918,10 +931,7 @@ function installBenchObservations(next) {
   for (const [key] of BENCH_FIELDS) $("bench" + key).value = next.fields[key];
   $("benchObservationMode").value = "form";
   const d = next.document;
-  $("benchObservationIdentity").textContent = `${d.name} (${d.material_id}); ${d.form}. ` +
-    (d.synthetic_lab_only === true ? "Synthetic-lab record retained; no real-specimen qualification. " : "Caller-recorded observations; native checks pending. ") +
-    `Evidence: ${["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"].map(k => `${k}: ${d[k].evidence}`).join("; ")}. ` +
-    `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`;
+  benchObservationIdentity(d);
   $("benchObservationUnits").textContent = `Retained units: mass ${d.mass.unit}; stack height ${d.thickness.unit}; ` +
     `cantilever overhang ${d.bending.overhang_unit}; body/form angles ${d.friction_skin.angle_unit}; ` +
     `self angles ${d.friction_self.angle_unit}; strip lengths ${d.membrane_strips.length_unit}; loads N. ` +
@@ -930,6 +940,13 @@ function installBenchObservations(next) {
   link("benchObservationSource", $("benchObservationSourceFiles"),
     { name: "bench-original-observations-source.json", text: next.raw, mime: "application/json" });
   controls();
+}
+function benchObservationIdentity(d) {
+  $("benchPractice").checked = d.synthetic_lab_only === true;
+  $("benchObservationIdentity").textContent = `${d.name} (${d.material_id}), ${d.form}. ` +
+    ($("benchPractice").checked ? "Synthetic-lab record. No real-specimen qualification. " : "Native checks pending. ") +
+    `Evidence classes by channel · ${["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"].map(k => `${k} (${d[k].evidence})`).join(", ")}. ` +
+    `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`;
 }
 async function loadBenchObservations() {
   const file = $("benchObservationSource").files[0], kind = $("benchOpenKind").value || "template";
@@ -1085,6 +1102,50 @@ function cells(t, values) {
   const row = document.createElement("tr");
   for (const value of values) { const td = document.createElement("td"); td.textContent = value; row.append(td); }
   t.append(row);
+}
+function benchKitResult(parent, kit) {
+  const cuts = table(parent, `${kit.name} · lot ${kit.lot_id} · ${kit.supplier_id} · planned ${kit.test_date}`,
+    ["Test", "Pieces", "Cut size (mm)", "Procedure"]);
+  for (const item of kit.swatches) {
+    cells(cuts, [item.id.replaceAll("_", " "), item.quantity, item.dimensions_mm.join(" × "), item.procedure]);
+  }
+  return { material_id: kit.material_id, form: kit.form, min_repeats: kit.min_repeats,
+    required_conditioning: kit.required_conditioning, advisories: kit.advisories,
+    next: "Print the checklist at actual size. Check its scale and set aside the CHECK samples before testing." };
+}
+function benchDesignResult(parent, report) {
+  const additions = table(parent, "Additional tests suggested by the planning model",
+    ["Test", "Rank before", "Rank after", "Change in regularized log determinant"]);
+  for (const item of report.recommended_additions) {
+    cells(additions, [item.description, item.rank_before, item.rank_after, metric(item.delta_regularized_log_det)]);
+  }
+  return { rank: report.rank, parameter_count: report.parameter_count, identifiable: report.identifiable,
+    unidentifiable_combinations: report.unidentifiable_combinations, planning_prior_only: report.planning_prior_only,
+    scope: "The design check uses assumed material properties. Physical measurements and independent checks are still required." };
+}
+function benchIngestResult(parent, report) {
+  const d = report.diagnostics, material = report.material;
+  const checks = table(parent, report.synthetic_lab_only ? "Synthetic practice run · no physical qualification" :
+    `${material.name} · lot ${material.structure.lot_id} · held-out errors`,
+    ["Test", "FIT", "CHECK", "Error measure", "RMS", "Peak"]);
+  const row = (label, channel, measure, rms, peak) => cells(checks, [label,
+    channel.fit_count ?? channel.fit_stations, channel.check_count ?? channel.check_stations, measure, metric(rms), metric(peak)]);
+  for (const [label, channel] of [["Mass per area", d.mass], ["Unloaded thickness", d.thickness]]) {
+    row(label, channel, channel.check_metric, channel.check_rms_residual, channel.check_peak_residual);
+  }
+  row("Bending", d.bending, "Relative overhang", d.bending.check_rms_rel_overhang, d.bending.check_peak_rel_overhang);
+  row("Strip stations", d.membrane, "Relative force", d.membrane.check_rms_rel_force, d.membrane.check_peak_rel_force);
+  for (const channel of [d.friction_skin, d.friction_self, ...d.unlike_friction]) {
+    row(`${channel.property} · ${channel.counterface}`, channel, "Absolute μ", channel.check_rms_abs_mu, channel.check_peak_abs_mu);
+  }
+  const properties = table(parent, "Frozen material properties", ["Property", "Value", "Unit", "Bounds", "Evidence"]);
+  for (const [key, p] of Object.entries(material.properties)) {
+    cells(properties, [key, metric(p.value), p.unit, p.bounds?.join(" – ") || "Unknown", p.evidence]);
+  }
+  return { material_id: material.id, lot_id: material.structure.lot_id, synthetic_lab_only: report.synthetic_lab_only,
+    mechanics_ready: report.mechanics_ready, missing_mechanics: report.missing_mechanics,
+    real_specimen_qualified: report.real_specimen_qualified, empirical_validation_claim: report.empirical_validation_claim,
+    fit_claim: report.fit_claim, material_sha256: report.material_sha256 };
 }
 function detail(parent, title, value) {
   const d = document.createElement("details"), s = document.createElement("summary"), pre = document.createElement("pre");
@@ -5749,6 +5810,9 @@ function show(op, msg, request) {
       [{ key: "Current bound pattern", cutting_job: { status: "available", result: r } }], false);
     const foldElasticHold = op === "fold" ? elasticHoldWindowSummary(r) : null;
     const summary = ["screen", "study", "scenario"].includes(op) ? comparison(op, r) :
+      op === "benchKit" && Array.isArray(r.swatches) ? benchKitResult(s.comparison, r) :
+      op === "benchCheckDesign" && Array.isArray(r.recommended_additions) ? benchDesignResult(s.comparison, r) :
+      op === "benchIngest" && r.report?.diagnostics ? benchIngestResult(s.comparison, r.report) :
       op === "benchTrio" ? benchTrioResult(r) :
       op === "bodyCheck" ? bodyCheckResult(s.comparison, r) :
       op === "linearizeOrigin" ? originResult(s.comparison, r) :
@@ -8594,7 +8658,9 @@ async function execute(op, studio = null) {
     else if (["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"].includes(op)) msg.stripRequest = await read(`${op}Request`);
     else if (op === "benchKit" || op === "benchCheckDesign") {
       const preset = $("benchKitPreset")?.value || "";
-      msg.benchRequest = preset ? JSON.stringify({ preset }) : await read(`${op}Request`);
+      msg.benchRequest = preset === "specimen" ?
+        buildBenchKitRequest(Object.fromEntries(KIT_FIELDS.map(key => [key, $("kit" + key).value]))) :
+        preset ? JSON.stringify({ preset }) : await read(`${op}Request`);
     }
     else if (op === "benchIngest") msg.benchRequest = benchObservationMode() === "form" ?
       buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed: $("benchObservedConsent").checked }) :
@@ -9890,11 +9956,21 @@ for (const id of [...originDomainFields.flat(), ...originRationaleFields, "origi
     invalidate(["linearizeOrigin"], true);
   });
 }
+for (const key of KIT_FIELDS) for (const event of ["input", "change"]) {
+  $("kit" + key).addEventListener(event, () => invalidate(["benchKit", "benchCheckDesign"], true));
+}
 $("benchOpenSource").onclick = loadBenchObservations;
+$("benchPractice").addEventListener("change", () => {
+  if (!benchObservationSource || !$("benchPractice").checked) return;
+  benchObservationSource.document.synthetic_lab_only = true;
+  benchObservationIdentity(benchObservationSource.document);
+  invalidateBenchObservations();
+});
 $("benchUseGenerated").onclick = () => {
   const file = benchGeneratedTemplates[Number($("benchGeneratedTemplate").value)];
   if (!file) return;
-  try { installBenchObservations(openBenchObservations(file.text, "template")); }
+  const kind = $("benchKitPreset").value === "specimen" ? "specimen" : "template";
+  try { installBenchObservations(openBenchObservations(file.text, kind)); }
   catch (e) { error(String(e.message || e)); }
 };
 $("benchSaveObservations").onclick = () => {

@@ -514,7 +514,78 @@ test('bench preset controls choose the full binder explicitly and withdraw stale
   assert.equal(p.current().messages.at(-1).benchRequest,' {"custom":"worksheet"}\n');
 });
 
-// Synthetic observations exercise authoring and transport, not native reduction or empirical qualification.
+function planBenchSpecimen(p) {
+  p.e.benchKitPreset.value='specimen';p.e.benchKitPreset.handlers.change();
+  const fields={Material:'synthetic/bench-a',Name:'Synthetic test cloth',Lot:'  SAMPLE-A  ',Supplier:'test-mill',
+    Form:'woven',Date:'2026-12-09',Surface:'test form A',Construction:'plain weave',Finish:'washed'};
+  for(const [key,value] of Object.entries(fields))p.e['kit'+key].value=value;
+}
+
+test('bench specimen planning rejects invalid inputs and retires delayed worksheets without touching the recorder',async()=>{
+  const p=await pageModule();await openBenchRecord(p);planBenchSpecimen(p);
+  assert.equal(p.e.benchSpecimen.hidden,false);assert.equal(p.e.benchKitFileField.hidden,true);
+  const worker=p.current();
+  for(const [field,bad,reason] of [['Lot',' ',/lot ID/],['Surface','',/surface/],['Width','20mm',/strip width/],
+    ['Gauge','1e600',/free gauge/],['Repeats','3.2',/whole number/]]){
+    const el=p.e['kit'+field],prev=el.value;el.value=bad;el.handlers.input();await p.e.benchKit.onclick();
+    assert.match(p.e.error.textContent,reason);assert.equal(worker.messages.length,0);el.value=prev;
+  }
+  await p.e.benchKit.onclick();const msg=worker.messages.at(-1);
+  const request=JSON.parse(msg.benchRequest);
+  for(const key of ['preset','strip_width_mm','strip_gauge_mm','min_repeats'])assert.ok(!Object.hasOwn(request,key));
+  p.e.kitLot.value='SAMPLE-B';p.e.kitLot.handlers.input();assert.equal(worker.dead,true);
+  worker.emit({type:'result',request:msg.request,result:{},files:[{name:'bench-observations-template.json',text:'{}'}]});
+  assert.equal(p.e.benchGeneratedTemplate.children.length,0);assert.equal(p.e.benchLot.value,'SYNTHETIC-LOT');
+  assert.equal(p.e.benchPractice.checked,true);assert.equal(p.e.benchPractice.disabled,true);
+  p.e.benchKitPreset.value='';p.e.benchKitPreset.handlers.change();
+  assert.equal(p.e.benchSpecimen.hidden,true);assert.equal(p.e.benchKitFileField.hidden,false);
+});
+
+test('compiled WASM bench specimen replays one protocol through the design check, blank draft and synthetic ingestion',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule();planBenchSpecimen(p);
+    const run=async op=>{await p.e[op].onclick();const response=await w.send(p.current().messages.at(-1));
+      assert.equal(response.type,'result',response.message);p.current().emit(response);return response;};
+    p.e.kitWidth.value='60';p.e.kitGauge.value='130';p.e.kitRepeats.value='6';
+    const kit=await run('benchKit'),request=kit.files.find(f=>f.name==='bench-kit-request.json').text;
+    assert.equal(kit.files.find(f=>f.name==='bench-kit-worksheet.json').text,ftx.material_bench_kit(request));
+    assert.equal(kit.result.min_repeats,6);assert.equal(kit.result.lot_id,'SAMPLE-A');
+    assert.deepEqual(plain(kit.result.swatches.at(-1).dimensions_mm),[60,180]);
+    const design=await run('benchCheckDesign');assert.equal(design.result.planning_prior_only,true);
+    assert.equal(design.files.find(f=>f.name==='bench-doe-input.json').text,request);
+    assert.equal(design.files.find(f=>f.name==='bench-doe-report.json').text,ftx.material_bench_check_design(request));
+    p.e.benchObservationMode.value='form';p.e.benchObservationMode.handlers.change();p.e.benchUseGenerated.onclick();
+    assert.equal(p.e.benchLot.value,'SAMPLE-A');assert.equal(p.e.benchSupplier.value,'test-mill');
+    assert.equal(p.e.benchBodyCounterface.value,'test form A');assert.equal(p.e.benchSelfCounterface.value,'self:synthetic/bench-a');
+    const b=await benchBuilder();
+    for(const [key, ,kind]of b.BENCH_FIELDS)if(kind!=='text')assert.equal(p.e['bench'+key].value,'',key);
+    p.e.benchPractice.checked=true;p.e.benchPractice.handlers.change();assert.equal(p.e.benchPractice.disabled,true);
+    p.e.benchSaveObservations.onclick();const saved=p.e.benchObservationFiles.children[0].href;
+    const draft=JSON.parse(await p.blobs.get(saved).text());
+    assert.equal(draft.synthetic_lab_only,true);assert.equal(draft.conditioning.lot_id,'SAMPLE-A');
+    assert.deepEqual(draft.structure,{construction:'plain weave',finish:'washed'});assert.equal(draft.mass.instrument_sigma,null);
+    assert.throws(()=>ftx.material_bench_ingest(JSON.stringify(draft)));
+    p.e.kitWidth.value='14';p.e.kitWidth.handlers.input();
+    assert.equal(p.e.benchUseGenerated.disabled,true);assert.ok(p.live.has(saved));
+    for(const f of [...kit.files,...design.files])assert.ok(!descendants(p.e.outputs).some(a=>a.download===f.name));
+    await p.e.benchKit.onclick();const refusal=await w.send(p.current().messages.at(-1));
+    assert.equal(refusal.type,'error');assert.match(refusal.message,/strip_width_mm/);p.current().emit(refusal);
+    const practice=b.openBenchObservations(JSON.stringify(benchObservationFixture()),'observations');
+    for(const [key, ,kind] of b.BENCH_FIELDS)if(kind!=='text')p.e['bench'+key].value=practice.fields[key];
+    p.e.benchObservedConsent.checked=true;p.e.benchObservedConsent.handlers.change();
+    const ingested=await run('benchIngest'),report=ingested.result.report;
+    assert.equal(report.synthetic_lab_only,true);assert.equal(report.real_specimen_qualified,false);
+    assert.equal(report.material.structure.lot_id,'SAMPLE-A');assert.equal(report.material.structure.finish,'washed');
+    assert.equal(ingested.files.find(f=>f.name==='bench-synthetic-selection.json').text,p.e.selection.value);
+    const review=section(p,'Ingested bench material characterization');
+    assert.ok(descendants(review).some(n=>n.textContent===String(report.diagnostics.bending.check_peak_rel_overhang)));
+    assert.ok(descendants(review).some(n=>n.textContent==='Absolute μ'));
+  });
+
+// Synthetic observations for software checks only.
 function benchObservationFixture() {
   const friction={counterface:'synthetic silicone form',angle_unit:'deg',evidence:'measured',instrument_sigma:0.5,
     fit_angles:[20,21,22],check_angles:[21],max_check_abs_mu:0.05};

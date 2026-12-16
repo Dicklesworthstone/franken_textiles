@@ -447,6 +447,18 @@ directly. For example, `ftx-materials bench-kit --preset plan-25-trio --out NEW_
 an added `--json` flag. Use `ftx materials bench-kit --preset plan-25-trio --out NEW_DIR --json`
 for the envelope.
 
+### Plan and record a swatch test
+
+In the [Material Workbench](web/materials.html#benchKitPreset), choose **My own specimen and lot**.
+Generate the cut list and printable checklist, then check the design before cutting. Both steps use
+the same request. To replay it locally, run `ftx-materials bench-kit bench-kit-request.json` and
+`ftx-materials bench-kit bench-kit-request.json --check-design`.
+
+Choose **Record or edit observations here** and start a blank record from the kit. Verify the lot,
+supplier and surfaces. Enter the actual conditions, uncertainties, readings and independent CHECK
+limits. Mark practice data as synthetic before saving. Review the reported errors and compare the
+recorded counts and dimensions against your plan. Passing ingestion alone cannot establish garment fit.
+
 ### Import an evaluated GarmentCode pattern
 
 `ftx import garmentcode INPUT.json --out NEW_DIR` converts evaluated panels and stitches into
