@@ -26,6 +26,43 @@ export function toThree(source: ArrayLike<number>, target: Float32Array = new Fl
   return target;
 }
 
+/** A full display surface on the same rig as the dress form. The dress shell keeps
+ * its inset torso. Restore the head and fingers where that inset erases detail.
+ * Bind the blend in the rest pose so lifting an arm never changes it. */
+export function fullFigure(display: { base: Float32Array; tris: Uint32Array; k: number; bones: Uint32Array; weights: Float32Array },
+  bones: readonly { name: string }[], neckCut: number) {
+  const geometry = new THREE.BufferGeometry();
+  const xyz = new Float32Array(display.base.length);
+  const points = new THREE.BufferAttribute(xyz, 3);
+  const colour = new Float32Array(xyz.length), detail = new Float32Array(points.count);
+  for (let v = 0; v < points.count; v++) {
+    let hand = 0, tip = 0;
+    for (let j = v * display.k; j < (v + 1) * display.k; j++) {
+      if (!display.weights[j]) continue;
+      const name = bones[display.bones[j]].name;
+      if (/^(wrist|finger|metacarpal)/.test(name)) hand += display.weights[j];
+      if (/^finger\d-3/.test(name)) tip += display.weights[j];
+    }
+    const head = THREE.MathUtils.smoothstep(display.base[3*v+2], neckCut - .035, neckCut);
+    detail[v] = Math.max(head, Math.min(1, hand));
+    colour.set([1, 1 - .06 * hand - .1 * tip, 1 - .08 * hand - .1 * tip], v * 3);
+  }
+  geometry.setAttribute("position", points);
+  geometry.setAttribute("color", new THREE.BufferAttribute(colour, 3));
+  geometry.setIndex(new THREE.BufferAttribute(display.tris, 1));
+  function pose(skin: Float32Array, inset: Float32Array) {
+    // Raw skinned rows are z-up. The inset form is y-up and may include an appended neck ring.
+    toThree(skin, xyz);
+    for (let v = 0; v < detail.length; v++) {
+      for (let i = 3*v; i < 3*v+3; i++) xyz[i] = THREE.MathUtils.lerp(inset[i], xyz[i], detail[v]);
+    }
+    points.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+  }
+  return { geometry, pose };
+}
+
 /** The baked form at `stem` (`.json` header, `.bin.gz` arrays) as the page needs it. */
 export async function readForm(stem: string): Promise<Form> {
   const [header, packed] = await Promise.all([

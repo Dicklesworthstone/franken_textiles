@@ -138,6 +138,16 @@ export default function LiveRoom() {
             </div>
             <p className="live-note">Each preview starts from a sewn garment on {g.form}. With refinement on, the production solver checks that starting pose while the GPU warms up.</p>
 
+            {garment === "sundress" && status.finish && <>
+              <h2 className="live-h2">Figure</h2>
+              <div className="live-chips" role="group" aria-label="Figure finish">
+                {(["Linen", "Light", "Warm", "Deep"] as const).map(finish =>
+                  <button key={finish} type="button" aria-pressed={status.finish === finish}
+                    onClick={() => command.current?.({ kind: "finish", finish })}>{finish}</button>)}
+              </div>
+              <p className="live-note">Linen shows the dress form. The three skin tones show the full figure. All use the same body, pose and cloth simulation.</p>
+            </>}
+
             <h2 className="live-h2">Pose</h2>
             <div className="live-chips" role="group" aria-label="Poses">
               {POSES.map(p => <button key={p} type="button" disabled={!live} aria-pressed={pose === p}

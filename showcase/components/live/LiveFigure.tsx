@@ -13,13 +13,13 @@ import { dolmanCuffs } from "../hussar/cuff";
 import { extendFormNeck, insetDisplayForm, type FormSurface } from "../atelier3d/cloth";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import { fabrics, useCoveredDepth, type Fabric } from "../atelier3d/weave";
-import { toThree } from "../doll/form";
+import { fullFigure, toThree } from "../doll/form";
 import { LivePlayback } from "./playback";
 
 const FORM_INSET = 0.0025;
 
 // The live figure: the posing room's child form wearing the bolero (or the adult form in the dolman), posed by dragging
-// any limb, the trunk or the neck (the form is shown headless, capped at the neck), with the garment solved every frame
+// any limb, the trunk or the neck (the default form ends at the neck), with the garment solved every frame
 // on this machine's GPU by vertex block descent on the production cloth energy. The engine (public/live/engine/*.mjs) is plain ES
 // modules loaded at run time: WebGPU compute for the cloth (the production solver's membrane and bending
 // discretisation, exported by the wasm engine), the form's skeleton and IK in JavaScript, three.js (WebGL) for the
@@ -71,8 +71,11 @@ interface EngineModule {
 interface RigModule { skin(surface: RigSurface, transforms: Affine[]): Float32Array }
 
 export type LiveCloth = { id: string; name: string; header: string; data: string };
+const skinColours = { Light: "#efc3a9", Warm: "#be825e", Deep: "#704434" };
+type Finish = "Linen" | keyof typeof skinColours;
 export type LiveStatus = {
   phase: "checking" | "loading" | "live" | "unsupported" | "failed";
+  finish?: Finish;
   cloths?: LiveCloth[];
   message?: string;
   solver?: "vbd" | "nedo";
@@ -103,6 +106,7 @@ export type LiveStatus = {
   showing?: "live" | "checked";
 };
 export type LiveCommand = { kind: "preset"; name: string } | { kind: "cloth"; id: string } | { kind: "reset" }
+  | { kind: "finish"; finish: Finish }
   | { kind: "check" } | { kind: "resume" } | { kind: "show"; which: "live" | "checked" };
 
 // Both display paths use exactly the same acceptance rule. Test the conversion
@@ -399,6 +403,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           },
           values: () => engine?.poser.dofs.map(d => [`${d.group}.${d.kind}`, d.value]),
           display: () => ({ frame: drawnFrame, cloth: drawnCloth?.slice(), clothId, alive, draws: renderer.info.render.frame,
+            figureTriangles: ((figure?.visible ? figure : bodyMesh)?.geometry.index?.count ?? 0) / 3,
             formChecked: garment?.shell.clearance.formChecked }),
         };
       }
@@ -411,6 +416,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     // ---- the form, its cap and stand, and the garment -------------------------------------------------------------
     let bodyGeometry: THREE.BufferGeometry | null = null, bodyMesh: THREE.Mesh | null = null;
+    let figure: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial> | undefined;
+    let finishFigure: ((finish: Finish) => void) | undefined;
+    let poseFigure: (() => void) | undefined;
     let displayRows: Float32Array = new Float32Array(0);
     let dominant = new Uint32Array(0);
     let garment: ReturnType<typeof dressCloth> | null = null;
@@ -438,6 +446,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let drawnSource: Float32Array | undefined;
     let drawnCloth: Float32Array | undefined;
     let displayedForm: FormSurface | undefined;
+    let figureSurface: FormSurface | undefined;
     let drawnFrame = -2;
     let pieceAt = (_triangle: number): string | undefined => undefined;
 
@@ -673,7 +682,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         boundOpening: matchingDolman ? seams.find(s => s.id === "dolman_front_closure") : undefined,
         edge: material.edge ?? "braid",
         roundOutline: true,
-        form: () => displayedForm,
+        form: () => figure?.visible ? figureSurface : displayedForm,
       });
       garment.tintAmount.value = 0;
       if (marks) {
@@ -708,6 +717,43 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       if (garmentId === "sundress" || garmentId === "trousers") {
         fullForm = { centreY: (floorY + neckY) / 2, height: neckY - floorY, width: box.max.x - box.min.x };
       }
+      if (garmentId === "sundress") {
+        // Only the display shell checks clearance against the selected finish.
+        // The GPU and production solver keep their original contact surface.
+        const { geometry: surface, pose } = fullFigure(display, engine.rig.bones, neckCut);
+        figureSurface = { points: surface.attributes.position.array as Float32Array, triangles: display.tris };
+        const skin = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .56, specularIntensity: .38 });
+        useCoveredDepth(skin);
+        figure = new THREE.Mesh(surface, skin);
+        figure.castShadow = figure.receiveShadow = true;
+        figure.visible = false;
+        scene.add(figure);
+        disposables.push(surface, skin);
+        const top = new THREE.Box3().setFromBufferAttribute(at).max.y;
+        poseFigure = () => {
+          if (!figure?.visible || !displayedForm) return;
+          pose(displayRows.length ? displayRows : display.base, displayedForm.points);
+        };
+        status.finish = "Linen";
+        finishFigure = finish => {
+          if (!figure || !bodyMesh || status.finish === finish) return;
+          status.finish = finish;
+          const changedSurface = figure.visible !== (finish !== "Linen");
+          figure.visible = finish !== "Linen";
+          bodyMesh.visible = !figure.visible;
+          if (capRig) capRig.cap.visible = bodyMesh.visible;
+          if (finish !== "Linen") skin.color.set(skinColours[finish]);
+          const high = figure.visible ? top : neckY;
+          fullForm = { centreY: (floorY + high) / 2, height: high - floorY, width: box.max.x - box.min.x };
+          if (changedSurface) {
+            poseFigure?.();
+            writeClothPoints(drawnCloth ?? settled);
+            fitHome();
+          }
+          invalidateSurface();
+          publish();
+        };
+      }
       fitHome();
       scene.add(garment.mesh);
     }
@@ -725,10 +771,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     const grabbable = (event: PointerEvent) => {
       if (!engine || !bodyMesh || !bodyGeometry || frozen) return null;
       aim(event);
-      const hit = ray.intersectObject(bodyMesh, false)[0];
+      const target = figure?.visible ? figure : bodyMesh;
+      const hit = ray.intersectObject(target, false)[0];
       if (!hit || hit.faceIndex == null || !hit.face) return null;
       const { a, b, c } = hit.face;
-      const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
+      const pos = target.geometry.getAttribute("position") as THREE.BufferAttribute;
       const near = [a, b, c].reduce((best, v) => (hit.point.distanceToSquared(new THREE.Vector3().fromBufferAttribute(pos, v))
         < hit.point.distanceToSquared(new THREE.Vector3().fromBufferAttribute(pos, best)) ? v : best), a);
       const bone = dominant[near < dominant.length ? near : capRig!.ring[near - dominant.length]];
@@ -800,6 +847,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     command.current = (c: LiveCommand) => {
       if (!engine) return;
+      if (c.kind === "finish") finishFigure?.(c.finish);
       if (c.kind === "preset" || c.kind === "reset") {
         finishDrag();
         resume();
@@ -1074,6 +1122,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         }
         bodyGeometry.computeVertexNormals();
         displayedForm = insetDisplayForm(bodyGeometry, FORM_INSET, capRig?.ring);
+        poseFigure?.();
       }
       // Readbacks reuse the same typed array. A new frame or a comparison toggle
       // changes the surface. Turning the camera and waiting on the GPU do not.

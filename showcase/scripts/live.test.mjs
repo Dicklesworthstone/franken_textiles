@@ -22,7 +22,6 @@ const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)} s]`
 before(async () => {
   if (skip) return;
   gpu = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || chromium.executablePath(), args: [...BASE_ARGS, ...GPU] });
-  plain = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || chromium.executablePath(), args: BASE_ARGS });
 });
 after(async () => { await gpu?.close(); await plain?.close(); });
 
@@ -352,6 +351,19 @@ test("/live/?garment=sundress puts the sundress on the woman's form", { skip, ti
     if (r > 160 && r - g > 28 && g - b > 12) petals++;
   }
   assert.ok(teal > pixels.length / 300 && petals > 10, `sprig print: ${teal} ground and ${petals} petal pixels`);
+  const finish = page.getByRole("group", { name: "Figure finish" });
+  const original = await page.evaluate(() => {
+    window.initialFigure = window.__ftxLive;
+    return window.initialFigure.display().figureTriangles;
+  });
+  assert.ok(original > 0 && original < 26692);
+  for (const name of ["Warm", "Deep", "Light", "Linen"]) {
+    const button = finish.getByRole("button", { name, exact: true });
+    await button.click();
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.evaluate(() => window.initialFigure === window.__ftxLive && window.initialFigure.display().alive), true);
+    assert.equal(await page.evaluate(() => window.__ftxLive.display().figureTriangles), name === "Linen" ? original : 26692);
+  }
   assert.deepEqual(errors, []);
   await page.close();
 });
@@ -369,6 +381,7 @@ test("/live/?garment=trousers puts the gathered trousers on the child form", { s
 });
 
 test("without WebGPU, /live/ says so and the home page keeps its stills", { skip, timeout: 300_000 }, async () => {
+  plain = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || chromium.executablePath(), args: BASE_ARGS });
   const live = await open(plain, "/live/", 390);
   await live.page.waitForFunction(() => /no WebGPU/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 60_000 });
   const fallback = await live.page.textContent(".live-fallback");

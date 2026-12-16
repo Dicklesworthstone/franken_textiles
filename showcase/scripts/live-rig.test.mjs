@@ -13,6 +13,9 @@ import { Poser } from "../public/live/engine/ik.mjs";
 import { vertexNormals } from "../public/live/engine/body-gpu.mjs";
 import { garmentModel, handCrossing, reconstructDiscreteShells, sleeveCollider } from "../public/live/engine/live-engine.mjs";
 import { LivePlayback, playbackRate } from "../components/live/playback.ts";
+import { fullFigure, toThree } from "../components/doll/form.ts";
+import { insetDisplayForm } from "../components/atelier3d/cloth.ts";
+import { BufferAttribute, BufferGeometry } from "three";
 
 const FORM = new URL("../public/live/bolero/form.json", import.meta.url);
 const skip = !existsSync(FORM) && "rigged form not baked (scripts/bake-live-garment.mjs)";
@@ -280,6 +283,47 @@ test("a hand dragged into the chest stops at the trunk instead of passing throug
   console.log(`trunk radius ${(poser.trunk.radius * 1000).toFixed(1)} mm; arm clearance ${(start * 1000).toFixed(1)} mm at the start, ` +
     `lowest ${(lowest * 1000).toFixed(1)} mm while pulled at the chest`);
   assert.ok(lowest >= Math.min(start, 0.01) - 0.002, `the forearm or hand entered the trunk (clearance ${lowest} m)`);
+});
+
+test("the full sundress figure preserves the posed fingers and head and the dress form under the bodice", () => {
+  const dir = new URL("../public/live/sundress/", import.meta.url);
+  const header = JSON.parse(readFileSync(new URL("form.json", dir)));
+  const rig = parseRig(header, gunzipSync(readFileSync(new URL("form.bin.gz", dir))));
+  const d = rig.surfaces.display, neck = (header.floor_mm + header.landmarks.torso.snp + 30) / 1000;
+  const { geometry, pose } = fullFigure(d, rig.bones, neck);
+  const poser = new Poser(rig);
+  const tip = d.bones.findIndex((b, i) => rig.bones[b].name === "finger3-3.R" && d.weights[i] > .9999);
+  assert.ok(tip >= 0);
+  const finger = Math.floor(tip / d.k);
+  const xyz = (p, v) => p.slice(3*v, 3*v+3);
+  const standing = toThree(d.base);
+  for (const name of ["rest", "arms up"]) {
+    const transforms = forwardKinematics(rig, poser.deltas(poser.preset(name))).transforms;
+    const raw = skin(d, transforms), original = raw.slice(), world = toThree(raw);
+    const form = new BufferGeometry().setAttribute("position", new BufferAttribute(world.slice(), 3));
+    form.setIndex(new BufferAttribute(d.tris, 1));
+    form.computeVertexNormals();
+    const { points } = insetDisplayForm(form, .0025), saved = points.slice();
+    pose(raw, points);
+    const shown = geometry.attributes.position.array;
+    assert.deepEqual(raw, original);
+    assert.deepEqual(points, saved);
+    assert.deepEqual(geometry.index.array, d.tris);
+    assert.ok(geometry.attributes.normal.array.every(Number.isFinite));
+    assert.deepEqual(xyz(shown, finger), xyz(world, finger));
+    if (name === "arms up") assert.ok(world[3*finger+1] > standing[3*finger+1] + .1);
+    let head = 0, torso = 0;
+    for (let v = 0; v < d.vertices; v++) {
+      const y = standing[3*v+1];
+      if (y > neck) { assert.deepEqual(xyz(shown, v), xyz(world, v)); head++; }
+      if (y < neck - .1 && y > neck - .3 && Math.abs(standing[3*v]) < .10) {
+        assert.deepEqual(xyz(shown, v), xyz(points, v)); torso++;
+      }
+    }
+    assert.ok(head > 3000 && torso > 100);
+    form.dispose();
+  }
+  geometry.dispose();
 });
 
 // The sundress's whole woman's form is the first live form whose legs are on show and can be dragged: the hip and
