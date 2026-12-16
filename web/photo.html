@@ -18,7 +18,26 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair}pre{white-space:pre
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px;border-bottom:1px solid #ddd}
 a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#cameraError,#sectionError,#bodyFitError,#bodyStartsError,#bodyCaptureError{color:#a02020}small{color:#42515a}
 [hidden]{display:none!important}
+#bodyTapePanel{margin:16px 0;overflow-wrap:anywhere}
+#bodyTapePanel input,#bodyTapePanel fieldset{box-sizing:border-box;max-width:100%;min-inline-size:0}
+#bodyTapePanel fieldset{display:grid;grid-template-columns:minmax(160px,1fr) minmax(180px,2fr) auto;align-items:end;gap:10px 18px;padding:10px 14px 14px;margin:12px 0}
+#bodyTapeFields :is(label,button){margin:0}
+#bodyTapeFields input{display:block;width:100%}
+#bodyTapePanel legend{padding:0 5px}
+#bodyTapePanel td,#bodyTapePanel th{font-variant-numeric:tabular-nums}
+#bodyTapePanel :is(td,th):last-child{text-align:right}
+#bodyTapeResults h4{margin:18px 0 4px}
+#bodyTapeResults p{font-size:14px;color:var(--secondary);margin-top:8px}
+#bodyTapeResults .miss{color:var(--action);font-weight:600}
+#bodyTapeSummary:not(:empty){background:var(--inset);padding:12px 16px;border-left:3px solid var(--action);margin-top:12px}
+#bodyTapePanel label:has(#bodyTapeMethod),#bodyTapeMethod{display:block;width:100%}
+#bodyTapeMethod{font:inherit}
+#bodyTapeSummary{font-weight:600}
+#bodyTapeError{color:var(--action);font-weight:600}
 @media(max-width:640px){
+  #bodyTapePanel fieldset{grid-template-columns:1fr}
+  #bodyTapePanel button{width:100%}
+  #bodyTapePanel :is(th,td){padding:6px 3px;font-size:14px}
   #rulerTable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   #rulerTable,#rulerRows,#rulerRows tr{display:block}
   #rulerRows td{display:flex;justify-content:space-between;gap:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -676,6 +695,34 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
   <div id="bodyFitResult" hidden>
     <h3>Body-fit result</h3>
     <p id="bodyFitSummary"></p><p id="bodyFitUse"></p>
+    <details id="bodyTapePanel" hidden>
+      <summary><b>Compare independent tapes or inspect all body estimates</b></summary>
+      <p>Reserve dimensions before fitting. Use the same wearer and record the instrument, conditions,
+        landmarks, repeats and error limits before looking at predictions. Keep names out of the notes.</p>
+      <p id="bodyTapeExcluded"></p>
+      <div id="bodyTapeForm">
+        <label>Instrument, conditions and landmark notes
+          <textarea id="bodyTapeMethod" rows="2" maxlength="600" autocomplete="off" placeholder="Include pose, clothing and how the tape was placed"></textarea></label>
+        <label>Planned repeats per dimension <input id="bodyTapeCount" type="number" min="1" max="10" step="1" autocomplete="off"></label>
+        <p>Enter each reading in mm to the nearest tenth. Separate readings with spaces and use
+          <b>?</b> for each missed repeat. A missing value cannot pass.</p>
+        <label>Reserved dimension <select id="bodyTapeName"></select></label>
+        <button id="bodyTapeAdd">Add dimension</button>
+        <div id="bodyTapeFields"></div>
+        <p><label><input type="checkbox" id="bodyTapeConsent" autocomplete="off"> These readings belong to this wearer
+          and were kept out of calibration, fitting and model selection.</label></p>
+      </div>
+      <button id="bodyTapeCompare" class="primary">Compare tapes</button>
+      <button id="bodyTapeInspect">Show all estimates only</button>
+      <button id="bodyTapeClear">Clear tape check</button>
+      <p id="bodyTapeSummary" role="status"></p>
+      <p id="bodyTapeError" role="alert"></p>
+      <div id="bodyTapeResults"></div>
+      <div id="bodyTapeDownloads" class="files"></div>
+      <small>Positive errors mean the model reads larger. The screen rounds to 0.001 mm.
+        Limits and the download use full precision. All estimates stay MODEL_FIT.
+        This local comparison changes neither the body nor readiness. Keep the download private.</small>
+    </details>
     <p><button id="bodyFitWorkbench" disabled>Continue with this body in Pattern Workbench</button></p>
     <div style="overflow-x:auto"><table><thead><tr><th>Start</th><th>Outcome</th><th>Model calls</th><th>Initial / final objective</th></tr></thead>
       <tbody id="bodyFitAttempts"></tbody></table></div>
@@ -684,12 +731,14 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
       timestamps remain in the complete report. A missing residual is unavailable, never zero.</small></p>
     <div style="overflow-x:auto"><table><thead><tr><th>Start</th><th>Source</th><th>Target</th><th>Role</th><th>Residual / limit</th><th>Result</th></tr></thead>
       <tbody id="bodyFitChecks"></tbody></table></div>
-    <p id="bodyFitPredictions" style="white-space:pre-line"></p>
+    <details id="bodyFitPredictionDetails"><summary>Show the fit’s requested model estimates</summary>
+      <p id="bodyFitPredictions" style="white-space:pre-line"></p>
+    </details>
     <p id="bodyFitFlags" style="white-space:pre-line"></p>
     <p>Model predictions remain MODEL_FIT. They do not become measured records or READY evidence.
       Acceptance is conditional on the supplied camera, correspondences and tape evidence; it does not establish anatomical accuracy or physical garment fit.</p>
     <div id="bodyFitDownloads" class="files"></div>
-    <details><summary>Complete body fit, original evidence and source identities</summary><pre id="bodyFitReport"></pre></details>
+    <details id="bodyFitReportDetails"><summary>Complete body fit, original evidence and source identities</summary><pre id="bodyFitReport"></pre></details>
   </div>
 </section>
 </main><script type="module" src="photo-page.js"></script>

@@ -340,6 +340,33 @@ remain `MODEL_FIT`; this route does not add photo measurement records, promote r
 establish anatomical accuracy or qualify physical garment fit. Model bytes, observations and
 results stay in the local browser, with no uploads or browser storage.
 
+## Compare independent tapes
+
+Before capture, decide which dimensions to reserve. Record the instrument, landmark definitions,
+clothing, pose, repeat count and maximum absolute error for each dimension privately. Keep those
+measurements out of calibration, start selection, fitting and acceptance. A CHECK tape already
+influences which shapes are accepted, so the page excludes both FIT and CHECK tapes.
+
+1. In section 6 of the photo page, run a fit or choose the exact converted model and **Resume a
+   saved accepted fit**. Leave predictions and the complete report closed until the trial is recorded.
+2. Open **Compare independent tapes or inspect all body estimates**. Add each reserved dimension
+   and compare the displayed path with your physical tape placement. The model uses rest stature
+   and a 35° A-pose for section and path readings. Record any differences in the notes.
+3. Enter one limit per dimension and the planned number of readings in millimetres, separated by
+   spaces. Use `?` for every missed reading. Confirm the association and choose **Compare tapes**.
+4. Save `independent-tapes.json` privately alongside the original report. Save failures too.
+   **Show all estimates only** instead lists the full model catalogue in `body-estimates.json`.
+   Changing the form or switching views withdraws the previous download. Clearing the trial leaves
+   the accepted shape intact.
+
+Error is model minus tape. The inclusive limit applies separately to every unrounded model reading.
+Mean signed error and maximum absolute error use only comparable pairs for that dimension. A missed
+repeat or unavailable model section stays in the planned count and prevents a pass. The download
+includes model, report and input hashes. The prior-view flag only describes this loaded fit in this
+page. It cannot establish that the experiment was blind. No comparison tape enters the solver,
+garment workbenches or measurement records. A passing trial establishes neither a population
+error bound nor garment fit.
+
 ## Construct the first capture input
 
 Prepared capture and initialization snapshots now retain `capture_images`: the original encoded

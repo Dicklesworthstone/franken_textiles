@@ -160,6 +160,9 @@ is not yet a complete capture-to-body input; an accepted image fit does not prom
 The local photo page can now fit prepared multi-frame observations with the same Anny adapter and
 solver as the CLI. Native capture review exports a calibrated `prepared-input.json` snapshot for this
 route; accepted reports can be reused in ordinary body checks and drapes with the same model.
+On the [photo page](web/photo.html#bodyFitSaved), an accepted fit can also show all 21 model
+dimensions or [compare independent tape repeats](docs/multi-frame-body-fit.md#compare-independent-tapes)
+before drafting. Missing measurements and out-of-budget repeats stay visible in the local download.
 
 ### Material substitutions and heat
 

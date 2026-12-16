@@ -1426,7 +1426,7 @@ async function offlineViewer(browser, file) {
       await material.setInputFiles("#measurements",path.join(dir,"measurements.json"));
       await material.setInputFiles("#fit",path.join(dir,"fit_spec.json"));
       await material.setInputFiles("#body",model);
-      await material.locator("details").filter({has:material.locator("#bodyFitFile")}).locator("summary").click();
+      await material.locator("details:has(> label > #bodyFitFile) > summary").click();
       await material.setInputFiles("#bodyFitFile",acceptedFit);
       assert.equal(await material.isEnabled("#fold"),false);
       await material.check("#bodyFitConsent"); await material.fill("#bodyArmDeg","50");
@@ -1465,6 +1465,7 @@ async function offlineViewer(browser, file) {
         const event=received.waitForEvent("download");await received.click(`${selector} a[download='${name}']`);
         const file=await event;assert.equal(await file.failure(),null);return fs.readFileSync(await file.path());
       };
+      await received.click('#roundImportNote a[href="#bodySources"]');
       assert.ok((await receivedBytes("body_fit.json","#receivedBodyFiles")).equals(raw));
       assert.equal(await received.inputValue("#bodyArmDeg"),"50");
       assert.equal(await received.isChecked("#bodyFitConsent"),false);
@@ -1472,7 +1473,7 @@ async function offlineViewer(browser, file) {
       await received.click("#bind");await received.waitForFunction(() => document.getElementById("status").textContent.startsWith("bind complete"));
       assert.ok((await receivedBytes("pattern.json")).equals(boundPattern));
       assert.equal(await received.isEnabled("#fold"),false);
-      await received.locator("details").filter({has:received.locator("#bodyFitFile")}).locator("summary").click();
+      await received.locator("details:has(> label > #bodyFitFile) > summary").click();
       await received.check("#bodyFitConsent");await received.click("#fold");
       await received.waitForFunction(() => /^fold (complete|refused)/.test(document.getElementById("status").textContent),null,{timeout:900000});
       assert.equal(await received.isVisible("#error"),false,await received.textContent("#error"));

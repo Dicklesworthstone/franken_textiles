@@ -152,6 +152,25 @@ self.onmessage = async ({data: m}) => {
       self.postMessage({type:"result",request:m.request,report});
       return;
     }
+    if(m.op==="body-tapes") {
+      if(!(m.fit instanceof Blob) || !m.fit.size || m.fit.size>16*1024*1024 ||
+          !(m.model instanceof Blob) || !m.model.size || m.model.size>512*1024*1024) {
+        throw Error("Choose an accepted report up to 16 MiB and its converted model up to 512 MiB.");
+      }
+      self.postMessage({type:"progress",request:m.request,text:"Reading the accepted shape in the measurement pose…"});
+      const report=await m.fit.text(), model=new ftx.WebBody(new Uint8Array(await m.model.arrayBuffer()));
+      try {
+        // No comparison readings enter the engine. An explicit report precludes tape fitting.
+        const {body}=JSON.parse(ftx.inspect_body(model,"{}",report));
+        if(body?.shape_source?.kind!=="accepted_multi_frame_fit" || body.shape_source.refitted!==false ||
+            body.provenance!=="MODEL_FIT" || !body.readings_mm || !body.tape_evaluation) {
+          throw Error("Cannot verify the accepted shape and its tape readings.");
+        }
+        const {shape_source,model_sha256,tape_evaluation,readings_mm,provenance}=body;
+        self.postMessage({type:"result",request:m.request,shape_source,model_sha256,tape_evaluation,readings_mm,provenance});
+      } finally {model.free();}
+      return;
+    }
     if(m.op==="fit-body") {
       if(typeof m.input!=="string" || new TextEncoder().encode(m.input).length>16*1024*1024 ||
           !(m.model instanceof ArrayBuffer) || m.model.byteLength===0 || m.model.byteLength>512*1024*1024) {

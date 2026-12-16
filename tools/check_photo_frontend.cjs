@@ -2543,6 +2543,63 @@ test('saved body-fit worker validates the exact report and first pose without di
   }
 });
 
+test('independent tapes exclude FIT and CHECK, retain every error, and never leave the comparison form',async()=>{
+  const p=await photoPage(),{e}=p, report=bodyFitReport();
+  report.input.measurements=[{name:'stature',partition:'fit'},{name:'waist',partition:'held_out'}];
+  const text=JSON.stringify(report)+'\n';
+  selectSavedBodyFit(p,text);await e.bodyFitOpen.onclick();
+  const open=p.current();
+  await open.emit({type:'result',request:open.messages[0].request,report:JSON.stringify(bodyFrameReport())});
+  assert.equal(e.bodyTapePanel.hidden,false);
+  for(const name of ['waist','stature','__proto__']) {
+    e.bodyTapeName.value=name;e.bodyTapeAdd.onclick();assert.equal(e.bodyTapeFields.children.length,0);
+  }
+  e.bodyTapeName.value='hip';e.bodyTapeAdd.onclick();
+  const [,limitField,valuesField]=e.bodyTapeFields.children[0].children;
+  const limit=limitField.children[1], values=valuesField.children[1];
+  e.bodyTapeMethod.value='Synthetic trial';e.bodyTapeCount.value='2';limit.value='0.1';values.value='510 510.2';
+  e.bodyTapeCompare.onclick();assert.equal(p.current(),open);
+  e.bodyTapeConsent.checked=true;
+  for(const bad of ['0 510','510','NaN 510','510 510.23','510 -1','510 ? ?','5e2 510']) {
+    values.value=bad;e.bodyTapeCompare.onclick();assert.equal(p.current(),open);assert.ok(e.bodyTapeError.textContent);
+  }
+  values.value='510 510.2';
+  const start=async()=>{
+    e.bodyTapeCompare.onclick();const w=p.current(),m=w.messages[0];
+    assert.deepEqual(Object.keys(m).sort(),['fit','model','op','request']);
+    assert.equal(m.op,'body-tapes');assert.equal(await m.fit.text(),text);assert.equal(await m.model.text(),'original model');
+    return {w,send:()=>w.emit({type:'result',request:m.request,readings_mm:{hip:510.1,chest:510.10001},provenance:'MODEL_FIT',
+      tape_evaluation:{status:'PARTIAL'},shape_source:{kind:'accepted_multi_frame_fit',refitted:false}})};
+  };
+  const read=async()=>JSON.parse(await p.urls.get(e.bodyTapeDownloads.children[0].href).text());
+  const cancelled=await start();e.bodyTapeForm.handlers.input({target:limit});await cancelled.send();
+  assert.equal(cancelled.w.dead,true);assert.equal(e.bodyTapeDownloads.children.length,0);
+  const current=await start();await current.send();
+  const accepted=await read();
+  assert.equal(accepted.passed,true,'Both decimal endpoints are inclusive');
+  assert.deepEqual(accepted.excluded_tapes,['stature','waist']);assert.equal(accepted.previously_revealed_here,false);
+  const download=e.bodyTapeDownloads.children[0].href;
+  e.bodyTapeForm.handlers.input({target:limit});assert.equal(p.urls.has(download),false);
+  e.bodyTapeName.value='chest';e.bodyTapeAdd.onclick();
+  const [,budget,readings]=e.bodyTapeFields.children[1].children;
+  budget.children[1].value='0.1';readings.children[1].value='510 510.2';
+  e.bodyTapeCompare.onclick();assert.equal(p.current(),current.w,'Reuse the same evaluated shape');
+  const failed=await read(), d=failed.dimensions[1];
+  assert.equal(failed.passed,false,'Display rounding must never pass a miss');
+  assert.equal(failed.previously_revealed_here,true);
+  assert.equal(d.trials[0].error_mm,510.10001-510);assert.equal(d.trials[1].error_mm,510.10001-510.2);
+  assert.equal(d.max_abs_error_mm,d.trials[0].error_mm);assert.ok(Math.abs(d.mean_error_mm-0.00001)<1e-10);
+  e.bodyTapeClear.onclick();assert.equal(e.bodyTapeDownloads.children.length,0);
+  assert.equal(e.bodyTapeConsent.checked,false);assert.equal(e.bodyTapeFields.children.length,0);
+  assert.equal(e.bodyFitWorkbench.disabled,false);assert.equal(e.bodyFitReport.textContent,text);
+  await e.bodyFitOpen.onclick();const reopened=p.current();
+  await reopened.emit({type:'result',request:reopened.messages[0].request,report:JSON.stringify(bodyFrameReport())});
+  e.bodyTapeInspect.onclick();const stale=p.current();assert.notEqual(stale,reopened);
+  e.bodyFitModel.handlers.change();assert.equal(stale.dead,true);assert.equal(e.bodyTapePanel.hidden,true);
+  await stale.emit({type:'result',request:stale.messages[0].request,readings_mm:{hip:500}});
+  assert.equal(e.bodyTapeDownloads.children.length,0);assert.equal(e.bodyTapeMethod.value,'');
+});
+
 test('saved body-fit loading preserves original evidence and model snapshots for review and garment reuse',async()=>{
   const p=await photoPage();assert.equal(p.e.bodyFitOpen.disabled,true);
   const raw=' \r\n'+JSON.stringify(bodyFitReport()).replaceAll('"timestamp_us":1','"timestamp_us":18446744073709551615')

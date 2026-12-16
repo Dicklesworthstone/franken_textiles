@@ -464,6 +464,15 @@ async function bodyModelFileHandoff(browser,origin,received=false) {
     assert.match(await receiver.textContent('#roundImportText'),/^Received pattern.json/);
     assert.equal(await receiver.evaluate(()=>window.opener),null);
     assert.equal(await receiver.isChecked('#bodyFitConsent'),false);
+    await receiver.click('#roundImportNote a[href="#bodySources"]');
+    await receiver.locator('#receivedBodyFiles a[download="body-model.ftxbody"]').waitFor({state:'visible'});
+    if(received) {
+      await receiver.locator('details:has(> label > #bodyFitFile) > summary').click();
+      assert.equal(await receiver.isVisible('#bodyFitConsent'),true);
+      assert.equal(await receiver.isChecked('#bodyFitConsent'),false);
+      const fit=receiver.waitForEvent('download');await receiver.click('#receivedBodyFiles a[download="body_fit.json"]');
+      assert.deepEqual(fs.readFileSync(await (await fit).path()),fs.readFileSync(path.join(native,'accepted-report.json')));
+    }
     const event=receiver.waitForEvent('download');
     await receiver.click('#receivedBodyFiles a[download="body-model.ftxbody"]');const file=await event;
     assert.equal(await file.failure(),null);assert.deepEqual(fs.readFileSync(await file.path()),original);
@@ -683,6 +692,8 @@ async function bodyFitWorkflow(browser,origin) {
   const absent=async()=>{
     assert.equal(await page.locator('#bodyFitResult').isVisible(),false);
     assert.equal(await page.locator('#bodyFitDownloads a').count(),0);
+    assert.equal(await page.locator('#bodyTapeDownloads a').count(),0);
+    assert.equal(await page.locator('#bodyTapeFields fieldset').count(),0);
   };
   try {
     await page.goto(origin+'/photo.html?sample=blank');
@@ -855,6 +866,7 @@ async function bodyFitWorkflow(browser,origin) {
       assert.equal(await page.locator('#bodyFitChecks tr').count(),JSON.parse(report).attempts.reduce((n,a)=>n+a.checks.length,0));
       assert.match(await page.textContent('#bodyFitSummary'),new RegExp(item.status));
       assert.equal(await page.isDisabled('#openWorkbench'),true,'Model predictions are never photo measurement records');
+      assert.equal(await page.locator('#bodyTapePanel').isVisible(),item.status==='ACCEPTED');
       if(item.status!=='ACCEPTED')assert.match(await page.textContent('#bodyFitUse'),/No accepted shape/);
       if(item.name==='accepted') {
         await page.screenshot({path:path.join(work,'body-fit-accepted.png'),fullPage:true});
@@ -868,6 +880,50 @@ async function bodyFitWorkflow(browser,origin) {
         await page.setViewportSize({width:1280,height:720});
       }
     }
+    // Fix the two known synthetic camera depths so the 1,300 mm stature can be
+    // withheld entirely, including from the solver's requested predictions.
+    const independent=parse(fs.readFileSync(path.join(native,'accepted-input.json'),'utf8'));
+    independent.fit.measurements=[];independent.model.measurements=[];
+    const depth=frame=>frame.timestamp_us===independent.fit.starts[0].poses[0].frame.timestamp_us?0.1:-0.1;
+    for(const frame of independent.fit.frames) frame.fixed_pose={values:{root_y_m:depth(frame.frame)},evidence:'Known synthetic frame depth'};
+    for(const start of independent.fit.starts) for(const pose of start.poses) pose.values[1]=depth(pose.frame);
+    const input=JSON.stringify(independent,(k,v)=>k==='timestamp_us'?JSON.rawJSON(v):v);
+    await page.setInputFiles('#bodyFitInput',{name:'independent.json',mimeType:'application/json',buffer:Buffer.from(input)});
+    await page.fill('#bodyFitIterations','50');await page.fill('#bodyFitEvaluations','100000');await run();
+    assert.match(await page.textContent('#bodyFitSummary'),/ACCEPTED/);
+    const snapshot=await download('body-fit-report.json');
+    assert.deepEqual(parse(snapshot).solution.predicted_measurements_m,[]);
+    await page.click('#bodyTapePanel summary');
+    await page.fill('#bodyTapeMethod','Synthetic scale test, fixed depths');
+    await page.fill('#bodyTapeCount','3');
+    for(const [name,values] of [['stature','1300 1305 ?'],['chest','510 511 510']]) {
+      await page.selectOption('#bodyTapeName',name);await page.click('#bodyTapeAdd');
+      await page.fill('#bodyTape-limit-'+name,'2');await page.fill('#bodyTape-readings-'+name,values);
+    }
+    await page.check('#bodyTapeConsent');await page.click('#bodyTapeCompare');
+    const waitTapes=async()=>{
+      await page.waitForFunction(()=>document.querySelector('#bodyTapeDownloads a') || document.querySelector('#bodyTapeError').textContent);
+      assert.equal(await page.textContent('#bodyTapeError'),'');
+    };
+    await waitTapes();
+    const check=JSON.parse(await download('independent-tapes.json'));
+    assert.equal(check.shape_source.report_sha256,sha256(snapshot));
+    assert.equal(check.shape_source.input_sha256,sha256(input));
+    assert.equal(check.model_sha256,sha256(fs.readFileSync(path.join(native,'model.ftxbody'))));
+    assert.equal(check.shape_source.refitted,false);assert.equal(check.provenance,'MODEL_FIT');
+    assert.equal(check.passed,false);assert.equal(check.previously_revealed_here,false);
+    assert.deepEqual(check.coverage,{planned:6,compared:2,within:1,outside:1,uncompared:4});
+    assert.ok(Math.abs(check.dimensions[0].model_mm-1300)<0.001);
+    assert.deepEqual(check.dimensions[0].trials.map(t=>t.status),['Within','Outside','Missing']);
+    assert.equal(check.dimensions[1].model_mm,null,'The synthetic rig lacks torso sections');
+    assert.equal(check.dimensions[1].trials[0].status,'Unavailable');
+    assert.equal(await download('body-fit-report.json'),snapshot);
+    assert.equal(await page.isDisabled('#openWorkbench'),true);
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.fill('#bodyTape-readings-stature','1300 1300 1300');
+    assert.equal(await page.locator('#bodyTapeDownloads a').count(),0);
+    await page.setViewportSize({width:1280,height:900});
     // Cancel a real worker while its module is loading, then finish a fresh request.
     let parked,release;const arrived=new Promise(resolve=>{parked=resolve;});
     await context.route(workerModule,route=>{release=route;parked();});
@@ -934,6 +990,13 @@ async function bodyFitWorkflow(browser,origin) {
     assert.equal(await download('body-fit-report.json'),originalReport);
     assert.equal(await page.locator('#bodyFitReviewCanvas').isVisible(),true);
     assert.equal(await page.locator('#bodyFitDownloads a').count(),1,'Saved fits do not reconstruct original input or work options');
+    await page.click('#bodyTapePanel summary');
+    assert.equal(await page.locator('#bodyTapeName option[value="stature"]').count(),0,'Already used as a FIT constraint');
+    await page.click('#bodyTapeInspect');await waitTapes();
+    const estimates=JSON.parse(await download('body-estimates.json'));
+    assert.equal(estimates.shape_source.report_sha256,sha256(originalReport));
+    assert.equal(estimates.dimensions.length,21);assert.equal(estimates.passed,undefined);
+    assert.ok(Math.abs(estimates.dimensions.find(d=>d.name==='stature').model_mm-1300)<0.001);
     assert.deepEqual(errors,[]);assert.ok(requests.every(r=>r.url.startsWith(origin+'/')&&r.method==='GET'));
     console.log('PASS actual browser body fit: complete native equality, all starts/checks, exact downloads and accepted-body popup sources, immutable received evidence, stale-transfer cancellation, explicit wearer consent, no measurement promotion, no uploads or stored evidence. Artifacts:',work);
   } finally {await context.close();}

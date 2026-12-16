@@ -1748,8 +1748,189 @@ async function runBodyPointsImage() {
 function stopBodyFit() {
   bodyFitWorker?.terminate(); bodyFitWorker=null; bodyFitBusy=false; controls();
 }
+// Names and paths follow ftx_body::fit::TAPE_FIELDS. Only the accepted-shape
+// evaluator supplies numbers, including which sections could actually be cut.
+const tapePaths=new Map(Object.entries({
+  stature:"Standing height from floor to crown",
+  chest:"Girth 10 mm below the armpit landmark",
+  waist:"Girth at the natural waist",
+  hip:"Fullest seat girth below the waist",
+  waist_height:"Floor to waist level",
+  crotch_height:"Floor to crotch level",
+  thigh:"Fullest right thigh girth 5–40 mm below the crotch",
+  knee:"Right leg girth at the knee joint",
+  calf:"Fullest right calf girth",
+  ankle:"Narrowest right lower leg girth above the ankle",
+  upper_arm:"Right arm girth 27.5% of the way from shoulder point to wrist",
+  wrist:"Right wrist girth",
+  arm_length:"Right shoulder point to wrist along the straight arm",
+  knee_height:"Floor to knee joint",
+  back_neck_to_waist:"C7 down the centre back to the waist along the surface",
+  neck_base:"Girth around the base of the neck",
+  head:"Fullest horizontal head girth",
+  shoulder_length:"Side neck point over the shoulder to the shoulder point",
+  across_back:"Between shoulder points across the back 15 mm below them",
+  total_crotch_length:"Front waist through the crotch to the back waist",
+  outseam:"Side waist over the right hip then straight down to the floor"
+}));
+let tapeWorker=null, tapeSnapshot=null, tapeRevealed=false;
+const tapeExcluded=new Set();
+const tapeFields=new Map(), tapeUrls=[];
+function withdrawTapes() {
+  tapeWorker?.terminate(); tapeWorker=null;
+  revoke(tapeUrls); $("bodyTapeDownloads").replaceChildren(); $("bodyTapeResults").replaceChildren();
+  $("bodyTapeSummary").textContent=$("bodyTapeError").textContent="";
+  $("bodyTapeCompare").disabled=!tapeFields.size;
+  $("bodyTapeInspect").disabled=false;
+}
+function tapeChoices() {
+  const names=[...tapePaths.keys()].filter(name=>!tapeExcluded.has(name) && !tapeFields.has(name));
+  $("bodyTapeName").replaceChildren(...names.map(name=>captureOption(name,name.replaceAll("_"," "))));
+  $("bodyTapeAdd").disabled=!names.length;
+  withdrawTapes();
+}
+function clearTapes() {
+  tapeFields.clear(); $("bodyTapeFields").replaceChildren();
+  $("bodyTapeMethod").value=$("bodyTapeCount").value=""; $("bodyTapeConsent").checked=false;
+  tapeChoices();
+}
+$("bodyTapeClear").onclick=clearTapes;
+$("bodyTapeForm").addEventListener("input",e=>{if(e.target!==$("bodyTapeName")) withdrawTapes();});
+$("bodyTapeAdd").onclick=()=>{
+  const name=$("bodyTapeName").value;
+  if(!tapePaths.has(name) || tapeExcluded.has(name) || tapeFields.has(name)) return;
+  const group=document.createElement("fieldset"), legend=document.createElement("legend");
+  legend.textContent=name.replaceAll("_"," ")+" · "+tapePaths.get(name); group.append(legend);
+  const field=(title,key)=>{
+    const label=document.createElement("label"), input=document.createElement("input");
+    input.id="bodyTape-"+key+"-"+name; input.autocomplete="off"; input.maxLength=160;
+    label.append(title,input); group.append(label); return input;
+  };
+  const limit=field("Max absolute error (mm) ","limit"), readings=field("Readings (mm) ","readings");
+  limit.inputMode="decimal";
+  const remove=document.createElement("button"); remove.textContent="Remove";
+  remove.onclick=()=>{tapeFields.delete(name); group.remove(); tapeChoices();};
+  group.append(remove); $("bodyTapeFields").append(group);
+  tapeFields.set(name,{limit,readings}); tapeChoices();
+};
+function tapeTrial() {
+  const method=$("bodyTapeMethod").value.trim(), repeats=Number($("bodyTapeCount").value);
+  if(!method || !Number.isInteger(repeats) || repeats<1 || repeats>10 || !tapeFields.size || !$("bodyTapeConsent").checked) {
+    throw Error("Describe the method, choose 1 to 10 repeats, add a dimension and confirm independent readings for this wearer.");
+  }
+  const dimensions=[...tapeFields].map(([name,{limit,readings}])=>{
+    const ticks=value=>{
+      const n=Number(value)*10;
+      if(!/^\d+(?:\.\d)?$/.test(value) || !Number.isSafeInteger(n) || n<=0 || n>Number.MAX_SAFE_INTEGER/2) {
+        throw Error(`Enter positive ${name} values in mm with at most one decimal place.`);
+      }
+      return n;
+    };
+    const tokens=readings.value.trim().split(/\s+/);
+    if(tapeExcluded.has(name) || tokens.length!==repeats) throw Error(`Supply ${repeats} independent readings for ${name}. Use ? for each missed repeat.`);
+    return {name,limit:ticks(limit.value.trim()),values:tokens.map(t=>t==="?"?null:ticks(t))};
+  });
+  return {method,repeats,dimensions};
+}
+function publishTapes({shape_source,model_sha256,provenance,tape_evaluation,readings_mm},trial) {
+  const result={shape_source,model_sha256,provenance,tape_evaluation,excluded_tapes:[...tapeExcluded],
+    previously_revealed_here:tapeRevealed,dimensions:[]};
+  const container=$("bodyTapeResults");
+  const add=(parent,tag,text)=>{
+    const node=document.createElement(tag); node.textContent=text; parent.append(node); return node;
+  };
+  const table=(headers)=>{
+    const root=add(container,"table",""), head=add(root,"tr","");
+    headers.forEach(h=>add(head,"th",h));
+    return (values,miss=false)=>{
+      const row=add(root,"tr","");
+      values.forEach(v=>add(row,"td",String(v)));
+      if(miss) row.className="miss";
+    };
+  };
+  const estimate=name=>{
+    if(!Object.hasOwn(readings_mm,name)) return null;
+    const mm=readings_mm[name];
+    if(!Number.isFinite(mm) || mm<=0) throw Error(`Invalid model reading for ${name}.`);
+    return mm;
+  };
+  const shown=mm=>mm===null?"—":String(Number(mm.toFixed(3)));
+  let summary;
+  if(!trial) {
+    const row=table(["Dimension","Model path","MODEL_FIT (mm)"]);
+    for(const [name,definition] of tapePaths) {
+      const model_mm=estimate(name);
+      row([name.replaceAll("_"," "),definition,shown(model_mm)],model_mm===null);
+      result.dimensions.push({name,definition,model_mm});
+    }
+    summary=`${result.dimensions.filter(d=>d.model_mm!==null).length} of ${tapePaths.size} model readings available. A dash means unavailable.`;
+  } else {
+    result.method=trial.method; result.repeats=trial.repeats;
+    let within=0, compared=0;
+    for(const {name,limit,values} of trial.dimensions) {
+      const model_mm=estimate(name), definition=tapePaths.get(name);
+      add(container,"h4",`${name.replaceAll("_"," ")} · ${model_mm===null?"Model unavailable":shown(model_mm)+" mm MODEL_FIT"} · limit ±${limit/10} mm`);
+      const row=table(["Repeat","Tape mm","Error mm","Result"]);
+      const trials=values.map((ticks,i)=>{
+        const tape_mm=ticks===null?null:ticks/10;
+        const error_mm=tape_mm===null || model_mm===null?null:model_mm-tape_mm;
+        // Compare to the decimal endpoints directly, without rounding the model or subtracting nearly equal floats.
+        const status=tape_mm===null?"Missing":model_mm===null?"Unavailable":
+          model_mm>=(ticks-limit)/10 && model_mm<=(ticks+limit)/10?"Within":"Outside";
+        row([i+1,shown(tape_mm),shown(error_mm),status],status!=="Within");
+        if(status==="Within") within++;
+        return {tape_mm,error_mm,absolute_error_mm:error_mm===null?null:Math.abs(error_mm),status};
+      });
+      const errors=trials.flatMap(t=>t.error_mm===null?[]:[t.error_mm]);
+      compared+=errors.length;
+      const mean_error_mm=errors.length?errors.reduce((a,b)=>a+b,0)/errors.length:null;
+      const max_abs_error_mm=errors.length?Math.max(...errors.map(Math.abs)):null;
+      add(container,"p",`Compared ${errors.length}/${trial.repeats}. Mean signed error ${shown(mean_error_mm)} mm. Largest absolute error ${shown(max_abs_error_mm)} mm.`);
+      result.dimensions.push({name,definition,model_mm,limit_mm:limit/10,trials,mean_error_mm,max_abs_error_mm});
+    }
+    const planned=trial.dimensions.length*trial.repeats;
+    result.coverage={planned,compared,within,outside:compared-within,uncompared:planned-compared};
+    result.passed=within===planned;
+    summary=`${result.passed?"All within limits":"Check failed"}. ${within}/${planned} within limits, ${compared-within} outside, ${planned-compared} could not be compared.`;
+  }
+  if(tape_evaluation.reason) add(container,"p",tape_evaluation.reason);
+  if(tapeRevealed && trial) summary+=" Estimates were already shown for this fit.";
+  tapeRevealed=true;
+  $("bodyTapeSummary").textContent=summary;
+  link($("bodyTapeDownloads"),JSON.stringify(result,null,2),trial?"independent-tapes.json":"body-estimates.json","application/json",tapeUrls);
+}
+function runTapes(compare) {
+  withdrawTapes();
+  if(!bodyFitSources) return;
+  const fail=e=>{withdrawTapes(); $("bodyTapeError").textContent=String(e.message || e);};
+  try {
+    const trial=compare?tapeTrial():null;
+    // Both views use the same immutable shape. Editing private observations
+    // needs only another comparison, even on a large converted model.
+    if(tapeSnapshot) {publishTapes(tapeSnapshot,trial); return;}
+    const current=new Worker(new URL("photo-worker.js",import.meta.url),{type:"module"});
+    tapeWorker=current; $("bodyTapeCompare").disabled=$("bodyTapeInspect").disabled=true;
+    current.onmessage=({data:m})=>{
+      if(current!==tapeWorker || m.request!==bodyFitTicket) return;
+      if(m.type==="progress") {$("bodyTapeSummary").textContent=m.text; return;}
+      withdrawTapes();
+      if(m.type==="error") {fail(m); return;}
+      try {publishTapes(m,trial); tapeSnapshot=m;} catch(e) {fail(e);}
+    };
+    current.onerror=e=>{if(current===tapeWorker) fail(e);};
+    current.postMessage({request:bodyFitTicket,op:"body-tapes",fit:bodyFitSources.fit,model:bodyFitSources.model});
+  } catch(e) {fail(e);}
+}
+$("bodyTapeCompare").onclick=()=>runTapes(true);
+$("bodyTapeInspect").onclick=()=>runTapes(false);
+for(const id of ["bodyFitPredictionDetails","bodyFitReportDetails"]) {
+  $(id).addEventListener("toggle",()=>{if($(id).open && bodyFitSources) tapeRevealed=true;});
+}
 function withdrawBodyFit() {
   bodyFitSources=null;
+  $("bodyFitPredictionDetails").open=$("bodyFitReportDetails").open=false;
+  tapeSnapshot=null; tapeRevealed=false; tapeExcluded.clear(); clearTapes();
+  $("bodyTapePanel").hidden=true; $("bodyTapePanel").open=false; $("bodyTapeExcluded").textContent="";
   if(bodyFitTransfer) bodyFitTransfer.sources=null;
   withdrawBodyReview(); $("bodyFitReview").hidden=true; $("bodyFitReviewFrame").replaceChildren();
   ++bodyFitTicket; stopBodyFit(); revoke(bodyFitUrls);
@@ -1794,6 +1975,7 @@ function publishBodyFit(text,input,iterations,maxEvaluations,modelSnapshot) {
     "No accepted shape was published. Keep the diagnostic report and resolve the reported evidence or numerical failures before trying again.";
   $("bodyFitPredictions").textContent=accepted && report.solution.predicted_measurements_m.length?
     "MODEL_FIT predictions (mm):\n"+report.model.measurements.map((name,i)=>`${name}: ${report.solution.predicted_measurements_m[i]*1000}`).join("\n"):"";
+  $("bodyFitPredictionDetails").hidden=!$("bodyFitPredictions").textContent;
   $("bodyFitFlags").textContent=[...flags,report.no_claim].filter(Boolean).join("\n");
   $("bodyFitReport").textContent=text;
   link($("bodyFitDownloads"),text,"body-fit-report.json","application/json",bodyFitUrls);
@@ -1808,6 +1990,14 @@ function publishBodyFit(text,input,iterations,maxEvaluations,modelSnapshot) {
   bodyFitSources=accepted?{fit:new Blob([text],{type:"application/json"}),model:modelSnapshot}:null;
   $("bodyFitReview").hidden=!accepted;
   if(accepted) {
+    // A CHECK tape can veto acceptance. Neither it nor a FIT target is an independent trial here.
+    if(Array.isArray(report.input.measurements)) {
+      for(const m of report.input.measurements) tapeExcluded.add(m.name);
+      for(const attempt of report.attempts) for(const c of attempt.checks) if(c.frame==null) tapeExcluded.add(c.name);
+      $("bodyTapeExcluded").textContent=tapeExcluded.size?
+        "Already used in fitting or acceptance and excluded here — "+[...tapeExcluded].join(", "):"No tape observations supplied to the fit.";
+      $("bodyTapePanel").hidden=false; tapeChoices();
+    }
     $("bodyFitReviewHeading").textContent="Inspect an accepted frame";
     for(const [i,frame] of report.input.frames.entries()) {
       const option=document.createElement("option"); option.value=String(i);
