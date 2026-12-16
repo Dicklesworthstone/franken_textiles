@@ -13,6 +13,57 @@ cargo run -p ftx-cli --bin ftx-materials -- sew-plan \
   tests/fixtures/materials/synthetic-sewing-options.json
 ```
 
+## Review a job in the local workbench
+
+1. Open the [pattern input](../web/materials.html?blank=1#patternFile) and choose
+   [the synthetic pattern](../tests/fixtures/materials/synthetic-sewing-pattern.json).
+   Click **Freeze selections & bind**, then **Plan sewing for the bound pattern**.
+2. Supply [the two-pass options](../tests/fixtures/materials/synthetic-sewing-multipass-options.json).
+   Check **Plan operations without expanding every stitch** and click **Plan sewing operations**.
+   The plan contains 50 intervals for the join including the locks, followed by
+   40 for the reverse reinforcement. Continuous feed totals 13 seconds.
+3. Click **Review sewing operations and downloads**. Save `sewing-plan.json`,
+   `original-pattern.json` and `sewing-options.json` together. Here the pattern is the
+   exact bound input to the sewing calculation. Replay it locally with
+   `ftx-materials sew-plan original-pattern.json sewing-options.json`.
+4. Return to the sewing controls, select a pass and preview its two source frames.
+   To request the full interval file, uncheck the plan-only option and evaluate again.
+
+Check **Choose from listed sewing recipes and routes** for a selection request.
+The planner uses the exact selected options. Save the selection report, original
+request and `selected-sewing-options.json` for replay. If no candidate qualifies,
+only the trials and original inputs are available.
+
+The [production example](../examples/sewing-production-options.json) schedules 240
+intervals across three copies. Its setup and feed times are illustrative.
+Larger schedules may exceed the 250,000-interval expansion limit. The workbench
+reports that refusal and separately runs the native planner on the same inputs.
+An accepted plan remains available even when a single operation also exceeds
+the independent preview limit. No limit is relaxed and no partial stitch file is emitted.
+
+### Print one operation
+
+Choose a production cell when requested, then a sewing operation. The sheet
+shows the assigned copy IDs, predecessors on the garment, needle, thread, source
+edges, minimum allowances and stitch path lengths. Unassigned cell geometry
+is marked for reference. For a [registered assembly](../examples/sewing-access-options.json)
+read the layer list from bottom to top. For a [pressure example](../tests/fixtures/materials/synthetic-sewing-pressure-options.json)
+compare the uncompressed thickness with both the nominal and the admitted loaded thickness.
+
+For the two-pass example select **join**. Its start lock travels from station
+0 to 3 and back to 0. The main seam goes from 0 to 40 and the end lock goes
+from 40 to 38 and back to 40. **reinforce** then runs from 40 to 0 on the same
+sources. Station numbers index the two paired paths. They are independent of
+the millimetre units used for lengths.
+
+**Print this operation** includes the current source drawing if you first click
+**Preview selected sewing operation**. Changing cell or operation withdraws the
+old drawing. The printed thumbnail is for orientation only. Download the
+original SVG to inspect fine details. Keep the full JSON plan for the schedule,
+machine limits and source records. Physical quality still needs a sewn sample.
+
+## Define a single pass
+
 For a basic job, declare one forward pass per pattern seam and the machine envelope:
 
 ```json

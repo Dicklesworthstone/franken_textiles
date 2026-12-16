@@ -23,6 +23,29 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 .thermal-profile output{display:block;font-variant-numeric:tabular-nums}
 .thermal-profile input[type=range]{width:100%;accent-color:var(--action)}
 .thermal-profile figcaption{font-weight:600;margin:8px 0}
+#sewOperationSheet{border:1px solid var(--edge);border-top:4px solid var(--action);padding:14px;margin:14px 0;overflow-wrap:anywhere;font-size:14px}
+#sewOperationSheet :is(p,h3,h4){margin:6px 0}
+#sewOperationSheet h3{font-size:1.4em}
+#sewOperationSheet h4{margin-top:16px}
+#sewOperationSheet table{font-variant-numeric:tabular-nums;font-size:1em}
+#sewOperationSheet caption{text-align:left;font-weight:600;margin:14px 0 4px}
+#sewOperationSheet :is(td,th){padding:6px 4px}
+#sewOperationSheet :is(td,th):nth-child(n+2){text-align:right}
+#sewOperationSheet .run-scope{font-size:.88em;color:var(--secondary)}
+#sewOperationSheet .run-totals{padding:8px;background:var(--inset);font-weight:600}
+#sewOperationSheet img:not([hidden]){display:block;margin:14px auto 0}
+@media(max-width:480px){
+  #sewOperationSheet{padding:9px;font-size:13px}
+  #sewOperationSheet :is(td,th){padding:5px 2px}
+}
+@media print{
+  body.print-sewing :not(:has(#sewOperationSheet),#sewOperationSheet,#sewOperationSheet *){display:none!important}
+  body.print-sewing,body.print-sewing :has(#sewOperationSheet){display:block!important;background:white!important;padding:0!important;margin:0!important;border:0!important}
+  body.print-sewing #sewOperationSheet{margin:0;font:10pt/1.3 system-ui;--inset:#f2f2f2;--edge:#aaa;--action:black;--secondary:#333}
+  body.print-sewing #sewOperationSheet,body.print-sewing #sewOperationSheet *{color:black!important}
+  body.print-sewing #sewOperationSheet :is(tr,img){break-inside:avoid}
+  body.print-sewing #sewOperationSheet img{max-height:68mm}
+}
 code{overflow-wrap:anywhere}
 small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px;text-align:left;border-bottom:1px solid var(--line)}
 .links a{display:inline-block;margin:8px 16px 8px 0}iframe{width:100%;height:520px;border:1px solid var(--line)}img{max-width:100%;max-height:440px}
@@ -649,6 +672,7 @@ Later draft edits leave saved configurations unchanged. Add up to seven alternat
 then <a href="#materialComparison">compare them below</a>. The unchanged original pattern remains the baseline;
 saving does not certify material or contact readiness.</p>
 <button id="bind" data-command="bind" disabled>Freeze selections &amp; bind</button>
+<a href="#sewOptions">Plan sewing for the bound pattern</a>
 <div id="boundSummary"></div><div id="bindFiles" class="links"></div>
 <button id="openPatternWorkbench" type="button" disabled>Check or alter this pattern</button>
 <p class="note">Open the current bound pattern in Pattern Workbench's ordinary checks and alteration controls.
@@ -901,14 +925,26 @@ to the market scope. The bounded search assigns each whole marker once to an exa
 applying minimum quantities, increments and observed capacity to each selected order. It never splits a marker
 or pools stock across material revisions. Review the selected complete cost separately from the proven least cost;
 a work-limited feasible result does not prove an optimum. These are dated observations, not stock reservations.</p>
+<h3>Sewing operations</h3>
+<p class="note">First <a href="#patternFile">load the pattern</a> and <a href="#bind">freeze its material selections</a>.</p>
 <label>Sewing recipe and machine limits JSON <input id="sewOptions" type="file" accept=".json,application/json"></label>
 <label><input id="sewOptimize" type="checkbox"> Choose from listed sewing recipes and routes</label>
+<label><input id="sewPlanOnly" type="checkbox"> Plan operations without expanding every stitch</label>
+<p class="note">Review source geometry, machines and production order first. A plan can cover more than the
+250,000 intervals allowed in a stitch download. If expansion exceeds that limit, the plan remains available.</p>
 <button id="sew" data-command="sew" disabled>Evaluate sewing &amp; stitch paths</button>
+<a id="sewReview" href="#sewResult" hidden>Review sewing operations and downloads</a>
 <div id="sewPreviewControls" hidden>
 <label id="sewPreviewCellLabel" hidden>Production cell <select id="sewPreviewCell" disabled></select></label>
 <label>Sewing operation <select id="sewPreviewOperation" disabled></select></label>
 <p id="sewPreviewSummary" class="note" aria-live="polite"></p>
+<article id="sewOperationSheet" hidden>
+<div id="sewRunDetail"></div>
+<img id="sewingPreview" alt="Independent flat source frames for the selected sewing operation" hidden>
+</article>
 <button id="sewPreview" data-command="sewPreview" disabled>Preview selected sewing operation</button>
+<button id="sewPrint" type="button" disabled>Print this operation</button>
+<a id="sewPreviewReview" href="#sewPreviewResult" hidden>Download source paths as SVG</a>
 <p class="note">Inspect and download the canonical stitch geometry in two independent flat source frames.
 Each configured or routed cell uses its own retained machine, qualifications and operation geometry.
 These source frames do not establish machine registration, physical seam quality or authorization to execute hardware.
@@ -3176,6 +3212,5 @@ Download the original source files to revise a study. Saved files stay on your d
 </section>
 <section><h2>Current results</h2><pre id="progress" aria-live="polite"></pre>
 <div id="outputs"></div><iframe id="viewer" title="Current material drape" sandbox="allow-scripts" hidden></iframe>
-<img id="stockMarker" alt="First allocated finite-stock item with defect exclusions" hidden>
-<img id="sewingPreview" alt="Independent flat source frames for the selected sewing operation" hidden></section>
+<img id="stockMarker" alt="First allocated finite-stock item with defect exclusions" hidden></section>
 </main><script type="module" src="materials-page.js"></script></body></html>

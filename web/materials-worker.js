@@ -1343,6 +1343,8 @@ self.onmessage = async ({ data: msg }) => {
         files = [file("cut-price.json", raw)]; break;
       case "sew": {
         if (msg.selectRecipes !== undefined && typeof msg.selectRecipes !== "boolean") throw Error("Declare sewing recipe selection as a boolean.");
+        if (msg.planOnly !== undefined && typeof msg.planOnly !== "boolean") throw Error("Declare plan-only sewing as a boolean.");
+        let options = msg.options;
         if (msg.selectRecipes) {
           if (typeof ftx.sew_select !== "function") throw Error("Rebuild web/pkg: missing sewing recipe selection.");
           raw = ftx.sew_select(msg.pattern, msg.options);
@@ -1354,14 +1356,36 @@ self.onmessage = async ({ data: msg }) => {
           result = { selection, program: null };
           files = [file("sewing-selection.json", raw), file("sewing-selection-request.json", msg.options),
             file("original-pattern.json", msg.pattern)];
-          if (typeof selection.selected_options_json === "string") {
-            const program = ftx.sew_stitches(msg.pattern, selection.selected_options_json);
-            result.program = json(program);
-            files.push(file("selected-sewing-options.json", selection.selected_options_json), file("sewing-program.json", program));
+          options = selection.selected_options_json;
+          if (options === null) break;
+          files.push(file("selected-sewing-options.json", options));
+        }
+        let expansionRefusal;
+        if (!msg.planOnly) {
+          try {
+            raw = ftx.sew_stitches(msg.pattern, options);
+          } catch (error) {
+            // Only the per-copy expansion limit is independent of plan admission.
+            // Never turn a geometry, source, machine or engine failure into success.
+            if (error.message !== "expanded sewing program exceeds stitch budget") throw error;
+            expansionRefusal = error.message;
           }
+        }
+        if (msg.planOnly || expansionRefusal) {
+          if (typeof ftx.sew_plan !== "function") throw Error("Rebuild web/pkg: missing sewing planner.");
+          raw = ftx.sew_plan(msg.pattern, options);
+          const plan = json(raw);
+          if (!plan.schema?.startsWith("ftx-sewing-plan/") || !Array.isArray(plan.seams) ||
+              plan.hardware_execution_authorized !== false || plan.physical_seam_quality_validated !== false) {
+            throw Error("Rebuild web/pkg: incomplete sewing plan.");
+          }
+          result = { ...result, plan, expansionRefusal };
+          files.push(file("sewing-plan.json", raw));
+          if (!msg.selectRecipes) files.push(file("original-pattern.json", msg.pattern), file("sewing-options.json", options));
         } else {
-          raw = ftx.sew_stitches(msg.pattern, msg.options); result = json(raw);
-          files = [file("sewing-program.json", raw)];
+          if (msg.selectRecipes) result.program = json(raw);
+          else result = json(raw);
+          files.push(file("sewing-program.json", raw));
         }
         break;
       }

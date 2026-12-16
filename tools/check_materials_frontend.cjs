@@ -1391,6 +1391,82 @@ test('sewing preview worker refuses incomplete identities, unavailable bindings 
   }
 });
 
+test('compiled WASM sewing plans retain exact recipes, paths and a refused batch expansion',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx});
+    const input=name=>fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-sewing-'+name+'.json'),'utf8');
+    const pattern=input('pattern'), large=JSON.parse(input('options'));
+    // Artificial fine pitch makes the 26-copy program exceed the limit with a small source plan.
+    large.machine.stitch_mm[0]=0.005; large.passes[0].max_stitch_mm=0.01;
+    large.production={production_copies:26,ordering:{objective:'minimize_setup_changes',max_search_nodes:3}};
+    const access=fs.readFileSync(path.join(__dirname,'../examples/sewing-access-options.json'),'utf8');
+    for(const [options,selectRecipes,planOnly] of [[input('options'),false,true],[input('span-options'),false,true],
+      [input('multipass-options'),false,true],[input('topstitch-options'),false,true],[access,false,true],
+      [input('pressure-options'),false,true],[input('clearance-options'),false,true],
+      [input('selection'),true,true],[JSON.stringify(large),false,false]]) {
+      const p=await pageModule();await p.load();await p.e.bind.onclick();p.emit({pattern_json:pattern,pieces:[]});
+      p.select('sewOptions',options);p.e.sewOptions.handlers.change();
+      p.e.sewOptimize.checked=selectRecipes;p.e.sewOptimize.handlers.change();
+      p.e.sewPlanOnly.checked=planOnly;p.e.sewPlanOnly.handlers.change();await p.e.sew.onclick();
+      const msg=p.current().messages.at(-1),reply=await w.send(msg);
+      assert.equal(reply.type,'result',reply.message);
+      const saved=name=>reply.files.find(f=>f.name===name)?.text;
+      assert.equal(saved('original-pattern.json'),pattern);
+      assert.equal(saved(selectRecipes?'sewing-selection-request.json':'sewing-options.json'),options);
+      const exact=selectRecipes?JSON.parse(ftx.sew_select(pattern,options)).selected_options_json:options;
+      if(selectRecipes) assert.equal(saved('selected-sewing-options.json'),exact);
+      assert.equal(saved('sewing-plan.json'),ftx.sew_plan(pattern,exact));
+      assert.equal(saved('sewing-program.json'),undefined);
+      p.current().emit(reply);
+      assert.equal(p.e.sewReview.hidden,false);
+      assert.equal(p.e.sewPreviewControls.hidden,false);
+      if(!planOnly) {
+        assert.equal(reply.result.plan.production.stitch_intervals,260000);
+        assert.match(p.e.status.textContent,/expansion refused/);
+        assert.match(visibleText(section(p,'sew')),/expanded sewing program exceeds stitch budget/);
+      } else {
+        assert.match(visibleText(section(p,'sew')),/Plan only/);
+        const plan=reply.result.plan;
+        for(const row of plan.seams) {
+          p.e.sewPreviewOperation.value=row.pass.id??row.pass.seam;p.e.sewPreviewOperation.handlers.change();
+          assert.equal(p.e.sewPrint.disabled,false);assert.equal(p.e.sewOperationSheet.hidden,false);
+          const sheet=visibleText(p.e.sewRunDetail);
+          assert.ok(sheet.includes(row.pass.needle));assert.ok(sheet.includes(row.pass.thread));
+          assert.ok(sheet.includes(plan.pattern_sha256));assert.match(sheet,/No hardware execution is authorized/);
+          if(row.pass.id==='reinforce') {
+            assert.match(sheet,options===access?/After join[\s\S]*Seam · forward[\s\S]*0 → 40/:
+              /After join[\s\S]*Seam · reverse[\s\S]*40 → 0/);
+          }
+          if(row.pass.backtack)assert.match(sheet,/Start lock · forward[\s\S]*0 → 3[\s\S]*3 → 0[\s\S]*0 → 40[\s\S]*40 → 38[\s\S]*38 → 40/);
+          if(plan.schema==='ftx-sewing-plan/1')assert.match(sheet,/Seam · forward[\s\S]*0 → 40/);
+          if(row.pass.id==='upper-side')assert.match(sheet,/source fraction 0.6–1[\s\S]*16 → 0/);
+          if(row.pass.id==='topstitch')assert.match(sheet,/Offset 3 mm into piece[\s\S]*Offset 4 mm into piece/);
+          if(row.presser_foot)assert.match(sheet,row.presser_foot.closure?/from clearance/:
+            /0.8 mm uncompressed[\s\S]*500 Pa \(specified[\s\S]*0.4 mm nominal · 0.44 mm used for checks/);
+          if(row.assembly)assert.match(sheet,/Stack layer 1[\s\S]*Stack layer 2[\s\S]*front · 0\nUp[\s\S]*back · 1\nDown/);
+        }
+        const op=plan.seams.at(-1).pass;
+        await p.e.sewPreview.onclick();
+        const preview=await w.send(p.current().messages.at(-1));
+        assert.equal(preview.type,'result',preview.message);
+        assert.equal(preview.picture,ftx.sew_svg(pattern,exact,op.id??op.seam));
+        p.current().emit(preview);assert.equal(p.e.sewPreviewReview.hidden,false);
+      }
+      p.e.sewPlanOnly.checked=!planOnly;p.e.sewPlanOnly.handlers.change();
+      assert.equal(p.e.sewReview.hidden,true);assert.equal(p.e.sewPreviewControls.hidden,true);
+      assert.equal(p.e.sewPreviewReview.hidden,true);
+      assert.equal(p.e.sewOperationSheet.hidden,true);assert.equal(p.e.sewRunDetail.children.length,0);
+    }
+    for(const planOnly of [true,false,'yes']) {
+      const refused=await w.send({type:'sew',pattern,options:'{}',planOnly});
+      assert.equal(refused.type,'error');assert.equal(refused.files,undefined);
+      if(planOnly==='yes')assert.match(refused.message,/boolean/);
+    }
+  });
+
 test('compiled WASM direct fixed-route sewing keeps complete orders separate from deadline admission',
   {skip:process.env.FTX_REAL_WASM!=='1'||!process.env.FTX_ROUTED_FIXTURE_REPLAY},async()=>{
     const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
@@ -3731,6 +3807,7 @@ test('sewing preview page uses exact selected options and actual configured or r
     assert.deepEqual(p.e.sewPreviewOperation.children.slice(1).map(o=>o.value),expected);
     p.e.sewPreviewOperation.value=expected[0];p.e.sewPreviewOperation.handlers.change();
     assert.match(p.e.sewPreviewSummary.textContent,/copy IDs: \[2\]/);
+    assert.match(visibleText(p.e.sewRunDetail),/Cell cell-a.*Copy IDs 2/);
     await p.e.sewPreview.onclick();const request=p.current().messages.at(-1);
     assert.equal(request.options,chosen);assert.notEqual(request.options,template);
     assert.equal(request.cell,'cell-a');assert.equal(request.operation,expected[0]);
@@ -3738,9 +3815,11 @@ test('sewing preview page uses exact selected options and actual configured or r
     if(mode==='routed') {
       p.e.sewPreviewOperation.value='unused-a';p.e.sewPreviewOperation.handlers.change();
       assert.match(p.e.sewPreviewSummary.textContent,/No selected garment copies/);assert.equal(p.e.sewPreview.disabled,false);
+      assert.match(visibleText(p.e.sewRunDetail),/Reference only · no assigned copies/);
     }
     p.e.sewPreviewCell.value='cell-b';p.e.sewPreviewCell.handlers.change();
     assert.equal(p.e.sewPreviewOperation.value,'');assert.equal(p.e.sewPreview.disabled,true);
+    assert.equal(p.e.sewOperationSheet.hidden,true);assert.equal(p.e.sewPrint.disabled,true);
     const next=mode==='shared'?expected[0]:'actual-b';
     p.e.sewPreviewOperation.value=next;p.e.sewPreviewOperation.handlers.change();
     assert.match(p.e.sewPreviewSummary.textContent,/No selected garment copies/);
@@ -5331,7 +5410,8 @@ test('partial sewing spans display both source sides without an ordering policy 
     },{pass:{id:'whole-reinforcement',seam:'join',direction:'forward'}}]}};
   const raw=JSON.stringify(report);
   p.emit(report,[{name:'sewing.json',text:raw,mime:'application/json'}]);
-  const s=section(p,'sew'), t=descendants(s).find(n=>n.tag==='table');
+  const s=section(p,'sew'), t=descendants(s).find(n=>n.tag==='table' && n.children[0].textContent.startsWith('Partial-seam operations'));
+  assert.match(visibleText(s),/Sewing order for one garment/);
   assert.deepEqual(plain(t.children[2].children.map(n=>n.textContent)),
     ['left-part','join','[0, 0.4]','[0, 0.6]','40 / 60','42 / 63','reverse']);
   assert.equal(t.children[3].children[2].textContent,'Whole seam');
@@ -7741,7 +7821,7 @@ test('finite-stock input and material edits invalidate only their current depend
 
 const descendants = el => [el, ...el.children.flatMap(descendants)];
 const visibleText = el => descendants(el).map(n => n.textContent || '').join('\n');
-const section = (p, title) => p.e.outputs.children.find(s => s.children[0].textContent === title);
+const section = (p, title) => p.e.outputs.children.find(s => s.id === title+'Result' || s.children[0].textContent === title);
 const outcome = (result = {}) => ({ status: 'available', result });
 const refused = message => ({ status: 'refused', refusal: { code: 'MISSING_DATA', message } });
 const omitted = () => ({ status: 'not_requested' });

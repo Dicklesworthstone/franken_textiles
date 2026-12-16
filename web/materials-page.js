@@ -245,7 +245,7 @@ const guidedRequired = [
 let studyCandidateSequence = 0;
 const outfitTargets = new Map();
 const sections = new Map();
-const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalSteady", "thermalPoint", "thermalHistory"];
+const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalSteady", "thermalPoint", "thermalHistory", "sew", "sewPreview"];
 for (const op of operations) {
   const section = document.createElement("div"); section.hidden = true;
   const title = document.createElement("h3"); title.textContent = ({ screen: "Source-qualified screening",
@@ -261,7 +261,8 @@ for (const op of operations) {
     benchKit: "Bench characterization worksheet & SVG checklist", benchCheckDesign: "Fisher-information D-optimal excitation check",
     benchTrio: "Three bench materials on the original pattern",
     benchIngest: "Ingested bench material characterization", outfit: "Imported joint outfit", cutJob: "Complete mixed cutting job",
-    stockIdentities: "Exact physical-stock identities", stockPrice: "Whole-item finite-stock prices", sewPreview: "Sewing operation preview",
+    stockIdentities: "Exact physical-stock identities", stockPrice: "Whole-item finite-stock prices",
+    sew: "Sewing plan", sewPreview: "Sewing operation preview",
     garmentcode: "Imported GarmentCode pattern — review required", bodyCheck: "Body target comparison" })[op] || op;
   const summary = document.createElement("pre"), links = document.createElement("div"); links.className = "links";
   const comparison = document.createElement("div"); comparison.className = "comparison";
@@ -276,7 +277,8 @@ for (const op of operations) {
     section.id = op + "Result";
     const back = document.createElement("a"); back.href = op === "thermalSteady" ? "#steadySource" : "#" + op;
     back.textContent = op === "thermalSteady" ? "Back to steady heat controls" :
-      op.startsWith("thermal") ? "Back to temperature controls" : "Back to bench controls";
+      op.startsWith("thermal") ? "Back to temperature controls" :
+      op.startsWith("sew") ? "Back to sewing controls" : "Back to bench controls";
     section.append(back);
   }
   $("outputs").append(section);
@@ -378,7 +380,9 @@ function controls() {
   $("clearScreenAttributes").disabled = !guidedScreenAttributes.length;
   $("bind").disabled ||= !source || !interfaceReady;
   $("openPatternWorkbench").disabled = !ready || !!pending || !bound;
-  $("sew").textContent = $("sewOptimize").checked ? "Choose recipes & evaluate stitch paths" : "Evaluate sewing & stitch paths";
+  $("sew").textContent = $("sewPlanOnly").checked ?
+    ($("sewOptimize").checked ? "Choose recipes & plan operations" : "Plan sewing operations") :
+    ($("sewOptimize").checked ? "Choose recipes & evaluate stitch paths" : "Evaluate sewing & stitch paths");
   $("assign").disabled = !!pending || !source || !inspected;
   $("elasticTargets").disabled ||= !source;
   $("elasticInstances").disabled = !!pending || !source || !elasticTargetIds.length;
@@ -771,6 +775,7 @@ function controls() {
   $("price").disabled ||= (rollOptionsMode() !== "form" && !has("cutOptions")) || !has("quotes") || !has("market");
   $("sew").disabled ||= !has("sewOptions");
   $("sewPreview").disabled ||= !currentSewingPreviewOperation();
+  $("sewPrint").disabled = !!pending || $("sewOperationSheet").hidden;
   const previewBlocked = !!pending && pending.op !== "sewPreview";
   $("sewPreviewCell").disabled = !sewingPreviewSource?.requiresCell || previewBlocked;
   $("sewPreviewOperation").disabled = !currentSewingPreviewCell() || previewBlocked;
@@ -824,6 +829,7 @@ function clear(keys) {
       sewingPreviewSource = null; $("sewPreviewControls").hidden = true;
       $("sewPreviewCell").replaceChildren(); $("sewPreviewOperation").replaceChildren();
       $("sewPreviewSummary").textContent = "";
+      $("sewRunDetail").replaceChildren(); $("sewOperationSheet").hidden = true;
     }
     if (key === "bind") {
       if (patternTransfer) { patternTransfer.pattern = null; patternTransfer.evaluatedInputs = null; }
@@ -1037,7 +1043,10 @@ function start() {
       error(msg.message); $("status").textContent = `${op} refused; no current result published.`;
       if (msg.fatal) { ready = false; error(`${msg.message}. Reload this page to restart the engine.`); }
     } else if (msg.type === "result") {
-      show(op, msg, request); $("status").textContent = `${op} complete. Results describe only the retained inputs.`;
+      show(op, msg, request);
+      $("status").textContent = op === "sew" && msg.result.expansionRefusal ?
+        "Sewing plan available. Stitch expansion refused. Review the limit in the sewing result." :
+        `${op} complete. Results describe only the retained inputs.`;
     }
     $("progress").textContent = ""; controls();
     if (msg.type === "result" && request.studio === studioRevision) {
@@ -4891,8 +4900,70 @@ function currentSewingPreviewOperation() {
   return currentSewingPreviewCell()?.plan?.seams?.find(row =>
     (row.pass.id ?? row.pass.seam) === $("sewPreviewOperation").value) || null;
 }
+function sewingRunSheet(cell, operation, copies) {
+  const parent = $("sewRunDetail"), { pass, sides, source_span: span } = operation, plan = cell.plan;
+  const line = (tag, value, style) => {
+    const node = document.createElement(tag); node.textContent = value;
+    if (style) node.className = style;
+    parent.append(node);
+  };
+  const scope = copies ? (copies.length ? "Copy IDs " + copies.join(", ") : "Reference only · no assigned copies") :
+    plan.production ? `All ${plan.production.production_copies} copies` : "One garment";
+  line("p", [cell.cell && "Cell " + cell.cell, plan.options?.machine?.id, scope].filter(Boolean).join(" · "), "run-scope");
+  line("h3", pass.id ? `${pass.id} · ${pass.seam} seam` : `Seam ${pass.seam}`);
+  line("p", pass.after?.length ? "After " + pass.after.join(", ") : "No declared predecessors");
+  line("p", `Needle ${pass.needle} · Thread ${pass.thread}`);
+  line("p", `${metric(operation.stack_mm)} mm uncompressed stack · ${metric(pass.stitches_per_minute)} stitches/min`);
+  const foot = operation.presser_foot;
+  if (foot) {
+    line("p", `Under the presser foot at ${metric(foot.pressure_pa)} Pa (${foot.closure ? "from clearance" : "specified"}, ` +
+      `${foot.loading_branch}) · ${metric(foot.nominal_stack_mm)} mm nominal · ${metric(foot.stack_mm)} mm used for checks`);
+  }
+  for (const [i, side] of (sides || []).entries()) {
+    const material = plan.materials?.[side.material_sha256]?.id;
+    line("h4", [i ? "B" : "A", side.reference, material].filter(Boolean).join(" · "));
+    const length = span ? span.sewn_lengths_mm[i] : i ? operation.stations.len_b : operation.stations.len_a;
+    const limits = span ? ` · source fraction ${span.source_ranges[i].join("–")}` : "";
+    const ply = operation.assembly ? `Stack layer ${operation.assembly.side_layers[i] + 1}` :
+      `${pass.plies[i]} × ${metric(side.thickness_mm)} mm${side.uses_thickness_upper_bound ? " (upper bound)" : ""}`;
+    line("p", `${ply} · minimum allowance ${metric(side.allowance_mm)} mm · ${metric(length)} mm path${limits}`);
+    if (operation.path) {
+      const offset = pass.stitch_path.offset_mm[i];
+      line("p", `Offset ${Math.abs(offset)} mm ${offset < 0 ? "into allowance" : "into piece"}` +
+        ` · cut clearance ${metric(operation.path.minimum_cut_clearance_mm[i])} mm`);
+    }
+  }
+  if (operation.assembly) {
+    // A folded instance can appear more than once. Keep the actual region order.
+    const layers = table(parent, "Stack from bottom to top", ["Layer", "Source region", "Public face", "mm"]);
+    for (const [i, layer] of operation.assembly.layers.entries()) {
+      cells(layers, [String(i + 1), `${layer.instance} · ${layer.region}`, layer.public_face_up ? "Up" : "Down",
+        metric(layer.thickness_mm) + (layer.uses_thickness_upper_bound ? " upper bound" : "")]);
+    }
+  }
+  // Legacy plans omit runs. Their only traversal is the complete forward seam.
+  const runs = operation.runs ?? (plan.schema === "ftx-sewing-plan/1" ? [{
+    phase: "seam", direction: "forward", from_station: 0, to_station: operation.stations.a.length - 1,
+    stitch_intervals: operation.stitch_intervals, feed_seconds: operation.feed_seconds
+  }] : []);
+  if (runs.length) {
+    const travel = table(parent, "Travel per copy", ["Run", "Stations", "Intervals", "Feed (s)"]);
+    const phases = { start_lock_out: "Start lock", start_lock_return: "Start return", seam: "Seam",
+      end_lock_out: "End lock", end_lock_return: "End return" };
+    for (const run of runs) {
+      cells(travel, [`${phases[run.phase] ?? run.phase} · ${run.direction}`,
+        `${run.from_station} → ${run.to_station}`, metric(run.stitch_intervals), metric(run.feed_seconds)]);
+    }
+  }
+  line("p", `${metric(operation.stitch_intervals)} intervals · ${metric(operation.feed_seconds)} s continuous feed per copy`, "run-totals");
+  line("p", "Station numbers start at 0 on both sources. Feed excludes setup and handling. Preview is not to scale. " +
+    "For review only. Seam quality is unverified. No hardware execution is authorized.", "run-scope");
+  if (plan.pattern_sha256) line("p", "Pattern SHA-256 " + plan.pattern_sha256, "run-scope");
+  $("sewOperationSheet").hidden = false;
+}
 function describeSewingPreviewSelection() {
   const cell = currentSewingPreviewCell(), operation = currentSewingPreviewOperation();
+  $("sewRunDetail").replaceChildren(); $("sewOperationSheet").hidden = true;
   if (!cell) {
     $("sewPreviewSummary").textContent = "Choose an explicit production cell to inspect its own retained source operations.";
     return;
@@ -4903,6 +4974,7 @@ function describeSewingPreviewSelection() {
   }
   const id = operation.pass.id ?? operation.pass.seam;
   const copies = cell.routedOperations ? [...new Set(cell.routedOperations.filter(row => row.operation_id === id).map(row => row.copy))] : cell.copies;
+  sewingRunSheet(cell, operation, copies);
   $("sewPreviewSummary").textContent = `${id} on source seam ${operation.pass.seam}. ` +
     (copies ? (copies.length ? `Selected garment copy IDs: [${copies.join(", ")}]. ` : "No selected garment copies use this cell and operation; its retained source geometry is available for inspection. ") : "Reference geometry for this operation. ") +
     (sewingPreviewSource.selected ? "The preview uses the exact selected recipe options." : "The preview uses the exact evaluated sewing options.");
@@ -4919,10 +4991,9 @@ function refreshSewingPreviewOperations() {
 }
 function retainSewingPreview(result, request) {
   const inputs = request?.sewingInputs, selected = !!result.selection;
-  const program = selected ? result.program : result;
+  const plan = result.plan ?? result.program?.plan;
   const options = selected ? result.selection.selected_options_json : inputs?.options;
-  if (!inputs || typeof inputs.pattern !== "string" || typeof options !== "string" || !program?.plan) return;
-  const plan = program.plan;
+  if (!inputs || typeof inputs.pattern !== "string" || typeof options !== "string" || !plan) return;
   sewingPreviewSource = { pattern: inputs.pattern, options, selected,
     requiresCell: !!(plan.production?.routing || plan.production?.parallel), cells: sewingPreviewCells(plan) };
   $("sewPreviewControls").hidden = false;
@@ -4941,7 +5012,7 @@ function retainSewingPreview(result, request) {
 function sewingResult(parent, r) {
   if (r.selection) {
     sewingSelection(parent, [{ key: "Current bound pattern", sewing_selection: { status: "available", result: r.selection.report } }]);
-    if (!r.program) {
+    if (!r.program && !r.plan) {
       const note = document.createElement("p");
       note.textContent = "No complete sewing candidate was selected. Review the retained trials and source-qualified repairs; no stitch program was produced.";
       parent.append(note);
@@ -4949,10 +5020,26 @@ function sewingResult(parent, r) {
         search_complete: r.selection.report.search_complete, budget_exhausted: r.selection.report.budget_exhausted,
         unresolved_trials: r.selection.report.unresolved_trials, hardware_execution_authorized: false };
     }
-    r = r.program;
+    r = r.program ?? r;
   }
   const plan = r.plan, production = plan?.production, parallel = production?.parallel, routing = production?.routing;
+  if (plan && !r.stitches) {
+    const note = document.createElement("p");
+    note.textContent = r.expansionRefusal ?
+      `Stitch expansion refused (“${r.expansionRefusal}”). The limit is 250,000 intervals. No stitch file was produced. ` :
+      "Plan only. Stitch expansion was not requested. ";
+    note.textContent += "Download the plan and original inputs below or inspect a single operation.";
+    parent.append(note);
+  }
   const order = parallel || routing ? null : production?.ordering || plan?.ordering;
+  if (!order && !parallel && !routing && plan?.seams.length) {
+    const operations = table(parent, "Sewing order for one garment",
+      ["Position", "Operation", "Source seam", "Required predecessors", "Stitch intervals", "Feed (s)"]);
+    for (const [index, row] of plan.seams.entries()) {
+      cells(operations, [String(index + 1), row.pass.id ?? row.pass.seam, row.pass.seam,
+        row.pass.after?.join(", ") || "None declared", metric(row.stitch_intervals), metric(row.feed_seconds)]);
+    }
+  }
   if (order) {
     const counts = table(parent, "Sewing setup changes — declared needle and thread identities",
       ["Schedule", "Needle changes", "Thread changes", "Total changes"]);
@@ -5009,7 +5096,8 @@ function sewingResult(parent, r) {
   }
   if (plan?.consumables) sewingConsumablesComparison(parent,
     [{ key: "Selected sewing plan", sewing: { status: "available", result: plan } }]);
-  return { schema: r.schema, stitches: r.stitches?.length, production_copies: production?.production_copies,
+  return { schema: r.schema ?? plan?.schema, stitches: r.stitches?.length, production_copies: production?.production_copies,
+    planned_intervals: production?.stitch_intervals ?? plan?.stitch_intervals, expansion_refusal: r.expansionRefusal,
     feed_seconds: production?.feed_seconds ?? plan?.feed_seconds,
     setup_seconds: order?.timing ? order.timing.selected_setup_milliseconds / 1000 : undefined,
     feed_and_setup_seconds: order?.timing?.feed_and_setup_seconds,
@@ -9077,7 +9165,10 @@ async function execute(op, studio = null) {
       if (op === "stockPrice") msg.stockPricing = await read("stockPricing");
       if (op === "cutJob") msg.cutJobRequest = await read("cutJobRequest");
       if (op === "price") { msg.quotes = await read("quotes"); msg.market = await read("market"); }
-      if (op === "sew") { msg.options = await read("sewOptions"); msg.selectRecipes = $("sewOptimize").checked; }
+      if (op === "sew") {
+        msg.options = await read("sewOptions"); msg.selectRecipes = $("sewOptimize").checked;
+        if ($("sewPlanOnly").checked) msg.planOnly = true;
+      }
       if (op === "sewPreview") {
         const cell = currentSewingPreviewCell(), operation = currentSewingPreviewOperation();
         if (!sewingPreviewSource || !cell || !operation) throw Error("Evaluate sewing, then choose a retained cell and operation before previewing.");
@@ -9555,6 +9646,13 @@ for (const id of ["studyTarget", "studyPieces", "guidedStockMode", "guidedCuttin
     "guidedDesignInitialStep", "guidedDesignMinimumStep", "guidedDesignEvaluations", "guidedDesignDomainRestarts"].includes(id)) $(id).addEventListener("input", changed);
 }
 $("rollPreview").addEventListener("change", () => invalidate(["cut"]));
+$("sewPlanOnly").addEventListener("change", () => invalidate(["sew"], true));
+$("sewPrint").onclick = () => {
+  if ($("sewPrint").disabled || !currentSewingPreviewOperation()) return;
+  document.body.classList.add("print-sewing");
+  window.addEventListener("afterprint", () => document.body.classList.remove("print-sewing"), { once: true });
+  window.print();
+};
 $("sewPreviewCell").addEventListener("change", () => {
   invalidate(["sewPreview"], true); refreshSewingPreviewOperations(); controls();
 });
