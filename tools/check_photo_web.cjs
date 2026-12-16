@@ -1,6 +1,7 @@
 // Actual local photo controls through compiled WASM. Native captures are made by ftx measure.
 // FTX_PLAYWRIGHT_MODULE=playwright-core NODE_PATH=... node tools/check_photo_web.cjs NATIVE_DIR
 // Use --section for the standalone synthetic front/side section and Workbench handoff workflow.
+// Use --ruler for the synthetic sleeve and printed-board known-length checks.
 // Use --charuco NATIVE_DIR for a printed dictionary's real photo controls and native report replay.
 // Use --triangulate NATIVE_DIR for exact prepared inputs and original native geometry reports.
 // Use --camera-noise NATIVE_DIR for sheet-corner and shared-lens camera-pose uncertainty replay.
@@ -982,6 +983,69 @@ const server=http.createServer((req,res)=>{
     if(triangulationOnly||cameraNoiseOnly||bundleOnly||stillOnly) {await triangulationWorkflow(browser,origin);return;}
     await page.goto(origin+"/photo.html?sample=blank");
     while(await page.locator("details.wb-fold:not([open]) > summary").count()) await page.locator("details.wb-fold:not([open]) > summary").first().click();
+    if(process.argv[2]==="--ruler") {
+      await page.setViewportSize({width:390,height:844});
+      await page.click("#photoSample"); await page.waitForSelector("#values tr");
+      assert.match(await page.textContent("#sampleReading"),/Measured 199.9 mm/);
+      await page.fill("#points",'{"across_back":[[879,245],[879,525]]}');
+      await page.click("#measure"); await page.waitForSelector("#values tr");
+      assert.match(await page.textContent("#values"),/across_back/);
+      assert.equal(await page.isVisible("#exampleNotice"),true); await absent();
+      for(const id of ["openWorkbench","returnMaterials","sectionKeepWidth","sectionKeepDepth"])
+        assert.equal(await page.isDisabled("#"+id),true,id);
+      await page.setInputFiles("#photo",path.join(web,"atelier-assets/photo-example-sleeve.jpg"));
+      await page.selectOption("#paper","a4"); await action("analyze");
+      await page.check("#rulerRequired"); await page.fill("#depth","75");
+      await page.fill("#rulerInstrument","Synthetic software fixture");
+      const trial=async(length,marks)=>{
+        await page.fill("#rulerLength",String(length)); await page.fill("#rulerLimit","4");
+        await page.fill("#rulerRepeats",String(marks.length));
+        await page.click("#rulerStart");
+        const canvas=page.locator("#image");
+        for(const [x,y] of marks.flat()) {
+          const position=await canvas.evaluate((c,[x,y])=>({x:(x+.5)*c.clientWidth/c.width,y:(y+.5)*c.clientHeight/c.height}),[x,y]);
+          await canvas.click({position});
+        }
+        await page.waitForFunction(()=>document.querySelector("#rulerDownloads a") || document.getElementById("error").textContent);
+        assert.equal(await page.textContent("#error"),"");
+        const result=JSON.parse(await download("photo-ruler-check.json"));
+        assert.equal(result.scale,await page.textContent("#scale"));
+        assert.equal(result.trials.length,marks.length);
+        for(const r of JSON.parse(result.report).records) assert.equal(r.sigma_terms_mm.depth_offset,0);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+        await absent(); return result;
+      };
+      const marks=[[879,245],[879,525]];
+      const failed=await trial(230,[marks]);
+      assert.equal(failed.passed,false); assert.ok(failed.trials[0].error_mm<-24);
+      assert.equal(await page.isDisabled("#measure"),true);
+      await page.click("#rulerReset");
+      const passed=await trial(200,[marks,marks.toReversed()]);
+      assert.equal(passed.passed,true); assert.equal(await page.isDisabled("#sectionKeepWidth"),true);
+      await page.fill("#points",JSON.stringify({chalk_span:marks})); await action("measure");
+      const wearer=JSON.parse(await download("photo-measurements.json"));
+      assert.equal(await page.isVisible("#exampleNotice"),false);
+      assert.equal(await page.isDisabled("#openWorkbench"),false);
+      assert.deepEqual(wearer.records.map(r=>r.name),["chalk_span"]);
+      assert.ok(wearer.records[0].sigma_terms_mm.depth_offset>0);
+      await page.selectOption("#referenceMode","charuco"); await absent();
+      assert.equal(await page.locator("#rulerDownloads a").count(),0);
+      await page.setInputFiles("#photo",path.join(web,"calibration/calib-sheet-letter.png"));
+      await page.setInputFiles("#sheet",path.join(web,"calibration/calib-sheet-letter.json"));
+      await action("analyze"); assert.equal(await page.isDisabled("#measure"),true);
+      const board=await trial(50.8,[[[1100,1400],[1100,2000]]]);
+      assert.equal(board.passed,true); assert.equal(JSON.parse(board.scale).reference,"charuco");
+      const lens={schema:"ftx-photo-lens/1",lens_id:"synthetic-identity",image_size_px:[2550,3300],rotation_cw_deg:0,
+        calibration_evidence:"Synthetic identity for software replay",intrinsics:{focal_px:[3000,3000],principal_px:[1275,1650]}};
+      await page.setInputFiles("#calibration",{name:"lens.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(lens))});
+      await page.fill("#lensId",lens.lens_id); await page.selectOption("#rotation","0"); await action("analyze");
+      assert.equal(await page.isDisabled("#measure"),true);
+      const calibrated=await trial(50.8,[[[1100,1400],[1100,2000]]]);
+      assert.equal(calibrated.passed,true); assert.equal(JSON.parse(calibrated.scale).lens_input.sha256,sha256(JSON.stringify(lens)));
+      assert.deepEqual(errors,[]); assert.ok(requests.every(r=>r.url.startsWith(origin+"/") && r.method==="GET"));
+      console.log("PASS known spans (synthetic mm)",[failed,passed,board,calibrated].map(t=>t.trials.map(r=>r.value_mm)));
+      return;
+    }
     if(charucoOnly) {
       const sheetName=fs.existsSync(path.join(native,'calib-sheet-letter.json'))?'calib-sheet-letter':'calib-sheet-a4';
       const source=fs.readFileSync(path.join(native,sheetName+'.json'),'utf8'),sheet=JSON.parse(source);

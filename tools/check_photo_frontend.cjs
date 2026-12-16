@@ -238,6 +238,66 @@ test('photo controls retain exact local documents and explicitly asserted captur
   await p.analyze();assert.equal(p.current().messages[0].calibration,'');assert.equal(p.current().messages[0].capture,'{}');
 });
 
+async function rulerPage() {
+  const p=await photoPage({materialsToken:"1".repeat(32)}), {e}=p;
+  p.select(); await p.analyze(); await p.measure();
+  e.rulerRequired.checked=true; e.rulerRequired.handlers.change();
+  e.rulerInstrument.value='Synthetic ticks'; e.rulerRepeats.value='2';
+  e.rulerLength.value='200'; e.rulerLimit.value='0.1';
+  e.image.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});
+  const click=x=>e.image.onclick({clientX:(x+.5)/2,clientY:20.25});
+  const start=async()=>{e.rulerStart.onclick(); click(30); click(430); click(31); await click(431);};
+  const reply=(worker,values,scaleText=e.scale.textContent)=>worker.emit({type:'result',request:worker.messages[0].request,
+    scaleText,report:JSON.stringify({records:values.map((value_mm,i)=>({name:'ruler_'+(i+1),value_mm,sigma_mm:3})).reverse()})});
+  return {...p,click,start,reply};
+}
+test('known span keeps every signed residual separate and blocks evidence if any repeat fails',async()=>{
+  const p=await rulerPage(), {e}=p, original=e.points.value;
+  assert.equal(e.downloads.children.length,0); assert.equal(e.openWorkbench.disabled,true);
+  for(const invalid of ['','0','-1','0.12','Infinity']) {
+    e.rulerLimit.value=invalid; e.rulerStart.onclick(); assert.equal(e.rulerStart.disabled,false);
+  }
+  e.rulerLimit.value='0.1'; e.rulerStart.onclick();
+  assert.equal(e.rulerLength.disabled,true);
+  p.click(30); p.click(30); assert.match(e.rulerStatus.textContent,/different/);
+  p.click(430); p.click(31); await p.click(431);
+  assert.equal(e.points.value,original);
+  const w=p.current(), m=w.messages[0];
+  assert.equal(m.op,'measure'); assert.ok(m.calibration); assert.ok(m.sheet);
+  assert.deepEqual(JSON.parse(m.points),{ruler_1:{points:[[30,40],[430,40]],depth_offset_mm:0},
+    ruler_2:{points:[[31,40],[431,40]],depth_offset_mm:0}});
+  await p.reply(w,[199.9,200.2]);
+  const result=JSON.parse(await p.urls.get(e.rulerDownloads.children[0].href).text());
+  assert.equal(result.passed,false); assert.equal(result.scale,e.scale.textContent);
+  assert.deepEqual(result.trials.map(t=>[t.error_mm,t.absolute_error_mm,t.conditional_sigma_mm,t.passed]),
+    [[-0.1,0.1,3,true],[0.2,0.2,3,false]]);
+  assert.equal(e.rulerRows.children.length,2); assert.equal(e.downloads.children.length,0);
+  for(const id of ['measure','openWorkbench','returnMaterials','sectionKeepWidth','sectionKeepDepth']) assert.equal(e[id].disabled,true,id);
+  await e.measure.onclick(); assert.equal(p.current(),w);
+  e.rulerReset.onclick(); assert.equal(e.rulerDownloads.children.length,0);
+  await p.start(); await p.reply(p.current(),[199.9,200.1]);
+  e.points.handlers.input(); assert.equal(e.measure.disabled,false);
+  await e.measure.onclick(); const wearer=p.current(); assert.equal(wearer.messages[0].points,original);
+  await wearer.emit({type:'result',request:wearer.messages[0].request,scaleText:e.scale.textContent,report:'{"records":[]}'});
+  assert.equal(e.openWorkbench.disabled,false); assert.equal(e.sectionKeepWidth.disabled,false);
+  e.click.value='2'; e.click.handlers.input();
+  assert.equal(e.rulerDownloads.children.length,0); assert.equal(e.measure.disabled,true); assert.equal(e.openWorkbench.disabled,true);
+});
+test('ruler checks cannot survive cancellation, omitted repeats, changed calibration or imported settings',async()=>{
+  const p=await rulerPage(), {e}=p;
+  await p.start(); const stale=p.current(); e.cancel.onclick(); await p.reply(stale,[200,200]);
+  assert.equal(e.measure.disabled,true); assert.equal(e.rulerStart.disabled,false);
+  await p.start(); await p.reply(p.current(),[200]);
+  assert.match(e.error.textContent,/Incomplete/); assert.equal(e.measure.disabled,true);
+  await p.start(); await p.reply(p.current(),[200,200]); assert.equal(e.measure.disabled,false);
+  e.optionsFile.files=[file('{"seed":18446744073709551615}')]; await e.optionsFile.handlers.change();
+  assert.equal(e.measure.disabled,true); assert.equal(e.rulerDownloads.children.length,0);
+  await p.start(); assert.equal(p.current().messages[0].options,'{"seed":18446744073709551615}');
+  await p.reply(p.current(),[200,200],'{"changed":true}');
+  assert.equal(e.preview.hidden,true); assert.equal(e.measure.disabled,true); assert.equal(p.urls.size,0);
+  await p.analyze(); await p.start(); await p.reply(p.current(),[200,200]);
+  e.lensId.handlers.input(); assert.equal(e.rulerDownloads.children.length,0); assert.equal(e.measure.disabled,true);
+});
 test('photo canvas replacement sends the new endpoints with their original measurement annotations',async()=>{
   const p=await photoPage();p.select();await p.analyze();
   const across={points:[[30,40],[80,40]],view:'back',depth_offset_mm:40,definition_id:'across_back'};

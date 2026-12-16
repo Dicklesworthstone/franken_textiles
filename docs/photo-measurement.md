@@ -8,6 +8,10 @@ these paths infers body landmarks or establishes fit.
 
 ## Measure locally in the browser
 
+The built-in synthetic sleeve lets you practice with a 200 mm chalk span. Its readings stay
+in the example, even if you rename the points. Choose a local photo for measurement downloads,
+section estimates or wearer handoffs. Check the source yourself when opening a file.
+
 After measuring, **Add records in Pattern Workbench** opens a new local tab with the
 exact current `photo-measurements.json` file. Choose primary tape measurements or a
 measurements file, review the added evidence, explicitly confirm the same wearer,
@@ -58,6 +62,29 @@ of calibration photos is refused using both encoded-image and decoded-pixel hash
 A declaration cannot prove physical independence, and a raw lens file does not gain
 covariance from an evidence string. The original image, sidecar and calibration hashes,
 capture assertions and checked calibration document remain in the downloaded reports.
+
+### Check a known length before using a photo
+
+Place an independent ruler beside the subject in the reference plane. Keep its marks out of
+the calibration. Before looking at results, record the instrument, marks, conditions, repeat
+count and error budget. After analysis, enable **Require a known-length check**. Enter the
+known distance and maximum absolute error in 0.1 mm steps. Choose **Mark check endpoints**
+and click both marks for each repeat. The page hides previous clicks between repeats.
+
+Every reported length must be within the inclusive limit. Signed error is the reported length
+minus the known length. Conditional σ describes the camera and click assumptions, and never
+widens the limit. Rust uses the same calibration and measurement settings, with zero depth
+offset for the coplanar ruler. Wearer points keep their own offsets. The ruler never corrects
+the scale or enters the named pairs.
+
+Save **photo-ruler-check.json** privately for each trial, including failures. It contains
+the declaration, per-repeat errors, exact scale, points, options and native report. A failed
+check blocks measuring the current photo while the option is enabled. Changing the source,
+calibration or settings requires a fresh check. A saved annotation draft carries no pass.
+Previously saved files and retained section sources remain separate snapshots. Repeated
+clicks on one photo cannot establish accuracy across photographs, body depths or wearers.
+
+### Mark and save landmark pairs
 
 Give a measurement name and click its two points, or edit the named-pair JSON directly.
 To replay a saved annotation file, choose **Load saved point pairs** after analyzing the

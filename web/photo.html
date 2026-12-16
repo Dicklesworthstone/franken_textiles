@@ -143,6 +143,27 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
     together only when that analyzed source matches exactly. A draft contains no measurement result
     or original photo; keep the source files privately. Draft limit: 32 MiB.</small></p>
   <div id="draftDownloads" class="files"></div>
+  <label><input id="rulerRequired" type="checkbox"> Require a known-length check before measuring</label>
+  <div id="rulerFields" hidden>
+    <p>Use a ruler or two marks measured independently in the plane of the sheet. Keep them separate
+      from the corners used for calibration. Set the length and allowed error to the nearest 0.1 mm
+      before clicking. Every repeat must pass.</p>
+    <label>Instrument and marks <input id="rulerInstrument" placeholder="Steel rule, 0 to 150 mm" maxlength="160"></label>
+    <label>Known length (mm) <input id="rulerLength" type="number" min="0.1" step="0.1"></label>
+    <label>Maximum absolute error (mm) <input id="rulerLimit" type="number" min="0.1" step="0.1"></label>
+    <label>Repeats on this image <input id="rulerRepeats" type="number" min="1" max="10" value="1"></label>
+    <p><button id="rulerStart">Mark check endpoints</button> <button id="rulerReset" disabled>Reset check</button></p>
+    <div style="overflow-x:auto">
+      <table id="rulerTable" hidden>
+        <thead><tr><th>Repeat</th><th>Length (mm)</th><th>Signed error (mm)</th><th>Absolute error (mm)</th><th>Conditional σ (mm)</th><th>Result</th></tr></thead>
+        <tbody id="rulerRows"></tbody>
+      </table>
+    </div>
+    <div id="rulerDownloads" class="files"></div>
+    <small>Keep a copy of every trial, including failures, before resetting or changing settings.
+      Repeated clicks check placement on this photo only. A pass does not verify anatomy or fit.</small>
+    <p id="rulerStatus" role="status"></p>
+  </div>
   <canvas id="image" aria-label="Oriented photo with detected reference; click two landmarks, or enter coordinates below"></canvas>
   <p id="clickStatus" aria-live="polite"></p>
   <label for="points">Named point pairs (editable JSON)</label>
@@ -171,8 +192,10 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
   <button id="measure" disabled>Measure point pairs</button>
 </section>
 <section id="result" hidden>
-  <h2>Photo-estimated evidence</h2>
-  <p>These records remain PHOTO_ESTIMATED. They do not establish readiness, body girths or garment fit.
+  <h2 id="measurementHeading">Photo-estimated evidence</h2>
+  <p id="exampleNotice" hidden>This is the synthetic sleeve. Practice marking pairs and checking the scale here.
+    Choose your own photo to export measurements or use them in a workbench.</p>
+  <p id="evidenceInstructions">These records remain PHOTO_ESTIMATED. They do not establish readiness, body girths or garment fit.
     Capture date is unknown. Combine these records with stature and the other required measurements
     in the <a href="index.html">Pattern Workbench</a>: choose <b>My tape measurements</b> or a primary
     <b>Measurements file</b>, then add this download under <b>Add photo or other measurement evidence</b>

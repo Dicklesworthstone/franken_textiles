@@ -3,6 +3,8 @@ let worker = null, ticket = 0, busy = false, scale = null, bitmap = null, pendin
 let examplePhoto = null;
 const activePhoto = () => $("photo").files[0] ?? examplePhoto;
 let sourceUrls = [], resultUrls = [], draftUrls = [];
+let ruler = null;
+const rulerUrls = [];
 let pointSource = null;
 let importedOptions = null;
 let photoRecords = null, workbenchTransfer = null;
@@ -192,7 +194,12 @@ function controls() {
   $("paper").disabled=charuco; $("sheet").disabled=!charuco; $("calibration").disabled=!charuco;
   $("clearCalibration").disabled=!calibrated;
   $("analyze").disabled=busy || cameraBusy || sectionBusy || !activePhoto() || (charuco && !$("sheet").files.length);
-  $("measure").disabled=busy || cameraBusy || sectionBusy || scale?.ok !== true || pending.length>0;
+  const canMeasure=!busy && !cameraBusy && !sectionBusy && scale?.ok===true && !pending.length;
+  $("rulerFields").hidden=!$("rulerRequired").checked;
+  $("rulerStart").disabled=!canMeasure || !!ruler;
+  $("rulerReset").disabled=!ruler;
+  for(const id of ["rulerInstrument","rulerLength","rulerLimit","rulerRepeats"]) $(id).disabled=!!ruler;
+  $("measure").disabled=!canMeasure || (!!$("rulerRequired").checked && !ruler?.passed);
   $("openWorkbench").disabled=busy || cameraBusy || sectionBusy || photoRecords===null;
   $("returnMaterials").disabled=busy || cameraBusy || sectionBusy || photoRecords===null || !materialsTarget;
   $("pointFile").disabled=!bitmap || scale?.ok!==true;
@@ -240,6 +247,7 @@ function controls() {
 function kill() { worker?.terminate(); worker=null; busy=false; controls(); }
 function revoke(urls) { urls.forEach(u=>URL.revokeObjectURL(u)); urls.length=0; }
 function withdraw(source=false) {
+  if(source || ruler?.running || (ruler && ruler.options!==options())) clearRuler();
   photoRecords=null;
   $("sampleReading").textContent="";
   if(workbenchTransfer && workbenchTransfer.kind!=="section") workbenchTransfer.records=null;
@@ -256,6 +264,70 @@ function withdraw(source=false) {
 function link(parent,bytes,name,mime,urls) {
   const a=document.createElement("a"), u=URL.createObjectURL(new Blob([bytes],{type:mime}));
   urls.push(u); a.href=u; a.download=name; a.textContent=name; parent.append(a);
+}
+function clearRuler() {
+  ruler=null;
+  revoke(rulerUrls); $("rulerDownloads").replaceChildren();
+  $("rulerRows").replaceChildren(); $("rulerTable").hidden=true;
+  $("rulerStatus").textContent="Set the check before marking the endpoints.";
+  draw();
+}
+function promptRuler() {
+  const n=ruler.clicks.length;
+  $("rulerStatus").textContent=`Repeat ${1+Math.floor(n/2)} of ${ruler.repeats}. Click the ${n%2?"second":"first"} reference mark on the photo.`;
+}
+function startRuler() {
+  if(!$("rulerRequired").checked || $("rulerStart").disabled) return;
+  const instrument=$("rulerInstrument").value.trim(), repeats=Number($("rulerRepeats").value);
+  // Rust reports lengths to tenths of a millimetre. Compare integer ticks at inclusive limits.
+  const ticks=id=>Number($(id).value)*10;
+  const known=ticks("rulerLength"), limit=ticks("rulerLimit");
+  if(!instrument || ![known,limit].every(n=>Number.isSafeInteger(n) && n>0) ||
+    !Number.isInteger(repeats) || repeats<1 || repeats>10) {
+    $("rulerStatus").textContent="Describe the instrument and marks, enter positive lengths in 0.1 mm steps and choose 1 to 10 repeats.";
+    return;
+  }
+  withdraw();
+  ruler={instrument,known,limit,repeats,options:options(),clicks:[],passed:false};
+  promptRuler(); controls();
+}
+function rulerPoints() {
+  const pairs={};
+  for(let i=0;i<ruler.repeats;i++) {
+    // The independent span lies on the sheet plane even if the wearer does not.
+    pairs[`ruler_${i+1}`]={points:ruler.clicks.slice(i*2,i*2+2),depth_offset_mm:0};
+  }
+  return JSON.stringify(pairs);
+}
+function finishRuler(report,points) {
+  const {records}=JSON.parse(report);
+  const {instrument,known,limit,repeats,options}=ruler;
+  const trials=Object.keys(JSON.parse(points)).map(name=>{
+    const r=records.find(row=>row.name===name), ticks=r?.value_mm*10;
+    if(records.length!==repeats || !Number.isFinite(r?.value_mm) || !Number.isSafeInteger(ticks) || ticks<=0 ||
+      !Number.isFinite(r.sigma_mm) || r.sigma_mm<0) throw Error("Incomplete known-length measurement. Check the marks and try again.");
+    const delta=ticks-known;
+    return {name,value_mm:r.value_mm,error_mm:delta/10,absolute_error_mm:Math.abs(delta)/10,
+      conditional_sigma_mm:r.sigma_mm,passed:Math.abs(delta)<=limit};
+  });
+  const passed=trials.every(t=>t.passed);
+  for(const [i,t] of trials.entries()) {
+    const row=document.createElement("tr");
+    for(const v of [i+1,t.value_mm,t.error_mm,t.absolute_error_mm,t.conditional_sigma_mm,t.passed?"Pass":"Fail"]) {
+      const cell=document.createElement("td"); cell.textContent=String(v); row.append(cell);
+    }
+    $("rulerRows").append(row);
+  }
+  // Retain exact inputs and native output, including any u64 bootstrap seed.
+  const check={instrument,known_mm:known/10,max_error_mm:limit/10,repeats,trials,passed,
+    built_in_example:activePhoto()===examplePhoto,
+    scale:$("scale").textContent,points,options,report};
+  link($("rulerDownloads"),JSON.stringify(check,null,2),"photo-ruler-check.json","application/json",rulerUrls);
+  $("rulerTable").hidden=false;
+  ruler.running=false; ruler.passed=passed;
+  $("rulerStatus").textContent=passed?"All repeats passed. Measure the named pairs separately.":
+    "Check failed. Save this trial and review the reference and capture before using this photo.";
+  status($("rulerStatus").textContent);
 }
 function draw() {
   if(!bitmap) return;
@@ -282,6 +354,19 @@ function draw() {
   for(const p of [...pairs.flat(),...pending]) if(valid(p)) {
     c.beginPath(); c.arc(p[0]+.5,p[1]+.5,Math.max(3,canvas.width/195),0,2*Math.PI);
     c.fillStyle="#a53f22"; c.fill(); c.lineWidth=Math.max(1.5,canvas.width/650); c.strokeStyle="#fff8e6"; c.stroke();
+  }
+  // Hide previous picks during the next repeat so they do not guide it.
+  if(ruler) {
+    const clicks=ruler.clicks;
+    const start=clicks.length===2*ruler.repeats?0:clicks.length-clicks.length%2;
+    c.strokeStyle="#d955ff"; c.lineWidth=Math.max(2,canvas.width/350);
+    for(let i=start;i<clicks.length;i++) {
+      const [x,y]=clicks[i];
+      c.beginPath(); c.arc(x+.5,y+.5,Math.max(5,canvas.width/140),0,2*Math.PI); c.stroke();
+      if(i%2) {
+        c.beginPath(); c.moveTo(clicks[i-1][0]+.5,clicks[i-1][1]+.5); c.lineTo(x+.5,y+.5); c.stroke();
+      }
+    }
   }
 }
 function options() {
@@ -2275,6 +2360,7 @@ async function loadOptions() {
     checkedOptions(text);
     // Do not reserialize: a valid Rust u64 seed need not be representable as a JavaScript number.
     importedOptions=text;
+    if(ruler && ruler.options!==importedOptions) clearRuler();
     kill(); status("Settings loaded; review their assumptions for this photo, then measure again.");
   } catch(error) {
     if(id!==ticket) return;
@@ -2336,6 +2422,7 @@ async function loadDraft() {
     checkedPointPairs(draft.points); checkedOptions(draft.options);
     $("points").value=draft.points; pointSource={text:draft.points,displayed:$("points").value};
     importedOptions=draft.options; pending=[]; $("clickStatus").textContent="";
+    if(ruler && ruler.options!==importedOptions) clearRuler();
     kill(); draw(); status("Annotation draft loaded; review its points and settings, then measure again.");
   } catch(error) {
     if(id!==ticket) return;
@@ -2507,8 +2594,8 @@ async function runCamera() {
   }
 }
 async function run(op, sampleDefaults=false) {
-  if(cameraBusy || (op==="measure" && pending.length>0)) return;
-  const file=activePhoto(), points=pointText(), opts=options(), paper=$("paper").value;
+  if(cameraBusy || (op==="measure" && $("measure").disabled)) return;
+  const file=activePhoto(), points=op==="ruler"?rulerPoints():pointText(), opts=options(), paper=$("paper").value;
   const referenceMode=$("referenceMode").value, charuco=referenceMode==="charuco";
   const sheetFile=charuco?$("sheet").files[0]:null, calibrationFile=charuco?$("calibration").files[0]:null;
   const generated=charuco?generatedCalibration:null;
@@ -2520,12 +2607,18 @@ async function run(op, sampleDefaults=false) {
   }
   const capture=JSON.stringify(captureFields);
   withdraw(op==="analyze");
+  if(op==="ruler" && !ruler) return;
+  if(op==="measure" && $("rulerRequired").checked && !ruler?.passed) return;
   const id=ticket;
   if(!file) return;
   if(file.size>64*1024*1024) {$("error").textContent="Photo exceeds 64 MiB; no image was read."; return;}
   if(charuco && !sheetFile) {$("error").textContent="Choose the original ChArUco sheet description."; return;}
   if(sheetFile?.size>256*1024 || calibrationFile?.size>16*1024*1024) {
     $("error").textContent="Sheet JSON must be at most 256 KiB; retained calibration at most 16 MiB. No source was read."; return;
+  }
+  if(op==="ruler") {
+    ruler.running=true;
+    $("rulerStatus").textContent="Checking the reference marks…";
   }
   busy=true; controls(); status("Reading the local photo…");
   try {
@@ -2537,9 +2630,13 @@ async function run(op, sampleDefaults=false) {
       if(m.type==="progress") {status(m.text); return;}
       kill();
       if(m.type==="error") {$("error").textContent=m.message; status("No measurements published.");
+        if(op==="ruler") {clearRuler(); controls(); $("rulerStatus").textContent=m.message;}
         if(file===examplePhoto) $("sampleReading").textContent=m.message;
         return;}
       try {
+        if(ruler && m.scaleText!==$("scale").textContent) {
+          withdraw(true); status("Photo or reference changed. Analyze again and repeat the check."); return;
+        }
         if(op==="analyze") {
           const preview=new Blob([m.preview],{type:"image/png"}), decoded=await createImageBitmap(preview);
           if(id!==ticket) {decoded.close(); return;}
@@ -2562,11 +2659,17 @@ async function run(op, sampleDefaults=false) {
             $("name").value="chalk_span";
             $("points").value=JSON.stringify({chalk_span:[[879,245],[879,525]]});
             draw();
-            return run("measure");
+            if(!$("rulerRequired").checked) {controls(); return run("measure");}
           }
+        } else if(op==="ruler") {
+          finishRuler(m.report,points);
+          draw();
         } else {
           const result=JSON.parse(m.report); $("report").textContent=m.report; $("result").hidden=false;
-          if (file === examplePhoto) {
+          const example=file===examplePhoto;
+          $("measurementHeading").textContent=example?"Synthetic sleeve example":"Photo-estimated evidence";
+          $("exampleNotice").hidden=!example; $("evidenceInstructions").hidden=example;
+          if (example) {
             const span=result.records.find(row=>row.name==="chalk_span");
             if (span) $("sampleReading").textContent=`Measured ${Number(span.value_mm).toFixed(1)} mm · uncertainty σ ${Number(span.sigma_mm).toFixed(1)} mm`;
           }
@@ -2577,20 +2680,26 @@ async function run(op, sampleDefaults=false) {
             }
             $("values").append(row);
           }
-          link($("downloads"),m.report,"photo-measurements.json","application/json",resultUrls);
-          photoRecords=new Blob([m.report],{type:"application/json"});
+          if(!example) {
+            link($("downloads"),m.report,"photo-measurements.json","application/json",resultUrls);
+            photoRecords=new Blob([m.report],{type:"application/json"});
+          }
           link($("downloads"),points,"photo-points.json","application/json",resultUrls);
           link($("downloads"),opts,"photo-options.json","application/json",resultUrls);
-          status("Photo-estimated records available; review uncertainty before use.");
+          status(example?"Synthetic sleeve example. Choose your own photo for wearer measurements.":
+            "Photo-estimated records available; review uncertainty before use.");
         }
       } catch(e) {if(id!==ticket)return; withdraw(); $("error").textContent=String(e.message||e); status("No measurements published.");}
       controls();
     };
     current.onerror=e=>{if(worker!==current)return; withdraw(); $("error").textContent=e.message; status("Worker stopped; analyze again.");};
-    current.postMessage({request:id,op,bytes,paper,referenceMode,sheet,calibration,capture,points,options:opts},[bytes]);
+    current.postMessage({request:id,op:op==="ruler"?"measure":op,bytes,paper,referenceMode,sheet,calibration,capture,points,options:opts},[bytes]);
   } catch(e) {if(id!==ticket)return; withdraw(); $("error").textContent=String(e.message||e); status("No measurements published.");}
 }
 $("analyze").onclick=()=>run("analyze"); $("measure").onclick=()=>run("measure");
+$("rulerRequired").addEventListener("change",()=>{clearRuler(); withdraw(); status("Check preference changed. Measure again.");});
+$("rulerStart").onclick=startRuler;
+$("rulerReset").onclick=()=>{clearRuler(); withdraw(); status("Known-length check cleared. Mark the reference again.");};
 async function openSleeveSample() {
   withdraw(true);
   const opening=ticket;
@@ -2984,11 +3093,20 @@ $("removePair").onclick=()=>{
   } catch(error) {$("error").textContent=error.message;}
 };
 $("image").onclick=e=>{
-  if(!bitmap || scale?.ok!==true || busy) return;
+  if(!bitmap || scale?.ok!==true || busy || cameraBusy || sectionBusy) return;
   const name=$("name").value.trim(), box=$("image").getBoundingClientRect();
-  if(!name) {$("error").textContent="Choose a measurement name first."; return;}
   const point=[(e.clientX-box.left)*bitmap.width/box.width-.5,(e.clientY-box.top)*bitmap.height/box.height-.5];
   if(point.some((v,i)=>!Number.isFinite(v)||v<0||v>[bitmap.width,bitmap.height][i]-1)) return;
+  if(ruler && ruler.clicks.length<2*ruler.repeats) {
+    const clicks=ruler.clicks;
+    if(clicks.length%2 && clicks.at(-1).every((v,i)=>v===point[i])) {
+      $("rulerStatus").textContent="Choose a different second mark."; return;
+    }
+    clicks.push(point); draw();
+    if(clicks.length===2*ruler.repeats) return run("ruler");
+    promptRuler(); return;
+  }
+  if(!name) {$("error").textContent="Choose a measurement name first."; return;}
   withdraw(); pending.push(point);
   if(pending.length===2) {
     try {

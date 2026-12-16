@@ -260,7 +260,7 @@ self.onmessage = async ({data: m}) => {
       self.postMessage({type:"result",request:m.request,scale,scaleText,preview},[preview.buffer]);
     } else if (m.op === "measure") {
       const report = photo.measure(m.points,m.options);
-      self.postMessage({type:"result",request:m.request,scale,report});
+      self.postMessage({type:"result",request:m.request,scale,scaleText,report});
     } else throw Error("Unknown photo operation");
   } catch(e) {
     self.postMessage({type:"error",request:m.request,message:String(e?.message || e)});
