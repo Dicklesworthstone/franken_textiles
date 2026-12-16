@@ -43,6 +43,7 @@ small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{wid
 <div class="grid">
 <section id="materialCatalog"><h2>1. Inspect materials</h2>
 <a href="#benchKitPreset">Plan a swatch test or record measurements</a>
+<a href="#steadySource">Calculate steady heat flow through a sample</a>
 <div class="wb-example-row"><p class="wb-sample">Studio example · Softened linen on a bolero</p><button type="button" id="loadMaterialExample">Restore linen example</button></div>
 <label>Search the built-in catalog <input id="query" type="search" placeholder="linen, wool, leather, knit…"></label>
 <button id="search" data-command="catalog">Search</button>
@@ -83,6 +84,48 @@ To change that policy, author and inspect a new selection; never edit a digest-l
 Changing the selected source resets this confirmation. Changing approximation inputs withdraws the prepared result.</p>
 <button id="linearizeOrigin" data-command="linearizeOrigin" disabled>Prepare bounded membrane law</button>
 </details>
+<h3>Steady heat flow</h3>
+<p class="note">Use a measured resistance or a matched thickness and conductivity. No heat capacity is needed.
+For a worked example, choose either cotton run and fill the example conditions.</p>
+<label>Material or stack
+<select id="steadySource">
+<option value="selection">Current material selection above</option>
+<option value="stack">Build a stack from inspected materials</option>
+<option value="fsri/hfm/cotton-sheet/dry/220330-r1">FSRI cotton sheet · Dry · 220330 R1</option>
+<option value="fsri/hfm/cotton-sheet/wet/220318-r1">FSRI cotton sheet · Wet (as received) · 220318 R1</option>
+<option value="file">Open a stack request or frozen replay</option>
+</select></label>
+<div id="steadyForm">
+<p id="steadySelection" class="note">Uses the exact selection above, including its estimate policy.</p>
+<div id="steadyStack" hidden>
+<p>Start at the inside face. <a href="#query">Choose a fabric</a>, click <strong>Inspect sources &amp; capabilities</strong>,
+then add it here. Repeat for each layer toward the outside. The stack keeps each inspected record and estimate policy.</p>
+<button id="steadyAdd" type="button" disabled>Add inspected material as outermost layer</button>
+<button id="steadyUndo" type="button" disabled>Remove outermost layer</button>
+<p class="note">Supply a contact resistance between each pair. Enter zero only for ideal contact.
+This flat stack does not infer gaps, compression or wearer coverage.</p>
+<ol id="steadyLayers" aria-live="polite"></ol>
+</div>
+<div id="steadyExample" hidden>
+<label><input id="steadyConsent" type="checkbox"> Allow estimated interpolation between this run’s readings (15–65 °C)</label>
+<p class="note">The two instrument runs have different thicknesses. Their labels do not measure water content or isolate the effect of wetting.</p>
+<button id="steadyFill" type="button">Fill example conditions</button>
+<small>Replaces all five values with an illustrative test scenario. These conditions were not measured by FSRI.</small>
+</div>
+<div class="study-fields">
+<label>Area (m²) <input id="steadyArea" type="number" step="any" min="0"></label>
+<label>Inside reservoir (°C) <input id="steadyInside" type="number" step="any"></label>
+<label>Outside reservoir (°C) <input id="steadyOutside" type="number" step="any"></label>
+<label>Inside film (m² K/W) <input id="steadyInsideFilm" type="number" step="any" min="0"></label>
+<label>Outside film (m² K/W) <input id="steadyOutsideFilm" type="number" step="any" min="0"></label>
+</div>
+<p class="note">A zero film resistance fixes that face at the reservoir temperature. Each face must stay within the material’s supported temperature range.</p>
+</div>
+<label id="steadyFile" hidden>Steady stack or replay JSON (<code>ftx-thermal-steady/1</code>)
+<input id="steadyRequest" type="file" accept=".json,application/json">
+The file supplies every layer, interface and boundary condition, independently of the selection editor.</label>
+<button id="thermalSteady" data-command="thermalSteady" disabled>Calculate steady heat flow</button>
+<a id="thermalSteadyReview" href="#thermalSteadyResult" hidden>View heat flow, material faces and replay files</a>
 <h3>Material temperature and dry heating / cooling</h3>
 <a href="#selectionFile">Load or edit a material selection</a>
 <label>Material temperature (°C) <input id="thermalPointTemperature" type="number" step="any" placeholder="50"></label>

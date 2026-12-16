@@ -2,6 +2,7 @@
   "schema": "ftx-hfm-import/1",
   "runs": [{
     "id": "synthetic/hfm/two-ply",
+    "evidence": "estimate",
     "name": "Synthetic two-ply temperature example",
     "form": "sheet",
     "path": "run.tst",

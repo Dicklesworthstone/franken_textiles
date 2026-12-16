@@ -3,6 +3,7 @@
   "runs": [
     {
       "id": "synthetic/hfm/cotton-r1",
+      "evidence": "estimate",
       "name": "Synthetic instrument-format fixture",
       "form": "sheet",
       "path": "run.tst",

@@ -15,10 +15,11 @@ const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
 const boundOperations = ["exports", "fold", "heat", "vaporSurface", "coverage", "cut", "stock", "stockIdentities", "stockPrice", "cutJob", "price", "sew", "sewPreview"];
 const operations = [...boundOperations, "screen", "study", "scenario", "pressure", "linearizeOrigin", "treatment", "vapor", "calibrate",
-  "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "benchTrio", "outfit", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
+  "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "benchTrio", "outfit", "thermalSteady", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
 const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
 let thermalInitial = null;
+const steadyLayers = [];
 let source = null, inspected = null, bound = null, drape = null;
 let patternTransfer = null;
 let preparedBy = null;
@@ -244,13 +245,14 @@ const guidedRequired = [
 let studyCandidateSequence = 0;
 const outfitTargets = new Map();
 const sections = new Map();
-const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalPoint", "thermalHistory"];
+const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalSteady", "thermalPoint", "thermalHistory"];
 for (const op of operations) {
   const section = document.createElement("div"); section.hidden = true;
   const title = document.createElement("h3"); title.textContent = ({ screen: "Source-qualified screening",
     study: "Fixed-pattern manufacturing alternatives", scenario: "Fresh drape and heat alternatives",
     pressure: "Pressure-conditioned material", linearizeOrigin: "Bounded origin membrane approximation",
     treatment: "Laundering and dimensional treatment", vapor: "Potential evaporative transfer", calibrate: "Identified material behavior",
+    thermalSteady: "Steady heat flow through the sample",
     thermalPoint: "Material at the stated temperature", thermalHistory: "Dry heating and cooling history",
     microclimate: "Microclimate air, convection and radiosity", lowerVisco: "Fractional viscoelastic Prony lowering",
     stripAcquisition: "Complete clamped-strip acquisitions", stripExperiment: "Clamped-strip experiment",
@@ -263,11 +265,17 @@ for (const op of operations) {
     garmentcode: "Imported GarmentCode pattern — review required", bodyCheck: "Body target comparison" })[op] || op;
   const summary = document.createElement("pre"), links = document.createElement("div"); links.className = "links";
   const comparison = document.createElement("div"); comparison.className = "comparison";
-  section.append(title, summary, comparison, links);
+  if (op === "thermalSteady") {
+    const metadata = document.createElement("details"), heading = document.createElement("summary");
+    heading.textContent = "Model limits and request identity";
+    metadata.append(heading, summary);
+    section.append(title, comparison, metadata, links);
+  } else section.append(title, summary, comparison, links);
   if (linkedResults.includes(op)) {
     section.id = op + "Result";
-    const back = document.createElement("a"); back.href = "#" + op;
-    back.textContent = op.startsWith("thermal") ? "Back to temperature controls" : "Back to bench controls";
+    const back = document.createElement("a"); back.href = op === "thermalSteady" ? "#steadySource" : "#" + op;
+    back.textContent = op === "thermalSteady" ? "Back to steady heat controls" :
+      op.startsWith("thermal") ? "Back to temperature controls" : "Back to bench controls";
     section.append(back);
   }
   $("outputs").append(section);
@@ -680,6 +688,17 @@ function controls() {
     $(id).disabled = has("garmentcodeAnnotations") || !$("garmentcodeArcs").checked;
   }
   $("vapor").disabled ||= !has("vaporRequest");
+  const steady = steadySource();
+  $("steadyForm").hidden = steady === "file";
+  $("steadyFile").hidden = steady !== "file";
+  $("steadySelection").hidden = steady !== "selection";
+  $("steadyStack").hidden = steady !== "stack";
+  $("steadyAdd").disabled = !ready || !!pending || !inspected || steadyLayers.length >= 256;
+  $("steadyUndo").disabled = !steadyLayers.length;
+  $("steadyExample").hidden = !steady.startsWith("fsri/");
+  $("thermalSteady").disabled ||= steady === "file" ? !has("steadyRequest") :
+    steady === "stack" ? !steadyLayers.length :
+    steady === "selection" ? !$("selection").value.trim() : !$("steadyConsent").checked;
   $("thermalPoint").disabled ||= !$("selection").value.trim() || !$("thermalPointTemperature").value.trim() ||
     !Number.isFinite(Number($("thermalPointTemperature").value));
   const fromPoint = $("thermalFromPoint").checked;
@@ -927,7 +946,7 @@ function invalidateBenchObservations(resetConsent = true) {
   if (preparedBy === "benchIngest") {
     resetOriginSource(); ++selectionRead; preparedBy = null; inspected = null;
     $("selection").value = ""; $("detail").textContent = ""; $("capabilities").replaceChildren();
-    clear(["thermalPoint"]);
+    invalidateThermalSelection();
   }
   invalidate(["benchIngest"], true);
 }
@@ -979,9 +998,11 @@ async function loadBenchObservations() {
   } catch (e) { if (rev === benchObservationRead) { error(String(e.message || e)); controls(); } }
 }
 function error(message) { $("error").textContent = message; $("error").hidden = false; }
-function invalidateThermalPoint() {
-  if (pending?.op === "thermalPoint") start();
-  clear(["thermalPoint"]); controls();
+function steadySource() { return $("steadySource").value || "selection"; }
+function invalidateThermalSelection() {
+  const keys = steadySource() === "selection" ? ["thermalPoint", "thermalSteady"] : ["thermalPoint"];
+  if (keys.includes(pending?.op)) start();
+  clear(keys); controls();
 }
 function start() {
   if (worker) worker.terminate();
@@ -1336,7 +1357,7 @@ function screening(parent, r) {
       inspect.textContent = `Inspect ${row.key} source`;
       inspect.onclick = () => {
         if (!ready || pending || screen.study !== r || !screen.adoptions.includes(inspect)) return;
-        invalidateThermalPoint(); resetOriginSource(); ++selectionRead; preparedBy = null; inspected = null;
+        invalidateThermalSelection(); resetOriginSource(); ++selectionRead; preparedBy = null; inspected = null;
         $("detail").textContent = ""; $("capabilities").replaceChildren();
         $("selectionFile").value = ""; $("selection").value = selection;
         execute("inspect");
@@ -3730,7 +3751,7 @@ function originRequest() {
     `"green_strain_domain":${JSON.stringify(domain)},"approximation_source":${JSON.stringify({ reference, accessed_on, note })}}`;
 }
 function inspectResult(r, selectionJson) {
-  clear(["thermalPoint"]);
+  invalidateThermalSelection();
   inspected = selectionJson || r.selection_json || text(r.selection);
   if (preparedBy !== "linearizeOrigin") {
     resetOriginSource();
@@ -3765,6 +3786,44 @@ function originResult(parent, r) {
   return { schema: r.schema, source_material_id: r.input.material.id, source_sha256: r.source_sha256,
     input_sha256: r.input_sha256, prepared_material_sha256: r.selection.expected_sha256,
     next: "Review the prepared material's capabilities, then assign it or add it to a comparison. The original source remains retained for an explicit domain revision; this estimate does not establish garment fit or fill missing properties." };
+}
+function thermalSteadyResult(parent, r) {
+  const { request, state } = r;
+  const range = values => Array.isArray(values) ? values.map(metric).join(" to ") : "Unavailable";
+  const flow = table(parent, "Positive values mean heat flows from inside to outside", ["Quantity", "Calculated value"]);
+  cells(flow, ["Power (W)", metric(r.power_w)]);
+  cells(flow, ["Flux (W/m²)", metric(state.flux_w_m2)]);
+  cells(flow, ["Sample area (m²)", metric(request.area_m2)]);
+  if (r.reported_bounds) cells(flow, ["Power bounds (W)", range(r.reported_bounds.power_w)]);
+  if (state.reported_bounds) cells(flow, ["Flux bounds (W/m²)", range(state.reported_bounds.flux_w_m2)]);
+  const note = document.createElement("p");
+  note.textContent = r.reported_bounds ?
+    "Ranges use the reported property endpoints with fixed boundary conditions. They are not confidence intervals." :
+    "Source bounds unavailable. " + r.bounds_unavailable.map(reason =>
+      // The solver indexes from zero. Match the visible inside-to-outside list.
+      reason.replace(/^layer (\d+): /, (_, index) => `Layer ${Number(index) + 1} · `)).join(" · ");
+  parent.append(note);
+  const faces = table(parent, "Layers from inside to outside", ["Location", "Temperature (°C)"]);
+  cells(faces, ["Inside reservoir", metric(request.inside_c)]);
+  request.layers.forEach((layer, i) => {
+    cells(faces, [`Layer ${i + 1} · ${layer.id}`, r.temperature_domains_c[i] ?
+      "Source interval " + range(r.temperature_domains_c[i]) : "Constant model. No interval reported."]);
+    cells(faces, ["Inside face", metric(state.layer_faces_c[i][0])]);
+    cells(faces, ["Outside face", metric(state.layer_faces_c[i][1])]);
+  });
+  cells(faces, ["Outside reservoir", metric(request.outside_c)]);
+  const residuals = table(parent, "Maximum numerical residuals", ["Equation", "Residual"]);
+  cells(residuals, ["Heat flux (W/m²)", metric(state.max_flux_residual_w_m2)]);
+  cells(residuals, ["Temperature (°C)", metric(state.max_temperature_residual_c)]);
+  const scope = document.createElement("p");
+  scope.textContent = "This steady calculation does not establish heat storage, garment comfort or agreement with a physical test.";
+  parent.append(scope);
+  if (r.exterior_exchange) detail(parent, "Outside convection and radiation", r.exterior_exchange);
+  if (r.microclimate_convection) detail(parent, "Estimated microclimate convection", r.microclimate_convection);
+  detail(parent, "Frozen layers, sources, interfaces and boundary conditions", request);
+  return { schema: r.schema, request_sha256: r.request_sha256, area_m2: request.area_m2,
+    inside_c: request.inside_c, outside_c: request.outside_c, model: r.model, exterior_model: r.exterior_model,
+    not_simulated: r.not_simulated, comfort_claim: r.comfort_claim, empirical_validation_claim: r.empirical_validation_claim };
 }
 function thermalPointResult(parent, r) {
   const properties = table(parent, "Source-qualified thermal properties", ["Quantity", "Value", "Unit"]);
@@ -5803,7 +5862,7 @@ function show(op, msg, request) {
       $("calibratedInterfaceSummary").textContent = `Calibrated pair: ${r.binding.interface.materials.join(" / ")}. Stage this pair after assigning those exact materials.`;
     }
     if (op === "pressure" || op === "linearizeOrigin" || (op === "calibrate" && !pairCalibration) || op === "stripFit" || op === "cylinderFit" || op === "benchIngest") {
-      clear(["thermalPoint"]);
+      invalidateThermalSelection();
       ++selectionRead; preparedBy = op;
       if (typeof r.selection_json === "string" && (!["stripFit", "cylinderFit"].includes(op) || r.calibration?.accepted === true)) {
         $("selection").value = r.selection_json;
@@ -5909,6 +5968,7 @@ function show(op, msg, request) {
       op === "sew" ? sewingResult(s.comparison, r) :
       op === "treatment" ? treatmentResult(s.comparison, r) :
       op === "vapor" ? vaporResult(s.comparison, r) :
+      op === "thermalSteady" ? thermalSteadyResult(s.comparison, r) :
       op === "thermalPoint" ? thermalPointResult(s.comparison, r) :
       op === "thermalHistory" ? thermalHistoryResult(s.comparison, r) :
       op === "vaporSurface" ? vaporSurfaceResult(s.comparison, r) :
@@ -6105,6 +6165,63 @@ function finiteField(id, label) {
   if (!raw || !Number.isFinite(Number(raw))) throw Error(`Supply a finite ${label}.`);
   return Number(raw);
 }
+function layerBoundary(prefix) {
+  return { interface_resistance_m2_k_w: [], area_m2: finiteField(prefix + "Area", "area in square metres"),
+    inside_c: finiteField(prefix + "Inside", "inside temperature"), outside_c: finiteField(prefix + "Outside", "outside temperature"),
+    inside_resistance_m2_k_w: finiteField(prefix + "InsideFilm", "inside film resistance"),
+    outside_resistance_m2_k_w: finiteField(prefix + "OutsideFilm", "outside film resistance") };
+}
+function addSteadyLayer() {
+  if (!inspected || pending || steadyLayers.length >= 256) return;
+  const layer = JSON.parse(inspected), index = steadyLayers.length;
+  if (!layer.record || !layer.expected_sha256) return error("Inspect a material to freeze its source before adding it.");
+  const size = new Blob([inspected]).size;
+  if (steadyLayers.reduce((sum, entry) => sum + entry.size, size) > 64 * 1024 * 1024) {
+    return error("The selected layers exceed the 64 MiB steady request limit.");
+  }
+  const row = document.createElement("li");
+  row.textContent = `${layer.id} · estimates ${layer.allow_estimates ? "allowed" : "disabled"}`;
+  detail(row, "Inspect frozen layer and source identity", layer);
+  let contact = null;
+  if (index) {
+    const label = document.createElement("label");
+    label.textContent = `Contact between layers ${index} and ${index + 1} (m² K/W)`;
+    contact = document.createElement("input");
+    contact.type = "number"; contact.step = "any"; contact.min = "0";
+    contact.addEventListener("input", () => {
+      if (steadySource() === "stack") invalidate(["thermalSteady"], true);
+    });
+    label.append(contact); row.append(label);
+  }
+  steadyLayers.push({ selection: inspected, row, contact, size });
+  $("steadyLayers").append(row);
+  invalidate(["thermalSteady"], true);
+}
+function steadyLayerRequest() {
+  const id = steadySource(), input = { schema: "ftx-thermal-steady/1", ...layerBoundary("steady") };
+  if (input.area_m2 <= 0) throw Error("Area must be positive.");
+  if (input.inside_resistance_m2_k_w < 0 || input.outside_resistance_m2_k_w < 0) throw Error("Film resistances cannot be negative.");
+  if (id === "stack") {
+    if (!steadyLayers.length) throw Error("Add at least one inspected material.");
+    input.interface_resistance_m2_k_w = steadyLayers.slice(1).map(({ contact }, i) => {
+      const value = Number(contact.value);
+      if (!contact.value.trim() || !Number.isFinite(value) || value < 0) {
+        throw Error(`Supply a nonnegative contact resistance between layers ${i + 1} and ${i + 2}.`);
+      }
+      return value;
+    });
+    return JSON.stringify(input).slice(0, -1) + ',"layers":[' + steadyLayers.map(layer => layer.selection).join(",") + ']}';
+  }
+  let source = $("selection").value;
+  if (id !== "selection") {
+    if (!$("steadyConsent").checked) throw Error("Confirm estimated interpolation for this run first.");
+    source = JSON.stringify({ id, allow_estimates: true });
+  }
+  // Parse one complete object before embedding the original text. Rust resolves its evidence policy.
+  const layer = JSON.parse(source);
+  if (!layer || typeof layer !== "object" || Array.isArray(layer)) throw Error("Supply one material selection.");
+  return JSON.stringify(input).slice(0, -1) + ',"layers":[' + source + ']}';
+}
 function singleLayerRequest() {
   if (!thermalInitial) throw Error("Evaluate the selected material at its starting temperature first.");
   const count = (id, label) => {
@@ -6113,10 +6230,7 @@ function singleLayerRequest() {
     return value;
   };
   const input = { schema: "ftx-thermal-transient/1", initial_temperature_c: thermalInitial.temperature,
-    interface_resistance_m2_k_w: [], area_m2: finiteField("layerArea", "area in square metres"),
-    inside_c: finiteField("layerInside", "inside temperature"), outside_c: finiteField("layerOutside", "outside temperature"),
-    inside_resistance_m2_k_w: finiteField("layerInsideFilm", "inside film resistance"),
-    outside_resistance_m2_k_w: finiteField("layerOutsideFilm", "outside film resistance"),
+    ...layerBoundary("layer"),
     cells_per_layer: count("layerCells", "cells through thickness"), step_seconds: finiteField("layerStep", "time step"),
     steps: count("layerSteps", "steps"), record_every: count("layerRecord", "recording interval") };
   if (input.area_m2 <= 0 || input.step_seconds <= 0) throw Error("Area and time step must be positive.");
@@ -8666,7 +8780,7 @@ async function execute(op, studio = null) {
   else if (sections.has(op)) clear([op]);
   if (selectionOperations.includes(op) && !(op === "calibrate" && $("calibrationMode").value === "friction_pair")) {
     if (op !== "linearizeOrigin") resetOriginSource();
-    else if (originSource) { $("selection").value = originSource.selectionJson; clear(["thermalPoint"]); }
+    else if (originSource) { $("selection").value = originSource.selectionJson; invalidateThermalSelection(); }
     ++selectionRead; preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren();
   }
   const id = ++sequence; pending = { id, op, studio }; $("error").hidden = true;
@@ -8676,6 +8790,8 @@ async function execute(op, studio = null) {
     if (op === "catalog") msg.query = $("query").value;
     else if (op === "inspect") msg.selection = $("selection").value;
     else if (op === "linearizeOrigin") msg.originRequest = originRequest();
+    else if (op === "thermalSteady") msg.steadyRequest = steadySource() === "file" ?
+      await read("steadyRequest") : steadyLayerRequest();
     else if (op === "thermalPoint") {
       if (!$("thermalPointTemperature").value.trim() || !Number.isFinite(Number($("thermalPointTemperature").value))) throw Error("Supply a finite material temperature in degrees Celsius.");
       msg.selection = $("selection").value; msg.temperatureC = Number($("thermalPointTemperature").value);
@@ -9333,7 +9449,7 @@ $("cancel").onclick = () => { cancelPhotoReturn(); if (patternTransfer) { patter
   clear(["sewPreview"]); start(); $("status").textContent = "Cancelled; reloading local engine."; };
 $("catalog").onchange = () => {
   if (!$("catalog").value) return;
-  invalidateThermalPoint();
+  invalidateThermalSelection();
   resetOriginSource();
   ++selectionRead;
   if (selectionOperations.includes(pending?.op) || pending?.op === "stageElastic") start();
@@ -9341,19 +9457,19 @@ $("catalog").onchange = () => {
   preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren(); controls();
 };
 $("selection").addEventListener("input", () => {
-  invalidateThermalPoint();
+  invalidateThermalSelection();
   resetOriginSource();
   ++selectionRead;
   preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren();
   if (selectionOperations.includes(pending?.op) || pending?.op === "stageElastic") start(); controls();
 });
 $("selectionFile").onchange = async () => {
-  invalidateThermalPoint();
+  invalidateThermalSelection();
   resetOriginSource();
   const rev = ++selectionRead; preparedBy = null; inspected = null; $("detail").textContent = ""; $("capabilities").replaceChildren();
   if (selectionOperations.includes(pending?.op) || pending?.op === "stageElastic") start(); controls();
   try { const data = await read("selectionFile"); if (rev !== selectionRead) return;
-    invalidateThermalPoint(); $("selection").value = data; controls(); }
+    invalidateThermalSelection(); $("selection").value = data; controls(); }
   catch (e) { if (rev === selectionRead) error(String(e.message || e)); }
 };
 function parsePattern(raw) {
@@ -9868,6 +9984,7 @@ async function loadStudioExample() {
     $("cutOptions").files = transfer.files;
     $("rollOptionsMode").value = "file"; clear(["rollOptionsDraft"]);
     $("query").value = "linen";
+    invalidateThermalSelection();
     $("selection").value = text({id: studioLinen, allow_estimates: false});
     controls();
     await execute("catalog", revision);
@@ -10030,7 +10147,7 @@ $("interfacesFile").onchange = async () => {
 for (const id of [...originDomainFields.flat(), ...originRationaleFields, "originEstimates"]) {
   $(id).addEventListener(id === "originEstimates" ? "change" : "input", () => {
     if (preparedBy === "linearizeOrigin") {
-      invalidateThermalPoint();
+      invalidateThermalSelection();
       ++selectionRead; preparedBy = null; inspected = null;
       $("selection").value = originSource?.selectionJson || "";
       $("detail").textContent = ""; $("capabilities").replaceChildren();
@@ -10097,7 +10214,7 @@ for (const [id, operation] of [["compressionRequest", "pressure"], ["compression
     if (preparedBy === operation) {
       if (operation === "calibrate") {
         $("selection").value = "";
-        clear(["thermalPoint"]);
+        invalidateThermalSelection();
       }
       resetOriginSource();
       ++selectionRead; preparedBy = null; inspected = null;
@@ -10250,7 +10367,31 @@ $("clearBodyFit").onclick = () => {
 };
 $("studyOnBody").addEventListener("change", () => invalidate(["study"], true));
 $("studyBodySource").addEventListener("change", () => invalidate(["scenario", ...(studyUsesBody() ? ["study"] : [])], true));
-$("thermalPointTemperature").addEventListener("input", invalidateThermalPoint);
+$("steadyAdd").onclick = addSteadyLayer;
+$("steadyUndo").onclick = () => {
+  steadyLayers.pop();
+  $("steadyLayers").replaceChildren(...steadyLayers.map(layer => layer.row));
+  invalidate(["thermalSteady"], true);
+};
+$("steadySource").addEventListener("change", () => {
+  $("steadyConsent").checked = false;
+  invalidate(["thermalSteady"], true);
+});
+$("steadyRequest").addEventListener("change", () => {
+  if (steadySource() === "file") invalidate(["thermalSteady"], true);
+});
+$("steadyConsent").addEventListener("change", () => invalidate(["thermalSteady"], true));
+const steadyExampleFields = { Area: "0.01", Inside: "60", Outside: "20", InsideFilm: "0.01", OutsideFilm: "0.02" };
+for (const key of Object.keys(steadyExampleFields)) {
+  $("steady" + key).addEventListener("input", () => {
+    if (steadySource() !== "file") invalidate(["thermalSteady"], true);
+  });
+}
+$("steadyFill").onclick = () => {
+  for (const [key, value] of Object.entries(steadyExampleFields)) $("steady" + key).value = value;
+  invalidate(["thermalSteady"], true);
+};
+$("thermalPointTemperature").addEventListener("input", () => invalidate(["thermalPoint"], true));
 $("thermalFromPoint").addEventListener("change", () => invalidate(["thermalHistory"], true));
 $("thermalRequest").addEventListener("change", () => {
   if (!$("thermalFromPoint").checked) invalidate(["thermalHistory"], true);

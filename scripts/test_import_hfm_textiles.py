@@ -108,6 +108,28 @@ class MatchedHfmTests(unittest.TestCase):
         self.spec["geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
         return convert(self.run, self.k, capacity_raw=self.cap, geometry_raw=raw)
 
+    def test_geometry_can_never_promote_estimated_instrument_observations(self):
+        for run, geometry in (("estimate", "measured"), ("measured", "estimate"), ("measured", "measured")):
+            with self.subTest(run=run, geometry=geometry):
+                self.run["evidence"] = run
+                material, _ = self.with_geometry(json.dumps({**load_json(self.geometry), "evidence": geometry}).encode())
+                expected = "measured" if run == geometry == "measured" else "estimate"
+                self.assertEqual(material["properties"]["thickness"]["evidence"], expected)
+                self.assertEqual(material["thermal_response"]["conductivity"]["evidence"], expected)
+                self.assertEqual(material["properties"]["areal_density"]["evidence"], geometry)
+                self.assertEqual(material["thermal_response"]["specific_heat"]["evidence"], "estimate")
+
+    def test_synthetic_and_unclassified_single_runs_are_estimates(self):
+        example = load_json((self.base / "synthetic-manifest.json").read_bytes())
+        for case in (example, manifest()):
+            catalog, _, _ = prepare(case, self.base)
+            material = catalog["materials"][0]
+            self.assertEqual(material["properties"]["thickness"]["evidence"], "estimate")
+            self.assertEqual(material["thermal_response"]["conductivity"]["evidence"], "estimate")
+        for evidence in (None, True, "MEASURED", "assumed"):
+            with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, "evidence"):
+                convert({**entry(), "evidence": evidence}, self.k)
+
     def test_direct_areal_measurement_is_an_exclusive_alternative(self):
         geometry = load_json(self.geometry)
         geometry["areal_density_kg_m2"] = 0.15

@@ -3,6 +3,7 @@
   "runs": [
     {
       "id": "fsri/hfm/cotton-sheet/dry/220330-r1",
+      "evidence": "measured",
       "name": "FSRI cotton fitted sheet Dry conductivity run 220330 R1",
       "form": "sheet",
       "path": "cotton-sheet-dry-r1-excerpt.tst",
@@ -22,6 +23,7 @@
     },
     {
       "id": "fsri/hfm/cotton-sheet/wet/220318-r1",
+      "evidence": "measured",
       "name": "FSRI cotton fitted sheet Wet conductivity run 220318 R1",
       "form": "sheet",
       "path": "cotton-sheet-wet-r1-excerpt.tst",

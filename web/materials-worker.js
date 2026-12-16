@@ -389,6 +389,22 @@ self.onmessage = async ({ data: msg }) => {
       }
       case "catalog": result = json(ftx.material_catalog(msg.query)); break;
       case "inspect": result = json(ftx.material_inspect(msg.selection)); break;
+      case "thermalSteady": {
+        if (json(msg.steadyRequest)?.schema !== "ftx-thermal-steady/1") throw Error("Choose an ftx-thermal-steady/1 stack request or frozen replay.");
+        if (typeof ftx.thermal_steady !== "function") throw Error("Rebuild web/pkg: missing steady thermal engine.");
+        raw = ftx.thermal_steady(msg.steadyRequest); result = json(raw);
+        // Rust emits compact, sorted JSON. Keep the exact nested request bytes, including
+        // signed zeroes and decimal spellings covered by the request digest.
+        const key = '"request":', start = raw.indexOf(key), end = raw.lastIndexOf(',"request_sha256":');
+        if (result.schema !== "ftx-thermal-steady-result/1" || start < 0 || end <= start ||
+            !result.request?.layers?.length || !result.request.layers.every(layer => layer.record && layer.expected_sha256) ||
+            !result.request_sha256) throw Error("Rebuild web/pkg: incomplete frozen steady heat result.");
+        const replay = raw.slice(start + key.length, end);
+        if (json(replay).schema !== "ftx-thermal-steady/1") throw Error("Missing steady heat replay.");
+        files = [file("thermal-steady-report.json", raw), file("thermal-steady-request.json", msg.steadyRequest),
+          file("thermal-steady-replay.json", replay)];
+        break;
+      }
       case "thermalPoint": {
         if (typeof ftx.thermal_at !== "function" || typeof ftx.material_inspect !== "function") throw Error("Rebuild web/pkg: missing material temperature engine.");
         if (!Number.isFinite(msg.temperatureC)) throw Error("Supply a finite material temperature in degrees Celsius.");

@@ -5,6 +5,39 @@ nonlinear layer-stack heat-flow solver. It needs sourced thermal resistance, or 
 thickness and conductivity. It does **not** require or invent areal mass or specific heat.
 Those remain mandatory for transient heat storage. Mechanical readiness remains separate.
 
+## Try it in the local Material Workbench
+
+Open [Steady heat flow](../web/materials.html?blank=1#steadySource) in the served workbench.
+Choose **FSRI cotton sheet · Dry · 220330 R1**, check **Allow estimated interpolation**
+and click **Fill example conditions**. Click **Calculate steady heat flow** and follow
+the results link. Positive power flows from the inside reservoir to the outside.
+The tables show both material faces, any source bounds and the numerical residuals.
+The two example runs use separate selections. Changing the run resets the interpolation choice.
+
+For your own sample, select **Current material selection above**. The workbench uses
+the selection editor’s exact record and estimate policy. Enter the area, both reservoir
+temperatures and both film resistances. Download the report, input and frozen replay
+before changing the selection or boundary conditions.
+
+To assemble a sample without writing JSON, choose **Build a stack from inspected materials**.
+Search the catalog for a fabric, select it and click **Inspect sources & capabilities**.
+Click **Add inspected material as outermost layer**. Start with the innermost layer
+and repeat for each successive layer. Each addition keeps the frozen selection
+independent of subsequent catalog edits. Use **Remove outermost layer** to undo it.
+Supply one contact resistance for each adjacent pair, including an explicit zero
+for ideal contact. Changing the stack withdraws the previous result.
+
+For an arithmetic check, add `demey/2025/cotton-jersey` and then
+`demey/2025/linen65-cotton35-woven`. Use 0.01 m², 35 °C inside, 25 °C outside,
+zero films and an illustrative 0.01 m² K/W contact. The predicted power is
+`0.01 × (35 − 25) / (0.0368 + 0.01 + 0.0164)`, about 1.5823 W.
+The [published resistances](measured-apparel-thermal.md) describe individual
+hotplate samples. Neither the contact nor this assembled stack was measured.
+
+Choose **Open a stack request or frozen replay** and load `thermal-steady-replay.json`
+to repeat a calculation. This mode also accepts a complete multilayer request with
+interfaces and its own boundary conditions. It ignores the selection editor.
+
 ## Run a sourced example
 
 ```sh
@@ -66,9 +99,10 @@ A successful steady solve does not remove a missing-property refusal from anothe
 
 The shared Rust API is `ftx_drape::thermal::steady::SteadyConductionModel`, with
 `request::Request` as the portable boundary. The file-free `ftx_wasm::thermal::steady`
-entry point and wasm-bindgen export `thermal_steady` use the exact same request and evaluator.
-Native entry-point equivalence and wasm32 compilation are tested; no new browser UI or
-browser-runtime numerical-parity claim is made here.
+entry point and wasm-bindgen export `thermal_steady` use the same request and evaluator.
+The compiled-Wasm workbench regression in `tools/check_materials_frontend.cjs` covers
+both FSRI examples, reverse flow in a synthetic stack, refused inputs and the digest
+of the downloaded frozen request.
 
 ## Equations, acceptance and limits
 

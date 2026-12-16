@@ -43,6 +43,10 @@ switch applies to **all selections in the new batch**. It records that choice in
 the acquisition receipt and leaves the source observations unchanged. Use separate
 batches if different runs require different policies.
 
+For a conductivity-only selection, use [Steady heat flow](steady-conduction.md#try-it-in-the-local-material-workbench)
+with **Current material selection above**. This works without borrowing a heat capacity
+or areal mass from a different specimen.
+
 ## From paired exports to a dry layer history
 
 The [synthetic matched example](../tests/fixtures/materials/hfm/synthetic-matched.json)
@@ -111,6 +115,14 @@ in the source note. Hash a UTF-8 transcription as a transcription; its hash is n
 hash of the original UTF-16 instrument export. The importer does no network access and
 does not imply that a public download grants redistribution rights. Source pages,
 photographs and copyrighted narrative are not included by this example.
+
+Set each run’s `evidence` to `measured` only for reviewed observations of an actual
+specimen. Use `estimate` for synthetic examples. A Wintherm file format alone cannot
+establish that an experiment took place. When reimporting a manifest without this field,
+the importer now treats conductivity and thickness as estimates. To retain measured
+status, review the source and add the declaration before reimporting. Previously
+saved selections are unchanged. Matching measured geometry cannot promote an
+estimated run, and estimated geometry makes the matched layer an estimate.
 
 UTF-16 must carry its endian BOM; UTF-8 is also accepted. Duplicate headers, unknown
 columns, non-SI/ambiguous tables, inconsistent printed averages, missing setpoints,

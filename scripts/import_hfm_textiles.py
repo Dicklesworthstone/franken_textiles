@@ -317,7 +317,9 @@ def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes,
     for observation in (response["conductivity"], material["properties"]["thickness"]):
         observation["conditions"].pop("scope")
         observation["conditions"].update(common, sample_name=run.sample_name)
-        observation["evidence"] = evidence
+        # A measured mass record cannot turn an estimated instrument run into a measurement.
+        if evidence == "estimate":
+            observation["evidence"] = "estimate"
     material["structure"].update(
         identity_scope="Complete conditioned plate stack identified by both instrument runs and the mass/area record",
         missing_characterization="Unloaded loft, mechanical coefficients and physical validation",
@@ -348,11 +350,16 @@ def convert(entry: dict, raw: bytes, *, capacity_raw: bytes | None = None,
     """Return a canonical Material and an acquisition receipt. Never mutate another specimen."""
     expected = {"id", "name", "form", "path", "sha256", "source", "sample_name",
                 "conditioning", "temperature_grouping", "retention_note"}
+    if "evidence" in entry:
+        expected.add("evidence")
     if capacity_raw is not None or geometry_raw is not None:
         if capacity_raw is None or geometry_raw is None:
             fail("matched capacity requires both instrument and geometry evidence")
         expected.add("matched_capacity")
     keys(entry, expected, "run entry")
+    evidence = entry.get("evidence", "estimate")
+    if evidence not in ("estimate", "measured"):
+        fail("run evidence must be estimate or measured")
     for key in ("id", "name", "path", "sample_name", "conditioning", "retention_note"):
         text(entry[key], key)
     if not isinstance(entry["form"], str) or entry["form"] not in FORMS:
@@ -384,13 +391,13 @@ def convert(entry: dict, raw: bytes, *, capacity_raw: bytes | None = None,
             "missing_characterization": "Matched mass/area, specific heat, ply count, pressure, lot, mechanical coefficients and physical validation",
         },
         "properties": {"thickness": {
-            "value": float(run.thickness_mm), "unit": "mm", "evidence": "measured", "source": "hfm",
+            "value": float(run.thickness_mm), "unit": "mm", "evidence": evidence, "source": "hfm",
             "method": f"Instrument-reported full specimen thickness; {run.thickness_method}. Not inferred from density or another run",
             "conditions": conditions, "bounds": None}},
         "thermal_response": {
             "specimen": run.sample_name, "conditioning": entry["conditioning"],
             "conductivity": {
-                "unit": "W/(m*K)", "evidence": "measured", "source": "hfm",
+                "unit": "W/(m*K)", "evidence": evidence, "source": "hfm",
                 "method": "Arithmetic mean of printed Average Cond within this run at explicitly grouped nearest-integer temperatures; interpolation remains an estimate",
                 "conditions": {**conditions,
                     "temperature_grouping": json.dumps(policy, sort_keys=True, separators=(",", ":")),
