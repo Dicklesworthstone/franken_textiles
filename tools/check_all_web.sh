@@ -102,6 +102,8 @@ if [ "$WITH_REPLAYS" -eq 1 ]; then
   FTX_CYCLIC_COMPRESSION_MOTION_REPLAY="$WORK/cyclic-compression-motion" \
   FTX_COMPRESSION_CONVECTION_MOTION_REPLAY="$WORK/compression-convection-motion" \
   FTX_CLEARANCE_CONVECTION_MOTION_REPLAY="$WORK/clearance-convection-motion" \
+  FTX_CYCLIC_CONVECTION_COVERAGE_REPLAY="$WORK/cyclic-convection-coverage" \
+  FTX_CLEARANCE_CONVECTION_COVERAGE_REPLAY="$WORK/clearance-convection-coverage" \
   FTX_COMPRESSION_RADIATION_MOTION_REPLAY="$WORK/compression-radiation-motion" \
   FTX_COMPRESSION_RADIATION_COVERAGE_REPLAY="$WORK/compression-radiation-coverage" \
   FTX_REGIONAL_COMPRESSION_MOTION_REPLAY="$WORK/regional-compression-motion" \
@@ -900,6 +902,8 @@ if [ "$WITH_REPLAYS" -eq 1 ]; then
   FTX_CYCLIC_COMPRESSION_MOTION_REPLAY="$WORK/cyclic-compression-motion" \
   FTX_COMPRESSION_CONVECTION_MOTION_REPLAY="$WORK/compression-convection-motion" \
   FTX_CLEARANCE_CONVECTION_MOTION_REPLAY="$WORK/clearance-convection-motion" \
+  FTX_CYCLIC_CONVECTION_COVERAGE_REPLAY="$WORK/cyclic-convection-coverage" \
+  FTX_CLEARANCE_CONVECTION_COVERAGE_REPLAY="$WORK/clearance-convection-coverage" \
   FTX_COMPRESSION_RADIATION_MOTION_REPLAY="$WORK/compression-radiation-motion" \
   FTX_COMPRESSION_RADIATION_COVERAGE_REPLAY="$WORK/compression-radiation-coverage" \
   FTX_REGIONAL_COMPRESSION_MOTION_REPLAY="$WORK/regional-compression-motion" \

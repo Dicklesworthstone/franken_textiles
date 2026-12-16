@@ -14,6 +14,15 @@ label{display:block;margin:12px 0}input,select,textarea,button{font:inherit;max-
 select,textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:4px}textarea{font-family:monospace;font-size:13px}
 button{background:var(--accent);color:white;border:0;border-radius:5px;padding:9px 15px;cursor:pointer;margin:5px 5px 5px 0}button:disabled{opacity:.45;cursor:default}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:var(--paper);padding:12px;font-size:13px}
+#thermalHistoryResult .comparison td{min-width:0;font-variant-numeric:tabular-nums}
+#thermalHistoryResult .comparison td:nth-child(2){white-space:nowrap}
+#thermalHistoryResult .thermal-samples{overflow:auto}
+#thermalHistoryResult .thermal-samples td{white-space:nowrap;min-width:7em}
+.thermal-profile{max-width:660px;margin:18px 0}
+.thermal-profile canvas{display:block;width:100%;height:155px;background:var(--inset);cursor:crosshair}
+.thermal-profile output{display:block;font-variant-numeric:tabular-nums}
+.thermal-profile input[type=range]{width:100%;accent-color:var(--action)}
+.thermal-profile figcaption{font-weight:600;margin:8px 0}
 code{overflow-wrap:anywhere}
 small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px;text-align:left;border-bottom:1px solid var(--line)}
 .links a{display:inline-block;margin:8px 16px 8px 0}iframe{width:100%;height:520px;border:1px solid var(--line)}img{max-width:100%;max-height:440px}
@@ -86,11 +95,12 @@ Changing the selected source resets this confirmation. Changing approximation in
 </details>
 <h3>Steady heat flow</h3>
 <p class="note">Use a measured resistance or a matched thickness and conductivity. No heat capacity is needed.
-For a worked example, choose either cotton run and fill the example conditions.</p>
+Try the two-layer NIST example to continue into heating and cooling, or either cotton run for steady heat alone.</p>
 <label>Material or stack
 <select id="steadySource">
 <option value="selection">Current material selection above</option>
 <option value="stack">Build a stack from inspected materials</option>
+<option value="nist">NIST example · Aralite and Nomex III-Defender</option>
 <option value="fsri/hfm/cotton-sheet/dry/220330-r1">FSRI cotton sheet · Dry · 220330 R1</option>
 <option value="fsri/hfm/cotton-sheet/wet/220318-r1">FSRI cotton sheet · Wet (as received) · 220318 R1</option>
 <option value="file">Open a stack request or frozen replay</option>
@@ -107,10 +117,10 @@ This flat stack does not infer gaps, compression or wearer coverage.</p>
 <ol id="steadyLayers" aria-live="polite"></ol>
 </div>
 <div id="steadyExample" hidden>
-<label><input id="steadyConsent" type="checkbox"> Allow estimated interpolation between this run’s readings (15–65 °C)</label>
-<p class="note">The two instrument runs have different thicknesses. Their labels do not measure water content or isolate the effect of wetting.</p>
+<label><input id="steadyConsent" type="checkbox"> <span id="steadyConsentText"></span></label>
+<p class="note" id="steadyExampleNote"></p>
 <button id="steadyFill" type="button">Fill example conditions</button>
-<small>Replaces all five values with an illustrative test scenario. These conditions were not measured by FSRI.</small>
+<small>Replaces all five values with illustrative boundary conditions. These are scenario inputs, not measured conditions.</small>
 </div>
 <div class="study-fields">
 <label>Area (m²) <input id="steadyArea" type="number" step="any" min="0"></label>
@@ -134,18 +144,33 @@ The file supplies every layer, interface and boundary condition, independently o
 <p class="note">Uses the exact selection above, including its estimate policy. Inspect effective thermal resistance,
 areal heat capacity and the common source temperature interval. Download the source report and frozen selection for reuse;
 temperature-dependent laws refuse extrapolation and missing heat capacity stays unavailable.</p>
-<label><input id="thermalFromPoint" type="checkbox"> Start a one-layer history from this evaluated material</label>
+<fieldset><legend>Heating and cooling inputs</legend>
+<label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request or frozen history replay</label>
+<label><input id="thermalFromSteady" type="radio" name="thermalSource"> Use the last steady sample or stack</label>
+<label><input id="thermalFromPoint" type="radio" name="thermalSource"> Start a one-layer history from this evaluated material</label>
+</fieldset>
+<div id="thermalStackForm" hidden>
+<p id="thermalStackInfo" class="note" aria-live="polite"></p>
+<p class="note">Keeps all layers, contacts and boundary conditions from the <a href="#steadySource">steady calculation</a>.
+Each layer needs heat capacity and mass. Choose a uniform starting temperature within the common range.
+The steady face temperatures do not set the initial state.</p>
+<label>Starting temperature of all layers (°C) <input id="stackInitial" type="number" step="any"></label>
+</div>
 <div id="thermalLayerForm" hidden>
 <p id="thermalInitial" class="note" aria-live="polite"></p>
 <p class="note">Enter the exposed area, air temperatures on each side and thermal resistances of the two air films.
 The layer uses the exact frozen selection and starts at the evaluated temperature.</p>
 <div class="study-fields">
 <label>Area (m²) <input id="layerArea" type="number" step="any"></label>
-<label>Cells through thickness <input id="layerCells" type="number" min="1" value="1"></label>
 <label>Inside air (°C) <input id="layerInside" type="number" step="any"></label>
 <label>Outside air (°C) <input id="layerOutside" type="number" step="any"></label>
 <label>Inside film (m² K/W) <input id="layerInsideFilm" type="number" step="any" min="0"></label>
 <label>Outside film (m² K/W) <input id="layerOutsideFilm" type="number" step="any" min="0"></label>
+</div>
+</div>
+<div id="thermalTimeForm" hidden>
+<div class="study-fields">
+<label>Cells per layer <input id="layerCells" type="number" min="1" value="1"></label>
 <label>Time step (s) <input id="layerStep" type="number" step="any" value="1"></label>
 <label>Steps <input id="layerSteps" type="number" min="1" value="60"></label>
 <label>Record every N steps <input id="layerRecord" type="number" min="1" value="1"></label>
@@ -157,6 +182,9 @@ The layer uses the exact frozen selection and starts at the evaluated temperatur
 separate films, initial material temperature, cells per layer, time step, step count and trace interval.
 Optional source-qualified <code>exterior_exchange</code> or validity-gated <code>microclimate_exterior</code> (a model estimate requiring explicit consent) is retained. File mode ignores the selection editor.</p>
 </div>
+<label><input id="thermalRefine" type="checkbox"> Check sensitivity to time step and cell size</label>
+<p class="note">Runs two extra calculations with the same sources and duration. One halves the time step.
+The other triples cells per layer to compare temperatures at the original cell centres.</p>
 <button id="thermalHistory" data-command="thermalHistory" disabled>Run dry heating / cooling history</button>
 <a id="thermalHistoryReview" href="#thermalHistoryResult" hidden>View heat, temperatures and replay files</a>
 <p class="note">Inspect signed heat and stored energy, browse every retained time and cell, and download the exact report, original input and frozen replay.

@@ -18,6 +18,41 @@ step count and trace interval. An empty interface array is correct for a one-lay
 declared perfect thermal contact, not an estimated air gap. Zero film resistance prescribes a surface
 temperature; it does not supply a wind model.
 
+## Heat a two-layer sample in the browser
+
+1. Open [Steady heat flow](../web/materials.html?blank=1#steadySource). Choose
+   **NIST example · Aralite and Nomex III-Defender**, allow the published property
+   fits and click **Fill example conditions**. Calculate steady heat flow.
+2. In the result choose **Use this stack for a heating or cooling history**.
+   This keeps the exact layers, source locks, contact and boundary conditions.
+   Supply a uniform starting temperature of **23 °C**. The two materials share
+   a 20–70 °C range. Steady face temperatures are separate from the starting state.
+3. Enter **4** cells per layer, **0.5** seconds per step, **20** steps and record
+   every **5** steps. Select **Check sensitivity to time step and cell size** and
+   run the history. Move the slider to a retained time and select a bar or enter
+   its cell number. The plot shows change since the start on a fixed scale.
+   Cells run from inside to outside. Equal bar widths represent cell order only.
+
+The [example input](../tests/fixtures/materials/nist-7282-transient.json) uses
+1 m², 35 °C inside, 20 °C outside, two 0.1 m² K/W films and a 0.005 m² K/W
+contact. These are illustrative conditions. With the [NIST property fits](nist-thermal-materials.md)
+the predicted steady power is 47.909 W. After ten seconds the calculations give
+the following changes in stored energy and temperatures.
+
+| Calculation | Stored energy change | Largest temperature difference from the original run |
+|---|---:|---|
+| Original | 587.107 J | — |
+| Half the time step | 588.918 J | +0.03401 °C at 2.5 s in cell 1 |
+| Three times as many cells per layer | 594.346 J | +0.03318 °C at 5 s in cell 1 |
+
+Each extra run changes one setting while preserving the duration and retained times.
+Splitting each cell into three places the middle child at the original centre.
+The table shows the signed difference (refined minus original) with the largest
+absolute value across matching centres and times. These checks measure numerical
+sensitivity. They cannot establish physical accuracy or predict comfort.
+If a refinement exceeds a solver limit, the original run remains available.
+Download each successful report and its frozen replay separately.
+
 ## Browser and shared Rust API
 
 The generated WebAssembly module exposes `thermal_transient(input_json)` with the same request

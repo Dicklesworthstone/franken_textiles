@@ -69,7 +69,7 @@ Check **Start a one-layer history**. For a synthetic heating run use area **0.04
 inside/outside **40 / 20 °C**, inside/outside film resistances **0.1 / 0.2 m² K/W**,
 one cell, four 1 s steps and record every step. Change the inside temperature
 to **20 °C** for cooling. Download the replay for `ftx-materials thermal-transient
-thermal-history-replay.json` or turn off one-layer mode and load the replay file.
+thermal-history-replay.json` or choose **Open a request or frozen history replay** and load the file.
 Cooling should give a negative stored energy change. These examples exercise the
 solver and carry no physical qualification.
 

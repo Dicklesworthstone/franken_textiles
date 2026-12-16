@@ -965,6 +965,115 @@ test('compiled WASM steady heat solves both FSRI runs without storage, preserves
     assert.deepEqual(JSON.parse((await run()).frozen).interface_resistance_m2_k_w,[]);
     e.steadyUndo.onclick();assert.equal(e.thermalSteady.disabled,true);
   });
+test('compiled WASM steady heating carries the exact solved stack into a transient and keeps failed storage independent',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const fixture=name=>fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials',name+'.json'),'utf8');
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const solve=async()=>{
+      await e.thermalSteady.onclick();const solved=await w.send(p.current().messages.at(-1));
+      assert.equal(solved.type,'result',solved.message);p.current().emit(solved);
+      return solved.files.find(f=>f.name==='thermal-steady-replay.json').text;
+    };
+    const history=async()=>{
+      await e.thermalHistory.onclick();const msg=p.current().messages.at(-1);
+      const report=await w.send(msg);p.current().emit(report);return report;
+    };
+    e.steadySource.value='nist';e.steadySource.handlers.change();e.steadyFill.onclick();
+    assert.equal(e.thermalSteady.disabled,true);
+    e.steadyConsent.checked=true;e.steadyConsent.handlers.change();
+    const frozen=await solve();
+    descendants(section(p,'Steady heat flow through the sample')).find(n=>n.href==='#thermalFromSteady').onclick();
+    assert.equal(e.thermalStackForm.hidden,false);assert.equal(e.thermalLayerForm.hidden,true);
+    assert.match(e.thermalStackInfo.textContent,/aralite.*nomex-iii-defender/);
+    const before=p.current().messages.length;await e.thermalHistory.onclick();
+    assert.equal(p.current().messages.length,before);assert.match(e.error.textContent,/initial material temperature/);
+    for(const [key,value] of Object.entries({stackInitial:23,layerCells:4,layerStep:0.5,layerSteps:20,layerRecord:5})){
+      e[key].value=String(value);e[key].handlers.input();
+    }
+    const answer=await history();assert.equal(answer.type,'result',answer.message);
+    assert.equal(answer.files.find(f=>f.name==='thermal-history-report.json').text,
+      ftx.thermal_transient(fixture('nist-7282-transient')));
+    const source=answer.files.find(f=>f.name==='thermal-history-request.json').text;
+    assert.ok(source.startsWith(frozen.slice(0,frozen.lastIndexOf(',"schema":'))));
+    assert.equal(answer.result.trace.at(-1).temperature_c.length,8);
+    const chart=descendants(section(p,'Dry heating and cooling history')).find(n=>n.className==='thermal-profile');
+    const canvas=descendants(chart).find(n=>n.tag==='canvas');
+    canvas.clientWidth=400;canvas.handlers.click({offsetX:399});
+    assert.ok(visibleText(chart).includes('10 s · layer 2, cell 8 · '+answer.result.trace.at(-1).temperature_c[7]+' °C'));
+    e.selection.handlers.input();e.thermalPointTemperature.handlers.input();e.thermalRequest.handlers.change();
+    assert.equal(e.thermalHistoryReview.hidden,false);
+    e.stackInitial.value='19';e.stackInitial.handlers.input();
+    assert.equal(e.thermalHistoryReview.hidden,true);assert.equal((await history()).type,'error');
+    assert.equal(e.thermalSteadyReview.hidden,false);
+    e.stackInitial.value='23';e.stackInitial.handlers.input();await e.thermalHistory.onclick();
+    const old=p.current(),request=old.messages.at(-1).request;
+    e.steadyInside.handlers.input();assert.equal(old.dead,true);
+    old.emit({...answer,request});p.ready();
+    assert.equal(e.thermalHistoryReview.hidden,true);assert.equal(e.thermalHistory.disabled,true);assert.equal(p.live.size,0);
+    e.steadySource.value='file';e.steadySource.handlers.change();
+    p.select('steadyRequest',frozen);e.steadyRequest.handlers.change();await solve();
+    assert.equal((await history()).result.replay_request_json,answer.result.replay_request_json);
+    const exterior=JSON.parse(fixture('synthetic-transient-exterior'));
+    const {cells_per_layer,initial_temperature_c,step_seconds,steps,record_every,...sample}=exterior;
+    sample.schema='ftx-thermal-steady/1';
+    p.select('steadyRequest',JSON.stringify(sample).replace('"outside_resistance_m2_k_w":0,','"outside_resistance_m2_k_w":-0.0,'));
+    e.steadyRequest.handlers.change();await solve();
+    e.thermalRefine.checked=true;e.thermalRefine.handlers.change();
+    const outside=await history();assert.equal(outside.type,'result',outside.message);
+    assert.ok(outside.result.exterior_exchange);
+    for(const name of ['history','time','space']){
+      const raw=outside.files.find(f=>f.name==='thermal-'+name+'-replay.json').text;
+      assert.ok(Object.is(JSON.parse(raw).outside_resistance_m2_k_w,-0));
+      assert.deepEqual(JSON.parse(raw).exterior_exchange,sample.exterior_exchange);
+    }
+    p.select('steadyRequest',fixture('fsri-steady-conduction'));e.steadyRequest.handlers.change();
+    assert.equal(e.thermalHistoryReview.hidden,true);await solve();
+    assert.equal((await history()).type,'error');assert.equal(e.thermalSteadyReview.hidden,false);
+    assert.equal(e.thermalHistoryReview.hidden,true);
+  });
+test('compiled WASM thermal history refines identical times and centres and retains the independent budget refusal',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const run=async input=>{
+      p.select('thermalRequest',JSON.stringify(input));e.thermalRequest.handlers.change();
+      e.thermalRefine.checked=true;e.thermalRefine.handlers.change();await e.thermalHistory.onclick();
+      const report=await w.send(p.current().messages.at(-1));
+      assert.equal(report.type,'result',report.message);p.current().emit(report);return report;
+    };
+    const input=JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/nist-7282-transient.json'),'utf8'));
+    input.steps=17; // Retain the final point even though it falls between regular samples.
+    const {result,files,refinements}=await run(input);
+    const view=section(p,'Dry heating and cooling history');
+    assert.equal(files.length,7);assert.equal(refinements.length,2);
+    for(const trial of refinements){
+      const time=trial.axis==='time',settings=time?{step_seconds:0.25,steps:34,record_every:10}:{cells_per_layer:12};
+      const replay=files.find(f=>f.name==='thermal-'+trial.axis+'-replay.json').text;
+      const raw=files.find(f=>f.name==='thermal-'+trial.axis+'-report.json').text;
+      assert.equal(raw,ftx.thermal_transient(JSON.stringify({...input,...settings})));
+      assert.equal(raw,ftx.thermal_transient(replay));
+      const target=JSON.parse(raw),samples=target.trace.slice(1).flatMap((row,index)=>{
+        const base=result.trace[index+1];assert.equal(base.time_seconds,row.time_seconds);
+        const centres=row.temperature_c.filter((_,j)=>time||j%3===1);
+        return centres.map((v,j)=>({delta:v-base.temperature_c[j],cell:j+1,time:row.time_seconds}));
+      });
+      assert.deepEqual(plain(trial.peak),samples.sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta))[0]);
+      assert.equal(trial.energy[2],target.stored_energy_change_j-result.stored_energy_change_j);
+      assert.ok(visibleText(view).includes(String(trial.peak.delta)));
+    }
+    e.thermalRefine.checked=false;e.thermalRefine.handlers.change();assert.equal(view.hidden,true);assert.equal(p.live.size,0);
+    // Use a constant material to isolate the cell budget from nonlinear convergence.
+    const scalar=JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-thermal.json'),'utf8'));
+    const partial=await run({...scalar,cells_per_layer:1400,steps:1,record_every:1});
+    assert.equal(partial.files.length,5);assert.ok(partial.refinements[0].peak);
+    assert.match(partial.refinements[1].refusal,/4096/);assert.match(visibleText(view),/cells per layer refused/);
+    assert.equal(e.thermalHistoryReview.hidden,false);
+  });
 test('compiled WASM standalone thermal points and heating/cooling histories reach controls with exact frozen replay',
   {skip:process.env.FTX_REAL_WASM!=='1'}, async()=>{
     const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
@@ -5308,7 +5417,14 @@ test('dry thermal history pages every retained sample and cell with signed energ
   const trace=tables.find(t=>t.children[0].textContent==='Retained heating / cooling samples'),body=trace.children.at(-1);
   assert.equal(body.children.length,50);
   assert.deepEqual(plain(body.children[0].children.map(n=>n.textContent)),['0','50','Unknown','Unknown','Unknown']);
-  const cell=descendants(s).find(n=>n.tag==='input');cell.value='3';cell.handlers.input();
+  const cell=descendants(s).find(n=>n.tag==='input'&&n.type==='number');cell.value='3';cell.handlers.input();
+  const profile=descendants(s).find(n=>n.className==='thermal-profile');
+  const slider=descendants(profile).find(n=>n.type==='range'),canvas=descendants(profile).find(n=>n.tag==='canvas');
+  assert.equal(slider.ariaValueText,'26 s');assert.match(visibleText(profile),/layer 1, cell 3/);
+  slider.value='0';slider.handlers.input();assert.match(visibleText(profile),/0 s · layer 1, cell 3 · 50 °C/);
+  canvas.clientWidth=400;canvas.handlers.click({offsetX:10});assert.equal(cell.value,'1');
+  assert.match(visibleText(profile),/layer 1, cell 1/);
+  canvas.handlers.click({offsetX:250});assert.equal(cell.value,'3');
   assert.equal(body.children[1].children[1].textContent,String(r.trace[1].temperature_c[2]));
   const button=name=>descendants(s).find(n=>n.tag==='button'&&n.textContent===name);
   button('Final samples').onclick();assert.equal(body.children.length,3);
@@ -27638,7 +27754,8 @@ test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views
   p.emit(baseHist, []);
   const histDef = section(p, 'Dry heating and cooling history');
   assert.doesNotMatch(visibleText(histDef), /validity-gated microclimate convection/);
-  assert.equal(Object.hasOwn(JSON.parse(histDef.children[1].textContent), 'microclimate_convection'), false);
+  const thermalSummary=section=>JSON.parse(descendants(section).find(n=>n.className==='thermal-summary').textContent);
+  assert.equal(Object.hasOwn(thermalSummary(histDef), 'microclimate_convection'), false);
 
   await p.e.thermalHistory.onclick();
   const mcReceipt = {
@@ -27658,7 +27775,7 @@ test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views
   assert.match(visibleText(histMc), /Churchill-Bernstein cylinder in crossflow/);
   assert.match(visibleText(histMc), /14\.8/);
   assert.match(visibleText(histMc), /40000/);
-  const histSummary = JSON.parse(histMc.children[1].textContent);
+  const histSummary = thermalSummary(histMc);
   assert.equal(histSummary.microclimate_convection.correlation, 'churchill_bernstein_cylinder');
   assert.match(histSummary.exterior_model, /Nusselt correlation/);
 

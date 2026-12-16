@@ -280,6 +280,56 @@ function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool 
     archetypes, fit_claim: false, empirical_validation_claim: false, hardware_execution_authorized: false } };
 }
 
+function refineThermalHistory(base, files) {
+  const replay = base.replay_request_json, cells = base.model.cells_per_layer;
+  return ["time", "space"].map(axis => {
+    try {
+      // Splice only the controls in Rust's typed replay. Do not round-trip frozen
+      // selections or source-bearing exterior observations through JS numbers.
+      let request;
+      if (axis === "time") {
+        const dt = base.step_seconds / 2;
+        if (dt * 2 !== base.step_seconds) throw Error("Cannot halve the time step exactly.");
+        const tail = replay.lastIndexOf(',"step_seconds":');
+        if (tail < 0 || !replay.endsWith(`,"steps":${base.steps},"record_every":${base.record_every}}`)) {
+          throw Error("Unexpected thermal replay time controls.");
+        }
+        request = replay.slice(0, tail) + `,"step_seconds":${dt},"steps":${base.steps * 2},"record_every":${base.record_every * 2}}`;
+      } else {
+        const marker = `,"cells_per_layer":${cells},"area_m2":`, index = replay.lastIndexOf(marker);
+        if (index < 0) throw Error("Unexpected thermal replay cell controls.");
+        request = replay.slice(0, index) + `,"cells_per_layer":${cells * 3},"area_m2":` + replay.slice(index + marker.length);
+      }
+      const raw = ftx.thermal_transient(request), run = json(raw);
+      const ratio = axis === "time" ? 1 : 3;
+      if (run.schema !== base.schema || typeof run.replay_request_json !== "string" ||
+          run.trace.length !== base.trace.length || run.model.cells_per_layer !== cells * ratio ||
+          run.step_seconds !== base.step_seconds / (axis === "time" ? 2 : 1)) {
+        throw Error("The refined history has incompatible sampling.");
+      }
+      let peak = null;
+      for (let i = 1; i < base.trace.length; ++i) {
+        const a = base.trace[i], b = run.trace[i];
+        if (a.time_seconds !== b.time_seconds || b.temperature_c.length !== a.temperature_c.length * ratio) {
+          throw Error("Retained times or cell centres do not align.");
+        }
+        for (let j = 0; j < a.temperature_c.length; ++j) {
+          // A three-way split keeps the original centre at child 3j + 1.
+          const delta = b.temperature_c[j * ratio + (ratio - 1) / 2] - a.temperature_c[j];
+          if (!Number.isFinite(delta)) throw Error("Temperature difference is not representable.");
+          if (!peak || Math.abs(delta) > Math.abs(peak.delta)) peak = { delta, time: a.time_seconds, cell: j + 1 };
+        }
+      }
+      const energy = ["incoming_energy_j", "outgoing_energy_j", "stored_energy_change_j"].map(key => run[key] - base[key]);
+      if (!peak || !energy.every(Number.isFinite)) throw Error("No complete finite comparison.");
+      files.push(file(`thermal-${axis}-report.json`, raw), file(`thermal-${axis}-replay.json`, run.replay_request_json));
+      return { axis, step: run.step_seconds, cells: run.model.cells_per_layer, peak, energy };
+    } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError) throw e;
+      return { axis, refusal: String(e.message || e) };
+    }
+  });
+}
 self.onmessage = async ({ data: msg }) => {
   await ready;
   if (failure) return postMessage({ type: "error", request: msg.request, message: String(failure.message || failure), fatal: true });
@@ -348,7 +398,7 @@ self.onmessage = async ({ data: msg }) => {
         }
       }
     }
-    let result, files = [], viewer = null, picture = null, raw, reportText = null;
+    let result, files = [], viewer = null, picture = null, raw, reportText = null, refinements;
     switch (msg.type) {
       case "garmentcode": {
         if (typeof ftx.import_garmentcode !== "function") throw Error("Rebuild web/pkg: missing GarmentCode import engine.");
@@ -424,6 +474,7 @@ self.onmessage = async ({ data: msg }) => {
         if (result.schema !== "ftx-thermal-transient-report/1" || typeof result.replay_request_json !== "string") throw Error("Rebuild web/pkg: missing frozen dry thermal replay.");
         files = [file("thermal-history-report.json", raw), file("thermal-history-request.json", msg.thermalRequest),
           file("thermal-history-replay.json", result.replay_request_json)];
+        if (msg.refine === true) refinements = refineThermalHistory(result, files);
         break;
       }
       case "treatment": {
@@ -1382,6 +1433,7 @@ self.onmessage = async ({ data: msg }) => {
     const evaluatedInputs = ["exports", "fold"].includes(msg.type) ?
       { pattern: msg.pattern, fit: msg.fit, measurements: msg.measurements } : null;
     postMessage({ type: "result", request: msg.request, op: msg.type, result, files, viewer, picture, reportText,
+      ...(refinements ? { refinements } : {}),
       ...(evaluatedInputs ? { evaluatedInputs } : {}) },
       files.filter(f => f.bytes).map(f => f.bytes.buffer));
   } catch (e) {

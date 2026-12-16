@@ -38,6 +38,11 @@ Choose **Open a stack request or frozen replay** and load `thermal-steady-replay
 to repeat a calculation. This mode also accepts a complete multilayer request with
 interfaces and its own boundary conditions. It ignores the selection editor.
 
+For layers with mass and heat capacity, choose **Use this stack for a heating or cooling history**
+in the steady result. The [two-layer NIST example](material-thermal.md#heat-a-two-layer-sample-in-the-browser)
+walks through the handoff and compares time steps and cell sizes. The conductivity-only FSRI
+examples lack the heat storage data required for a history.
+
 ## Run a sourced example
 
 ```sh
