@@ -792,7 +792,8 @@ fn deterministic_bootstrap_mean(samples: &[f64], seed: u64) -> (f64, f64, [f64; 
     for _ in 0..BOOTSTRAP_RESAMPLES {
         let mut sum = 0.0;
         for _ in 0..n {
-            let idx = (splitmix64(&mut state) as usize) % n;
+            // Reducing before the cast keeps the same sample on wasm32 and native.
+            let idx = (splitmix64(&mut state) % n as u64) as usize;
             sum += samples[idx];
         }
         means.push(sum / n as f64);
@@ -2816,6 +2817,15 @@ mod tests {
                 assert!(svg.contains(&format!("width=\"{width}\" height=\"{gauge}\"")));
             }
         }
+    }
+
+    #[test]
+    fn bootstrap_draws_use_the_full_splitmix_word() {
+        // For seed zero, the first 1500 SplitMix64 outputs modulo three have
+        // frequencies [516, 500, 484]. Each draw of the last slot adds one
+        // to the sum of the 500 three-sample means.
+        let (mean, _, _) = deterministic_bootstrap_mean(&[0.0, 0.0, 3.0], 0);
+        assert_eq!(mean, 484.0 / 500.0);
     }
 
     #[test]

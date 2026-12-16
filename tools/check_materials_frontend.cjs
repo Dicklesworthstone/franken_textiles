@@ -578,6 +578,10 @@ test('compiled WASM bench specimen replays one protocol through the design check
     p.e.benchObservedConsent.checked=true;p.e.benchObservedConsent.handlers.change();
     const ingested=await run('benchIngest'),report=ingested.result.report;
     assert.equal(report.synthetic_lab_only,true);assert.equal(report.real_specimen_qualified,false);
+    // Independent 64-bit SplitMix draws modulo 3, with seed 0xc61da029e9c1ed9b
+    // for friction_self. Truncating before the remainder changes the frequencies.
+    const expected=[477,514,509].reduce((sum,n,i)=>sum+n*Math.tan((20+i)*Math.PI/180),0)/1500;
+    assert.ok(Math.abs(report.diagnostics.friction_self.bootstrap_mean-expected)<1e-13);
     assert.equal(report.material.structure.lot_id,'SAMPLE-A');assert.equal(report.material.structure.finish,'washed');
     assert.equal(ingested.files.find(f=>f.name==='bench-synthetic-selection.json').text,p.e.selection.value);
     const review=section(p,'Ingested bench material characterization');
