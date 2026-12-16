@@ -1359,6 +1359,11 @@ async function offlineViewer(browser, file) {
               await sheet.goto(pathToFileURL(file).href);
               check(await sheet.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),
                 label+" fits a phone without horizontal scrolling");
+              const summary=await sheet.locator("#predictedFold").innerText();
+              check(summary.includes("MODEL_FIT minus supplied target (mm)") && tape.every(([name,r])=>{
+                const measure=name.replace(/_/g," ").replace(/^./,c=>c.toUpperCase());
+                return summary.includes(measure+" "+(r.residual_mm>0?"+":"")+r.residual_mm.toFixed(1));
+              }), label+" retains model residuals against the supplied targets");
               return await sheet.locator("#predictedFold article").allTextContents();
             } finally {await sheet.close();}
           };
@@ -1415,6 +1420,8 @@ async function offlineViewer(browser, file) {
           const predictions=await foldSheet("muslin-pair");
           check(predictions.length===2 && [report,longer].every((run,i)=>
             predictions[i].includes("Drape gates · "+(run.gating.join(" · ")||"none")) &&
+            predictions[i].includes("Material basis · "+run.material.basis) &&
+            predictions[i].includes("Sewing paths · one · sensitivity unchecked") &&
             Object.entries(run.hem_rise_mm).every(([name,mm])=>predictions[i].includes("Hem rise · "+name+" · "+mm+" mm"))),
             "the printed cuts retain their own simulation gates and individual hem predictions");
           await page.locator("#selfContact").uncheck();

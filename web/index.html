@@ -815,10 +815,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
     $("bodyCheckGo").disabled = !available || !bodyCheckable;
   }
+  function bodyTape(body) {
+    // For a reused image fit the original targets may differ from this garment's.
+    return body?.shape_source?.kind === "accepted_multi_frame_fit" && Array.isArray(body.measurement_comparison)
+      ? Object.fromEntries(body.measurement_comparison.map(r => [r.name, r])) : body?.fit?.tape;
+  }
   function bodyFitSummary(body) {
     const imported = body?.shape_source?.kind === "accepted_multi_frame_fit";
-    const tape = imported && Array.isArray(body.measurement_comparison)
-      ? Object.fromEntries(body.measurement_comparison.map(r => [r.name, r])) : body && body.fit && body.fit.tape;
+    const tape = bodyTape(body);
     if (!tape || typeof tape !== "object" || Array.isArray(tape)) return "<p>Body-fitting residuals unavailable.</p>";
     const number = (v, signed = false) => typeof v === "number" && Number.isFinite(v)
       ? (signed && v > 0 ? "+" : "") + esc(v) : "unavailable";
@@ -1548,7 +1552,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function worksheetFolds(cuts, names) {
     const folds = cuts.length === 2 ? [referenceCut, currentCut] : [currentCut];
     if (!folds.some(Boolean)) return "";
-    const matches = folds.map((fold, i) => fold?.flatPattern === cuts[i].pattern && fold.flatBasis
+    const matches = folds.map((fold, i) => fold?.flatBasis && fold.flatPattern === cuts[i].pattern
       && !changedBasis({basis:fold.flatBasis}, cuts[i]).length);
     if (!matches.some(Boolean)) return "";
     const mismatch = folds.length === 2 && matches.every(Boolean) ? changedBasis(...folds) : [];
@@ -1562,9 +1566,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         .map(([key, [mm]]) => `<p>${esc(key)} · ${Number.isFinite(mm) ? mm + " mm" : "unavailable"}</p>`).join("");
       return `<article>${title}${evidence}${levels}</article>`;
     }).join("");
+    const residuals = new Map();
+    folds.forEach((fold, i) => {
+      if (!matches[i]) return;
+      if (!residuals.has(fold.residuals)) residuals.set(fold.residuals, []);
+      residuals.get(fold.residuals).push(names[i]);
+    });
+    const tape = [...residuals].map(([text, labels]) =>
+      `<p><b>${labels.join(" and ")} · MODEL_FIT minus supplied target (mm)</b><br>${esc(text)}</p>`).join("");
     return `<aside id="predictedFold"><h2>Fold predictions</h2>
       <p>Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional.
-      Check the hang separately on the wearer and record observations below.</p><div>${panels}</div></aside>`;
+      Check the hang separately on the wearer and record observations below.</p><div>${panels}</div>${tape}
+      <p>Targets may include chart priors. Keep the full simulation report for uncertainty and unrounded values.</p></aside>`;
   }
   $("saveMuslin").onclick = () => {
     if ($("muslinTools").hidden || !currentFlat) return;
@@ -1669,13 +1682,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       "Flat check": cutRound.basis.flat, Measurements: cutRound.basis.measurements, Exports: cutRound.basis.exports,
       "Drape gates": r.gating.join(" · ") || "none", Advisories: advisory.join(" · ") || "none",
       "Numerical settling": evidence.quiet, "Window drift": evidence.drift,
-      "Body offset achieved / target": evidence.offset, "Self-contact": evidence.contact
+      "Body offset achieved / target": evidence.offset, "Self-contact": evidence.contact,
+      "Material basis": r.material?.basis || "unavailable",
+      "Sewing paths": r.two_start ? "two · " + (r.two_start.status || "unknown") : "one · sensitivity unchecked"
     };
     const rows = dimensionRows(cutRound.points);
     for (const [id, mm] of Object.entries(r.hem_rise_mm || {})) rows.set("Hem rise · " + id, [mm]);
     if (Number.isFinite(r.hem_balance_mm)) rows.set("Front − back hem rise", [r.hem_balance_mm]);
     for (const [id, band] of Object.entries(r.bands || {})) rows.set("Band shift · " + id, [band.shift_mm]);
-    return { title: cutRound.title, basis, checks, rows,
+    const residuals = Object.entries(bodyTape(r.body) || {}).map(([name, row]) => {
+      const mm = row?.residual_mm;
+      return human(name) + " " + (Number.isFinite(mm) ? (mm > 0 ? "+" : "") + mm.toFixed(1) : "unavailable");
+    });
+    for (const name of r.body.tape_evaluation?.unavailable_fields || []) residuals.push(human(name) + " unavailable");
+    return { title: cutRound.title, basis, checks, rows, residuals: residuals.join(" · ") || "No tape residuals available.",
       flatPattern: currentFlat?.pattern, flatBasis: currentFlat?.basis };
   }
   function showCuts() {

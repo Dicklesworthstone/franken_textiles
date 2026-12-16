@@ -393,7 +393,9 @@ fit contract, simulated pieces and seams, measurements, body, pose, material and
 The comparison shows changes in flat dimensions and ease alongside simulated hem rise and band
 shift. To take these predictions to the sewing table, keep both the flat pattern and its fold
 before changing the cut. Fold the second cut, then download the muslin worksheet. It includes
-matching folds, flags and settling evidence. A changed comparison basis withholds paired fold
+matching folds, material basis, flags, settling evidence and the model's signed differences from
+the supplied tape targets. Positive values mean the model dimension exceeds its target. Keep
+the full simulation report for uncertainties. A changed comparison basis withholds paired fold
 predictions. Check each drape gate even when the cloth settles. Physical fit still needs a muslin.
 The reference stays in this tab until you choose **Forget reference** or leave the page.
 
