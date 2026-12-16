@@ -880,7 +880,7 @@ fn render_gauge_checklist_svg(req: &BenchKitRequest, advisories: &mut Vec<String
   <text x=\"20\" y=\"53\" font-size=\"3.2\" font-family=\"sans-serif\">1. Verify exactly 100.0 mm before marking or photographing strips.</text>\n\
   <text x=\"20\" y=\"60\" font-size=\"3.4\" font-weight=\"bold\" font-family=\"sans-serif\">2. ASTM D1388 Peirce 41.5 deg Cantilever Incline Template (cut/fold or align ramp edge)</text>\n\
   <polygon points=\"20,{ty:.2} {tx:.2},{ty:.2} 20,{ttop:.2}\" fill=\"#f4f7fb\" stroke=\"#0b4f6c\" stroke-width=\"0.5\"/>\n\
-  <text x=\"26\" y=\"{tlabel:.2}\" font-size=\"3.5\" font-family=\"monospace\" fill=\"#0b4f6c\">41.5 deg slope (f = 0.5000)</text>\n\
+  <text x=\"26\" y=\"{tlabel:.2}\" font-size=\"3.5\" font-family=\"monospace\" fill=\"#0b4f6c\">41.5 deg slope</text>\n\
   <g font-family=\"sans-serif\" font-size=\"3.2\">\n\
   <text x=\"20\" y=\"147\" font-weight=\"bold\">3. Strip Cut Guide</text>\n\
   <text x=\"20\" y=\"155\">Strip width {sw} mm</text>\n\
@@ -895,7 +895,7 @@ fn render_gauge_checklist_svg(req: &BenchKitRequest, advisories: &mut Vec<String
   <text x=\"20\" y=\"255\" font-weight=\"bold\">4. Conditioning and unit checklist</text>\n\
   <text x=\"20\" y=\"261\">[ ] Record RH (10–95%), temperature (5–45 °C) and hours conditioned flat. Aim for at least 24 h.</text>\n\
   <text x=\"20\" y=\"267\">[ ] Record mass per area in g/m2 or kg/m2 with at least {rep} FIT and one held-out CHECK reading.</text>\n\
-  <text x=\"20\" y=\"273\">[ ] Use unloaded stack-caliper thickness. A presser-foot gauge applies pressure.</text>\n\
+  <text x=\"20\" y=\"273\">[ ] Take at least {rep} FIT and one CHECK reading of unloaded stack height with calipers.</text>\n\
   <text x=\"20\" y=\"279\">[ ] Tag slip angles in deg or rad. Take at least {rep} FIT and one CHECK reading per surface.</text>\n\
   </g>\n\
 </svg>\n",
@@ -992,7 +992,7 @@ pub fn generate_bench_kit(req: &BenchKitRequest) -> Result<BenchKitWorksheet, Re
             dimensions_mm: [100.0, 100.0],
             quantity: req.min_repeats + 2,
             instrument: "Digital gram scale (0.01 g resolution) + metal ruler".into(),
-            procedure: "Cut exact 100x100 mm squares, weigh each individually, compute g/m2 = 100 * mass_g. Record >=3 FIT repeats + >=1 held-out CHECK repeat.".into(),
+            procedure: format!("Cut exact 100x100 mm squares, weigh each individually, compute g/m2 = 100 * mass_g. Record >={} FIT repeats + >=1 held-out CHECK repeat.", req.min_repeats),
             canonical_unit: "g/m2 (converted to kg/m2)".into(),
             forbidden_units_or_modes: vec!["mg/cm2 (factor-of-10 hazard)".into(), "oz/yd2 without conversion".into()],
         },
@@ -1003,7 +1003,7 @@ pub fn generate_bench_kit(req: &BenchKitRequest) -> Result<BenchKitWorksheet, Re
             dimensions_mm: [50.0, 50.0],
             quantity: 8,
             instrument: "Digital caliper measuring an unloaded 4-to-8 ply flat stack with zero clamping squeeze".into(),
-            procedure: "Stack 4-8 plies flat under a light glass/acrylic slide of known thickness, measure total stack height without compression (subtract slide). Record >=3 FIT + >=1 CHECK stack repeats.".into(),
+            procedure: format!("Stack 4-8 plies flat under a light glass/acrylic slide of known thickness, measure total stack height without compression (subtract slide). Record >={} FIT + >=1 CHECK stack repeats.", req.min_repeats),
             canonical_unit: "mm (converted to m)".into(),
             forbidden_units_or_modes: vec!["presser_foot_0_5kpa".into(), "presser_foot_1kpa".into(), "any applied_pressure_kpa > 0".into()],
         },
@@ -2780,6 +2780,7 @@ mod tests {
     #[test]
     fn printable_strip_preserves_the_requested_gauge_or_omits_the_outline() {
         let mut req = sample_request();
+        req.min_repeats = 7;
         for (width, gauge, fits) in [
             (25.25, 117.75, true),
             (75.0, 180.0, true),
@@ -2795,6 +2796,10 @@ mod tests {
             assert!(svg.contains(&format!("Free gauge {gauge} mm")));
             assert!(svg.contains("x1=\"20\" y1=\"36\" x2=\"120\" y2=\"36\""));
             assert!(svg.contains("41.5 deg slope"));
+            assert_eq!(svg.matches("at least 7 FIT").count(), 3);
+            for item in &kit.swatches[..2] {
+                assert!(item.procedure.contains(">=7 FIT"));
+            }
             let strip = kit
                 .swatches
                 .iter()
