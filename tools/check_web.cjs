@@ -8,7 +8,7 @@
 //   node tools/check_web.cjs --calibration-sheets NATIVE_DIR  # six local downloads, without page JavaScript
 //   node tools/check_web.cjs --generated-calibration-sheets NATIVE_DIR  # actual WASM generation/replay
 //   node tools/check_web.cjs --web-dir STAGED_WEB   # retained build with the same page/worker assets
-//   node tools/check_web.cjs --alterations --ftx /path/to/ftx   # real five-operation browser/native loop
+//   node tools/check_web.cjs --alterations --ftx /path/to/ftx   # all six operations, flat comparison and worksheet
 //
 // Needs Playwright with its Chromium (npm i -g playwright && npx playwright install chromium).
 const { chromium } = require(process.env.FTX_PLAYWRIGHT_MODULE || "playwright");
@@ -115,6 +115,70 @@ async function directAlterations(browser, origin) {
     await drafted.addInitScript(() => localStorage.setItem("fab-wb-nappies","true"));
     await drafted.goto(origin+"/?blank=1");await drafted.waitForFunction(() => !document.getElementById("go").disabled);
     await drafted.check('input[name="program"][value="zouave_bolero"]');
+    await drafted.check('input[name="bodyMode"][value="chart"]');
+    await drafted.setViewportSize({width:390,height:844});
+    await drafted.click("#go");await settled(drafted);
+    const patternHash=async tab=>sha(Buffer.from(await tab.evaluate(()=>window.__lastAlterationSource)));
+    const baseline=await patternHash(drafted);
+    await drafted.click("#keepFlat");
+    await drafted.click("#styleSection summary");
+    const style=JSON.parse(await drafted.inputValue("#style"));
+    await drafted.fill("#style",JSON.stringify({...style,sleeve_extra:65}));
+    assert.equal(await drafted.isVisible("#flatReference"),true);
+    assert.equal(await drafted.locator("#flatComparison tr").count(),0);
+    await drafted.click("#go");await settled(drafted);
+    const flatRows=tab=>tab.locator("#flatComparison tr").evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.textContent)));
+    const rows=await flatRows(drafted);
+    assert.deepEqual(rows.find(r=>r[0].startsWith("Finished · Sleeve length"))?.slice(1),
+      ["335 IN_BAND","385 HIGH (30 mm above limit)","+50"]);
+    assert.deepEqual(rows.find(r=>r[0].startsWith("Flat ease · Sleeve length"))?.slice(1),["15","65","+50"]);
+    assert.equal(rows.find(r=>r[0]==="Flat check")[2],"NOT_CONVERGED");
+    assert.ok(await drafted.locator("#flatComparison .scroll").first().evaluate(t => t.scrollWidth <= t.clientWidth + 1),
+      "the current cut and its failure must be visible on a phone without horizontal scrolling");
+    assert.equal(await drafted.isDisabled("#foldGo"),true);
+    const worksheet=async (tab,name)=>{
+      const waiting=tab.waitForEvent("download");await tab.click("#saveMuslin");
+      const file=path.join(work,name+".html");await (await waiting).saveAs(file);
+      const sheet=await context.newPage();sheet.on("pageerror",e=>errors.push(String(e)));
+      await sheet.setViewportSize({width:390,height:844});
+      await sheet.goto(pathToFileURL(file).href);
+      assert.ok(await sheet.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      return sheet;
+    };
+    const sheet=await worksheet(drafted,"two-cuts");
+    const sleeve=sheet.locator("section").filter({hasText:"Sleeve length"}), readings=sleeve.locator("textarea");
+    const copy=await sheet.textContent("body");
+    assert.ok(copy.includes(baseline)&&copy.includes(await patternHash(drafted)));
+    assert.match(copy,/Vertical distance on sleeve.R from top to hem_f/);
+    assert.match(copy,/Ease 0 to 35 mm \(target 15 mm\)/);
+    assert.match(copy,/385 mm · ease 65 mm · 30 mm above limit/);
+    assert.doesNotMatch(copy,/fabric-measurements\/1|bootstrap.seed/);
+    await readings.first().fill("334,5\n333.5");
+    assert.match(await sleeve.textContent(),/n = 2 · range 333.5–334.5 mm · mean 334.0 mm · observed minus predicted -1 mm/);
+    assert.match(await sleeve.textContent(),/Observed change unavailable/);
+    await readings.last().fill("388\n386");
+    assert.match(await sleeve.textContent(),/observed minus predicted \+2 mm/);
+    assert.equal(await sleeve.locator(".change").textContent(),"Observed change +53 mm");
+    await sheet.fill("#notes","Synthetic <test> & instrument note");
+    await sheet.emulateMedia({media:"print"});
+    assert.equal(await sheet.isVisible("#written"),true);
+    assert.equal(await sheet.textContent("#written"),"Synthetic <test> & instrument note");
+    assert.equal(await readings.first().isVisible(),false);
+    assert.match(await sleeve.innerText(),/334,5 \/ 333.5/);
+    await sheet.emulateMedia({media:"screen"});
+    for(const invalid of ["0","-1","390\nwrong","Infinity"]){
+      await readings.last().fill(invalid);
+      assert.equal(await readings.last().getAttribute("aria-invalid"),"true");
+      assert.equal(await sleeve.locator(".change").textContent(),"Observed change unavailable");
+    }
+    await sheet.reload();assert.equal(await readings.last().inputValue(),"");await sheet.close();
+    console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");
+    await drafted.fill("#stature","96");await drafted.click("#go");await settled(drafted);
+    assert.match(await drafted.textContent("#flatComparison"),/measurements/);
+    assert.deepEqual(await flatRows(drafted),[]);
+    assert.equal(await drafted.isVisible("#saveMuslin"),false);
+    await drafted.click("#forgetFlat");await drafted.fill("#stature","92");
+    await drafted.fill("#style",JSON.stringify(style));
     await drafted.check('input[name="bodyMode"][value="tape"]');
     await drafted.waitForFunction(() => window.__lastFields?.program === "zouave_bolero");
     await drafted.fill('#tapeRows input[data-name="chest"]',"53");
@@ -122,17 +186,55 @@ async function directAlterations(browser, origin) {
     const bodyBefore = await drafted.evaluate(() => window.__lastRoundRequest.body);
     assert.equal(bodyBefore.nappies,false);assert.equal(await drafted.isChecked("#nappies"),true);
     const fieldsBefore = await drafted.$$eval("#tapeRows input", nodes => nodes.map(n=>n.dataset.name));
+    await drafted.click("#keepFlat");
     await drafted.selectOption("#alterOperation","move");await drafted.selectOption("#alterPiece","front");
     await drafted.selectOption("#alterVertex","side_hem");await drafted.fill("#alterDy","-1");
     await drafted.click("#alterApply");await settled(drafted);
+    const walked=(await flatRows(drafted)).find(r=>r[0].includes("side_R · A"));
+    assert.ok(walked && Number(walked[3])>0,"moving the side hem lengthens its walked seam");
+    await drafted.click("#undoAlter");await settled(drafted);
+    assert.equal((await flatRows(drafted)).find(r=>r[0].includes("side_R · A"))[3],"0");
+    await drafted.click("#forgetFlat");
+    assert.equal(await drafted.isVisible("#flatReference"),false);
+    assert.deepEqual(await flatRows(drafted),[]);
+    console.log("PASS flat cut comparison, failed sleeve, measurement mismatch, tape seam walk and undo without a model");
     assert.deepEqual(await drafted.evaluate(() => window.__lastRoundRequest.body),bodyBefore,"Adopting a draft preserves the complete live tape-body request");
     assert.deepEqual(await drafted.$$eval("#tapeRows input",nodes=>nodes.map(n=>n.dataset.name)),fieldsBefore);
     assert.equal(await drafted.isVisible("#nappyBox"),false);
     await drafted.close();
     console.log("PASS drafted garment alteration preserves tape fields and a previously hidden nappy preference");
+    const alteredFit=JSON.parse(fit);
+    alteredFit.points[0].label="</section><img src=x onerror=alert(1)>";
+    alteredFit.points.push({id:"missing",label:"No matching path",kind:"path",body:"chest",target_mm:[0,5,10]});
+    await upload(manual,"fitFile",JSON.stringify(alteredFit));await round(manual,pattern);
+    const single=await worksheet(manual,"one-cut");
+    assert.equal(await single.locator("img").count(),0);
+    assert.match(await single.textContent("h2"),/<img src=x/);
+    assert.match(await single.locator("section").last().textContent(),/UNMEASURABLE/);
+    assert.equal(await single.locator("section").last().locator("textarea").count(),0);
+    await single.close();
+    await manual.click("#keepFlat");
+    await upload(manual,"fitFile",fit);await round(manual,pattern);
+    assert.match(await manual.textContent("#flatComparison"),/fit targets/);
+    assert.equal(await manual.isVisible("#saveMuslin"),false);
+    await manual.click("#forgetFlat");
+    await manual.click("#keepFlat");
+    // Preserve the u64 and signed-zero probes in the source when changing just one seam.
+    const seam=JSON.stringify(input.pattern.seams[0]);
+    const changed=pattern.replace(seam,JSON.stringify({...input.pattern.seams[0],reverse:false}));
+    await round(manual,changed);
+    assert.match(await manual.textContent("#flatComparison"),/pieces or seams/);
+    assert.equal(await manual.isVisible("#saveMuslin"),false);
+    await manual.click("#forgetFlat");
+    await round(manual,pattern.replace('"meta":{','"meta":{"scale_status":"UNSCALED",'));
+    assert.equal(await manual.isVisible("#keepFlat"),false);
+    assert.equal(await manual.isVisible("#saveMuslin"),false);
+    console.log("PASS worksheet escapes labels, preserves unmeasurable points and refuses changed fit, seam and unscaled sources");
     const cases = [
       ["slash-spread",["--piece","front","--axis","x","--at","50","--add","2"],{alterPiece:"front",alterAxis:"x"},{alterAt:"50",alterAdd:"2"}],
       ["move",["--piece","front","--vertex","side_hem","--dx","0","--dy","-2"],{alterPiece:"front",alterVertex:"side_hem"},{alterDx:"0",alterDy:"-2"}],
+      ["move-control",["--piece","sleeve","--edge","cap_f","--control","1","--dx","2","--dy","0"],
+        {alterPiece:"sleeve",alterControl:JSON.stringify(["cap_f",1])},{alterControlDx:"2",alterControlDy:"0"}],
       ["true-seam",["--seam","side_R","--end","start"],{alterSeam:"side_R",alterEnd:"start"},{}],
       ["cap-ease",["--piece","sleeve","--seams","armhole_f_R,armhole_b_R","--target","1.06"],{alterPiece:"sleeve",alterCapSeams:["armhole_f_R","armhole_b_R"]},{alterRatio:"1.06"}],
       ["transfer-curve",["--from",path.join(work,"source.json")+":sleeve.R/cap_f","--to","front/armhole"],{alterPiece:"front",alterTargetEdge:"armhole",alterSourceInstance:"sleeve.R",alterSourceEdge:"cap_f"},{}],

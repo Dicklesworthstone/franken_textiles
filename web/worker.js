@@ -21,6 +21,22 @@ function clock() {
 self.ftxProgress = (line) => postMessage({ type: "foldProgress", request: foldRequest, text: line });
 
 const text = (bytes) => (bytes ? new TextDecoder().decode(bytes) : null);
+// The comparison keeps digests in the tab, never a second wearer's measurements or body report.
+async function flatIdentity(data, sources, validationBody) {
+  if (!globalThis.crypto?.subtle || !Array.isArray(data?.pieces) || data.meta?.scale_status === "UNSCALED") return null;
+  const hash = async value => {
+    const bytes = new TextEncoder().encode(value);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  };
+  const pieces = data.pieces.map(p => [p.id, p.role, p.cut?.qty, p.cut?.on_fold,
+    p.placement?.part, p.placement?.side, p.placement?.y0_landmark]);
+  const [pattern, fit, measurements, body, scope] = await Promise.all([
+    hash(sources.pattern), hash(sources.fit), hash(sources.measurements),
+    validationBody ? hash(validationBody) : null, hash(JSON.stringify([data.style, pieces, data.seams]))
+  ]);
+  return { pattern, basis: { "fit targets": fit, measurements, "flat-check body": body, "garment, pieces or seams": scope } };
+}
 // Python truthiness, as webapp.py's has_fold_up reads a placement: {} and [] are false
 const truthy = (v) => !(v === null || v === undefined || v === false || v === 0 || v === ""
   || (Array.isArray(v) && v.length === 0) || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0));
@@ -84,7 +100,7 @@ onmessage = async (ev) => {
       alterationRound = null;
       const { today, created } = clock();
       const requestText = typeof msg.req === "string" ? msg.req : JSON.stringify(msg.req);
-      let round;
+      let round, result, identity;
       if (msg.draftOnBody === true) {
         if (!body || msg.body !== bodyRequest) throw Error("Load the current body model before using it for pattern dimensions or flat checks.");
         if (msg.bodyFit != null && (typeof msg.bodyFit !== "string" || !msg.bodyFit.length || msg.bodyFit.length > 16 * 1024 * 1024)) {
@@ -128,9 +144,17 @@ onmessage = async (ev) => {
             alterationUnavailable = String(e.message || e);
           }
         }
-        return postMessage({ type: "result", request: msg.request, res, blobs, foldable,
-          bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable }, Object.values(blobs).map((b) => b.buffer));
+        result = { type: "result", request: msg.request, res, blobs, foldable,
+          bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable };
+        // Complete all shared state changes before yielding. A newer request may supersede this result.
+        if (roundSources && ["CONVERGED", "NOT_CONVERGED"].includes(res.basis?.flat)) {
+          const evidence = res.validation_body ? text(round.file("validation_body.json")) : null;
+          if (!res.validation_body || evidence) identity = flatIdentity(data, roundSources, evidence);
+        }
       } finally { round.free(); }
+      // Digest availability only controls comparison. The ordinary checked exports remain usable.
+      if (identity) result.flatIdentity = await identity.catch(() => null);
+      return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));
     }
     if (msg.type === "flatPreview") {
       if (!alterationRound || msg.round !== alterationRound.request) throw Error("The pattern changed; run a current round first.");

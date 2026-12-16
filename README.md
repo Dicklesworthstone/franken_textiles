@@ -330,7 +330,22 @@ new source files or changed inputs invalidate pending results and old exports. D
 accept patterns up to 4 MiB, 128 drafted pieces and 8192 drafted edges. Flat checks, measurement
 readiness and any subsequent drape retain their separate verdicts.
 
-To compare two cuts in the Pattern Workbench, fold a single-material garment and select
+To compare cuts **without a body model or a fold**, open the Pattern Workbench on localhost or
+HTTPS. After a scaled round, select **Keep this flat pattern to compare cuts** under **Finished
+measurements**. Alter the pattern or change a style dimension and check again. The table shows
+current minus reference for finished lengths, ease, both sides of each seam and their residuals.
+Out-of-band results stay visible even when unchanged. Keep the same garment, piece and seam
+definitions, saved fit contract, measurements and any selected flat-check body. A mismatch
+explains which inputs changed. Choose **Forget flat reference** to start over.
+
+For one cut or a matching pair, **Download muslin worksheet** saves a separate HTML file.
+Keep it with each round ZIP and labelled piece map. Open it offline to print a blank sheet or
+enter repeated finished-garment readings in millimetres, one per line. It shows the range, mean,
+observed minus predicted length and the change between cuts. Keep the worksheet private because
+it includes dimensions and ease. Save a PDF before reloading or closing the page to retain entries.
+These readings check construction. Assess fit separately on the wearer.
+
+To compare drapes, fold a single-material garment and select
 **Keep this fold to compare cuts**. Change the cut, run the checks and fold again. Keep the same
 fit contract, simulated pieces and seams, measurements, body, pose, material and fold settings.
 The comparison shows changes in flat dimensions and ease alongside simulated hem rise and band

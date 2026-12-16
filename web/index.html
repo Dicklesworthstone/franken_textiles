@@ -61,7 +61,20 @@ ul { margin: 6px 0 10px; padding-left: 20px; }
 .err { border-color: var(--bad); }
 details > summary { cursor: pointer; color: var(--accent); margin: 4px 0; }
 #status { min-height: 1.5em; }
-#traceImportNote { overflow-wrap: anywhere; }
+#traceImportNote, #flatReference, #flatComparison, #cutComparison { overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .cut-diff, .cut-diff tbody { display: block; }
+  .cut-diff tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cut-diff tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cut-diff th[scope=row] { grid-column: 1 / -1; background: var(--bg); margin-top: .65em; }
+  .cut-diff td { font-size: .875rem; }
+  .cut-diff td::before { color: var(--mut); font-weight: 500; display: block; font-size: .8rem; }
+  .cut-diff td:nth-of-type(1)::before { content: "Reference"; }
+  .cut-diff td:nth-of-type(2)::before { content: "Current"; }
+  .cut-diff td:last-child { grid-column: 1 / -1; font-weight: 600; }
+  .cut-diff td:last-child::before { content: "Change (mm) "; display: inline; }
+  .cut-diff td:last-child:empty { display: none; }
+}
 .hidden { display: none; }
 code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
 </style>
@@ -240,6 +253,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   </section>
 
   <p class="row"><button class="primary" id="go" disabled>Loading…</button><span id="status" class="mut"></span></p>
+  <p id="flatReference" hidden>Flat reference held in this tab for <b id="flatReferenceName"></b>.
+    <button id="forgetFlat" type="button">Forget flat reference</button></p>
   <p id="cutReference" hidden>Reference held in this tab for <b id="referenceName"></b>. Change the cut, check it and fold again.
     <button id="forgetCut" type="button">Forget reference</button></p>
 
@@ -254,6 +269,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <span class="mut">Open this round’s pattern, measurements and fit contract in the local Material Workbench. Bind materials there before running a consumer; body selection is separate.</span></p>
     <div class="sheet"><img id="resPreview" alt="the pattern pieces as exported (master SVG)"></div>
     <h2 style="margin-top:14px">Finished measurements</h2>
+    <button id="keepFlat" type="button" hidden>Keep this flat pattern to compare cuts</button>
+    <div id="muslinTools" hidden>
+      <button id="saveMuslin" type="button">Download muslin worksheet</button>
+      <small class="mut">Open this private HTML file offline or print it. It includes finished dimensions and ease.
+        Save the round ZIP and labelled piece map alongside it.</small>
+    </div>
+    <div id="flatComparison" aria-live="polite"></div>
     <div class="scroll"><table id="resPoints"></table></div>
     <details><summary>Seam walk and truing</summary><div class="scroll"><table id="resSeams"></table></div></details>
     <details><summary>Export checks</summary><div id="resChecks"></div></details>
@@ -1319,6 +1341,162 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   let foldUrls = [];
   let cutRound = null, currentCut = null, referenceCut = null;
+  let currentFlat = null, referenceFlat = null;
+  function dimensionRows(points) {
+    const rows = new Map();
+    for (const [i, p] of points.entries()) {
+      let label = p.label || p.id || "Point";
+      // The fit document fixes row order. Duplicate display labels must not overwrite any row.
+      while (rows.has("Finished · " + label)) label += " (" + (i + 1) + ")";
+      rows.set("Finished · " + label, [p.finished_mm, p.status, p.residual_mm]);
+      if (Number.isFinite(p.ease_mm)) rows.set("Flat ease · " + label, [p.ease_mm]);
+    }
+    return rows;
+  }
+  function flatSnapshot(msg) {
+    if (!cutRound || !msg.flatIdentity) return null;
+    const rows = dimensionRows(cutRound.points);
+    for (const [i, seam] of (msg.res.validation?.seams || []).entries()) {
+      const name = `Seam ${i + 1} · ${seam.seam ?? "unnamed"}`;
+      rows.set(name + " · A " + (seam.a ?? ""), [seam.len_a_mm]);
+      rows.set(name + " · B " + (seam.b ?? ""), [seam.len_b_mm]);
+      rows.set(name + " · residual", [seam.residual_mm, seam.status, null, seam.message]);
+    }
+    if (!rows.size) return null;
+    const checks = { "Flat check": cutRound.basis.flat, Measurements: cutRound.basis.measurements,
+      Exports: cutRound.basis.exports };
+    // The held cut needs the predictions only. Labels and measurement directions come from the matching current fit.
+    const points = cutRound.points.map(({finished_mm, ease_mm, status, residual_mm, message}) =>
+      ({finished_mm, ease_mm, status, residual_mm, message}));
+    return { title: cutRound.title, ...msg.flatIdentity, checks, rows, points };
+  }
+  function changedBasis(a, b) {
+    return Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
+  }
+  function showFlat() {
+    const a = referenceFlat, b = currentFlat, out = $("flatComparison");
+    $("flatReference").hidden = !a;
+    $("flatReferenceName").textContent = a ? a.title + " · " + a.pattern.slice(0, 12) : "";
+    $("keepFlat").hidden = !b || !!a;
+    const pair = a && b && a !== b;
+    $("muslinTools").hidden = !b?.points.length || !!(pair && changedBasis(a, b).length);
+    $("saveMuslin").textContent = pair ? "Download two-cut muslin worksheet" : "Download muslin worksheet";
+    out.replaceChildren();
+    if (!a || !b) return;
+    if (a === b) {
+      out.textContent = "Change the cut and check it again. No body model or fold is required.";
+      return;
+    }
+    compareCuts(a, b, out, "Flat cut comparison",
+      `Reference ${a.pattern.slice(0, 12)} → current ${b.pattern.slice(0, 12)}. Changes are current minus reference in mm. A positive seam residual means side A is longer than the target ratio allows. Check the seam walk for notch and truing details. Physical fit still needs a muslin.`);
+  }
+  $("keepFlat").onclick = () => { referenceFlat = currentFlat; showFlat(); };
+  $("forgetFlat").onclick = () => { referenceFlat = null; showFlat(); };
+
+  // This function travels with the worksheet. Only fixed code goes in its script element.
+  function muslinReadings() {
+    const signed = n => (n >= 0.05 ? "+" : "") + Number(n.toFixed(1)) + " mm";
+    function evaluate(group) {
+      const observed = Array.from(group.querySelectorAll("article"), item => {
+        const field = item.querySelector("textarea");
+        if (!field) return null;
+        const out = item.querySelector("output");
+        const lines = field.value.split("\n").map(line => line.trim()).filter(Boolean);
+        const readings = lines.map(line => Number(line.replace(",", ".")));
+        const invalid = lines.some((line, i) => !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(line)
+          || !Number.isFinite(readings[i]) || readings[i] <= 0);
+        field.setAttribute("aria-invalid", String(invalid));
+        out.className = lines.length ? "" : "blank";
+        if (invalid || !lines.length) {
+          out.textContent = invalid ? "Invalid reading. Enter one positive length per line in mm." : "No reading";
+          return null;
+        }
+        const mean = readings.reduce((m, v, i) => m + (v - m) / (i + 1), 0);
+        out.textContent = `Readings (mm) ${lines.join(" / ")} · n = ${lines.length} · range ${Math.min(...readings)}–${Math.max(...readings)} mm · mean ${mean.toFixed(1)} mm · observed minus predicted ${signed(mean - Number(field.dataset.mm))}`;
+        return mean;
+      });
+      const change = group.querySelector(".change");
+      if (change) {
+        change.textContent = observed.every(v => v !== null)
+          ? "Observed change " + signed(observed[1] - observed[0]) : "Observed change unavailable";
+        change.classList.toggle("empty", !!group.querySelector(".blank") && !group.querySelector("textarea[aria-invalid=true]"));
+      }
+    }
+    for (const group of document.querySelectorAll("section")) {
+      group.addEventListener("input", () => evaluate(group));
+      evaluate(group);
+    }
+    const notes = document.getElementById("notes"), copy = document.getElementById("written");
+    notes.oninput = () => { copy.textContent = notes.value; };
+    notes.oninput();
+    document.querySelector("button").onclick = () => window.print();
+  }
+  function pointMethod(point) {
+    const level = point.kind === "width" ? point.at_vertex ?? point.landmark : point.landmark;
+    const at = point.dy ? `${level}, offset ${point.dy} mm (+ up)` : level;
+    if (point.kind === "vertical") return `Vertical distance on ${point.instance} from ${point.from} to ${point.to}`;
+    if (point.kind === "width") return `Width of ${point.instance} at ${at}`;
+    if (point.kind === "girth" && Array.isArray(point.instances)) return `Sum widths at ${at} across ${point.instances.join(", ")}`;
+    if (point.kind === "path" && Array.isArray(point.refs)) return `Sum path lengths along ${point.refs.join(", ")}` +
+      (point.scale != null && point.scale !== 1 ? `, then multiply by ${point.scale}` : "");
+    return "See the fit contract for this point.";
+  }
+  $("saveMuslin").onclick = () => {
+    if ($("muslinTools").hidden || !currentFlat) return;
+    const cuts = referenceFlat && referenceFlat !== currentFlat ? [referenceFlat, currentFlat] : [currentFlat];
+    const names = cuts.length === 2 ? ["Reference", "Current"] : ["Current"];
+    const definitions = JSON.parse(cutRound.fit).points || [];
+    const identity = cuts.map((c, i) => `<p><b>${names[i]} · ${esc(c.title)}</b> <code>${c.pattern.slice(0, 12)}</code><br>
+      <span class="${c.checks["Flat check"] === "CONVERGED" ? "" : "flag"}">Flat check ${esc(c.checks["Flat check"])}</span> · Measurements ${esc(c.checks.Measurements)} · Exports ${esc(c.checks.Exports)}</p>`).join("");
+    const sources = cuts.map((c, i) => `${names[i]} pattern SHA-256 ${c.pattern}`).join("<br>");
+    const groups = cutRound.points.map((p, i) => {
+      const measures = cuts.map(c => c.points[i]);
+      const band = Array.isArray(p.target_mm) && p.target_mm.length === 3 && p.target_mm.every(Number.isFinite)
+        ? ` · Ease ${p.target_mm[0]} to ${p.target_mm[2]} mm (target ${p.target_mm[1]} mm)` : "";
+      const method = measures.some(m => Number.isFinite(m.finished_mm)) ? pointMethod(definitions[i] || {}) : "";
+      const cells = measures.map((m, j) => {
+        const title = `<b class="${m.status === "IN_BAND" ? "" : "flag"}">${names[j]} · ${esc(m.status)}</b>`;
+        if (!Number.isFinite(m.finished_mm)) return `<article>${title}<p>${esc(m.message || "Unavailable")}</p></article>`;
+        const miss = m.residual_mm ? ` · ${Math.abs(m.residual_mm)} mm ${m.residual_mm > 0 ? "above" : "below"} limit` : "";
+        return `<article>${title}<p>Predicted ${m.finished_mm} mm · ease ${esc(m.ease_mm)} mm${miss}</p>
+          <label>Finished readings (mm)<textarea aria-label="${esc(names[j] + " " + (p.label || p.id))} in mm" data-mm="${m.finished_mm}" maxlength="1024" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
+          <output aria-live="polite"></output></article>`;
+      }).join("");
+      const change = measures.length === 2 && measures.every(m => Number.isFinite(m.finished_mm))
+        ? `<p>Current minus reference · predicted change ${Number((p.finished_mm - measures[0].finished_mm).toFixed(1))} mm · <output class="change"></output></p>` : "";
+      return `<section><h2>${i + 1}. ${esc(p.label || p.id)} <code>${esc(p.id)}</code></h2>
+        <p>${esc(method + band)}</p>${p.note ? "<p>" + esc(p.note) + "</p>" : ""}<div>${cells}</div>${change}</section>`;
+    }).join("");
+    const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+      <title>Muslin worksheet · FrankenTextiles</title>
+      <style>body{margin:auto;padding:1rem;max-width:54rem;font:16px/1.45 system-ui;color:#243b35;overflow-wrap:anywhere}
+      h1,h2{font-family:Georgia,serif;margin:.7rem 0 .3rem}h2{font-size:1.25em}section,aside{break-inside:avoid;border-top:1px solid #68837b;margin-top:1rem}
+      code,footer{font:normal .8rem/1.4 monospace;color:#495f58}footer{margin-top:1rem}.flag{font-weight:700;color:#982e0a}
+      p{margin:.5rem 0}div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem}
+      article{padding:.8rem;background:#eff5ef}textarea,button{padding:.5rem;font:inherit}button{background:#24564a;color:white;border:0}
+      button,textarea{border:1px solid #658377;border-radius:.35rem}textarea{display:block;width:100%;box-sizing:border-box;margin:.35rem 0}
+      output{font-weight:600}article:has([aria-invalid=true]) output{color:#9c2600}
+      #written{display:none;white-space:pre-wrap}@media print{body{padding:0;font:10pt/1.23 system-ui}h1,h2,p{margin:2pt 0}section,aside{margin-top:5pt}
+      button,textarea,.screen{display:none}#written{display:block;min-height:4em}article{border:1px solid #888;padding:5pt}article output{display:block}
+      .blank{height:11mm;color:transparent;border-bottom:1px dotted #789}.change.empty{font-size:0}.change.empty::after{content:"Observed change __________ mm";font-size:10pt}
+      footer,code{font-size:8pt}footer{break-inside:avoid;margin-top:6pt}div{gap:6pt}}</style>
+      <h1>Muslin worksheet</h1><button>Print or save as PDF</button>
+      <p class="screen">Private working copy. Print before sewing. Save a PDF after measuring, before closing or reloading. Entries stay in this tab.</p>
+      ${identity}<p>Flat dimensions use ${currentFlat.basis["flat-check body"] ? "MODEL_FIT estimates" : currentFlat.checks.Measurements === "READY_REFERENCE" ? "a size chart" : "the round’s measurement records"}.</p>
+      <p>Mark the same points on the labelled pieces. Measure the finished garment laid flat without stretching it. Follow the seam line and exclude allowances.
+      Enter one length per line, repositioning between readings. A positive difference means the garment is longer or wider than predicted.
+      The printed status describes the flat pattern. Check fit separately on the wearer.</p>
+      ${groups}<aside><h2>Construction and wear observations</h2><label>Record the cloth, finish, instrument, uncertainty, missing readings and unexpected fit issues.
+      <textarea id="notes" rows="4" autocomplete="off" spellcheck="false"></textarea></label><p id="written"></p></aside>
+      <footer>${sources}<br>Fit contract SHA-256 ${currentFlat.basis["fit targets"]}</footer>
+      <script>(${muslinReadings.toString()})()<\/script></html>`;
+    const url = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url; link.download = "muslin-" + cuts.map(c => c.pattern.slice(0, 12)).join("-") + ".html";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   function foldEvidence(r) {
     const n = r.numerical, sc = r.self_contact;
     const quiet = n?.settled === true ? "settled" : n?.settled === false ? "not settled" : "unavailable";
@@ -1356,13 +1534,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       "Numerical settling": evidence.quiet, "Window drift": evidence.drift,
       "Body offset achieved / target": evidence.offset, "Self-contact": evidence.contact
     };
-    const rows = new Map();
-    for (const [i, p] of cutRound.points.entries()) {
-      let label = p.label || p.id || "Point";
-      if (rows.has("Finished · " + label)) label += " (" + (i + 1) + ")";
-      rows.set("Finished · " + label, [p.finished_mm, p.status, p.residual_mm]);
-      if (Number.isFinite(p.ease_mm)) rows.set("Flat ease · " + label, [p.ease_mm]);
-    }
+    const rows = dimensionRows(cutRound.points);
     for (const [id, mm] of Object.entries(r.hem_rise_mm || {})) rows.set("Hem rise · " + id, [mm]);
     if (Number.isFinite(r.hem_balance_mm)) rows.set("Front − back hem rise", [r.hem_balance_mm]);
     for (const [id, band] of Object.entries(r.bands || {})) rows.set("Band shift · " + id, [band.shift_mm]);
@@ -1379,32 +1551,36 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       out.textContent = "Reference held in this tab. Change the cut, check it and fold again.";
       return;
     }
-    const changed = Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
+    compareCuts(a, b, out, "Cut comparison",
+      "Same targets, body, material and fold settings. All lengths in mm. Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional. Check physical fit with a muslin.");
+  }
+  function compareCuts(a, b, out, heading, note) {
+    const changed = changedBasis(a, b);
     if (changed.length) {
       out.textContent = "Cuts cannot be compared. Restore the same " + changed.join(", ") + " or forget the reference.";
       return;
     }
-    const cell = ([mm, status, residual] = []) => {
+    const cell = ([mm, status, residual, message] = []) => {
       const value = Number.isFinite(mm) ? mm : "—";
-      if (!status || status === "IN_BAND") return value + (status ? " IN_BAND" : "");
+      if (!status || status === "IN_BAND" || status === "PASS") return value + (status ? " " + status : "");
       const miss = Number.isFinite(residual) && residual !== 0
         ? ` (${Math.abs(residual)} mm ${residual > 0 ? "above" : "below"} limit)` : "";
-      return `<strong class="FAIL">${value} ${esc(status)}${miss}</strong>`;
+      return `<strong class="FAIL">${value} ${esc(status)}${miss}${message ? " · " + esc(message) : ""}</strong>`;
     };
     const changes = [], unchanged = [];
     for (const k of new Set([...a.rows.keys(), ...b.rows.keys()])) {
       const before = a.rows.get(k), after = b.rows.get(k);
-      const diff = after?.[0] - before?.[0];
-      const delta = Number.isFinite(before?.[0]) && Number.isFinite(after?.[0]) && Number.isFinite(diff)
+      const diff = Number.isFinite(before?.[0]) && Number.isFinite(after?.[0]) ? after[0] - before[0] : NaN;
+      const delta = Number.isFinite(diff)
         ? (diff > 0 ? "+" : "") + Number(diff.toFixed(3)) : "—";
-      const ordinary = !before?.[1] || before[1] === "IN_BAND";
+      const ordinary = !before?.[1] || before[1] === "IN_BAND" || before[1] === "PASS";
       const rows = diff === 0 && ordinary && before[1] === after[1] ? unchanged : changes;
       rows.push(`<tr><th scope="row">${esc(k)}</th><td>${cell(before)}</td><td>${cell(after)}</td><td>${delta}</td></tr>`);
     }
-    const verdict = (key, value) => (key === "Drape gates" && value !== "none") || value === "NOT_CONVERGED"
+    const verdict = (key, value) => (key === "Drape gates" && value !== "none") || /^(NOT_READY|NOT_CONVERGED|FAIL|BLOCKED)/.test(value)
       ? `<strong class="FAIL">${esc(value)}</strong>` : esc(value ?? "—");
-    const table = '<div class="scroll"><table><tr><th>Check</th><th>Reference</th><th>Current</th><th>Change (mm)</th></tr>';
-    out.innerHTML = `<h3>Cut comparison</h3><p>Same targets, body, material and fold settings. All lengths in mm. Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional. Check physical fit with a muslin.</p>`
+    const table = '<div class="scroll"><table class="cut-diff"><tr><th>Check</th><th>Reference</th><th>Current</th><th>Change (mm)</th></tr>';
+    out.innerHTML = `<h3>${esc(heading)}</h3><p>${esc(note)}</p>`
       + table + Object.keys(a.checks).map(k => `<tr><th scope="row">${esc(k)}</th><td>${verdict(k,a.checks[k])}</td><td>${verdict(k,b.checks[k])}</td><td></td></tr>`).join("")
       + changes.join("") + "</table></div>"
       + (unchanged.length ? `<details><summary>Unchanged dimensions (${unchanged.length})</summary>${table}${unchanged.join("")}</table></div></details>` : "");
@@ -1489,6 +1665,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     materialTransfer = null;
   });
   window.addEventListener("pagehide", () => {
+    referenceFlat = null; showFlat();
     referenceCut = null; showCuts();
     materialSources = null;
     if (materialTransfer) materialTransfer.files = null;
@@ -1519,6 +1696,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("alterLabelPreviewDownload").classList.add("hidden");
   }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
+    currentFlat = null; showFlat();
     cutRound = null;
     alterationRequest = ++nextRequest; alterationBusy = false;
     if (keepAlteration !== true) {
@@ -1731,6 +1909,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       renderResult(msg.res, msg.blobs);
       cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis,
         fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [] } : null;
+      currentFlat = flatSnapshot(msg); showFlat();
       materialSources = msg.roundSources && !msg.res.errors && msg.res.zip &&
         ["pattern", "measurements", "fit"].every(id => typeof msg.roundSources[id] === "string")
         ? Object.fromEntries(["pattern", "measurements", "fit"].map(id =>
