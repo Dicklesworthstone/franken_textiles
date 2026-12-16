@@ -54,6 +54,12 @@ th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line
 .CONVERGED, .PASS, .IN_BAND, .READY, .READY_REFERENCE { color: var(--ok); }
 .NOT_CONVERGED, .BLOCKED, .FAIL, .LOW, .HIGH, .NOT_READY, .MEASUREMENTS_NOT_READY, .EXPORT_CHECKS_FAILED, .UNSCALED { color: var(--bad); }
 .WARN { color: var(--warn); }
+.walk { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.walk article { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.walk p { margin: .2rem 0; }
+.walk .ERROR { color: var(--bad); }
+.intervals { display: flex; flex-wrap: wrap; gap: .3rem; }
+.intervals span { padding: .2rem .5rem; background: var(--chip); border-radius: 4px; }
 .sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .sheet img { display: block; max-width: 100%; max-height: 65vh; width: auto; height: auto; margin: 0 auto; }   /* the whole layout */
 ul { margin: 6px 0 10px; padding-left: 20px; }
@@ -284,12 +290,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     </label>
     <div id="muslinTools" hidden>
       <button id="saveMuslin" type="button">Download muslin worksheet</button>
-      <small class="mut">Open this private HTML file offline or print it. It includes finished dimensions and ease.
+      <small class="mut">Open this private HTML file offline or print it. It includes the seam walk and any finished dimensions and ease.
         Save the round ZIP and labelled piece map alongside it.</small>
     </div>
     <div id="flatComparison" aria-live="polite"></div>
     <div class="scroll"><table id="resPoints"></table></div>
-    <details><summary>Seam walk and truing</summary><div class="scroll"><table id="resSeams"></table></div></details>
+    <details id="walkDetails"><summary>Seam walk and truing <span id="walkSummary"></span></summary>
+      <div id="resSeams" class="walk"></div></details>
     <details><summary>Export checks</summary><div id="resChecks"></div></details>
     <details><summary>Solved drafting values</summary><pre id="resSolved"></pre></details>
     <div>
@@ -671,10 +678,49 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const u = URL.createObjectURL(new Blob([bytes], { type: mime })); urls.push(u);
     return `<a href="${u}" download="${esc(name)}">${esc(label)}</a>`;
   }
-  function renderResult(res, blobs) {
+  function intervalName(i, count) {
+    return (i ? "notch " + i : "start") + " → " + (i + 1 === count ? "end" : "notch " + (i + 1));
+  }
+  function seamWalk(cuts, reverseB = []) {
+    const signed = value => Number.isFinite(value) ? (value > 0 ? "+" : "") + value + " mm" : "—";
+    function reading(s) {
+      const intervals = s.notch_segments_mm || [];
+      const details = intervals.map((mm, i) =>
+        `<span>${intervalName(i, intervals.length)} <b>${signed(mm)}</b></span>`).join("");
+      return `<b class="${esc(s.status)}">${esc(s.status)}</b>`
+        + (s.len_a_mm == null ? "" : ` · A ${s.len_a_mm} mm · B ${s.len_b_mm} mm · A/B ${s.ratio} (target ${esc(s.target_ratio)}) · residual ${signed(s.residual_mm)}`)
+        + (s.message ? `<br><strong>${esc(s.message)}</strong>` : "")
+        + (details ? `<span class="intervals">${details}</span>` : s.notch_match === "none" ? " · No interior notches" : "");
+    }
+    const current = cuts[cuts.length - 1], pair = cuts.length === 2;
+    const seams = (current.seams || []).map((s, i) => {
+      const direction = reverseB[i] == null ? "" : reverseB[i] ? " (reverse)" : " (forward)";
+      const source = s.a == null && pair ? cuts[0].seams[i] : s;
+      const sides = source.a == null ? "" : ` · A ${esc(source.a)} ↔ B ${esc(source.b)}${direction}`;
+      const after = reading(s), before = pair && reading(cuts[0].seams[i]);
+      return `<article><b>${i + 1}. ${esc(s.seam ?? "Unnamed seam")}</b>${sides}`
+        + (pair && before !== after
+          ? `<p>Reference · ${before}</p><p>Current · ${after}</p>`
+          : `<p>${pair ? "Both · " : ""}${after}</p>`) + "</article>";
+    }).join("");
+    const corners = cuts.map((cut, i) => {
+      const rows = cut.truing || [];
+      if (!rows.length) return "";
+      const failed = rows.filter(t => t.status !== "PASS");
+      return `<h3>${pair ? (i ? "Current · " : "Reference · ") : ""}Truing · ${rows.length} corners checked</h3>`
+        + (failed.length ? failed.map(t => `<article><b class="${esc(t.status)}">${esc(t.status)}</b> · ${esc(t.seam)} ${esc(t.end)}
+          · ${esc(t.at)} · ${esc(t.line)} · ${t.angle_sum_deg}°<p>${esc(t.message)}</p></article>`).join("") : "<p>All checked corners passed.</p>");
+    }).join("");
+    if (!seams && !corners) return "<p>No seams or corners checked.</p>";
+    return `<p>Walk the seam lines without allowances. Follow A in edge order and B in the direction shown.
+      Match the ends and each numbered notch. A positive residual means extra length on A after allowing for the ratio.
+      A zero total can hide misplaced ease between notches.</p>${seams}${corners}`;
+  }
+  function renderResult(res, blobs, reverseB) {
     urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
     $("errorBox").classList.add("hidden");
     $("results").classList.remove("hidden");
+    $("walkDetails").hidden = !!res.errors;
     if (res.errors) {
       $("resDraftBody").hidden = true;
       $("resTitle").textContent = "The pattern file has structure errors";
@@ -728,10 +774,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           <td data-column="Finished">${p.finished_mm ?? "—"}</td><td data-column="Ease">${p.ease_mm ?? "—"}</td>
           <td data-column="Target">${target}</td><td class="${esc(p.status)}">${esc(p.status)}${p.message ? " · " + esc(p.message) : ""}</td></tr>`;
       }).join("") + '<tr><td colspan="6"><small class="mut">Lengths in mm. Ease = finished − body. Target = min / nominal / max.</small></td></tr>';
-    $("resSeams").innerHTML = "<tr><th>Seam</th><th>a mm</th><th>b mm</th><th>ratio</th><th>target</th><th></th></tr>" +
-      (v.seams || []).map((s) => `<tr><td>${esc(s.seam)}</td><td>${s.len_a_mm ?? ""}</td><td>${s.len_b_mm ?? ""}</td><td>${s.ratio ?? ""}</td>
-        <td>${esc(s.target_ratio)}</td><td class="${esc(s.status)}">${esc(s.status)}</td></tr>`).join("") +
-      (v.truing || []).filter((t) => t.status !== "PASS").map((t) => `<tr><td colspan="5">truing ${esc(t.seam)} ${esc(t.end)}: ${t.angle_sum_deg}° ${esc(t.message)}</td><td class="${esc(t.status)}">${esc(t.status)}</td></tr>`).join("");
+    const issues = [...(v.seams || []), ...(v.truing || [])].filter(row => row.status !== "PASS");
+    $("walkSummary").textContent = issues.length ? " · " + issues.length + " to review" : "";
+    $("walkDetails").open = issues.length > 0;
+    $("resSeams").innerHTML = seamWalk([v], reverseB);
     const ex = res.exports;
     $("resChecks").innerHTML = ex ? `<p class="${ex.pass ? "PASS" : "FAIL"}">${esc(ex.checks)}</p>` +
       (ex.failures.length || ex.skipped.length ? "<ul>" + ex.failures.concat(ex.skipped).map((f) => `<li>${esc(f)}</li>`).join("") + "</ul>" : "") : "<p>not run</p>";
@@ -1379,13 +1425,17 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       rows.set(name + " · A " + (seam.a ?? ""), [seam.len_a_mm]);
       rows.set(name + " · B " + (seam.b ?? ""), [seam.len_b_mm]);
       rows.set(name + " · residual", [seam.residual_mm, seam.status, null, seam.message]);
+      // Different notch counts partition the seam differently. Never subtract unlike intervals.
+      const intervals = seam.notch_segments_mm || [];
+      intervals.forEach((mm, j) => rows.set(
+        name + " · " + intervalName(j, intervals.length) + " (" + (j + 1) + "/" + intervals.length + ")", [mm]));
     }
     if (!rows.size) return null;
     const checks = { "Flat check": basis.flat, Measurements: basis.measurements, Exports: basis.exports };
     // The held cut needs the predictions only. Labels and measurement directions come from the matching current fit.
     const points = (validation.points || []).map(({finished_mm, ease_mm, status, residual_mm, message}) =>
       ({finished_mm, ease_mm, status, residual_mm, message}));
-    return { title, ...msg.flatIdentity, checks, rows, points };
+    return { title, ...msg.flatIdentity, checks, rows, points, seams: validation.seams, truing: validation.truing };
   }
   function changedBasis(a, b) {
     return Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
@@ -1396,7 +1446,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("flatReferenceName").textContent = a ? a.title + " · " + a.pattern.slice(0, 12) : "";
     $("compareSavedBox").hidden = $("keepFlat").hidden = !b || !!a;
     const pair = a && b && a !== b;
-    $("muslinTools").hidden = !b?.points.length || !!(pair && changedBasis(a, b).length);
+    $("muslinTools").hidden = !(b?.points.length || b?.seams?.length) || !!(pair && changedBasis(a, b).length);
     $("saveMuslin").textContent = pair ? "Download two-cut muslin worksheet" : "Download muslin worksheet";
     out.replaceChildren();
     if (!a || !b) return;
@@ -1405,7 +1455,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       return;
     }
     compareCuts(a, b, out, "Flat cut comparison",
-      `Reference ${a.pattern.slice(0, 12)} → current ${b.pattern.slice(0, 12)}. Changes are current minus reference in mm. A positive seam residual means side A is longer than the target ratio allows. Check the seam walk for notch and truing details. Physical fit still needs a muslin.`);
+      `Reference ${a.pattern.slice(0, 12)} → current ${b.pattern.slice(0, 12)}. Changes are current minus reference in mm. Notch rows compare residuals in walk order. A positive residual means extra length on A after allowing for the ratio. Physical fit still needs a muslin.`);
   }
   $("keepFlat").onclick = () => { cancelSavedRead(); referenceFlat = currentFlat; showFlat(); };
   $("forgetFlat").onclick = () => { referenceFlat = null; showFlat(); };
@@ -1484,6 +1534,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       return `<section><h2>${i + 1}. ${esc(p.label || p.id)} <code>${esc(p.id)}</code></h2>
         <p>${esc(method + band)}</p>${p.note ? "<p>" + esc(p.note) + "</p>" : ""}<div>${cells}</div>${change}</section>`;
     }).join("");
+    const walk = currentFlat.seams?.length || currentFlat.truing?.length
+      ? `<main><h2>Seam walk · ${cuts.map((c,i) => names[i] + " " + c.pattern.slice(0,12)).join(" · ")}</h2>${seamWalk(cuts, cutRound.reverseB)}</main>` : "";
     const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
       <title>Muslin worksheet · FrankenTextiles</title>
@@ -1494,7 +1546,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       article{padding:.8rem;background:#eff5ef}textarea,button{padding:.5rem;font:inherit}button{background:#24564a;color:white;border:0}
       button,textarea{border:1px solid #658377;border-radius:.35rem}textarea{display:block;width:100%;box-sizing:border-box;margin:.35rem 0}
       output{font-weight:600}article:has([aria-invalid=true]) output{color:#9c2600}
+      main article{background:white;border-top:1px solid #68837b;break-inside:avoid;padding:.45rem 0}
+      main h3{margin:.6em 0 0;break-after:avoid}.intervals{display:flex;gap:1em;flex-wrap:wrap}.FAIL,.ERROR,.WARN{color:#982e0a}
       #written{display:none;white-space:pre-wrap}@media print{body{padding:0;font:10pt/1.23 system-ui}h1,h2,p{margin:2pt 0}section,aside{margin-top:5pt}
+      main{break-before:page}main article{padding:3pt 0;border-width:1px 0 0}
       button,textarea,.screen{display:none}#written{display:block;min-height:4em}article{border:1px solid #888;padding:5pt}article output{display:block}
       .blank{height:11mm;color:transparent;border-bottom:1px dotted #789}.change.empty{font-size:0}.change.empty::after{content:"Observed change __________ mm";font-size:10pt}
       footer,code{font-size:8pt}footer{break-inside:avoid;margin-top:6pt}div{gap:6pt}}</style>
@@ -1507,7 +1562,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       ${groups}<aside><h2>Construction and wear observations</h2><label>Record the cloth, finish, instrument, uncertainty, missing readings and unexpected fit issues.
       <textarea id="notes" rows="4" autocomplete="off" spellcheck="false"></textarea></label><p id="written"></p></aside>
       <footer>${sources}<br>Fit contract SHA-256 ${currentFlat.basis["fit targets"]}</footer>
-      <script>(${muslinReadings.toString()})()<\/script></html>`;
+      ${walk}<script>(${muslinReadings.toString()})()<\/script></html>`;
     const url = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
     const link = document.createElement("a");
     link.href = url; link.download = "muslin-" + cuts.map(c => c.pattern.slice(0, 12)).join("-") + ".html";
@@ -1989,9 +2044,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     else if (msg.type === "result") {
       $("go").disabled = false; status("Done.");
-      renderResult(msg.res, msg.blobs);
+      renderResult(msg.res, msg.blobs, msg.reverseB);
       cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis,
-        fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [] } : null;
+        fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [], reverseB: msg.reverseB } : null;
       currentFlat = flatSnapshot(msg); showFlat();
       materialSources = msg.roundSources && !msg.res.errors && msg.res.zip &&
         ["pattern", "measurements", "fit"].every(id => typeof msg.roundSources[id] === "string")

@@ -298,10 +298,36 @@ async function directAlterations(browser, origin) {
     assert.equal(await manual.isVisible("#saveMuslin"),false);
     await manual.click("#forgetFlat");
     await manual.click("#keepFlat");
+    // An unchanged total can conceal opposite errors on either side of a notch (spec 01 §9.1).
+    const cap=JSON.parse(pattern).pieces.find(p=>p.id==="sleeve").notches[0];
+    await manual.setViewportSize({width:390,height:844});
+    await round(manual,pattern.replace(JSON.stringify(cap),JSON.stringify({...cap,s:0.25})));
+    const walk=tab=>tab.locator("article").filter({hasText:"armhole_f_R"}).first();
+    assert.equal(await manual.isVisible("#resSeams"),true);
+    assert.match(await walk(manual).textContent(),/A sleeve\.R\/cap_f ↔ B front\.R\/armhole \(reverse\)/);
+    assert.match(await walk(manual).textContent(),/FAIL .*residual 0 mm.*ease is not where the notches say it is/);
+    const intervals=["start → notch 1 -26.6 mm","notch 1 → end +26.6 mm"];
+    assert.deepEqual(await walk(manual).locator(".intervals span").allTextContents(),intervals);
+    assert.ok(await manual.$eval("#resSeams",el=>el.scrollWidth<=el.clientWidth+1));
+    const changes=(await flatRows(manual)).filter(r=>r[0].includes("armhole_f_R")&&r[0].includes("→"));
+    assert.deepEqual(changes.map(r=>r.slice(1)),[["0","-26.6","-26.6"],["0","26.6","+26.6"]]);
+    const walkedSheet=await worksheet(manual,"notches");
+    await walkedSheet.emulateMedia({media:"print"});
+    assert.match(await walk(walkedSheet).innerText(),/Reference · PASS[\s\S]*Current · FAIL/);
+    assert.deepEqual(await walk(walkedSheet).locator(".intervals").last().locator("span").allTextContents(),intervals);
+    await walkedSheet.close();
+    await round(manual,pattern.replace(JSON.stringify(cap),
+      JSON.stringify(cap)+","+JSON.stringify({...cap,id:"extra",s:0.8})));
+    assert.match(await walk(manual).innerText(),/WARN[\s\S]*count-mismatch 2:1[\s\S]*unchecked/);
+    assert.equal(await walk(manual).locator(".intervals").count(),0);
+    assert.deepEqual((await flatRows(manual)).filter(r=>r[0].includes("armhole_f_R")&&r[0].includes("→"))
+      .map(r=>r.slice(1)),[["0","—","—"],["0","—","—"]]);
+    console.log("PASS paired seam walk exposes misplaced ease with zero total and leaves unmatched intervals unchecked");
     // Preserve the u64 and signed-zero probes in the source when changing just one seam.
     const seam=JSON.stringify(input.pattern.seams[0]);
     const changed=pattern.replace(seam,JSON.stringify({...input.pattern.seams[0],reverse:false}));
     await round(manual,changed);
+    assert.match(await manual.textContent("#resSeams"),/B back\/side\.R \(forward\)/);
     assert.match(await manual.textContent("#flatComparison"),/pieces or seams/);
     assert.equal(await manual.isVisible("#saveMuslin"),false);
     await manual.click("#forgetFlat");

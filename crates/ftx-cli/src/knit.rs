@@ -2794,11 +2794,11 @@ fn cmd_knit_poincloux(args: &Args) -> Result<(Value, i32, String), Refusal> {
 }
 
 fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
-    known_options(args, "knit import-rve", &["out"])?;
+    known_options(args, "knit import-rve", &["out", "card-sha256"])?;
     no_extra_positional(
         args,
         3,
-        "ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]",
+        "ftx knit import-rve RVE_CARD.json [--card-sha256 HEX] [--out NEW_FILE.json] [--json]",
     )?;
     let out_target = args
         .options
@@ -2807,6 +2807,16 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
         .transpose()?;
     let card_path = PathBuf::from(&args.positional[2]);
     let txt = read_utf8(&card_path, "offline fs-homog RVE knit card")?;
+    // Pin the exact file being parsed. The solve digest inside it is only a source citation.
+    let card_sha256 = sha256_hex(txt.as_bytes());
+    let expected = args.options.get("card-sha256");
+    if expected.is_some_and(|digest| digest != &card_sha256) {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            format!("RVE card differs from --card-sha256 (read {card_sha256})"),
+        )
+        .repair("select the original card and its independently recorded lowercase SHA-256"));
+    }
     let (card, material) = import_rve_card_json(&txt)?;
     let material_bytes = serde_json::to_vec_pretty(&material)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
@@ -2844,6 +2854,9 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "name": material.name,
         "evidence": card.evidence,
         "rve_claim_basis": rve_claim_basis,
+        "card_sha256": card_sha256,
+        "card_sha256_verified": expected.is_some(),
+        "mechanics_readiness_promoted": false,
         "hill_mandel_residual": card.hill_mandel_residual,
         "frankensim_rve_sha256": card.frankensim_rve_sha256,
         "material_sha256": material_sha256,
@@ -2865,7 +2878,16 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
             card.id, card.evidence, rve_claim_basis, card.hill_mandel_residual
         ),
     };
-    Ok((result, 0, text))
+    let verification = if expected.is_some() {
+        "verified"
+    } else {
+        "unpinned"
+    };
+    Ok((
+        result,
+        0,
+        format!("{text}\nCard SHA-256 {card_sha256} ({verification})"),
+    ))
 }
 
 fn validate_dye_qualification_for_plan(
@@ -5849,6 +5871,10 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(res["id"], "rve-cli-jersey-7e");
         assert_eq!(res["rve_claim_basis"], "MODEL_FIT_ESTIMATE_ONLY");
+        assert_eq!(res["mechanics_readiness_promoted"], false);
+        assert_eq!(res["card_sha256_verified"], false);
+        let digest = sha256_hex(&std::fs::read(&card_path).unwrap());
+        assert_eq!(res["card_sha256"], digest);
         assert_eq!(res["hardware_execution_authorized"], false);
         assert_eq!(res["physical_knitting_validated"], false);
         assert_eq!(res["fit_claimed"], false);
@@ -5862,6 +5888,39 @@ mod tests {
 
         // Create-only output must refuse overwriting an existing material JSON.
         assert_eq!(cmd_knit(&args).unwrap_err().code, RefusalCode::Io);
+
+        let pinned = |path: &std::path::Path, out: &std::path::Path| {
+            let args = parse(
+                &[
+                    "knit",
+                    "import-rve",
+                    path.to_str().unwrap(),
+                    "--card-sha256",
+                    &digest,
+                    "--out",
+                    out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            cmd_knit(&args)
+        };
+        let verified = root.join("verified.json");
+        let (checked, _, _) = pinned(&card_path, &verified).unwrap();
+        assert_eq!(checked["card_sha256_verified"], true);
+        assert_eq!(
+            std::fs::read(verified).unwrap(),
+            std::fs::read(out_mat).unwrap()
+        );
+        let changed = root.join("changed.json");
+        let refused = root.join("refused.json");
+        card.frankensim_rve_sha256 = "3".repeat(64);
+        std::fs::write(&changed, serde_json::to_vec_pretty(&card).unwrap()).unwrap();
+        assert_eq!(
+            pinned(&changed, &refused).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        assert!(!refused.exists());
 
         // Unverified Evidence::Measured without coupon_provenance must refuse fail-closed.
         card.evidence = Evidence::Measured;

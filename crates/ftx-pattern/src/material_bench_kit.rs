@@ -99,7 +99,7 @@ fn check_no_pii(field: &str, value: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn check_iso_date(field: &str, date: &str) -> Result<(), Refusal> {
+pub(crate) fn check_iso_date(field: &str, date: &str) -> Result<(), Refusal> {
     let b = date.as_bytes();
     let ok = b.len() == 10
         && b[4] == b'-'

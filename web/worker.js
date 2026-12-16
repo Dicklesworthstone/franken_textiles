@@ -246,6 +246,10 @@ onmessage = async (ev) => {
         }
         result = { type: "result", request: msg.request, res, blobs, foldable,
           bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable };
+        // Validation walks the authored seams in order. Only side B can reverse (spec 01 §8.4).
+        if (!reference && Array.isArray(data?.seams)) {
+          result.reverseB = data.seams.map(s => s.reverse === undefined || truthy(s.reverse));
+        }
         // Complete all shared state changes before yielding. A newer request may supersede this result.
         if (roundSources && ["CONVERGED", "NOT_CONVERGED"].includes(res.basis?.flat)) {
           const evidence = res.validation_body ? text(round.file("validation_body.json")) : null;

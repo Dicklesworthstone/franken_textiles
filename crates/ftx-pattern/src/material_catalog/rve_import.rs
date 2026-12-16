@@ -1,21 +1,18 @@
 //! Offline periodic RVE homogenized knit card importer (`FTX-K10`).
 //!
-//! Imports serialized `fs-homog` (`ftx-knit-rve-card/1`) coupled knit membrane, asymmetric
+//! Imports serialized `ftx-knit-rve-card/1` coupled knit membrane, asymmetric
 //! bending, optional hysteresis, and pore-visibility cards into [`crate::materials::Material`]
 //! strictly tagged [`Evidence::Estimate`] (`MODEL_FIT`).
 //!
-//! Honesty boundary:
-//! - An offline RVE simulation card can NEVER claim [`Evidence::Measured`] or
-//!   [`Evidence::Published`] on import without separate physical coupon provenance.
-//! - Promoting a card to [`Evidence::Measured`] requires an explicit [`CouponProvenance`]
-//!   witness (specimen ID, operator/lab, test method, ISO date, and 64-hex coupon digest); even
-//!   then, unobserved pore/bending properties remain explicitly tagged [`Evidence::Estimate`].
+//! A coupon citation can accompany the simulation. This format carries no raw
+//! observations or independent comparison of any constitutive block to them.
 
 use std::collections::BTreeMap;
 
 use ftx_core::{Refusal, RefusalCode};
 use serde::{Deserialize, Serialize};
 
+use crate::material_bench_kit::check_iso_date;
 use crate::material_knit::{
     KnitBendingParameters, KnitHysteresisParameters, KnitLaw, KnitMembraneParameters, KnitResponse,
     MODEL as KNIT_RESPONSE_MODEL,
@@ -28,8 +25,7 @@ pub const RVE_CARD_SCHEMA: &str = "ftx-knit-rve-card/1";
 /// Maximum admissible generalized Hill–Mandel consistency residual for an imported RVE card.
 pub const MAX_HILL_MANDEL_RESIDUAL: f64 = 1e-5;
 
-/// Optional physical coupon provenance witness required to promote an equilibrium law beyond
-/// [`Evidence::Estimate`].
+/// Optional reference to a separate physical coupon dataset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CouponProvenance {
@@ -51,6 +47,7 @@ impl CouponProvenance {
     /// # Errors
     /// [`RefusalCode::VerificationMismatch`] if any required provenance field is empty or
     /// `coupon_sha256` is not a 64-character lowercase hexadecimal digest.
+    /// An invalid measurement date is refused by the shared bench calendar check.
     pub fn validate(&self) -> Result<(), Refusal> {
         if self.specimen_id.trim().is_empty()
             || self.lab_or_operator.trim().is_empty()
@@ -62,13 +59,13 @@ impl CouponProvenance {
                 RefusalCode::VerificationMismatch,
                 "physical coupon provenance requires non-empty specimen_id, lab_or_operator, test_method, measured_on, and 64-hex coupon_sha256",
             )
-            .repair("keep evidence as Evidence::Estimate for unverified offline RVE cards, or supply a complete physical coupon provenance record"));
+            .repair("supply a complete coupon reference or omit coupon_provenance"));
         }
-        Ok(())
+        check_iso_date("coupon_provenance.measured_on", &self.measured_on)
     }
 }
 
-/// Offline periodic RVE homogenized knit surrogate card emitted by `fs-homog`.
+/// Offline periodic RVE homogenized knit surrogate in the FrankenTextiles exchange format.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RveKnitCard {
@@ -81,7 +78,7 @@ pub struct RveKnitCard {
     pub name: Option<String>,
     /// Provenance digest of the upstream `fs-homog` RVE solve.
     pub frankensim_rve_sha256: String,
-    /// Optional ISO-8601 date of the offline RVE run.
+    /// ISO-8601 source date. An undated card can be decoded but cannot be admitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessed_on: Option<String>,
     /// Optional explicit specimen label (defaults to `rve:<id>`).
@@ -90,8 +87,7 @@ pub struct RveKnitCard {
     /// Optional conditioning label (defaults to `"periodic_rve_simulation"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conditioning: Option<String>,
-    /// Claimed evidence basis; must be [`Evidence::Estimate`] unless valid [`Self::coupon_provenance`]
-    /// accompanies physical measurements.
+    /// Must be [`Evidence::Estimate`], including when a coupon is referenced.
     pub evidence: Evidence,
     /// Generalized dissipative Hill–Mandel consistency residual (`0 <= r <= 1e-5`).
     pub hill_mandel_residual: f64,
@@ -123,8 +119,8 @@ fn is_hex_sha256(s: &str) -> bool {
 }
 
 impl RveKnitCard {
-    /// Parses and validates an `fs-homog` RVE card from JSON, failing closed on unknown fields,
-    /// unverified `Measured` claims, Hill–Mandel failure, or unstable constitutive parameters.
+    /// Parses a knit RVE card, refusing unknown fields, non-estimate evidence,
+    /// Hill–Mandel failure, or unstable constitutive parameters.
     ///
     /// # Errors
     /// [`RefusalCode::InvalidDocument`], [`RefusalCode::VerificationMismatch`],
@@ -168,31 +164,21 @@ impl RveKnitCard {
                 "RVE knit card requires a 64-character lowercase hexadecimal frankensim_rve_sha256 provenance digest",
             ));
         }
-        match self.evidence {
-            Evidence::Estimate => {
-                if let Some(coupon) = &self.coupon_provenance {
-                    coupon.validate()?;
-                }
-            }
-            Evidence::Measured => {
-                let Some(coupon) = &self.coupon_provenance else {
-                    return Err(Refusal::new(
-                        RefusalCode::VerificationMismatch,
-                        "offline fs-homog RVE card cannot claim Evidence::Measured without physical coupon provenance",
-                    )
-                    .repair("set evidence to \"estimate\" (MODEL_FIT) until verified on a physical knitted coupon")
-                    .repair("attach a complete coupon_provenance record from physical biaxial/bending tests"));
-                };
-                coupon.validate()?;
-            }
-            Evidence::Published => {
-                return Err(Refusal::new(
-                    RefusalCode::VerificationMismatch,
-                    "offline fs-homog RVE card must be tagged Evidence::Estimate (not Published)",
-                )
-                .repair("set evidence to \"estimate\" for RVE-homogenized cards"));
-            }
+        if self.evidence != Evidence::Estimate {
+            return Err(Refusal::new(
+                RefusalCode::VerificationMismatch,
+                "offline RVE laws require estimate evidence even with a physical coupon reference",
+            )
+            .repair("set evidence to \"estimate\" for the simulated laws")
+            .repair("qualify measured laws separately from the physical coupon observations"));
         }
+        if let Some(coupon) = &self.coupon_provenance {
+            coupon.validate()?;
+        }
+        check_iso_date(
+            "accessed_on",
+            self.accessed_on.as_deref().unwrap_or_default(),
+        )?;
         Refusal::finite("hill_mandel_residual", self.hill_mandel_residual)?;
         if self.hill_mandel_residual < 0.0 || self.hill_mandel_residual > MAX_HILL_MANDEL_RESIDUAL {
             return Err(Refusal::new(
@@ -255,9 +241,7 @@ impl RveKnitCard {
     /// Converts this validated RVE card into a source-bearing [`Material`] record admitted by
     /// `ftx-pattern`.
     ///
-    /// All RVE-derived constitutive blocks are stamped strictly [`Evidence::Estimate`] unless a
-    /// verified [`CouponProvenance`] backs the card; optical pore estimates ALWAYS remain
-    /// [`Evidence::Estimate`].
+    /// All constitutive blocks and properties retain their simulation source and [`Evidence::Estimate`].
     ///
     /// # Errors
     /// Propagates validation or material-compilation refusals.
@@ -275,29 +259,21 @@ impl RveKnitCard {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("periodic_rve_simulation")
             .to_string();
-        let accessed_on = self
-            .accessed_on
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("2026-11-28")
-            .to_string();
-
         let mut sources = BTreeMap::new();
         sources.insert(
             source_key.clone(),
             Source {
                 reference: format!("frankensim://fs-homog/{}", self.frankensim_rve_sha256),
-                accessed_on: accessed_on.clone(),
+                accessed_on: self.accessed_on.clone().unwrap_or_default(),
                 note: format!(
                     "Offline periodic RVE homogenization card ({RVE_CARD_SCHEMA}); Hill-Mandel residual={:.3e}; MODEL_FIT estimate until verified on physical coupon",
                     self.hill_mandel_residual
                 ),
             },
         );
-        let law_source_key = if let Some(coupon) = &self.coupon_provenance {
-            let key = "physical_coupon".to_string();
+        if let Some(coupon) = &self.coupon_provenance {
             sources.insert(
-                key.clone(),
+                "physical_coupon".to_string(),
                 Source {
                     reference: format!("coupon://{}", coupon.coupon_sha256),
                     accessed_on: coupon.measured_on.clone(),
@@ -307,14 +283,7 @@ impl RveKnitCard {
                     ),
                 },
             );
-            if self.evidence == Evidence::Measured {
-                key
-            } else {
-                source_key.clone()
-            }
-        } else {
-            source_key.clone()
-        };
+        }
 
         let mut conditions = BTreeMap::new();
         conditions.insert("specimen".to_string(), specimen);
@@ -328,25 +297,24 @@ impl RveKnitCard {
             self.frankensim_rve_sha256.clone(),
         );
 
-        let law_evidence = self.evidence;
         let membrane_law = KnitLaw {
             parameters: self.membrane,
-            source: law_source_key.clone(),
-            evidence: law_evidence,
+            source: source_key.clone(),
+            evidence: Evidence::Estimate,
             method: "fs-homog periodic RVE biaxial/shear sweep".to_string(),
             conditions: conditions.clone(),
         };
         let bending_law = self.bending.map(|b| KnitLaw {
             parameters: b,
-            source: law_source_key.clone(),
-            evidence: law_evidence,
+            source: source_key.clone(),
+            evidence: Evidence::Estimate,
             method: "fs-homog SE(3) cylindrical RVE bending sweep".to_string(),
             conditions: conditions.clone(),
         });
         let hysteresis_law = self.hysteresis.as_ref().map(|h| KnitLaw {
             parameters: h.clone(),
-            source: law_source_key.clone(),
-            evidence: law_evidence,
+            source: source_key.clone(),
+            evidence: Evidence::Estimate,
             method: "fs-homog cyclic frictional RVE Prandtl-Ishlinskii fit".to_string(),
             conditions: conditions.clone(),
         });
@@ -363,11 +331,7 @@ impl RveKnitCard {
         );
         structure.insert(
             "rve_claim_basis".to_string(),
-            if self.evidence == Evidence::Measured {
-                "COUPON_VERIFIED_RVE".to_string()
-            } else {
-                "MODEL_FIT_ESTIMATE_ONLY".to_string()
-            },
+            "MODEL_FIT_ESTIMATE_ONLY".to_string(),
         );
         structure.insert(
             "rest_pore_fraction".to_string(),
@@ -572,9 +536,21 @@ mod tests {
     }
 
     #[test]
-    fn admits_measured_only_with_complete_coupon_provenance_while_keeping_pore_estimate() {
+    fn source_needs_a_real_calendar_date() {
         let mut card = sample_estimate_card();
-        card.evidence = Evidence::Measured;
+        for date in [None, Some(""), Some("2026-02-29"), Some("2026-04-31")] {
+            card.accessed_on = date.map(str::to_string);
+            let err = card.to_material().unwrap_err();
+            assert!(err.message.contains("accessed_on"));
+        }
+        card.accessed_on = Some("2024-02-29".into());
+        let mat = card.to_material().unwrap();
+        assert_eq!(mat.sources["fs_homog_rve"].accessed_on, "2024-02-29");
+    }
+
+    #[test]
+    fn coupon_reference_cannot_promote_any_simulated_law() {
+        let mut card = sample_estimate_card();
         card.coupon_provenance = Some(CouponProvenance {
             specimen_id: "merino-7e-coupon-04".to_string(),
             lab_or_operator: "local-bench-tensile".to_string(),
@@ -583,13 +559,34 @@ mod tests {
             coupon_sha256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
                 .to_string(),
         });
-        let mat = card.to_material().expect("coupon-backed card admitted");
-        let compiled = mat
-            .compiled_knit(false)
-            .expect("coupon-backed constitutive law compiles without allow_estimates")
-            .expect("knit response present");
-        assert_eq!(compiled.evidence(), Evidence::Measured);
-        // Optical porosity estimate is never silently upgraded to Measured.
+        for evidence in [Evidence::Measured, Evidence::Published] {
+            card.evidence = evidence;
+            assert_eq!(
+                card.to_material().unwrap_err().code,
+                RefusalCode::VerificationMismatch
+            );
+        }
+        card.evidence = Evidence::Estimate;
+        let mat = card.to_material().unwrap();
+        assert!(mat.sources.contains_key("physical_coupon"));
+        let knit = mat.knit_response.as_ref().unwrap();
+        assert_eq!(knit.membrane.source, "fs_homog_rve");
+        assert_eq!(knit.bending.as_ref().unwrap().source, "fs_homog_rve");
+        assert!(mat.compiled_knit(false).is_err());
+        assert_eq!(
+            mat.compiled_knit(true).unwrap().unwrap().evidence(),
+            Evidence::Estimate
+        );
         assert_eq!(mat.properties["porosity"].evidence, Evidence::Estimate);
+        card.coupon_provenance.as_mut().unwrap().measured_on = "2026-02-29".into();
+        let err = card.to_material().unwrap_err();
+        assert!(err.message.contains("measured_on"));
+        let coupon = card.coupon_provenance.as_mut().unwrap();
+        coupon.measured_on = "2026-11-28".into();
+        coupon.coupon_sha256.clear();
+        assert_eq!(
+            card.to_material().unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
     }
 }

@@ -838,11 +838,16 @@ observation vs output estimate gates without fabricating unloaded `thickness` fr
 sheet vapor totals remain conditional independent-sheet potentials. See `docs/fabric101-materials.md` and the strip and vapor documents for examples and scope.
 
 **Offline knit RVE card import and Rung-1 Kirchhoff–Love patch audits (`FTX-K10`).**
-`ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]` parses and validates an offline
-`fs-homog` `ftx-knit-rve-card/1` card through `ftx_pattern::material_catalog::rve_import::import_rve_card_json`,
-enforcing 64-hex `frankensim_rve_sha256`, Hill–Mandel consistency `<= 1e-5`, and `Evidence::Estimate`
-(refusing `Evidence::Measured` without complete `coupon_provenance` and always keeping optical porosity
-`Evidence::Estimate`). `--out` writes create-only material JSON and refuses overwriting existing files.
+`ftx knit import-rve RVE_CARD.json [--card-sha256 HEX] [--out NEW_FILE.json] [--json]` checks an
+offline `ftx-knit-rve-card/1` through `ftx_pattern::material_catalog::rve_import::import_rve_card_json`.
+It requires Hill–Mandel consistency `<= 1e-5` and `Evidence::Estimate` even with a coupon reference.
+The reference stays in the source list. Supply the actual `accessed_on` date and, for a coupon,
+`measured_on` in YYYY-MM-DD format. Only independent observations can qualify a measured law.
+`mechanics_readiness_promoted` stays false. `card_sha256` covers the original file bytes. Supply a
+separately recorded lowercase SHA-256 to refuse any change before writing. `card_sha256_verified`
+is true only with a matching pin. The 64-hex `frankensim_rve_sha256` cites the source solve,
+whose bytes are outside this check. This command expects the FrankenTextiles exchange format.
+It cannot directly read an upstream `fs-homog-card/1`. `--out` writes create-only material JSON.
 `ftx drape KNIT.knit.json --audit-patch-rung1 all|boundary|selvedge|cable ...` optionally runs the
 Kirchhoff–Love Rung-1 6-DOF Cosserat yarn-network zoom (`audit_flagged_patch`) after a converged Rung-2
 knit drape, writing `patch_audit_rung1.json` and embedding `patch_audit_rung1` in `sim_report.json`
