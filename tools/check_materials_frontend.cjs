@@ -6347,6 +6347,69 @@ test('strip acquisition and forward inspection retain independent outputs withou
   p.e.stripAcquisitionRequest.handlers.change(); assert.equal(acquired.hidden,true);
 });
 
+async function compareRecoveryPage(history) {
+  const p=await pageModule(), {e}=p;
+  await p.load(); e.calibrationMode.value='relaxation'; e.calibrationMode.handlers.change();
+  p.select('calibrationRequest',history); e.calibrationRequest.handlers.change();
+  e.compareRecovery.checked=true; e.compareRecovery.handlers.change();
+  e.recoveryName1.value='complete'; e.recoveryTimes1.value='0.3, 2, 8';
+  e.recoveryName2.value='extra'; e.recoveryTimes2.value='0.3, 2, 8, 32';
+  e.recoveryZero.value='1e-7'; e.recoveryTolerance.value='1e-7'; e.calibrationEstimates.checked=true;
+  return p;
+}
+test('recovery comparison keeps exact acquisition, refuses mixed policies and withdraws obsolete choices',async()=>{
+  const raw=' {"schema":"ftx-relaxation-calibration/1","probe":[-0.0,1.0,9007199254740993]}\r\n';
+  const p=await compareRecoveryPage(raw), {e}=p;
+  assert.equal(e.recoveryFields.hidden,false);
+  e.recoveryTimes2.value='0.1 to .9, 1 to 4, 5 to 24'; e.recoveryChoice.value='2';
+  await e.calibrate.onclick();
+  const text=p.current().messages.at(-1).calibrationRequest, request=JSON.parse(text);
+  assert.ok(text.includes(raw)); assert.equal(request.select_candidate_id,'extra');
+  assert.deepEqual(request.candidates[0].orthotropic,{times_seconds:[0.3,2,8],zero_threshold_n_m:1e-7});
+  assert.deepEqual(request.candidates[1].orthotropic,{time_bounds_seconds:[[.1,.9],[1,4],[5,24]],zero_threshold_n_m:1e-7});
+  p.emit(recoveryComparison('ACCEPTED')); assert.equal(e.assign.disabled,false);
+  e.recoveryTimes2.handlers.input(); assert.equal(e.assign.disabled,true); assert.equal(e.recoveryChoice.value,'');
+  assert.equal(e.selection.value,''); assert.equal(e.thermalPoint.disabled,true);
+  const count=p.current().messages.length;
+  for(const [id,value] of [['recoveryTimes2','0.3,1 to 2'],['recoveryTimes2','1,'],['recoveryTimes2','0x10,2'],
+    ['recoveryName1','extra'],['recoveryTolerance',''],['recoveryZero','-0.1'],['recoveryChoice','4']]) {
+    const old=e[id].value; e[id].value=value; await e.calibrate.onclick();
+    assert.equal(p.current().messages.length,count,id); assert.equal(e.error.hidden,false,id); e[id].value=old;
+  }
+  const existing='{"schema":"ftx-relaxation-calibration/1","orthotropic":{"times_seconds":[1]}}';
+  p.select('calibrationRequest',existing); await e.calibrate.onclick();
+  assert.equal(p.current().messages.length,count);
+  e.compareRecovery.checked=false; e.compareRecovery.handlers.change(); await e.calibrate.onclick();
+  assert.equal(p.current().messages.at(-1).calibrationRequest,existing);
+});
+test('compiled WASM recovery comparisons keep ambiguity and failed checks separate from assignable estimates',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const imported=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    const ftx=typeof imported.default==='object'?{...imported.default,default:async()=>{}}:imported;
+    if(typeof ftx.initSync==='function')ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx});
+    const {orthotropic,...history}=JSON.parse(read('../tests/fixtures/materials/synthetic-orthotropic-relaxation-history.json'));
+    const p=await compareRecoveryPage(JSON.stringify(history));
+    p.e.recoveryTimes2.value=orthotropic.times_seconds.join(', ');
+    const compare=async(choice,status)=>{
+      p.e.recoveryChoice.value=choice; p.e.recoveryChoice.handlers.change(); await p.e.calibrate.onclick();
+      const msg=p.current().messages.at(-1), answer=await w.send(msg);
+      assert.equal(answer.type,'result',answer.message); p.current().emit(answer);
+      assert.equal(answer.result.comparison.status,status);
+      assert.equal(answer.files.at(-1).text,msg.calibrationRequest);
+      assert.equal(p.e.assign.disabled,status!=='ACCEPTED');
+      assert.equal(answer.files.some(f=>f.name==='calibrated-selection.json'),status==='ACCEPTED');
+      return answer.result.comparison.fit_decision;
+    };
+    await compare('','AMBIGUOUS');
+    const decision=await compare('1','ACCEPTED');
+    assert.equal(decision.chosen_candidate_id,'complete');
+    history.experiments.find(x=>x.partition==='check').samples.at(-1).nominal_n_m[0][0]+=100;
+    p.select('calibrationRequest',JSON.stringify(history)); p.e.calibrationRequest.handlers.change();
+    assert.deepEqual(await compare('1','CHOSEN_CANDIDATE_REJECTED'),decision);
+    assert.equal(p.e.selection.value,'');
+});
 test('recovery ambiguity displays competing models and withdraws the previous assignable material', async () => {
   const p=await pageModule(); await p.load(); p.e.calibrationMode.value='relaxation'; p.select('calibrationRequest');
   await p.e.calibrate.onclick(); p.emit(recoveryComparison('ACCEPTED'));

@@ -349,6 +349,18 @@ of model orders.
 | `max_objective_evaluations` | Shared fixed-fit/time-search allowance, including failed trials; default and maximum 1024. |
 | `max_projected_iterations` | Shared constrained tensor-iteration allowance; default and maximum 262144. |
 
+In the Material Workbench, choose **Relaxation, creep and recovery**. Load one history without
+a time policy and enable **Compare directional recovery models for this history**. Name two to
+four alternatives. For each, enter fixed seconds such as `0.3, 2, 8` or search intervals such as
+`0.1 to 0.9, 1 to 4, 5 to 24`. Declare the FIT tolerance and shared zero stiffness threshold.
+The default requires a unique FIT result. Make any explicit choice independently of held-out
+results. Changing the history, models or thresholds resets the choice.
+
+Choose **Identify material behavior**. Save `calibration-input.json` and `material-calibration.json`
+before changing inputs, including when no model qualifies. The comparison request embeds the
+original history text unchanged. To replay it, turn off the comparison form and load the saved
+request directly. Use a complete request for different zero thresholds or custom work limits.
+
 For example, compare the three-branch independent synthetic truth against a four-time basis that
 also admits a 32-second branch. Use new output filenames:
 

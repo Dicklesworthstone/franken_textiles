@@ -5332,7 +5332,7 @@ function calibrationResult(parent, r) {
     if (!r.calibration) return { response: "Directional recovery model comparison", status: comparison.status,
       fit_decision: decision, objective_evaluations: comparison.objective_evaluations,
       projected_iterations: comparison.projected_iterations,
-      next: decision.ambiguous ? "Review the retained alternatives and supply select_candidate_id in a new comparison request to choose one explicitly. It must still pass held-out checks." :
+      next: decision.ambiguous ? "Review the FIT alternatives. An independently chosen model can be required in the form or named with select_candidate_id in a new request. It must still pass held-out checks." :
         "Review the candidate refusals and acquisition errors. This comparison has no material selection to assign." };
   }
   const c = r.calibration, nonlinear = c.schema === "ftx-nonlinear-swatch-calibration-report/1";
@@ -10058,6 +10058,10 @@ for (const [id, operation] of [["compressionRequest", "pressure"], ["compression
   $(id).addEventListener(id === "compressionLayer" || recoveryInputs.includes(id) ? "input" : "change", () => {
     if (recoveryInputs.includes(id) || ["calibrationRequest", "calibrationMode", "compareRecovery"].includes(id)) $("recoveryChoice").value = "";
     if (preparedBy === operation) {
+      if (operation === "calibrate") {
+        $("selection").value = "";
+        clear(["thermalPoint"]);
+      }
       resetOriginSource();
       ++selectionRead; preparedBy = null; inspected = null;
       $("detail").textContent = ""; $("capabilities").replaceChildren();

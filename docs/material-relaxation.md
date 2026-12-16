@@ -56,10 +56,10 @@ Purely directional spectra use `branches: []`. IDs are unique across both arrays
 reports retain proportional branches first, then orthotropic branches, each in authored order.
 Omitting `orthotropic_branches` preserves the original source serialization and proportional arithmetic.
 
-The timed `ftx-materials calibrate-relaxation` workflow identifies **proportional** ratios and times from
-complete histories with independently supplied equilibrium; see `relaxation-calibration.md`. It does
-not yet fit independent directional tensors. Such tensor/time observations must be supplied explicitly
-with their characterization source and conditions. Static swatch calibration does not determine times.
+The timed `ftx-materials calibrate-relaxation` workflow fits proportional ratios or independent
+directional tensors from complete histories with independently supplied equilibrium. Directional
+times may be fixed or fitted within declared windows. The [comparison workflow](relaxation-calibration.md#comparing-model-order-and-competing-recovery-spectra)
+tests competing spectra on one acquisition. Static swatch calibration does not determine times.
 
 Estimates require the material selection's existing explicit `allow_estimates` policy. Every source,
 parameter, condition and initialization choice participates in the frozen material identity. Omitting
