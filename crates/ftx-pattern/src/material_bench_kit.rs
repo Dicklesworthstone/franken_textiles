@@ -814,12 +814,32 @@ fn seed_from_tag(tag: &str, values: &[f64]) -> u64 {
     u64::from_str_radix(&hex[..16], 16).unwrap_or(0x5eed_cafe_1234_5678)
 }
 
-fn render_gauge_checklist_svg(req: &BenchKitRequest) -> String {
+fn render_gauge_checklist_svg(req: &BenchKitRequest, advisories: &mut Vec<String>) -> String {
     let w_mm = 210.0_f64;
     let h_mm = 297.0_f64;
     let rad = PEIRCE_ANGLE_DEG * (std::f64::consts::PI / 180.0);
     let tri_base = 80.0_f64;
     let tri_h = tri_base * det::tan(rad);
+    let sw = req.strip_width_mm;
+    let sg = req.strip_gauge_mm;
+    // The right column reserves x=115..190, y=68..248 mm. A partial or scaled
+    // gauge would change the test even when the printed ruler checks out.
+    let guide = if sw <= 75.0 && sg <= 180.0 {
+        format!(
+            "<rect x=\"115\" y=\"68\" width=\"{sw}\" height=\"{sg}\" fill=\"none\" stroke=\"#111\" stroke-width=\"0.4\" stroke-dasharray=\"2,1.5\"/>\n\
+             <text x=\"20\" y=\"175\" font-size=\"3.2\">Dashed outline shows the free gauge at 1:1.</text>"
+        )
+    } else {
+        advisories.push(format!(
+            "The {sw} mm x {sg} mm free gauge exceeds the printable strip area on A4. Mark it by hand using the stated dimensions."
+        ));
+        "<text x=\"20\" y=\"175\" font-size=\"3.2\" font-weight=\"bold\">No outline on A4. Mark this gauge by hand.</text>".to_owned()
+    };
+    let bias = if req.include_bias_45 {
+        "45 deg BIAS for shear G12"
+    } else {
+        "45 deg bias omitted. Shear is unidentifiable."
+    };
     let esc = |s: &str| {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -851,27 +871,33 @@ fn render_gauge_checklist_svg(req: &BenchKitRequest) -> String {
 <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w_mm}mm\" height=\"{h_mm}mm\" viewBox=\"0 0 {w_mm} {h_mm}\">\n\
   <rect x=\"0\" y=\"0\" width=\"{w_mm}\" height=\"{h_mm}\" fill=\"#fff\"/>\n\
   <rect x=\"10\" y=\"10\" width=\"190\" height=\"277\" fill=\"none\" stroke=\"#222\" stroke-width=\"0.4\"/>\n\
-  <text x=\"20\" y=\"21\" font-size=\"5.2\" font-weight=\"bold\" font-family=\"sans-serif\">FrankenTextiles Bench Kit ({BENCH_KIT_SCHEMA}) — Print at 100% Scale (No Fit-to-Page)</text>\n\
-  <text x=\"20\" y=\"28\" font-size=\"3.4\" font-family=\"monospace\">Material: {mat} | Lot: {lot} | Supplier: {sup} | Date: {date}</text>\n\
-  <text x=\"20\" y=\"34\" font-size=\"3.2\" font-family=\"sans-serif\">1. Calibration Scale Check — Verify exactly 100.0 mm before photographing strips (no wearer PII on sheet)</text>\n\
+  <text x=\"20\" y=\"19\" font-size=\"4.2\" font-weight=\"bold\" font-family=\"sans-serif\">FrankenTextiles Bench Kit ({BENCH_KIT_SCHEMA}) — Print at 100% scale</text>\n\
+  <text x=\"20\" y=\"25\" font-size=\"3.2\" font-family=\"monospace\">Material: {mat} | Lot: {lot}</text>\n\
+  <text x=\"20\" y=\"30\" font-size=\"3.2\" font-family=\"monospace\">Supplier: {sup} | Date: {date}</text>\n\
   <line x1=\"20\" y1=\"36\" x2=\"120\" y2=\"36\" stroke=\"#111\" stroke-width=\"0.4\"/>\n\
   {ticks}\n\
   <text x=\"125\" y=\"40\" font-size=\"3.2\" font-family=\"monospace\">mm (100.0 mm ref)</text>\n\
+  <text x=\"20\" y=\"53\" font-size=\"3.2\" font-family=\"sans-serif\">1. Verify exactly 100.0 mm before marking or photographing strips.</text>\n\
   <text x=\"20\" y=\"60\" font-size=\"3.4\" font-weight=\"bold\" font-family=\"sans-serif\">2. ASTM D1388 Peirce 41.5 deg Cantilever Incline Template (cut/fold or align ramp edge)</text>\n\
   <polygon points=\"20,{ty:.2} {tx:.2},{ty:.2} 20,{ttop:.2}\" fill=\"#f4f7fb\" stroke=\"#0b4f6c\" stroke-width=\"0.5\"/>\n\
   <text x=\"26\" y=\"{tlabel:.2}\" font-size=\"3.5\" font-family=\"monospace\" fill=\"#0b4f6c\">41.5 deg slope (f = 0.5000)</text>\n\
-  <text x=\"115\" y=\"72\" font-size=\"3.2\" font-family=\"sans-serif\">3. Strip Cut Guide ({sw:.0} mm x {sg:.0} mm free gauge + 25 mm grip tabs)</text>\n\
-  <rect x=\"115\" y=\"76\" width=\"{sw:.1}\" height=\"{sg:.1}\" fill=\"none\" stroke=\"#111\" stroke-width=\"0.4\" stroke-dasharray=\"2,1.5\"/>\n\
-  <text x=\"118\" y=\"84\" font-size=\"3.0\" font-family=\"monospace\">0 deg WARP / WALE (N >= 1 FIT + CHECK)</text>\n\
-  <text x=\"118\" y=\"91\" font-size=\"3.0\" font-family=\"monospace\">90 deg WEFT / COURSE (N >= 1 FIT + CHECK)</text>\n\
-  <text x=\"118\" y=\"98\" font-size=\"3.0\" font-family=\"monospace\">45 deg BIAS (REQUIRED for shear G12)</text>\n\
-  <text x=\"118\" y=\"106\" font-size=\"3.0\" font-family=\"monospace\">Mark mid-gauge transverse edges for nu12</text>\n\
-  <text x=\"20\" y=\"158\" font-size=\"3.3\" font-weight=\"bold\" font-family=\"sans-serif\">4. Mandatory Conditioning &amp; Unit Checklist (Fail-Closed on Ingest)</text>\n\
-  <text x=\"20\" y=\"165\" font-size=\"3.0\" font-family=\"monospace\">[ ] RH% (10..95) &amp; Temp C (5..45) recorded after >= 24h flat conditioning</text>\n\
-  <text x=\"20\" y=\"171\" font-size=\"3.0\" font-family=\"monospace\">[ ] Mass: g/m2 or kg/m2 ONLY (NEVER mg/cm2; >= {rep} FIT + >= 1 CHECK repeats)</text>\n\
-  <text x=\"20\" y=\"177\" font-size=\"3.0\" font-family=\"monospace\">[ ] Thickness: unloaded_stack_caliper ONLY (NEVER 0.5 kPa presser-foot gauge)</text>\n\
-  <text x=\"20\" y=\"183\" font-size=\"3.0\" font-family=\"monospace\">[ ] Friction: inclined-plane tan(theta) tagged deg or rad (skin + self; >= {rep} FIT + CHECK)</text>\n\
-  <text x=\"20\" y=\"189\" font-size=\"3.0\" font-family=\"monospace\">[ ] Honesty: fit_claim=false, empirical_validation_claim=false until muslin</text>\n\
+  <g font-family=\"sans-serif\" font-size=\"3.2\">\n\
+  <text x=\"20\" y=\"147\" font-weight=\"bold\">3. Strip Cut Guide</text>\n\
+  <text x=\"20\" y=\"155\">Strip width {sw} mm</text>\n\
+  <text x=\"20\" y=\"161\">Free gauge {sg} mm</text>\n\
+  <text x=\"20\" y=\"167\">Add a 25 mm grip tab at each end.</text>\n\
+  {guide}\n\
+  <text x=\"20\" y=\"186\">0 deg WARP / WALE</text>\n\
+  <text x=\"20\" y=\"192\">90 deg WEFT / COURSE</text>\n\
+  <text x=\"20\" y=\"198\">{bias}</text>\n\
+  <text x=\"20\" y=\"209\">Set aside one CHECK strip per direction.</text>\n\
+  <text x=\"20\" y=\"215\">Mark mid-gauge transverse edges for nu12.</text>\n\
+  <text x=\"20\" y=\"255\" font-weight=\"bold\">4. Conditioning and unit checklist</text>\n\
+  <text x=\"20\" y=\"261\">[ ] Record RH (10–95%), temperature (5–45 °C) and hours conditioned flat. Aim for at least 24 h.</text>\n\
+  <text x=\"20\" y=\"267\">[ ] Record mass per area in g/m2 or kg/m2 with at least {rep} FIT and one held-out CHECK reading.</text>\n\
+  <text x=\"20\" y=\"273\">[ ] Use unloaded stack-caliper thickness. A presser-foot gauge applies pressure.</text>\n\
+  <text x=\"20\" y=\"279\">[ ] Tag slip angles in deg or rad. Take at least {rep} FIT and one CHECK reading per surface.</text>\n\
+  </g>\n\
 </svg>\n",
         mat = esc(&req.material_id),
         lot = esc(&req.lot_id),
@@ -881,8 +907,6 @@ fn render_gauge_checklist_svg(req: &BenchKitRequest) -> String {
         ty = 66.0 + tri_h,
         ttop = 66.0,
         tlabel = 66.0 + 0.72 * tri_h,
-        sw = req.strip_width_mm.min(75.0),
-        sg = req.strip_gauge_mm.min(180.0),
         rep = req.min_repeats,
     )
 }
@@ -1062,7 +1086,7 @@ pub fn generate_bench_kit(req: &BenchKitRequest) -> Result<BenchKitWorksheet, Re
         });
     }
 
-    let svg = render_gauge_checklist_svg(req);
+    let svg = render_gauge_checklist_svg(req, &mut advisories);
     let svg_sha = sha256_hex(svg.as_bytes());
     let observation_template = BenchObservations {
         schema: BENCH_OBSERVATIONS_SCHEMA.into(),
@@ -2751,6 +2775,42 @@ mod tests {
         assert!(!w1.empirical_validation_claim);
         assert!(!w1.hardware_execution_authorized);
         assert!(w1.swatches.len() >= 8);
+    }
+
+    #[test]
+    fn printable_strip_preserves_the_requested_gauge_or_omits_the_outline() {
+        let mut req = sample_request();
+        for (width, gauge, fits) in [
+            (25.25, 117.75, true),
+            (75.0, 180.0, true),
+            (75.01, 150.0, false),
+            (50.0, 180.01, false),
+            (200.0, 500.0, false),
+        ] {
+            req.strip_width_mm = width;
+            req.strip_gauge_mm = gauge;
+            let kit = generate_bench_kit(&req).unwrap();
+            let svg = &kit.gauge_checklist_svg;
+            assert!(svg.contains(&format!("Strip width {width} mm")));
+            assert!(svg.contains(&format!("Free gauge {gauge} mm")));
+            assert!(svg.contains("x1=\"20\" y1=\"36\" x2=\"120\" y2=\"36\""));
+            assert!(svg.contains("41.5 deg slope"));
+            let strip = kit
+                .swatches
+                .iter()
+                .find(|s| s.id == "weighted_strip_warp_0deg")
+                .unwrap();
+            assert_eq!(strip.dimensions_mm, [width, gauge + 50.0]);
+            assert_eq!(svg.contains("stroke-dasharray"), fits);
+            assert_eq!(svg.contains("No outline on A4"), !fits);
+            assert_eq!(
+                kit.advisories.iter().any(|s| s.contains("printable strip")),
+                !fits
+            );
+            if fits {
+                assert!(svg.contains(&format!("width=\"{width}\" height=\"{gauge}\"")));
+            }
+        }
     }
 
     #[test]
