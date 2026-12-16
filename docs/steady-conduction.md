@@ -34,7 +34,7 @@ zero films and an illustrative 0.01 m² K/W contact. The predicted power is
 The [published resistances](measured-apparel-thermal.md) describe individual
 hotplate samples. Neither the contact nor this assembled stack was measured.
 
-Choose **Open a stack request or frozen replay** and load `thermal-steady-replay.json`
+Choose **Open a stack request, frozen replay or saved prediction** and load `thermal-steady-replay.json`
 to repeat a calculation. This mode also accepts a complete multilayer request with
 interfaces and its own boundary conditions. It ignores the selection editor.
 
@@ -42,6 +42,37 @@ For layers with mass and heat capacity, choose **Use this stack for a heating or
 in the steady result. The [two-layer NIST example](material-thermal.md#heat-a-two-layer-sample-in-the-browser)
 walks through the handoff and compares time steps and cell sizes. The conductivity-only FSRI
 examples lack the heat storage data required for a history.
+
+## Compare independent readings
+
+Before calculating, open **Plan an independent heat flux check** and enable the comparison.
+Identify the specimen, lot, repeat order and test method. Record the conditioning, plate load,
+contacts, direction and source of any uncertainty in the method field. Reserve the observations
+independently of material selection and model tuning. Choose the repeat count and maximum
+absolute error in W/m². Leave the reading uncertainty blank when it is unknown.
+
+Calculate and save `thermal-steady-prediction.json` **before** looking at the readings.
+This includes the plan, prediction and exact frozen solver input. To resume in another tab,
+choose file mode and supply this original prediction with the new-plan checkbox off. Run again.
+The workbench compares the replay and calculated targets with the saved values before opening
+blank reading fields. Keep the original separately. Reproduction alone cannot authenticate a
+file or establish when the plan was chosen.
+
+For practice, use the dry FSRI example above with three repeats, an error limit of 2 and
+a reading half-width of 0.5 W/m². Enter `954 950 ?` and leave the independent-readings
+checkbox off. The first synthetic reading falls within the limit, the second falls outside
+and the third is missing. Negative flux means heat flows from outside to inside.
+
+Enter one value per planned repeat in the original order. Use `?` for each missing reading.
+**Compare readings** reports prediction minus reading. A repeat meets the limit when the
+absolute difference is at most the declared limit. The separate interval count checks whether
+the prediction falls within the reading plus or minus its stated half-width. Missing or
+unavailable pairs cannot satisfy the full plan. No mean uncertainty or confidence level is
+inferred from repeats. Numerical residuals and property bounds remain separate.
+
+Save `thermal-steady-comparison.json` for unrounded results. Changing readings withdraws
+that download. Changing the plan or stack clears the reading fields. Use the separate
+`thermal-steady-replay.json` for native CLI replay. Keep private specimen records local.
 
 ## Run a sourced example
 

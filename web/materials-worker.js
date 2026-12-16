@@ -280,8 +280,9 @@ function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool 
     archetypes, fit_claim: false, empirical_validation_claim: false, hardware_execution_authorized: false } };
 }
 
-function refineThermalHistory(base, files) {
+function refineThermalHistory(base, files, sensor) {
   const replay = base.replay_request_json, cells = base.model.cells_per_layer;
+  const requested = sensor && new Set(sensor.steps);
   return ["time", "space"].map(axis => {
     try {
       // Splice only the controls in Rust's typed replay. Do not round-trip frozen
@@ -308,8 +309,11 @@ function refineThermalHistory(base, files) {
         throw Error("The refined history has incompatible sampling.");
       }
       let peak = null;
+      const changes = sensor && Object.fromEntries(sensor.steps.map(step => [step, null]));
       for (let i = 1; i < base.trace.length; ++i) {
         const a = base.trace[i], b = run.trace[i];
+        // The final pair may be off the regular sampling cadence.
+        const step = i === base.trace.length - 1 ? base.steps : i * base.record_every;
         if (a.time_seconds !== b.time_seconds || b.temperature_c.length !== a.temperature_c.length * ratio) {
           throw Error("Retained times or cell centres do not align.");
         }
@@ -317,13 +321,15 @@ function refineThermalHistory(base, files) {
           // A three-way split keeps the original centre at child 3j + 1.
           const delta = b.temperature_c[j * ratio + (ratio - 1) / 2] - a.temperature_c[j];
           if (!Number.isFinite(delta)) throw Error("Temperature difference is not representable.");
+          if (sensor && j + 1 === sensor.cell && requested.has(step)) changes[step] = delta;
           if (!peak || Math.abs(delta) > Math.abs(peak.delta)) peak = { delta, time: a.time_seconds, cell: j + 1 };
         }
       }
       const energy = ["incoming_energy_j", "outgoing_energy_j", "stored_energy_change_j"].map(key => run[key] - base[key]);
       if (!peak || !energy.every(Number.isFinite)) throw Error("No complete finite comparison.");
       files.push(file(`thermal-${axis}-report.json`, raw), file(`thermal-${axis}-replay.json`, run.replay_request_json));
-      return { axis, step: run.step_seconds, cells: run.model.cells_per_layer, peak, energy };
+      return { axis, step: run.step_seconds, cells: run.model.cells_per_layer, peak, energy,
+        ...(changes ? { sensor_delta_c: changes } : {}) };
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       return { axis, refusal: String(e.message || e) };
@@ -474,7 +480,7 @@ self.onmessage = async ({ data: msg }) => {
         if (result.schema !== "ftx-thermal-transient-report/1" || typeof result.replay_request_json !== "string") throw Error("Rebuild web/pkg: missing frozen dry thermal replay.");
         files = [file("thermal-history-report.json", raw), file("thermal-history-request.json", msg.thermalRequest),
           file("thermal-history-replay.json", result.replay_request_json)];
-        if (msg.refine === true) refinements = refineThermalHistory(result, files);
+        if (msg.refine === true) refinements = refineThermalHistory(result, files, msg.sensor);
         break;
       }
       case "treatment": {

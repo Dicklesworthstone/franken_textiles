@@ -53,6 +53,34 @@ sensitivity. They cannot establish physical accuracy or predict comfort.
 If a refinement exceeds a solver limit, the original run remains available.
 Download each successful report and its frozen replay separately.
 
+## Compare a sensor with a cell centre
+
+Before running the history, open **Plan an independent temperature check**. Use the
+[independent reading procedure](steady-conduction.md#compare-independent-readings)
+with absolute error and reading half-width in °C. Match the sensor position to a cell
+centre in the original stack. Cell numbers start at 1 and continue across layers from
+inside to outside. Record sensor location, timing reference and the repeat order.
+Keep the same order for each step so the raw paired series remain available.
+
+For a practice check on the two-layer example, choose cell **8**, steps **5 10 20**,
+three repeats and a **0.5 °C** error limit. These steps correspond to 2.5, 5 and 10 s.
+Save `thermal-history-prediction.json`. To reopen it, select file mode, leave the
+new-plan checkbox off, load the prediction and run the history again. Enter three
+readings per step, using `?` for missing repeats. Leave practice readings undeclared.
+Download `thermal-history-comparison.json` before changing the calculation.
+
+Select **Check sensitivity to time step and cell size** when running or reopening
+the prediction to see the change at the planned sensor for each retained time.
+The comparison file includes these changes under `numerical_sensitivity`. Each
+`sensor_delta_c` entry uses the original step number and gives the refined value
+minus the original in °C. A missing pair stays null. A refused refinement keeps its
+reason. Neither changes the reading intervals, error limits or comparison counts.
+
+The comparison uses the original time step and cell grid. The final step is always
+retained. An unrecorded step, a time beyond the run or a missing cell stays unavailable.
+The workbench never substitutes a nearby temperature or a refined solution. Check
+numerical sensitivity separately before interpreting differences with measurements.
+
 ## Browser and shared Rust API
 
 The generated WebAssembly module exposes `thermal_transient(input_json)` with the same request

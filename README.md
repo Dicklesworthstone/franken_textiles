@@ -174,6 +174,10 @@ The same selection supplies the consumers it can support; an absent mechanical o
 stays absent. Start with the [catalog guide](docs/material-catalog.md) and
 [piece-specific material assignments](docs/piece-materials.md).
 
+- [Compare heat predictions with independent readings](docs/steady-conduction.md#compare-independent-readings).
+  Save a steady heat flux or [cell temperature prediction](docs/material-thermal.md#compare-a-sensor-with-a-cell-centre)
+  before taking readings. Reopen it locally to see signed differences, missing trials and coverage
+  of the declared measurement intervals.
 - [Measured leather](docs/measured-leather.md): ten bovine leather sample groups distinguish tanning,
   finishes and neck/back locations, with measured dry/vapor resistance and thickness.
 - [Potential evaporative transfer](docs/vapor-resistance.md): use source-qualified vapor resistance

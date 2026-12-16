@@ -885,6 +885,139 @@ test('steady heat keeps the original selection, refuses missing boundaries and d
   e.selection.handlers.input();assert.equal(replay.dead,false);
   e.steadyRequest.handlers.change();assert.equal(replay.dead,true);
 });
+test('independent thermal checks require a bounded plan before dispatch and retire superseded work',async()=>{
+  const p=await pageModule(),e=p.e;
+  e.historyCheckEnabled.checked=true;
+  const fields={Specimen:"synthetic stack",Method:"fixed sensor",Count:"3",Limit:"1",Width:"0.25",Cell:"8",Steps:"5 20"};
+  p.select('thermalRequest','{"schema":"ftx-thermal-transient/1"}');
+  for(const [key,value] of Object.entries(fields))e['historyCheck'+key].value=value;
+  const worker=p.current(),before=worker.messages.length;
+  for(const [key,bad] of [['Specimen',' '],['Method',''],['Count','51'],['Count','1.2'],['Limit','-1'],
+    ['Width','1e999'],['Width','-0.1'],['Limit','1e-999'],['Cell','0'],['Steps','5 5'],['Steps','7 2'],['Steps','1.5']]){
+    const input=e['historyCheck'+key];input.value=bad;
+    await e.thermalHistory.onclick();
+    assert.equal(worker.messages.length,before,key+' '+bad);
+    assert.equal(e.error.hidden,false);
+    input.value=fields[key];
+  }
+  await e.thermalHistory.onclick();
+  assert.equal(worker.messages.length,before+1);
+  assert.equal(Object.hasOwn(worker.messages.at(-1),'coupon'),false);
+  e.historyCheckCell.handlers.input();
+  assert.equal(worker.dead,true);
+  worker.emit({type:'result',request:worker.messages.at(-1).request,result:{},files:[]});
+  assert.equal(e.thermalHistoryReview.hidden,true);
+});
+test('compiled WASM independent thermal checks retain every planned repeat and original replay without changing solver results',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const fixture=name=>fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials',name+'.json'),'utf8');
+    const run=async(op,prefix)=>{
+      e[prefix+'Enabled'].checked=true;
+      for(const [key,value] of Object.entries({Specimen:"synthetic stack",Method:"practice",Count:"3",Limit:"1"}))
+        e[prefix+key].value=value;
+      await e[op].onclick();const msg=p.current().messages.at(-1),out=await w.send(msg);
+      assert.equal(out.type,'result',out.message);p.current().emit(out);
+      const find=id=>descendants(e.outputs).find(n=>n.id===prefix+id);
+      const download=async name=>JSON.parse(await p.blobs.get(descendants(e.outputs).find(n=>n.download?.endsWith(name+'.json')).href).text());
+      const plan=await download('prediction');
+      assert.equal(plan.frozen_request_json,out.files.find(f=>f.name.endsWith('-replay.json')).text);
+      assert.equal(plan.trials,undefined);
+      return {plan,find,download,report:out.result,files:out.files};
+    };
+    e.steadySource.value='file';
+    p.select('steadyRequest',fixture('fsri-steady-conduction'));e.steadyCheckWidth.value='0.5';
+    const flux=await run('thermalSteady','steadyCheck');
+    const q=flux.report.state.flux_w_m2;
+    assert.equal(flux.plan.targets[0].prediction,q);
+    const values=flux.find('Values1'),compare=flux.find('Compare');
+    for(const invalid of ['','1 2','1 2 3 4','2 Infinity 0','0x12 0 1','1 2 3?']){
+      values.value=invalid;compare.onclick();
+      assert.ok(!descendants(e.outputs).some(n=>n.download?.endsWith('-comparison.json')));
+    }
+    values.value=[q-1,q+2,'?'].join(' ');compare.onclick();
+    const result=await flux.download('comparison');
+    assert.deepEqual(result.trials.map(t=>[t.error,t.status,t.covered]),[[1,'within',false],[-2,'outside',false],[null,'missing',null]]);
+    assert.equal(result.all_within_limit,false);
+    assert.equal(result.independent_readings_declared,false);
+    const n=p.live.size;values.handlers.input();assert.equal(p.live.size,n-1);
+    values.value=[q,q+0.5,q-1].join(' ');compare.onclick();
+    const complete=await flux.download('comparison');
+    assert.equal(complete.all_within_limit,true);
+    assert.equal(complete.coverage.covered_by_reading_interval,2);
+    assert.equal(complete.empirical_validation_claim,false);
+    flux.find('Independent').checked=true;values.handlers.input();
+    assert.equal(flux.find('Independent').checked,false);
+    e.steadyCheckLimit.handlers.input();compare.onclick();assert.equal(p.live.size,0);
+    p.select('steadyRequest',JSON.stringify(flux.plan));
+    await e.thermalSteady.onclick();assert.match(e.error.textContent,/Uncheck the new comparison plan/);
+    e.steadyCheckEnabled.checked=false;
+    await e.thermalSteady.onclick();
+    const reopened=await w.send(p.current().messages.at(-1));p.current().emit(reopened);
+    assert.deepEqual(await flux.download('prediction'),flux.plan);
+    assert.equal(flux.find('Values1').value,'');
+    e.steadyRequest.handlers.change();
+    const input=JSON.parse(fixture('nist-7282-transient'));input.steps=19;
+    p.select('thermalRequest',JSON.stringify(input));
+    e.historyCheckCell.value='8';e.historyCheckSteps.value='5 6 19 20';
+    e.thermalRefine.checked=true;
+    const h=await run('thermalHistory','historyCheck');
+    assert.deepEqual(plain(p.current().messages.at(-1).sensor),{cell:8,steps:[5,6,19,20]});
+    assert.deepEqual(h.plan.targets.map(t=>[t.time_seconds,t.prediction,t.reason]),[
+      [2.5,h.report.trace[1].temperature_c[7],null],[3,null,'Step not recorded'],
+      [9.5,h.report.trace.at(-1).temperature_c[7],null],[10,null,'Beyond duration']]);
+    assert.equal(h.plan.targets[0].material_id,'nist/7282/nomex-iii-defender');
+    for(let i=1;i<=4;i++)h.find('Values'+i).value='22 23 ?';
+    h.find('Values1').value='-274 0 0';h.find('Compare').onclick();
+    assert.match(h.find('Status').textContent,/absolute zero/);
+    h.find('Values1').value='23 22 ?';h.find('Compare').onclick();
+    const check=await h.download('comparison');
+    assert.equal(check.trials.length,12);assert.equal(check.all_within_limit,false);
+    assert.equal(check.coverage.missing,4);assert.equal(check.coverage.unavailable,4);
+    assert.equal(check.coverage.compared,4);assert.equal(check.coverage.covered_by_reading_interval,null);
+    assert.equal(check.numerical_sensitivity.cell,8);
+    assert.match(visibleText(e.outputs),/Numerical sensitivity at cell 8/);
+    assert.equal(check.numerical_sensitivity.axes.length,2);
+    for(const trial of check.numerical_sensitivity.axes){
+      const run=JSON.parse(h.files.find(f=>f.name==='thermal-'+trial.axis+'-report.json').text);
+      const index=trial.axis==='time'?7:22;
+      assert.deepEqual(trial.sensor_delta_c,{
+        5:run.trace[1].temperature_c[index]-h.plan.targets[0].prediction,
+        6:null,19:run.trace.at(-1).temperature_c[index]-h.plan.targets[2].prediction,20:null});
+    }
+    assert.equal(ftx.thermal_transient(check.frozen_request_json),ftx.thermal_transient(JSON.stringify(input)));
+    e.historyCheckCell.value='9';e.historyCheckSteps.value='19';
+    const absent=await run('thermalHistory','historyCheck');
+    assert.equal(absent.plan.targets[0].reason,'Cell unavailable');
+    assert.equal(absent.plan.targets[0].material_id,null);
+    absent.find('Values1').value='23 ? 23';absent.find('Compare').onclick();
+    const unmatched=await absent.download('comparison');
+    for(const trial of unmatched.numerical_sensitivity.axes)assert.equal(trial.sensor_delta_c[19],null);
+    assert.deepEqual(unmatched.trials.map(t=>t.status),['unavailable','missing','unavailable']);
+    assert.equal(unmatched.all_within_limit,false);
+    e.historyCheckEnabled.checked=false;
+    e.thermalRefine.checked=false;
+    const reopen=async data=>{
+      p.select('thermalRequest',JSON.stringify(data));e.thermalRequest.handlers.change();
+      await e.thermalHistory.onclick();
+    };
+    await reopen({...h.plan,plan:{...h.plan.plan,steps:[19,5]}});
+    assert.match(e.error.textContent,/increasing steps/);
+    await reopen(h.plan);
+    p.current().emit(await w.send(p.current().messages.at(-1)));
+    assert.deepEqual(await h.download('prediction'),h.plan);
+    assert.equal(h.find('Values1').value,'');
+    h.plan.targets[0].prediction=11;
+    await reopen(h.plan);
+    p.current().emit(await w.send(p.current().messages.at(-1)));
+    assert.equal(h.find('Compare'),undefined);
+    assert.match(visibleText(e.outputs),/Comparison withheld/);
+    assert.ok(descendants(e.outputs).some(n=>n.download==='thermal-history-report.json'));
+    p.windowEvents.pagehide();assert.equal(p.live.size,0);
+  });
 test('compiled WASM steady heat solves both FSRI runs without storage, preserves frozen bytes and reports bounded stacks',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
     const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
@@ -1069,9 +1202,19 @@ test('compiled WASM thermal history refines identical times and centres and reta
     e.thermalRefine.checked=false;e.thermalRefine.handlers.change();assert.equal(view.hidden,true);assert.equal(p.live.size,0);
     // Use a constant material to isolate the cell budget from nonlinear convergence.
     const scalar=JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-thermal.json'),'utf8'));
+    e.historyCheckEnabled.checked=true;
+    for(const [key,value] of Object.entries({Specimen:"synthetic",Method:"practice",Count:"1",Limit:"0",Cell:"1",Steps:"1"}))
+      e['historyCheck'+key].value=value;
     const partial=await run({...scalar,cells_per_layer:1400,steps:1,record_every:1});
     assert.equal(partial.files.length,5);assert.ok(partial.refinements[0].peak);
     assert.match(partial.refinements[1].refusal,/4096/);assert.match(visibleText(view),/cells per layer refused/);
+    const find=id=>descendants(view).find(n=>n.id==='historyCheck'+id);
+    find('Values1').value=String(partial.result.trace[1].temperature_c[0]);find('Compare').onclick();
+    const file=descendants(view).find(n=>n.download==='thermal-history-comparison.json');
+    const comparison=JSON.parse(await p.blobs.get(file.href).text());
+    assert.equal(comparison.all_within_limit,true);
+    assert.equal(typeof comparison.numerical_sensitivity.axes[0].sensor_delta_c[1],'number');
+    assert.match(comparison.numerical_sensitivity.axes[1].refusal,/4096/);
     assert.equal(e.thermalHistoryReview.hidden,false);
   });
 test('compiled WASM standalone thermal points and heating/cooling histories reach controls with exact frozen replay',

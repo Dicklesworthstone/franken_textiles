@@ -814,6 +814,7 @@ function clear(keys) {
     urls.delete(key);
     if (sections.has(key)) {
       const s = sections.get(key); s.checkedGarment = null;
+      if (s.coupon) { clear([key + "Readings"]); s.coupon = null; }
       if (patternTransfer?.evaluatedOp === key) { patternTransfer.pattern = null; patternTransfer.evaluatedInputs = null; }
       s.section.hidden = true; s.links.replaceChildren();
       s.comparison.replaceChildren(); s.summary.textContent = ""; s.study = null; s.adoptions = [];
@@ -3807,6 +3808,201 @@ function originResult(parent, r) {
     input_sha256: r.input_sha256, prepared_material_sha256: r.selection.expected_sha256,
     next: "Review the prepared material's capabilities, then assign it or add it to a comparison. The original source remains retained for an explicit domain revision; this estimate does not establish garment fit or fill missing properties." };
 }
+function couponNumber(raw, label) {
+  const n = Number(raw);
+  if (raw.length > 64 || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ||
+      !Number.isFinite(n) || (n === 0 && /[1-9]/.test(raw.split(/e/i)[0]))) {
+    throw Error("Supply a finite decimal for " + label + ".");
+  }
+  return n;
+}
+function couponPlan(op, saved = null) {
+  const history = op === "thermalHistory", prefix = history ? "historyCheck" : "steadyCheck";
+  if (!saved && !$(prefix + "Enabled").checked) return null;
+  const value = key => saved ? String(saved[key] ?? "").trim() : $(prefix + key).value.trim();
+  const whole = (raw, label) => {
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < 1) {
+      throw Error("Use a positive whole number for " + label + ".");
+    }
+    return Number(raw);
+  };
+  const specimen = value("Specimen"), method = value("Method");
+  if (!specimen || !method || specimen.length > 512 || method.length > 2048) throw Error("Identify the specimen, repeat order and method for the independent check.");
+  const repeats = whole(value("Count"), "planned repeats");
+  if (repeats > 50) throw Error("Plan at most 50 repeats per observation.");
+  const limit = couponNumber(value("Limit"), "maximum absolute error");
+  const width = value("Width") ? couponNumber(value("Width"), "measurement uncertainty") : null;
+  if (limit < 0 || (width !== null && width < 0)) throw Error("Error and uncertainty limits cannot be negative.");
+  const plan = { specimen, method, repeats, maximum_absolute_error: limit, reading_half_width: width,
+    quantity: history ? "cell_centre_temperature" : "inside_to_outside_flux", unit: history ? "°C" : "W/m²" };
+  if (history) {
+    plan.cell = whole(value("Cell"), "sensor cell");
+    plan.steps = value("Steps").split(/\s+/).map(raw => whole(raw, "each step"));
+    if (plan.steps.length > 64 || plan.steps.some((v, i) => i && v <= plan.steps[i - 1])) {
+      throw Error("Choose up to 64 strictly increasing steps, separated by spaces.");
+    }
+  }
+  return plan;
+}
+
+async function thermalFile(id, request) {
+  const raw = await read(id);
+  const saved = JSON.parse(raw);
+  if (saved?.kind !== "thermal_prediction") return raw;
+  if (request.coupon) throw Error("Uncheck the new comparison plan to use the plan in the saved prediction.");
+  const p = saved.plan;
+  if (!p || typeof saved.frozen_request_json !== "string" || !Array.isArray(saved.targets) ||
+      saved.targets.length > 64 || (p.steps !== undefined && (!Array.isArray(p.steps) || p.steps.length > 64))) {
+    throw Error("Choose the original thermal prediction download.");
+  }
+  request.coupon = couponPlan(request.op, { Specimen: p.specimen, Method: p.method, Count: p.repeats,
+    Limit: p.maximum_absolute_error, Width: p.reading_half_width, Cell: p.cell, Steps: p.steps?.join(" ") });
+  if (JSON.stringify(request.coupon) !== JSON.stringify(p)) throw Error("The prediction plan does not match this calculation.");
+  request.savedPrediction = saved;
+  return saved.frozen_request_json;
+}
+
+function couponTargets(plan, r) {
+  if (!plan.steps) return [{ location: "Steady flux", prediction: r.state.flux_w_m2 }];
+  const index = plan.cell - 1, layer = Math.floor(index / r.model.cells_per_layer);
+  return plan.steps.map(step => {
+    // The trace includes the initial state, every recorded step and always the final step.
+    const at = step === r.steps ? r.trace.length - 1 : step / r.record_every;
+    const sample = step <= r.steps && Number.isInteger(at) ? r.trace[at] : null;
+    const prediction = sample?.temperature_c[index] ?? null;
+    const time = step * r.step_seconds;
+    const reason = step > r.steps ? "Beyond duration" : !sample ? "Step not recorded" :
+      prediction === null ? "Cell unavailable" : null;
+    return { location: "Step " + step + " · " + (sample?.time_seconds ?? time) + " s · cell " + plan.cell,
+      step, time_seconds: Number.isFinite(time) ? time : null, layer: r.model.layers[layer] ? layer + 1 : null,
+      material_id: r.model.layers[layer]?.authored?.id ?? null, prediction, reason };
+  });
+}
+
+function compareCoupon(plan, targets, readings) {
+  const trials = [], coverage = { planned: plan.repeats * targets.length, compared: 0, within: 0,
+    outside: 0, missing: 0, unavailable: 0, covered_by_reading_interval: plan.reading_half_width === null ? null : 0 };
+  targets.forEach(({ location, prediction }, index) => {
+    const values = readings[index].value.trim().split(/\s+/);
+    if (values.length !== plan.repeats) throw Error(location + " needs " + plan.repeats + " entries. Use ? for a missing reading.");
+    values.forEach((token, i) => {
+      const observed = token === "?" ? null : couponNumber(token, location + ", repeat " + (i + 1));
+      if (plan.steps && observed !== null && observed < -273.15) throw Error("A temperature cannot be below absolute zero.");
+      const error = observed === null || prediction === null ? null : prediction - observed;
+      if (error !== null && !Number.isFinite(error)) throw Error("The difference exceeds the numeric range.");
+      const status = observed === null ? "missing" : prediction === null ? "unavailable" :
+        Math.abs(error) <= plan.maximum_absolute_error ? "within" : "outside";
+      const covered = error === null || plan.reading_half_width === null ? null : Math.abs(error) <= plan.reading_half_width;
+      coverage[status]++;
+      if (error !== null) coverage.compared++;
+      if (covered) coverage.covered_by_reading_interval++;
+      trials.push({ target: index + 1, repeat: i + 1, observed, error, status, covered });
+    });
+  });
+  return { trials, coverage, all_within_limit: coverage.within === coverage.planned };
+}
+
+function couponResult(op, section, request, msg) {
+  const { coupon: plan, savedPrediction } = request;
+  const stem = plan.steps ? "thermal-history" : "thermal-steady";
+  const prefix = plan.steps ? "historyCheck" : "steadyCheck";
+  const replay = msg.files.find(f => f.name === stem + "-replay.json")?.text;
+  const box = document.createElement("div");
+  box.className = "coupon-check"; section.comparison.append(box);
+  if (!replay) { box.textContent = "No frozen input available for an independent comparison."; return; }
+  const targets = couponTargets(plan, msg.result);
+  if (savedPrediction && (savedPrediction.frozen_request_json !== replay ||
+      JSON.stringify(savedPrediction.targets) !== JSON.stringify(targets))) {
+    box.textContent = "The new calculation does not reproduce the saved prediction. Comparison withheld. Keep the original file and check the sources and engine.";
+    return;
+  }
+  section.coupon = box;
+  // Keep the Rust replay verbatim. The browser comparison is never a material observation or a solver input.
+  const prediction = { kind: "thermal_prediction", plan, targets, frozen_request_json: replay, empirical_validation_claim: false,
+    uncertainty_propagated: false, error_definition: "prediction minus reading" };
+  const title = document.createElement("h4"), info = document.createElement("p");
+  title.textContent = (savedPrediction ? "Replayed prediction · " : "Independent check · ") + plan.specimen;
+  info.textContent = `Save the prediction before entering readings. Enter ${plan.repeats} values in order, separated by spaces. ` +
+    `Use ? for a missing repeat. Maximum absolute error ${plan.maximum_absolute_error} ${plan.unit}. ` +
+    (plan.reading_half_width === null ? "Reading uncertainty unknown." :
+      `Reading intervals use ±${plan.reading_half_width} ${plan.unit} separately.`);
+  const method = document.createElement("p"); method.textContent = plan.method;
+  box.append(title, method, info);
+  link(op, box, { name: stem + "-prediction.json", text: text(prediction), mime: "application/json" });
+  const feedback = document.createElement("p"), results = document.createElement("div");
+  feedback.id = prefix + "Status"; feedback.role = "status";
+  results.className = "thermal-samples";
+  const key = op + "Readings";
+  const reset = () => {
+    if (section.coupon !== box) return;
+    clear([key]); feedback.textContent = ""; results.replaceChildren();
+  };
+  const display = value => String(Number(value.toPrecision(7)));
+  let numerical_sensitivity;
+  if (plan.steps && msg.refinements) {
+    const axes = msg.refinements.map(({ axis, step, cells, sensor_delta_c, refusal }) =>
+      ({ axis, step_seconds: step, cells_per_layer: cells, sensor_delta_c, refusal }));
+    numerical_sensitivity = { cell: plan.cell, definition: "refined minus original", axes };
+    const panel = document.createElement("div");
+    panel.className = "thermal-samples"; box.append(panel);
+    const t = table(panel, "Numerical sensitivity at cell " + plan.cell + " · refined minus original (°C)",
+      ["Step", "Half time step", "Three times the cells"]);
+    for (const target of targets) {
+      cells(t, [target.step, ...axes.map(trial => {
+        const delta = trial.sensor_delta_c?.[target.step];
+        return trial.refusal ? "Refused" : target.reason || (Number.isFinite(delta) ? display(delta) : "Unavailable");
+      })]);
+    }
+    const note = document.createElement("p");
+    note.textContent = "These changes do not adjust the prediction, error limit or reading interval. See the history report for any refinement refusals.";
+    box.append(note);
+  }
+  const independent = document.createElement("input");
+  const fields = targets.map((target, i) => {
+    const label = document.createElement("label"), input = document.createElement("input");
+    label.textContent = target.location + (target.material_id ? " · " + target.material_id : "") + " · " +
+      (target.reason || "prediction " + display(target.prediction) + " " + plan.unit);
+    input.type = "text"; input.id = prefix + "Values" + (i + 1);
+    input.autocomplete = "off"; input.maxLength = 4096;
+    input.addEventListener("input", () => { independent.checked = false; reset(); });
+    label.append(input); box.append(label);
+    return input;
+  });
+  const kind = document.createElement("label");
+  independent.type = "checkbox"; independent.id = prefix + "Independent"; independent.autocomplete = "off";
+  independent.addEventListener("change", reset);
+  const declaration = document.createElement("span");
+  declaration.textContent = " These are independent readings for the same specimen, geometry, contacts and test conditions. Leave unchecked for practice.";
+  kind.append(independent, declaration);
+  const compare = document.createElement("button"), scope = document.createElement("p");
+  compare.type = "button"; compare.id = prefix + "Compare"; compare.textContent = "Compare readings";
+  scope.className = "note";
+  scope.textContent = "Differences are prediction minus reading. Each repeat counts separately. Checks and downloads use unrounded values. No uncertainty of the mean, material qualification or garment validation is inferred.";
+  box.append(kind, compare, feedback, results, scope);
+  compare.onclick = () => {
+    if (section.coupon !== box) return;
+    reset();
+    try {
+      const result = compareCoupon(plan, targets, fields), c = result.coverage;
+      const basis = independent.checked ? "Independent readings declared by user" : "Practice";
+      feedback.textContent = `${basis} · ${c.compared} of ${c.planned} compared · ${c.within} within limit · ${c.outside} outside · ` +
+        `${c.missing} missing · ${c.unavailable} unavailable.` +
+        (c.covered_by_reading_interval === null ? "" : ` Prediction inside ${c.covered_by_reading_interval} of ${c.compared} reading intervals.`);
+      link(key, results, { name: stem + "-comparison.json", mime: "application/json",
+        text: text({ ...prediction, kind: "thermal_comparison", independent_readings_declared: independent.checked,
+          numerical_sensitivity, ...result }) });
+      const t = table(results, "Individual readings and differences (" + plan.unit + ")",
+        ["Step", "Repeat", "Reading", "Prediction", "Difference", "Error limit", "In reading interval"]);
+      for (const trial of result.trials) {
+        const target = targets[trial.target - 1];
+        cells(t, [target.step ?? "Steady", trial.repeat, trial.observed === null ? "Missing" : display(trial.observed),
+          target.reason || display(target.prediction), trial.error === null ? "—" : display(trial.error),
+          trial.status, trial.covered === null ? "—" : trial.covered ? "Yes" : "No"]);
+      }
+    } catch (e) { feedback.textContent = e.message; }
+  };
+}
+
 function thermalSteadyResult(parent, r) {
   const { request, state } = r;
   const range = values => Array.isArray(values) ? values.map(metric).join(" to ") : "Unavailable";
@@ -6064,6 +6260,7 @@ function show(op, msg, request) {
     if (op === "lowerVisco") lowerViscoResult(s.comparison, r);
     if (op === "cutJob") cuttingJobComparison(op, s.comparison,
       [{ key: "Current bound pattern", cutting_job: { status: "available", result: r } }], false);
+    if (request.coupon) couponResult(op, s, request, msg);
     const foldElasticHold = op === "fold" ? elasticHoldWindowSummary(r) : null;
     const summary = ["screen", "study", "scenario"].includes(op) ? comparison(op, r) :
       op === "benchKit" && Array.isArray(r.swatches) ? benchKitResult(s.comparison, r) :
@@ -8988,19 +9185,25 @@ async function execute(op, studio = null) {
   $("status").textContent = `Running ${op}…`; controls();
   try {
     const msg = { type: op, request: id };
+    if (op === "thermalSteady" || op === "thermalHistory") pending.coupon = couponPlan(op);
     if (op === "catalog") msg.query = $("query").value;
     else if (op === "inspect") msg.selection = $("selection").value;
     else if (op === "linearizeOrigin") msg.originRequest = originRequest();
     else if (op === "thermalSteady") msg.steadyRequest = steadySource() === "file" ?
-      await read("steadyRequest") : steadyLayerRequest();
+      await thermalFile("steadyRequest", pending) : steadyLayerRequest();
     else if (op === "thermalPoint") {
       if (!$("thermalPointTemperature").value.trim() || !Number.isFinite(Number($("thermalPointTemperature").value))) throw Error("Supply a finite material temperature in degrees Celsius.");
       msg.selection = $("selection").value; msg.temperatureC = Number($("thermalPointTemperature").value);
     }
     else if (op === "thermalHistory") {
       msg.thermalRequest = $("thermalFromPoint").checked || $("thermalFromSteady").checked ?
-        authoredHistoryRequest() : await read("thermalRequest");
-      if ($("thermalRefine").checked) msg.refine = true;
+        authoredHistoryRequest() : await thermalFile("thermalRequest", pending);
+      if ($("thermalRefine").checked) {
+        msg.refine = true;
+        if (pending?.id === id && pending.coupon) {
+          msg.sensor = { cell: pending.coupon.cell, steps: pending.coupon.steps };
+        }
+      }
     }
     else if (op === "bodyCheck") {
       if (!has("measurements") && (photoEvidence || photoTransfer || photoProblem || $("supplementalFiles").files.length)) throw Error("Choose primary measurements before adding evidence.");
@@ -10581,6 +10784,13 @@ $("clearBodyFit").onclick = () => {
 };
 $("studyOnBody").addEventListener("change", () => invalidate(["study"], true));
 $("studyBodySource").addEventListener("change", () => invalidate(["scenario", ...(studyUsesBody() ? ["study"] : [])], true));
+for (const [op, prefix] of [["thermalSteady", "steadyCheck"], ["thermalHistory", "historyCheck"]]) {
+  const inputs = ["Enabled", "Specimen", "Method", "Count", "Limit", "Width"];
+  if (op === "thermalHistory") inputs.push("Cell", "Steps");
+  for (const name of inputs) $(prefix + name).addEventListener(name === "Enabled" ? "change" : "input", () => {
+    if (name === "Enabled" || $(prefix + "Enabled").checked) invalidate([op], true);
+  });
+}
 $("steadyAdd").onclick = addSteadyLayer;
 $("steadyUndo").onclick = () => {
   steadyLayers.pop();

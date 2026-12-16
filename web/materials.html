@@ -16,7 +16,11 @@ button{background:var(--accent);color:white;border:0;border-radius:5px;padding:9
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:var(--paper);padding:12px;font-size:13px}
 #thermalHistoryResult .comparison td{min-width:0;font-variant-numeric:tabular-nums}
 #thermalHistoryResult .comparison td:nth-child(2){white-space:nowrap}
-#thermalHistoryResult .thermal-samples{overflow:auto}
+.thermal-samples{overflow:auto}
+.coupon-check{border-left:3px solid var(--action);padding:0 12px;margin:12px 0;overflow-wrap:anywhere}
+.coupon-check input[type=text]{width:100%;min-width:0}
+.coupon-check table{font-variant-numeric:tabular-nums}
+.coupon-check td{white-space:nowrap}
 #thermalHistoryResult .thermal-samples td{white-space:nowrap;min-width:7em}
 .thermal-profile{max-width:660px;margin:18px 0}
 .thermal-profile canvas{display:block;width:100%;height:155px;background:var(--inset);cursor:crosshair}
@@ -50,6 +54,24 @@ code{overflow-wrap:anywhere}
 small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px;text-align:left;border-bottom:1px solid var(--line)}
 .links a{display:inline-block;margin:8px 16px 8px 0}iframe{width:100%;height:520px;border:1px solid var(--line)}img{max-width:100%;max-height:440px}
 .comparison{overflow-x:auto}.comparison table{margin:16px 0}.comparison caption{text-align:left;font-weight:600;margin:8px 0}.comparison td{vertical-align:top;min-width:110px;overflow-wrap:anywhere}.comparison details{margin:8px 0}
+@media(max-width:960px){
+  .coupon-check :is(table,caption){display:block}
+  .coupon-check tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .coupon-check tr:has(td){display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;border-top:1px solid var(--line);padding:9px 0}
+  .coupon-check tr td,#thermalHistoryResult .coupon-check .thermal-samples tr td{white-space:normal;min-width:0;padding:0;border:0}
+  .coupon-check td::before{display:block;font-size:.8em;color:var(--secondary)}
+  .coupon-check td:nth-child(1)::before{content:"Step"}
+  .coupon-check td:nth-child(2)::before{content:"Repeat"}
+  .coupon-check td:nth-child(3)::before{content:"Reading"}
+  .coupon-check td:nth-child(4)::before{content:"Prediction"}
+  .coupon-check td:nth-child(5)::before{content:"Difference"}
+  .coupon-check td:nth-child(6)::before{content:"Error limit"}
+  .coupon-check td:nth-child(7){grid-column:1/-1}
+  .coupon-check td:nth-child(7)::before{content:"In reading interval";display:inline;margin-right:.6em}
+  .coupon-check tr:has(>td:nth-child(3):last-child) td:first-child{grid-column:1/-1}
+  .coupon-check td:nth-child(2):nth-last-child(2)::before{content:"Half time step"}
+  .coupon-check td:nth-child(3):last-child::before{content:"Three times the cells"}
+}
 .motion-views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-width:860px}.motion-views figure{margin:0}.motion-views canvas{display:block;width:100%;height:auto;background:var(--paper);border:1px solid var(--line)}.comparison input[type=range]{display:block;width:100%;max-width:840px}
 .study-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}.study-fields input[type=number]{width:100%}.study-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.study-choice span{overflow-wrap:anywhere}.study-choice button{flex-shrink:0}fieldset{min-width:0;border:1px solid var(--line);border-radius:6px;margin:14px 0;padding:12px}legend{font-weight:600}
 .study-goals{display:grid;grid-template-columns:minmax(0,2fr) minmax(90px,1fr);gap:6px 12px;align-items:center}.study-goals label{margin:4px 0}.study-goals input[type=number]{width:100%;min-width:0}.study-goals small{grid-column:1/-1}
@@ -126,7 +148,7 @@ Try the two-layer NIST example to continue into heating and cooling, or either c
 <option value="nist">NIST example · Aralite and Nomex III-Defender</option>
 <option value="fsri/hfm/cotton-sheet/dry/220330-r1">FSRI cotton sheet · Dry · 220330 R1</option>
 <option value="fsri/hfm/cotton-sheet/wet/220318-r1">FSRI cotton sheet · Wet (as received) · 220318 R1</option>
-<option value="file">Open a stack request or frozen replay</option>
+<option value="file">Open a stack request, frozen replay or saved prediction</option>
 </select></label>
 <div id="steadyForm">
 <p id="steadySelection" class="note">Uses the exact selection above, including its estimate policy.</p>
@@ -154,9 +176,22 @@ This flat stack does not infer gaps, compression or wearer coverage.</p>
 </div>
 <p class="note">A zero film resistance fixes that face at the reservoir temperature. Each face must stay within the material’s supported temperature range.</p>
 </div>
-<label id="steadyFile" hidden>Steady stack or replay JSON (<code>ftx-thermal-steady/1</code>)
+<label id="steadyFile" hidden>Steady stack or replay JSON (<code>ftx-thermal-steady/1</code>) or <code>thermal-steady-prediction.json</code>
 <input id="steadyRequest" type="file" accept=".json,application/json">
 The file supplies every layer, interface and boundary condition, independently of the selection editor.</label>
+<details id="steadyCheck"><summary>Plan an independent heat flux check</summary>
+<label><input id="steadyCheckEnabled" type="checkbox"> Compare readings on this run</label>
+<p>Reserve independent readings before calculating. Use signed flux in W/m², positive from inside to outside.
+Keep the same specimen, area, contacts, plate pressures and temperatures. Enter readings in the result.</p>
+<label>Specimen, lot and replicate order <input id="steadyCheckSpecimen" type="text" maxlength="512"></label>
+<label>Test method, conditioning, instrument and uncertainty basis <textarea id="steadyCheckMethod" rows="2" maxlength="2048"></textarea></label>
+<div class="study-fields">
+<label>Planned repeats (1–50) <input id="steadyCheckCount" type="text" inputmode="numeric"></label>
+<label>Maximum absolute error (W/m²) <input id="steadyCheckLimit" type="text" inputmode="decimal"></label>
+<label>Reading uncertainty ± (W/m², blank if unknown) <input id="steadyCheckWidth" type="text" inputmode="decimal"></label>
+</div>
+<p class="note">Save the prediction before comparing. Changing the plan or calculation removes the current check and readings.</p>
+</details>
 <button id="thermalSteady" data-command="thermalSteady" disabled>Calculate steady heat flow</button>
 <a id="thermalSteadyReview" href="#thermalSteadyResult" hidden>View heat flow, material faces and replay files</a>
 <h3>Material temperature and dry heating / cooling</h3>
@@ -168,7 +203,7 @@ The file supplies every layer, interface and boundary condition, independently o
 areal heat capacity and the common source temperature interval. Download the source report and frozen selection for reuse;
 temperature-dependent laws refuse extrapolation and missing heat capacity stays unavailable.</p>
 <fieldset><legend>Heating and cooling inputs</legend>
-<label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request or frozen history replay</label>
+<label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request, frozen history replay or saved prediction</label>
 <label><input id="thermalFromSteady" type="radio" name="thermalSource"> Use the last steady sample or stack</label>
 <label><input id="thermalFromPoint" type="radio" name="thermalSource"> Start a one-layer history from this evaluated material</label>
 </fieldset>
@@ -200,7 +235,7 @@ The layer uses the exact frozen selection and starts at the evaluated temperatur
 </div>
 </div>
 <div id="thermalFileForm">
-<label>Dry layer heating / cooling request JSON (<code>ftx-thermal-transient/1</code>) <input id="thermalRequest" type="file" accept=".json,application/json"></label>
+<label>Dry layer heating / cooling request JSON (<code>ftx-thermal-transient/1</code>) or <code>thermal-history-prediction.json</code> <input id="thermalRequest" type="file" accept=".json,application/json"></label>
 <p class="note">The file supplies its own ordered material selections, interface resistances, area, reservoir temperatures,
 separate films, initial material temperature, cells per layer, time step, step count and trace interval.
 Optional source-qualified <code>exterior_exchange</code> or validity-gated <code>microclimate_exterior</code> (a model estimate requiring explicit consent) is retained. File mode ignores the selection editor.</p>
@@ -208,6 +243,22 @@ Optional source-qualified <code>exterior_exchange</code> or validity-gated <code
 <label><input id="thermalRefine" type="checkbox"> Check sensitivity to time step and cell size</label>
 <p class="note">Runs two extra calculations with the same sources and duration. One halves the time step.
 The other triples cells per layer to compare temperatures at the original cell centres.</p>
+<details id="historyCheck"><summary>Plan an independent temperature check</summary>
+<label><input id="historyCheckEnabled" type="checkbox"> Compare readings on this run</label>
+<p>Reserve independent readings from one sensor at a cell centre. Count cells from the inside, starting at 1
+across the whole stack. Use positive step numbers from the original calculation in increasing order.
+Unrecorded steps remain unavailable. Enter readings in the result.</p>
+<label>Specimen, lot and replicate order <input id="historyCheckSpecimen" type="text" maxlength="512"></label>
+<label>Sensor location, method, conditioning and uncertainty basis <textarea id="historyCheckMethod" rows="2" maxlength="2048"></textarea></label>
+<div class="study-fields">
+<label>Cell number <input id="historyCheckCell" type="text" inputmode="numeric"></label>
+<label>Steps to check (up to 64) <input id="historyCheckSteps" type="text" placeholder="5 10 15 20" maxlength="1024"></label>
+<label>Planned repeats per step (1–50) <input id="historyCheckCount" type="text" inputmode="numeric"></label>
+<label>Maximum absolute error (°C) <input id="historyCheckLimit" type="text" inputmode="decimal"></label>
+<label>Reading uncertainty ± (°C, blank if unknown) <input id="historyCheckWidth" type="text" inputmode="decimal"></label>
+</div>
+<p class="note">Save the prediction before comparing. Changing the plan or calculation removes the current check and readings.</p>
+</details>
 <button id="thermalHistory" data-command="thermalHistory" disabled>Run dry heating / cooling history</button>
 <a id="thermalHistoryReview" href="#thermalHistoryResult" hidden>View heat, temperatures and replay files</a>
 <p class="note">Inspect signed heat and stored energy, browse every retained time and cell, and download the exact report, original input and frozen replay.
