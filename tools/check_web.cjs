@@ -76,6 +76,9 @@ async function directAlterations(browser, origin) {
       constructor(...args) {super(...args);this.addEventListener("message", e => {
         if (e.data.type === "result") window.__lastAlterationSource = e.data.alterationSources?.pattern;
         if (e.data.type === "fields") window.__lastFields = e.data;
+        if (window.__holdRound && e.data.type === "roundInputs") {
+          e.stopImmediatePropagation();window.__heldRound={worker:this,data:e.data};
+        }
         if (window.__holdAlter && e.data.type === "altered") {
           e.stopImmediatePropagation();window.__holdAlter=false;window.__heldAlter={worker:this,data:e.data};
         }
@@ -104,6 +107,16 @@ async function directAlterations(browser, origin) {
     assert.equal(await tab.isVisible("#errorBox"),false,await tab.textContent("#errorText"));
   };
   const round = async (tab,source) => {await upload(tab,"patternFile",source);await tab.click("#go");await settled(tab);};
+  const savedZip = tab => bytes(tab,'#resFiles a[download$=".zip"]');
+  const archive = buffer => ({name:"round.zip",mimeType:"application/zip",buffer});
+  async function reopen(tab,files) {
+    const runs=await tab.evaluate(()=>Number(document.body.dataset.runs || 0));
+    await tab.setInputFiles("#openRound",files);
+    await tab.waitForFunction(n=>Number(document.body.dataset.runs)>n ||
+      document.getElementById("openRoundStatus").textContent.startsWith("Could not"),runs,{timeout:90000});
+    assert.equal(await tab.textContent("#openRoundStatus"),"");
+    await settled(tab);
+  }
   try {
     for (const tab of [page,manual]) {
       await tab.goto(origin+"/?blank=1");await tab.waitForFunction(() => !document.getElementById("go").disabled);
@@ -119,7 +132,7 @@ async function directAlterations(browser, origin) {
     await drafted.setViewportSize({width:390,height:844});
     await drafted.click("#go");await settled(drafted);
     const patternHash=async tab=>sha(Buffer.from(await tab.evaluate(()=>window.__lastAlterationSource)));
-    const baseline=await patternHash(drafted);
+    const baseline=await patternHash(drafted),shortZip=await savedZip(drafted);
     await drafted.click("#keepFlat");
     await drafted.click("#styleSection summary");
     const style=JSON.parse(await drafted.inputValue("#style"));
@@ -128,7 +141,7 @@ async function directAlterations(browser, origin) {
     assert.equal(await drafted.locator("#flatComparison tr").count(),0);
     await drafted.click("#go");await settled(drafted);
     const flatRows=tab=>tab.locator("#flatComparison tr").evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.textContent)));
-    const rows=await flatRows(drafted);
+    const rows=await flatRows(drafted),longZip=await savedZip(drafted);
     assert.deepEqual(rows.find(r=>r[0].startsWith("Finished · Sleeve length"))?.slice(1),
       ["335 IN_BAND","385 HIGH (30 mm above limit)","+50"]);
     assert.deepEqual(rows.find(r=>r[0].startsWith("Flat ease · Sleeve length"))?.slice(1),["15","65","+50"]);
@@ -174,6 +187,7 @@ async function directAlterations(browser, origin) {
     await sheet.reload();assert.equal(await readings.last().inputValue(),"");await sheet.close();
     console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");
     await drafted.fill("#stature","96");await drafted.click("#go");await settled(drafted);
+    const changedMeasurements=await savedZip(drafted);
     assert.match(await drafted.textContent("#flatComparison"),/measurements/);
     assert.deepEqual(await flatRows(drafted),[]);
     assert.equal(await drafted.isVisible("#saveMuslin"),false);
@@ -201,12 +215,77 @@ async function directAlterations(browser, origin) {
     assert.deepEqual(await drafted.evaluate(() => window.__lastRoundRequest.body),bodyBefore,"Adopting a draft preserves the complete live tape-body request");
     assert.deepEqual(await drafted.$$eval("#tapeRows input",nodes=>nodes.map(n=>n.dataset.name)),fieldsBefore);
     assert.equal(await drafted.isVisible("#nappyBox"),false);
+    await drafted.reload();
+    await drafted.waitForSelector("#openRound:enabled");
+    await reopen(drafted,archive(longZip));
+    const currentHash=await patternHash(drafted);
+    assert.ok(await drafted.locator("#resPoints .HIGH").first().evaluate(cell => {
+      const box=cell.getBoundingClientRect(),scroll=cell.closest(".scroll");
+      return box.width>0 && box.right<=innerWidth && scroll.scrollWidth<=scroll.clientWidth+1;
+    }),"the failed measurement must be readable on a phone");
+    await drafted.setInputFiles("#compareSaved",archive(changedMeasurements));
+    await drafted.waitForFunction(()=>document.getElementById("compareSavedStatus").textContent.includes("measurements"));
+    assert.equal(await drafted.isVisible("#flatReference"),false);
+    assert.ok(longZip.equals(await savedZip(drafted)));
+    await drafted.setInputFiles("#compareSaved",archive(shortZip));
+    await drafted.waitForSelector("#flatComparison tr:nth-child(2)");
+    assert.deepEqual(await flatRows(drafted),rows);
+    assert.equal(await patternHash(drafted),currentHash);
+    const again=await worksheet(drafted,"reopened");
+    assert.ok(fs.readFileSync(path.join(work,"reopened.html")).equals(fs.readFileSync(path.join(work,"two-cuts.html"))));
+    await again.close();
+    await drafted.selectOption("#alterOperation","move");await drafted.selectOption("#alterPiece","front");
+    await drafted.selectOption("#alterVertex","side_hem");await drafted.fill("#alterDy","-1");
+    await drafted.click("#alterApply");await settled(drafted);
+    assert.notEqual(await patternHash(drafted),currentHash);
+    await drafted.click("#undoAlter");await settled(drafted);
+    assert.ok(longZip.equals(await savedZip(drafted)),"a reference read never replaces the worker's editable cut");
+    console.log("PASS saved references recheck both cuts, reject a different wearer, reproduce the worksheet and preserve edit and undo");
     await drafted.close();
     console.log("PASS drafted garment alteration preserves tape fields and a previously hidden nappy preference");
+    const oldCache=JSON.parse(measurements);
+    oldCache.fused.arm_length.value_mm=999;
+    const sourceFiles=[["measurements.json",JSON.stringify(oldCache)],["pattern.json",pattern],["fit_spec.json",fit]]
+      .map(([name,raw])=>({name,mimeType:"application/json",buffer:Buffer.from(raw)}));
+    await reopen(manual,sourceFiles);
+    assert.match(await manual.locator("#resPoints tr").filter({hasText:"Sleeve length"}).textContent(),/320/);
+    const saved=await savedZip(manual), original=await patternHash(manual);
+    await manual.reload();await manual.waitForSelector("#openRound:enabled");
+    await manual.setInputFiles("#supplementalFiles",sourceFiles[0]);
+    await manual.evaluate(()=>document.getElementById("supplementalConsent").checked=true);
+    await reopen(manual,archive(saved));
+    assert.equal(await manual.isChecked('input[name=bodyMode][value=file]'),true);
+    assert.equal(await manual.isChecked("#supplementalConsent"),false);
+    assert.equal(await manual.$eval("#supplementalFiles",el=>el.files.length),0);
+    assert.equal(await patternHash(manual),original);
+    assert.ok(saved.equals(await savedZip(manual)),"source trio and reopened ZIP yield identical fresh exports at a fixed time");
+    assert.match(await manual.$eval("#patternFile",el=>el.files[0].text()),/18446744073709551615/);
+    const corrupt=Buffer.from(saved);
+    const directory=corrupt.readUInt32LE(corrupt.length-6);
+    const entry=corrupt.indexOf("pattern.json",directory)-46;
+    const local=corrupt.readUInt32LE(entry+42);
+    corrupt[entry+16]^=1;corrupt[local+14]^=1;
+    for (const [bad,reason] of [[archive(corrupt),/Damaged round input pattern.json/],
+      [[...sourceFiles.slice(0,2),{...sourceFiles[2],buffer:Buffer.from([255])}],/fit_spec.json as UTF-8/],
+      [archive(saved.subarray(0,-6)),/original Pattern Workbench ZIP/],[sourceFiles.slice(1),/together/]]) {
+      await manual.setInputFiles("#openRound",bad);
+      await manual.waitForFunction(()=>document.getElementById("openRoundStatus").textContent.startsWith("Could not"));
+      assert.match(await manual.textContent("#openRoundStatus"),reason);
+      assert.ok(saved.equals(await savedZip(manual)),"refused read keeps the checked cut");
+    }
+    await manual.evaluate(()=>window.__holdRound=true);
+    await manual.setInputFiles("#openRound",archive(saved));
+    await manual.waitForFunction(()=>!!window.__heldRound);
+    await upload(manual,"fitFile",fit);
+    await manual.evaluate(()=>{window.__holdRound=false;const h=window.__heldRound;h.worker.dispatchEvent(new MessageEvent("message",{data:h.data}));});
+    assert.equal(await manual.$eval("#fitFile",el=>el.files[0].name),"fitFile.json");
+    assert.equal(await manual.isVisible("#results"),false);
+    console.log("PASS saved ZIP and source trio reopen exactly, refuse damaged or incomplete inputs, and yield to newer edits");
     const alteredFit=JSON.parse(fit);
     alteredFit.points[0].label="</section><img src=x onerror=alert(1)>";
-    alteredFit.points.push({id:"missing",label:"No matching path",kind:"path",body:"chest",target_mm:[0,5,10]});
+    alteredFit.points.push({id:"missing",label:"No matching path",kind:"path",body:"chest",target_mm:"unknown"});
     await upload(manual,"fitFile",JSON.stringify(alteredFit));await round(manual,pattern);
+    assert.match(await manual.textContent("#resPoints"),/UNMEASURABLE/);
     const single=await worksheet(manual,"one-cut");
     assert.equal(await single.locator("img").count(),0);
     assert.match(await single.textContent("h2"),/<img src=x/);

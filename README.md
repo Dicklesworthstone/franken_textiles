@@ -320,6 +320,14 @@ JavaScript rewriting integers, signed zero or integer/float distinctions. Rust s
 ordinary validation, numerical limits and canonical output formatting; this is not arbitrary-precision
 JSON support. Invalid encoding, a BOM, malformed JSON or an oversized file refuses the round.
 
+Use **Reopen a saved cut** to pick a ZIP from **Download everything** (up to 256 MiB) or select
+`pattern.json`, `fit_spec.json` and `measurements.json` together. The files appear in the ordinary
+input controls. The workbench recomputes measurement readiness, flat checks and exports with
+today’s date and your current export options. It leaves the original download alone. A ZIP that
+used a model needs the matching local model again. Review any saved fit, confirm its wearer and
+press **Draft and check**. A loose trio carries no separate model or fit report. Keep round ZIPs
+private because they contain measurement records.
+
 After a round, **Alter the current pattern** offers six guided operations including
 slash and spread, moving a vertex or a curve control, seam truing, sleeve-cap ease and curve-shape transfer. The
 controls list the current pattern's actual pieces, vertices, seams and physical instance edges;
@@ -337,6 +345,11 @@ current minus reference for finished lengths, ease, both sides of each seam and 
 Out-of-band results stay visible even when unchanged. Keep the same garment, piece and seam
 definitions, saved fit contract, measurements and any selected flat-check body. A mismatch
 explains which inputs changed. Choose **Forget flat reference** to start over.
+
+If both cuts are already saved, reopen the newer cut first. Under **Finished measurements**,
+choose **Compare with a saved cut** and select the earlier ZIP or its three source files. The
+workbench rechecks the earlier cut without replacing your editable pattern, undo history or
+downloads. For model-based comparisons use both original ZIPs and the same local body sources.
 
 For one cut or a matching pair, **Download muslin worksheet** saves a separate HTML file.
 Keep it with each round ZIP and labelled piece map. Open it offline to print a blank sheet or

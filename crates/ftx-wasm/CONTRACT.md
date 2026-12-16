@@ -548,8 +548,15 @@ ordinary range checks; out-of-range integer literals refuse instead of being rou
 does not add arbitrary-precision numerical calculations or fit evidence. Test:
 `page::full_width_photo_seed_and_source_metadata_survive_an_ordinary_round`.
 
-**Direct alterations.** `alteration::targets` and `alteration::apply` expose the existing five native
-operations to the primary Pattern Workbench: slash-spread, vertex movement, seam truing, cap ease and
+**Saved cuts.** The Pattern Workbench accepts the three original JSON inputs together or a
+round ZIP up to 256 MiB in the layout emitted by `zip.rs`. The worker checks the directory against
+the local headers and bounds and verifies the decompressed source files. It ignores old verdicts,
+previews and exports. Submitted inputs pass through the ordinary file-mode round again. Model-based
+checks require a local model and fresh association of any accepted fit. No measurement or report
+is placed in browser storage by the reader.
+
+**Direct alterations.** `alteration::targets` and `alteration::apply` expose six native
+operations to the primary Pattern Workbench, including slash-spread, vertex and curve-control movement, seam truing, cap ease and
 curve transfer. Controls use actual drafted IDs and expanded physical-instance edges. Each pattern is
 limited to 4 MiB, 128 pieces and 8192 drafted edges; operation text to 16 KiB. Source and result pass
 ordinary structure checks before publication. The CLI's ordered serializer preserves unrelated source

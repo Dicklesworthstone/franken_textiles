@@ -61,14 +61,17 @@ ul { margin: 6px 0 10px; padding-left: 20px; }
 .err { border-color: var(--bad); }
 details > summary { cursor: pointer; color: var(--accent); margin: 4px 0; }
 #status { min-height: 1.5em; }
-#traceImportNote, #flatReference, #flatComparison, #cutComparison { overflow-wrap: anywhere; }
+#traceImportNote, #flatReference, #flatComparison, #cutComparison, #compareSavedStatus, #openRoundStatus, #resPoints { overflow-wrap: anywhere; }
 @media (max-width: 680px) {
-  .cut-diff, .cut-diff tbody { display: block; }
-  .cut-diff tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.cut-diff,#resPoints), :is(.cut-diff,#resPoints) tbody { display: block; }
+  :is(.cut-diff,#resPoints) tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .cut-diff tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cut-diff th[scope=row] { grid-column: 1 / -1; background: var(--bg); margin-top: .65em; }
-  .cut-diff td { font-size: .875rem; }
-  .cut-diff td::before { color: var(--mut); font-weight: 500; display: block; font-size: .8rem; }
+  #resPoints tr { display: grid; grid-template-columns: 1fr 1.2fr 1fr 1.6fr; }
+  #resPoints td:last-child { grid-column: 1 / -1; font-weight: 600; }
+  #resPoints td[data-column]::before { content: attr(data-column); }
+  :is(.cut-diff,#resPoints) th[scope=row] { grid-column: 1 / -1; background: var(--bg); margin-top: .65em; }
+  :is(.cut-diff,#resPoints) td { font-size: .875rem; }
+  :is(.cut-diff,#resPoints) td::before { color: var(--mut); font-weight: 500; display: block; font-size: .8rem; }
   .cut-diff td:nth-of-type(1)::before { content: "Reference"; }
   .cut-diff td:nth-of-type(2)::before { content: "Current"; }
   .cut-diff td:last-child { grid-column: 1 / -1; font-weight: 600; }
@@ -98,6 +101,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
 
   <section id="garment">
     <h2>1. Garment</h2>
+    <label>Reopen a saved cut <input id="openRound" type="file" multiple disabled accept=".zip,.json"></label>
+    <small>Choose one round ZIP, or select pattern.json, fit_spec.json and measurements.json together.
+      This replaces the current inputs and checks them again with today’s date and your export settings.</small>
+    <p id="openRoundStatus" role="status"></p>
     <div class="seg" id="programs"></div>
     <div id="auditBox" class="hidden">
       <div class="row">
@@ -270,6 +277,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <div class="sheet"><img id="resPreview" alt="the pattern pieces as exported (master SVG)"></div>
     <h2 style="margin-top:14px">Finished measurements</h2>
     <button id="keepFlat" type="button" hidden>Keep this flat pattern to compare cuts</button>
+    <label id="compareSavedBox" hidden>Compare with a saved cut
+      <input id="compareSaved" type="file" multiple accept=".zip,.json">
+      <small>Choose the earlier ZIP or three JSON inputs. The current cut stays editable.</small>
+      <span id="compareSavedStatus" role="status"></span>
+    </label>
     <div id="muslinTools" hidden>
       <button id="saveMuslin" type="button">Download muslin worksheet</button>
       <small class="mut">Open this private HTML file offline or print it. It includes finished dimensions and ease.
@@ -514,6 +526,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let photoEvidence = null, photoImportProblem = null, photoToken = new URL(location.href).searchParams.get("photoImport");
   function clearPhotoImport() {if(photoToken)window.opener=null;photoEvidence=photoToken=photoImportProblem=null;$("photoImportNote").hidden=true;}
   let nextRequest = 0, roundRequest = 0, bodyRequest = 0, foldRequest = 0, fieldsRequest = 0;
+  let savedRequest = 0, savedStatus = null;
   const worker = new Worker(new URL("worker.js", location.href), { type: "module" });
   const status = (t) => { $("status").textContent = t; };
   const human = (n) => n.replace(/_deg$/, "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -707,10 +720,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (pdf) { $("draftPdf").href = pdf.href; $("draftPdf").download = pdf.download; }
       $("draftOverview").hidden = false;
     }
-    $("resPoints").innerHTML = "<tr><th>Point of measure</th><th>Body</th><th>Finished</th><th>Ease</th><th>Target</th><th></th></tr>" +
-      (v.points || []).map((p) => `<tr><td>${esc(p.label)}</td><td>${p.body_mm ?? ""}</td><td>${p.finished_mm ?? ""}</td><td>${p.ease_mm ?? ""}</td>
-        <td>${(p.target_mm || []).map((x) => Math.round(x)).join(" / ")}</td><td class="${esc(p.status)}">${esc(p.status)}</td></tr>`).join("") +
-      `<tr><td colspan="6"><small class="mut">mm; ease = finished − body; target = min / nominal / max</small></td></tr>`;
+    $("resPoints").innerHTML = "<tr><th>Point of measure</th><th>Body</th><th>Finished</th><th>Ease</th><th>Target</th><th>Status</th></tr>" +
+      (v.points || []).map(p => {
+        const target = Array.isArray(p.target_mm) && p.target_mm.length === 3 && p.target_mm.every(Number.isFinite)
+          ? p.target_mm.join(" / ") : "—";
+        return `<tr><th scope="row">${esc(p.label || p.id)}</th><td data-column="Body">${p.body_mm ?? "—"}</td>
+          <td data-column="Finished">${p.finished_mm ?? "—"}</td><td data-column="Ease">${p.ease_mm ?? "—"}</td>
+          <td data-column="Target">${target}</td><td class="${esc(p.status)}">${esc(p.status)}${p.message ? " · " + esc(p.message) : ""}</td></tr>`;
+      }).join("") + '<tr><td colspan="6"><small class="mut">Lengths in mm. Ease = finished − body. Target = min / nominal / max.</small></td></tr>';
     $("resSeams").innerHTML = "<tr><th>Seam</th><th>a mm</th><th>b mm</th><th>ratio</th><th>target</th><th></th></tr>" +
       (v.seams || []).map((s) => `<tr><td>${esc(s.seam)}</td><td>${s.len_a_mm ?? ""}</td><td>${s.len_b_mm ?? ""}</td><td>${s.ratio ?? ""}</td>
         <td>${esc(s.target_ratio)}</td><td class="${esc(s.status)}">${esc(s.status)}</td></tr>`).join("") +
@@ -1354,21 +1371,21 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     return rows;
   }
   function flatSnapshot(msg) {
-    if (!cutRound || !msg.flatIdentity) return null;
-    const rows = dimensionRows(cutRound.points);
-    for (const [i, seam] of (msg.res.validation?.seams || []).entries()) {
+    if (!msg.flatIdentity) return null;
+    const {title,basis,validation} = msg.res;
+    const rows = dimensionRows(validation?.points || []);
+    for (const [i, seam] of (validation?.seams || []).entries()) {
       const name = `Seam ${i + 1} · ${seam.seam ?? "unnamed"}`;
       rows.set(name + " · A " + (seam.a ?? ""), [seam.len_a_mm]);
       rows.set(name + " · B " + (seam.b ?? ""), [seam.len_b_mm]);
       rows.set(name + " · residual", [seam.residual_mm, seam.status, null, seam.message]);
     }
     if (!rows.size) return null;
-    const checks = { "Flat check": cutRound.basis.flat, Measurements: cutRound.basis.measurements,
-      Exports: cutRound.basis.exports };
+    const checks = { "Flat check": basis.flat, Measurements: basis.measurements, Exports: basis.exports };
     // The held cut needs the predictions only. Labels and measurement directions come from the matching current fit.
-    const points = cutRound.points.map(({finished_mm, ease_mm, status, residual_mm, message}) =>
+    const points = (validation.points || []).map(({finished_mm, ease_mm, status, residual_mm, message}) =>
       ({finished_mm, ease_mm, status, residual_mm, message}));
-    return { title: cutRound.title, ...msg.flatIdentity, checks, rows, points };
+    return { title, ...msg.flatIdentity, checks, rows, points };
   }
   function changedBasis(a, b) {
     return Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
@@ -1377,7 +1394,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const a = referenceFlat, b = currentFlat, out = $("flatComparison");
     $("flatReference").hidden = !a;
     $("flatReferenceName").textContent = a ? a.title + " · " + a.pattern.slice(0, 12) : "";
-    $("keepFlat").hidden = !b || !!a;
+    $("compareSavedBox").hidden = $("keepFlat").hidden = !b || !!a;
     const pair = a && b && a !== b;
     $("muslinTools").hidden = !b?.points.length || !!(pair && changedBasis(a, b).length);
     $("saveMuslin").textContent = pair ? "Download two-cut muslin worksheet" : "Download muslin worksheet";
@@ -1390,7 +1407,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     compareCuts(a, b, out, "Flat cut comparison",
       `Reference ${a.pattern.slice(0, 12)} → current ${b.pattern.slice(0, 12)}. Changes are current minus reference in mm. A positive seam residual means side A is longer than the target ratio allows. Check the seam walk for notch and truing details. Physical fit still needs a muslin.`);
   }
-  $("keepFlat").onclick = () => { referenceFlat = currentFlat; showFlat(); };
+  $("keepFlat").onclick = () => { cancelSavedRead(); referenceFlat = currentFlat; showFlat(); };
   $("forgetFlat").onclick = () => { referenceFlat = null; showFlat(); };
 
   // This function travels with the worksheet. Only fixed code goes in its script element.
@@ -1665,6 +1682,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     materialTransfer = null;
   });
   window.addEventListener("pagehide", () => {
+    cancelSavedRead();
     referenceFlat = null; showFlat();
     referenceCut = null; showCuts();
     materialSources = null;
@@ -1696,6 +1714,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("alterLabelPreviewDownload").classList.add("hidden");
   }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
+    cancelSavedRead();
     currentFlat = null; showFlat();
     cutRound = null;
     alterationRequest = ++nextRequest; alterationBusy = false;
@@ -1861,6 +1880,57 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     void runRound();
   });
 
+  function cancelSavedRead() {
+    savedRequest = 0;
+    if (savedStatus) savedStatus.textContent = "";
+    savedStatus = null;
+  }
+  for (const id of ["openRound","compareSaved"]) $(id).addEventListener("change", () => {
+    const compare = id === "compareSaved", files = Array.from($(id).files);
+    if (!files.length || dead || !ready) return;
+    $(id).value = "";
+    cancelSavedRead();
+    if (compare && (!currentFlat || referenceFlat)) return;
+    savedRequest = ++nextRequest;
+    savedStatus = $(id+"Status");
+    savedStatus.textContent = compare ? "Rechecking the earlier cut…" : "Reading saved inputs locally…";
+    worker.postMessage({type:"openRound",request:savedRequest,files,compare,...(compare ? {
+      basis:currentFlat.basis,options:exportOptions(),draftOnBody:usesSelectedBody(),body:bodyRequest,
+      bodyFit:usesSelectedBody() ? bodyFitText : null,bodyFitConsent:$("bodyFitConsent").checked
+    } : {})});
+  });
+  function reopenCut(msg) {
+    // Populate the normal file controls so edits, undo and handoffs see exactly what the user sees.
+    const fileList = (name, raw) => {
+      const transfer = new DataTransfer();
+      if (raw) transfer.items.add(new File([raw],name,{type:"application/json"}));
+      return transfer.files;
+    };
+    const inputs = [fileList("pattern.json",msg.pattern),fileList("fit_spec.json",msg.fit),
+      fileList("measurements.json",msg.measurements),fileList("body_fit.json",msg.bodyFit)];
+    startExample = false;
+    clearTraceImport(); clearEditedPattern(); clearPhotoImport(); clearBodyImport();
+    $("supplementalFiles").value = "";
+    $("supplementalConsent").checked = false;
+    ++bodyFitRead;
+    bodyFitText = msg.bodyFit ?? null;
+    bodyFitReady = true;
+    [$("patternFile").files,$("fitFile").files,$("measFile").files,$("bodyFitFile").files] = inputs;
+    document.querySelectorAll("input[name=bodyMode]").forEach(el => { el.checked = el.value === "file"; });
+    $("draftFromBody").checked = msg.model;
+    program = "audit";
+    renderPrograms(); onProgram();
+    if (usesSelectedBody()) {
+      $("selectedBodySection").querySelector("details").open = true;
+      if (bodyFitText !== null) $("bodyFitFile").closest("details").open = true;
+      savedStatus = $("openRoundStatus");
+      savedStatus.textContent = "This cut used a model. Review the matching local model" +
+        (bodyFitText !== null ? " and confirm the saved fit belongs to this wearer" : "") +
+        ", then Draft and check. No saved verdict was carried forward.";
+    } else {
+      void runRound();
+    }
+  }
   worker.onmessage = (ev) => {
     const msg = ev.data;
     if (dead) return;
@@ -1874,12 +1944,25 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         alterSource: alterationSourceRequest, flatPreview: flatPreviewRequest }[msg.op];
       if (request !== undefined && msg.request !== request) return;
     }
+    if (msg.type === "roundInputs" || msg.type === "savedReference" || (msg.type === "error" && msg.op === "openRound" && !msg.fatal)) {
+      if (!savedRequest || msg.request !== savedRequest) return;
+      savedRequest = 0;
+      if (msg.type === "error") savedStatus.textContent = "Could not open this round. " + msg.message;
+      else if (msg.type === "savedReference") {
+        const earlier = flatSnapshot(msg);
+        const changed = earlier ? changedBasis(earlier,currentFlat) : [];
+        if (!earlier) savedStatus.textContent = "Could not compare this cut. It has no measurements or seams.";
+        else if (changed.length) savedStatus.textContent = "Could not compare cuts. Different " + changed.join(", ") + ".";
+        else { cancelSavedRead(); referenceFlat = earlier; showFlat(); }
+      } else reopenCut(msg);
+      return;
+    }
     if (msg.type === "progress") status(msg.text);
     else if (msg.type === "ready") {
       $("sheetDictionaries").replaceChildren(...msg.sheetDictionaries.map((name) => {
         const option = document.createElement("option"); option.value = name; return option;
       }));
-      info = msg.info; ready = true;
+      info = msg.info; ready = true; $("openRound").disabled = false;
       if (!(program in info) && program !== "audit") program = "zouave_bolero";
       renderPrograms(); onProgram();
       if (fullHandExample) {
@@ -2426,6 +2509,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
   });
   function bodySourceChanged(draftingSource = false) {
+    cancelSavedRead();
     if (materialTransfer) materialTransfer.files = null;
     if (draftingSource && usesSelectedBody()) invalidateRound(false, true);
     else invalidateFold();

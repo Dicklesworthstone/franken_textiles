@@ -21,14 +21,93 @@ function clock() {
 self.ftxProgress = (line) => postMessage({ type: "foldProgress", request: foldRequest, text: line });
 
 const text = (bytes) => (bytes ? new TextDecoder().decode(bytes) : null);
+const roundInputs = ["pattern.json", "fit_spec.json", "measurements.json"];
+const inputLimit = name => (name === "body_fit.json" ? 16 : 64) * 1024 * 1024;
+
+// Only the ZIP layout emitted by ftx-wasm/src/zip.rs. Walk both indexes together, without
+// extracting paths, loading old verdicts, or decompressing any export or viewer.
+async function savedZip(file) {
+  const bad = () => Error("Choose an original Pattern Workbench ZIP or the three separate JSON files.");
+  if (file.size < 22 || file.size > 256 * 1024 * 1024) throw bad();
+  const bytes = new Uint8Array(await file.arrayBuffer()), view = new DataView(bytes.buffer);
+  const u16 = i => view.getUint16(i, true), u32 = i => view.getUint32(i, true);
+  const end = bytes.length - 22;
+  if (u32(end) !== 0x06054b50 || u32(end+4) || u16(end+20) || u16(end+8) !== u16(end+10)) throw bad();
+  const directory = u32(end+16);
+  if (directory + u32(end+12) !== end) throw bad();
+  const inputs = new Map(), names = new Set();
+  const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+  let local = 0, entry = directory;
+  for (let i = 0; i < u16(end+10); i++) {
+    if (entry+46 > end || local+30 > directory || u32(entry) !== 0x02014b50 || u32(local) !== 0x04034b50
+        || u32(entry+42) !== local || u16(entry+8) !== 0x0800 || u16(entry+10) !== 8
+        || u32(entry+30) || u16(entry+34) || u16(local+28)) throw bad();
+    const length = u16(entry+28), start = local+30+length, next = start+u32(entry+20);
+    if (!length || entry+46+length > end || next > directory
+        || !bytes.subarray(entry+6, entry+30).every((b,j) => b === bytes[local+4+j])
+        || !bytes.subarray(entry+46, entry+46+length).every((b,j) => b === bytes[local+30+j])) throw bad();
+    const name = decoder.decode(bytes.subarray(local+30, start));
+    if (names.has(name)) throw Error("The round contains duplicate file names.");
+    names.add(name);
+    if (roundInputs.includes(name) || name === "body_fit.json" || name === "validation_body.json") {
+      const size = u32(entry+24);
+      if (!size || size > inputLimit(name)) throw Error(name + " is empty or exceeds its size limit.");
+      let inflater;
+      try { inflater = new DecompressionStream("deflate-raw"); }
+      catch { throw Error("This browser needs the three extracted JSON files. It cannot read deflated ZIPs."); }
+      const stream = new Blob([bytes.subarray(start,next)]).stream().pipeThrough(inflater);
+      const data = new Uint8Array(size);
+      let written = 0, crc = -1;
+      for await (const block of stream) {
+        if (written + block.length > size) throw bad();
+        data.set(block,written);
+        written += block.length;
+        for (const b of block) {
+          crc ^= b;
+          for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+        }
+      }
+      if (written !== size || (~crc >>> 0) !== u32(entry+16)) throw Error("Damaged round input " + name);
+      inputs.set(name,new File([data],name,{type:"application/json"}));
+    }
+    local = next;
+    entry += 46+length;
+  }
+  if (local !== directory || entry !== end || ((names.has("body_fit.json") || names.has("draft_body.json"))
+      && !names.has("validation_body.json"))) throw bad();
+  return inputs;
+}
+
+async function savedInputs(files) {
+  const inputs = files.length === 1 ? await savedZip(files[0]) : new Map(files.map(f => [f.name,f]));
+  if ((files.length !== 1 && files.length !== 3) || roundInputs.some(name => !inputs.has(name))) {
+    throw Error("Choose one round ZIP or select pattern.json, fit_spec.json and measurements.json together.");
+  }
+  const sources = {};
+  for (const [name,file] of inputs) {
+    if (!file.size || file.size > inputLimit(name)) throw Error(name + " is empty or exceeds its size limit.");
+    // Keep the original text for the ordinary Rust upload, including full-width integers.
+    let raw, value;
+    try {
+      raw = new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+      value = JSON.parse(raw);
+    } catch { throw Error("Could not read " + name + " as UTF-8 JSON."); }
+    if (!value || Array.isArray(value) || typeof value !== "object"
+        || (name === "pattern.json" && !Array.isArray(value.pieces))
+        || (name === "fit_spec.json" && !Array.isArray(value.points))) throw Error("Invalid round input " + name);
+    sources[name] = raw;
+  }
+  return sources;
+}
+
+async function hash(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
 // The comparison keeps digests in the tab, never a second wearer's measurements or body report.
 async function flatIdentity(data, sources, validationBody) {
   if (!globalThis.crypto?.subtle || !Array.isArray(data?.pieces) || data.meta?.scale_status === "UNSCALED") return null;
-  const hash = async value => {
-    const bytes = new TextEncoder().encode(value);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-  };
   const pieces = data.pieces.map(p => [p.id, p.role, p.cut?.qty, p.cut?.on_fold,
     p.placement?.part, p.placement?.side, p.placement?.y0_landmark]);
   const [pattern, fit, measurements, body, scope] = await Promise.all([
@@ -94,12 +173,30 @@ onmessage = async (ev) => {
       const rows = JSON.parse(ftx.form_fields(JSON.stringify(msg.args), clock().today));
       return postMessage({ type: "fields", request: msg.request, rows, program: msg.args.program });
     }
-    if (msg.type === "run") {
-      docs = null; // a refused replacement must never leave the previous garment available
-      bodyRound = null;
-      alterationRound = null;
+    if (msg.type === "openRound" || msg.type === "run") {
+      const reference = msg.type === "openRound" && msg.compare;
+      let requestText;
+      if (msg.type === "openRound") {
+        const sources = await savedInputs(msg.files);
+        const model = sources["validation_body.json"], measurements = sources["measurements.json"];
+        if (!reference) {
+          return postMessage({type:"roundInputs",request:msg.request,model:!!model,
+            pattern:sources["pattern.json"],fit:sources["fit_spec.json"],measurements,bodyFit:sources["body_fit.json"]});
+        }
+        if (!!model !== msg.draftOnBody) throw Error("Choose a cut checked on the same flat-check body.");
+        // A previous association applies only to the identical fit and measurement record.
+        if (model && ((sources["body_fit.json"] ?? null) !== msg.bodyFit ||
+            await hash(model) !== msg.basis["flat-check body"] || await hash(measurements) !== msg.basis.measurements)) {
+          throw Error("The saved model evidence, measurements or accepted fit differ from the current selection.");
+        }
+        requestText = `{"pattern":${sources["pattern.json"]},"fit_spec":${sources["fit_spec.json"]},"body":{"mode":"file","measurements":${measurements}}${msg.options}}`;
+      } else {
+        docs = null; // a refused replacement must never leave the previous garment available
+        bodyRound = null;
+        alterationRound = null;
+        requestText = typeof msg.req === "string" ? msg.req : JSON.stringify(msg.req);
+      }
       const { today, created } = clock();
-      const requestText = typeof msg.req === "string" ? msg.req : JSON.stringify(msg.req);
       let round, result, identity;
       if (msg.draftOnBody === true) {
         if (!body || msg.body !== bodyRequest) throw Error("Load the current body model before using it for pattern dimensions or flat checks.");
@@ -115,8 +212,10 @@ onmessage = async (ev) => {
       try {
         const res = JSON.parse(round.page());
         const blobs = {};
-        if (res.zip) blobs.zip = round.zip();
-        for (const f of res.files || []) blobs[f.name] = round.file(f.name);
+        if (!reference) {
+          if (res.zip) blobs.zip = round.zip();
+          for (const f of res.files || []) blobs[f.name] = round.file(f.name);
+        }
         const pattern = text(round.file("pattern.json"));
         const data = pattern && !res.errors ? JSON.parse(pattern) : null;
         // a fold-up needs a pattern that validates, is to scale and has a piece with a fold-up placement
@@ -124,16 +223,17 @@ onmessage = async (ev) => {
           && (data.pieces || []).some((p) => truthy(p.placement) && p.sim !== false);
         const measurements = text(round.file("measurements.json"));
         const fit = text(round.file("fit_spec.json"));
-        const validation = text(round.file("validation.json"));
-        if (foldable) {
-          docs = { request: msg.request, pattern, measurements, fit };
+        // Running a comparison must leave the current garment, body and editable source intact.
+        if (!reference) {
+          if (foldable) docs = { request: msg.request, pattern, measurements, fit };
+          if (!res.errors && measurements) bodyRound = { request: msg.request, measurements };
         }
-        if (!res.errors && measurements) bodyRound = { request: msg.request, measurements };
         // These native saved texts outlive the round handle without a JavaScript numeric round-trip.
         const roundSources = res.zip && !res.errors && pattern && measurements && fit
           ? { pattern, measurements, fit } : null;
         let alterationSources = null, alterationUnavailable = null;
-        if (data && fit) {
+        if (!reference && data && fit) {
+          const validation = text(round.file("validation.json"));
           try {
             if (typeof ftx.alteration_targets !== "function") throw Error("Rebuild the browser bundle to use direct alterations.");
             const targets = JSON.parse(ftx.alteration_targets(pattern));
@@ -154,6 +254,11 @@ onmessage = async (ev) => {
       } finally { round.free(); }
       // Digest availability only controls comparison. The ordinary checked exports remain usable.
       if (identity) result.flatIdentity = await identity.catch(() => null);
+      if (reference) {
+        const {title,basis,validation,errors} = result.res;
+        if (!result.flatIdentity) throw Error(errors?.[0] || "Reopen this cut separately to check its scale and validation errors.");
+        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation},flatIdentity:result.flatIdentity});
+      }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));
     }
     if (msg.type === "flatPreview") {
