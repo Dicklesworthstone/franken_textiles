@@ -317,6 +317,11 @@ function clearExportResult() {
   clearDownloads(document.getElementById("exportDownloads"));
   document.getElementById("exportOut").hidden = true;
   document.getElementById("exportSummary").textContent = "";
+  document.getElementById("exportBodyEvidence").hidden = true;
+  document.getElementById("exportBodyBasis").textContent = "";
+  document.getElementById("exportReadiness").replaceChildren();
+  document.getElementById("exportComparisons").open = false;
+  document.getElementById("exportComparisonRows").replaceChildren();
   document.getElementById("exportPre").textContent = "";
 }
 
@@ -794,6 +799,117 @@ function selectShellMode() {
   const kind = document.getElementById("shellKind").value || "anny";
   document.getElementById("shellAnnyInputs").hidden = kind !== "anny";
   document.getElementById("shellExplicitInputs").hidden = kind !== "explicit";
+}
+
+// A pending or refused transfer must never fall through to a measurements-only
+// draft or a newly fitted drape. Only an explicit clear restores manual inputs.
+let photoBody = null;
+function bodyInputs(section) {
+  return {
+    fit: document.getElementById(section + "BodyFit"),
+    model: document.getElementById(section === "export" ? "exportBodyModel" : section + "Model"),
+    consent: document.getElementById(section + "PhotoConsent"),
+  };
+}
+
+function bodySources(section) {
+  const { fit, model, consent } = bodyInputs(section);
+  if (!photoBody) return { fit: fit.files[0], model: model.files[0] };
+  if (!photoBody.fit) throw new Error("Photo body unavailable. Check the transfer or clear it to choose local files.");
+  if (!consent.checked) throw new Error("Confirm the wearer for the body from Photo in this section first.");
+  return photoBody;
+}
+
+function resetPhotoConsent(section) {
+  const { consent } = bodyInputs(section);
+  consent.checked = false;
+  consent.disabled = !photoBody?.fit ||
+    (section !== "shell" && !document.getElementById(section + "Measurements").files.length);
+}
+
+function showPhotoBody(sources, message) {
+  photoBody = sources;
+  document.getElementById("photoBodyImport").hidden = !sources;
+  document.getElementById("photoBodyStatus").textContent = message;
+  document.getElementById("photoBodyActions").hidden = !sources?.fit;
+  const files = document.getElementById("photoBodyFiles");
+  clearDownloads(files);
+  if (sources?.fit) {
+    makeDownload(files, "body-fit-report.json", sources.fit, "application/json");
+    makeDownload(files, "body-model.ftxbody", sources.model, "application/octet-stream");
+  }
+  for (const section of ["export", "drape", "shell"]) {
+    const { fit, model, consent } = bodyInputs(section);
+    fit.parentElement.hidden = model.parentElement.hidden = Boolean(sources);
+    consent.parentElement.hidden = !sources;
+    resetPhotoConsent(section);
+  }
+}
+
+function clearPhotoBody() {
+  showPhotoBody(null, "");
+  // Returning a drape receipt switches Section 4 to saved-pattern mode
+  // while Section 5 can still hold the original Photo-sized garment.
+  if (document.getElementById("exportKind").value === "measured" ||
+      handedOffDrapePattern?.source_pattern_section === "Photo") invalidateExport();
+  if (document.getElementById("shellKind").value === "anny") invalidateShell();
+  invalidateDrape();
+  clearError();
+  statusEl.textContent = "Photo body cleared. Choose local files for the next run.";
+}
+
+function receivePhotoBody() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("bodyFitImport")) return;
+  const token = url.searchParams.get("bodyFitImport");
+  url.searchParams.delete("bodyFitImport");
+  window.history.replaceState(window.history.state, "", url);
+  function detach() {
+    window.removeEventListener("message", receive);
+    window.opener = null;
+  }
+  function receive(event) {
+    const m = event.data;
+    if (!window.opener || event.source !== window.opener || event.origin !== url.origin || m?.token !== token ||
+        !["ftx-body-fit-sources", "ftx-body-fit-sources-cancelled"].includes(m.type)) return;
+    detach();
+    if (m.type === "ftx-body-fit-sources-cancelled") {
+      showPhotoBody({}, "The fit changed before transfer. Start again from Photo or switch to local files.");
+      return;
+    }
+    // Photo snapshots both inputs as Blobs. Never retain a disk-backed File
+    // whose contents could change between drafting and shell extraction.
+    const snapshot = (blob, limit) => blob instanceof Blob && !(blob instanceof File) && blob.size > 0 && blob.size <= limit;
+    if (!snapshot(m.fit, MAX_SHELL_INPUT_BYTES) || !snapshot(m.model, MAX_ANNY_MODEL_BYTES)) {
+      showPhotoBody({}, "Expected a report up to 16 MiB and a matching model up to 512 MiB from Photo.");
+      return;
+    }
+    showPhotoBody({ fit: m.fit, model: m.model }, "Received the report and model for this tab only. Keep both downloads private.");
+  }
+  document.getElementById("clearPhotoBody").addEventListener("click", () => {
+    detach();
+    clearPhotoBody();
+  });
+  for (const [link, select, mode] of [["photoBodyDraft", "exportKind", "measured"], ["photoBodyShell", "shellKind", "anny"]]) {
+    document.getElementById(link).addEventListener("click", () => {
+      const input = document.getElementById(select);
+      if (input.value === mode) return;
+      input.value = mode;
+      input.dispatchEvent(new Event("change"));
+    });
+  }
+  window.addEventListener("pagehide", () => {
+    detach();
+    if (photoBody) showPhotoBody({}, "The transfer expired. Reopen from Photo or switch to local files.");
+  }, { once: true });
+  if (url.origin === "null" || !/^[0-9a-f]{32}$/.test(token) || !window.opener) {
+    detach();
+    showPhotoBody({}, "Open Knitting from an accepted fit in Photo or switch to local files.");
+    return;
+  }
+  showPhotoBody({}, "Waiting for the report and model. Keep Photo open until both arrive.");
+  window.addEventListener("message", receive);
+  window.opener.postMessage({ type: "ftx-body-fit-sources-ready", token }, url.origin);
 }
 
 function buildPresetPixels(preset, w, h) {
@@ -1524,6 +1640,38 @@ function renderPullover(res) {
   document.getElementById("pulloverOut").hidden = false;
 }
 
+function renderBodyEvidence(source) {
+  document.getElementById("exportBodyBasis").textContent =
+    `Sizing uses ${source.body_values_basis}. The checks below assess the original measurements independently of the draft.`;
+  for (const [part, check] of Object.entries(source.measurement_readiness)) {
+    const block = document.createElement("div");
+    if (check.blocking.length) block.className = "warning";
+    const title = document.createElement("strong");
+    title.textContent = `${part.replaceAll("_", " ")} · ${check.status}` +
+      (check.blocking.length ? ` · Check ${check.blocking.join(", ")}` : "");
+    block.append(title);
+    const notes = check.note ? [check.note, ...(check.for_real_child || [])] : [];
+    for (const message of [...notes, ...check.advisories, ...check.remeasure_request]) {
+      const line = document.createElement("p");
+      line.textContent = message;
+      block.append(line);
+    }
+    document.getElementById("exportReadiness").append(block);
+  }
+  const comparisons = source.measurement_comparisons || [];
+  document.getElementById("exportComparisons").hidden = comparisons.length === 0;
+  for (const item of comparisons) {
+    const row = document.createElement("tr");
+    for (const value of [item.name, item.body_mm, item.target_mm, item.residual_mm]) {
+      const cell = document.createElement("td");
+      cell.textContent = Number.isFinite(value) ? value.toFixed(3) : value ?? "Unavailable";
+      row.append(cell);
+    }
+    document.getElementById("exportComparisonRows").append(row);
+  }
+  document.getElementById("exportBodyEvidence").hidden = false;
+}
+
 function renderExport(res, exportContext) {
   clearExportResult();
   for (const flag of ["machine_executable", "hardware_execution_authorized", "physical_knitting_validated", "fit_claimed"]) {
@@ -1547,6 +1695,7 @@ function renderExport(res, exportContext) {
   }
   const archive = decodeBase64Bytes(res.archive_base64);
   if (archive.length < 22) throw new Error("The engine returned an incomplete ZIP archive.");
+  if (res.body_source) renderBodyEvidence(res.body_source);
   const conversionNotice = res.backend_export_refusal
     ? `Machine conversion required [${res.backend_export_refusal.code}]: ${res.backend_export_refusal.message}\n${(res.backend_export_refusal.repairs || []).join("\n")}\n\n`
     : "";
@@ -3670,8 +3819,7 @@ runExportBtn.addEventListener("click", async () => {
           ...(guidedDesign === null ? { input_json: requiredFile("exportBodyDesign", "a garment design JSON file") } : {}),
           measurements_json: requiredFile("exportMeasurements", "a measurements JSON file"),
         };
-    const bodyFit = kind === "measured" ? document.getElementById("exportBodyFit").files[0] : null;
-    const model = kind === "measured" ? document.getElementById("exportBodyModel").files[0] : null;
+    const { fit: bodyFit, model } = kind === "measured" ? bodySources("export") : {};
     if (Boolean(bodyFit) !== Boolean(model)) {
       throw new Error("An accepted body report requires its matching body model, and vice versa.");
     }
@@ -3750,7 +3898,7 @@ runExportBtn.addEventListener("click", async () => {
     exportPatternByRequest.set(request, {
       kind,
       saved_pattern_json: kind === "saved" ? (snapshotPatternJson ?? texts.pattern_json) : null,
-      source_pattern_section: snapshotPatternSection,
+      source_pattern_section: kind === "measured" && photoBody ? "Photo" : snapshotPatternSection,
       body_design_json: kind === "measured" ? payload.input_json : null,
     });
     statusEl.textContent = "Verifying the saved pattern and building local export artifacts…";
@@ -3823,7 +3971,7 @@ useExportedForInspectBtn.addEventListener("click", () => {
 
 for (const id of [
   "exportKind", "exportMachine", "exportPattern", "exportQualification", "exportDrapeReceipt", "exportMaterialSha256", "exportCreated",
-  "exportShell", "exportShapeConfig", "exportShapeGauge", "exportBodyDesign", "exportMeasurements", "exportBodyFit", "exportBodyModel",
+  "exportShell", "exportShapeConfig", "exportShapeGauge", "exportBodyDesign", "exportMeasurements", "exportBodyFit", "exportBodyModel", "exportPhotoConsent",
   "exportShapeMode", "shapeName", "shapeAgeClass", "shapeYarn", "shapeCarrier", "shapeCam", "shapeMaxIdtFlips", "shapeDrawstring",
   "shapeGaugeMode", "shapeGaugeWales", "shapeGaugeCourses", "shapeGaugeYarnTex", "shapeGaugeThickness", "shapeGaugeRelaxed",
 ]) {
@@ -3833,6 +3981,7 @@ for (const id of [
       "exportMachine", "exportQualification", "exportDrapeReceipt", "exportMaterialSha256", "exportCreated",
     ].includes(id);
     if (id === "exportPattern") clearExportPatternHandoff();
+    if (id === "exportMeasurements") resetPhotoConsent("export");
     if (id === "exportShell") clearShellHandoff();
     if (id === "exportQualification") clearExportQualificationHandoff();
     if (id === "shapeCarrier" || id === "shapeCam") editedShapeSettings.add(id);
@@ -4050,9 +4199,9 @@ runDrapeBtn.addEventListener("click", async () => {
       material_json: requiredFile("drapeMaterial", "a material selection"),
       measurements_json: requiredFile("drapeMeasurements", "original measurements"),
     };
-    const fit = document.getElementById("drapeBodyFit").files[0];
+    const { fit, model } = bodySources("drape");
     if (fit) sources.body_fit_json = fit;
-    const model = requiredFile("drapeModel", "a body model");
+    if (!model) throw new Error("Choose a body model.");
     if (!Number.isSafeInteger(model.size) || model.size <= 0 || model.size > 256 * 1024 * 1024) {
       throw new Error("The body model must be a nonempty file no larger than 256 MiB.");
     }
@@ -4282,12 +4431,13 @@ document.getElementById("drapeNedoWeightsFile").addEventListener("change", async
   }
 });
 
-for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
+for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePhotoConsent", "drapePriors",
   "drapeArm", "drapeSkinning", "drapeHands", "drapeFeet", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep",
   "drapeTolerance", "drapeSelfContact", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "drapeBendingModel",
   "drapeAirDrag", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeTimeSubdivision",
   "drapePatch", "drapePatchRung1"]) {
   const changed = () => {
+    if (id === "drapeMeasurements") resetPhotoConsent("drape");
     if (id === "drapePattern") {
       clearDrapePatternHandoff();
       invalidateSurface();
@@ -4848,12 +4998,11 @@ runShellBtn.addEventListener("click", async () => {
       worker.postMessage({ type: "shell_explicit", request, source_json: sourceJson });
       dispatched = true;
     } else {
-      const bodyFitFile = document.getElementById("shellBodyFit").files[0];
+      const { fit: bodyFitFile, model: modelFile } = bodySources("shell");
       if (!bodyFitFile) throw new Error("Choose an accepted body report JSON file.");
       if (!Number.isSafeInteger(bodyFitFile.size) || bodyFitFile.size <= 0 || bodyFitFile.size > MAX_SHELL_INPUT_BYTES) {
         throw new Error("Accepted body report JSON must be a nonempty file no larger than 16 MiB.");
       }
-      const modelFile = document.getElementById("shellModel").files[0];
       if (!modelFile) throw new Error("Choose the matching Anny body model file.");
       if (!Number.isSafeInteger(modelFile.size) || modelFile.size <= 0 || modelFile.size > MAX_ANNY_MODEL_BYTES) {
         throw new Error("The Anny body model must be a nonempty file no larger than 512 MiB.");
@@ -4949,6 +5098,7 @@ for (const id of [
   "shellKind",
   "shellBodyFit",
   "shellModel",
+  "shellPhotoConsent",
   "shellRegion",
   "shellPose",
   "shellSkinning",
@@ -5092,6 +5242,7 @@ for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "ins
 }
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  if (window.location?.search) receivePhotoBody();
   window.addEventListener("pagehide", () => {
     invalidateSwatch();
     invalidateSwatchRecord();

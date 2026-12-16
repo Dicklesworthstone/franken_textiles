@@ -340,6 +340,30 @@ remain `MODEL_FIT`; this route does not add photo measurement records, promote r
 establish anatomical accuracy or qualify physical garment fit. Model bytes, observations and
 results stay in the local browser, with no uploads or browser storage.
 
+### Use the accepted body in Knitting
+
+After fitting or reopening an accepted report, choose **Continue with this body in Knitting**.
+Keep Photo open until both downloads appear. The new tab receives the original report and
+model together. Photographs and separate tape comparisons stay in Photo. After delivery the
+tab keeps its own snapshot, even if you change Photo's inputs.
+
+- **4. Draft a garment** selects the body measurements workflow. Supply the original
+  `fabric-measurements/1` file, confirm the wearer and choose a design. **Verify & Build ZIP**
+  reports the sizing basis, measurement readiness and any readings to repeat. Expand the
+  comparison to see signed model-minus-target differences. A verified ZIP can still show
+  `NOT_READY`. Keep it private because it includes source evidence and the full report.
+- **5. Drape a knit** needs a supported pattern, a material selection and the original
+  measurements. Confirm the wearer here too. The solver checks the starting geometry and
+  reports settling and contact separately. Models larger than 256 MiB exceed this route's limit.
+- **8. Extract an ease shell** needs the matching model and report only. Confirm the wearer,
+  choose a region, pose, skinning and ease, then extract. You can send the resulting
+  `shell.json` directly to Section 4 for shaping. Geometry alone establishes no clearance or fit.
+
+Changing a measurement file withdraws that section's confirmation and results.
+**Clear Photo body and use local files** withdraws the pair and its dependent outputs.
+If the report changes before delivery, reopen from Photo or clear the transfer explicitly.
+The transfer limit is 16 MiB for the report and 512 MiB for the model.
+
 ## Compare independent tapes
 
 Before capture, decide which dimensions to reserve. Record the instrument, landmark definitions,

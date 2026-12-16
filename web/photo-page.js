@@ -108,6 +108,7 @@ function controls() {
   $("bodyFitOpen").disabled=bodyFitBusy || startsBlocked || pointsBlocked || !$("bodyFitModel").files.length || !$("bodyFitSaved").files.length;
   $("bodyFitCancel").disabled=!bodyFitBusy;
   $("bodyFitWorkbench").disabled=bodyCaptureBusy || bodyFitBusy || !bodyFitSources;
+  $("bodyFitKnit").disabled=$("bodyFitWorkbench").disabled;
   $("bodyFitReviewRun").disabled=bodyCaptureBusy || bodyReviewBusy || bodyFitBusy || !bodyFitSources;
   $("bodyFitReviewCancel").disabled=!bodyReviewBusy && !bodyReviewImageBusy;
   $("bodyFitReviewFrame").disabled=bodyFitBusy || !bodyFitSources;
@@ -3144,8 +3145,8 @@ $("bodyFitReviewImage").addEventListener("change",()=>{
 $("bodyFitReviewImageRun").onclick=runBodyReviewImage;
 $("bodyFitReviewImageClear").onclick=()=>{withdrawBodyReviewImage();$("bodyFitReviewImageStatus").textContent=isStartReview()?
   "Photograph cleared; the declared start and fit inputs are unchanged.":"Photograph cleared; the frame review and accepted fit are unchanged.";};
-$("bodyFitWorkbench").onclick=()=>{
-  if(bodyFitBusy || !bodyFitSources) return;
+function sendBodyFit(knit) {
+  if(bodyCaptureBusy || bodyFitBusy || !bodyFitSources) return;
   const notify=text=>{$("bodyFitStatus").textContent=text;};
   if(new URL(import.meta.url).origin==="null") {
     notify("Open the local HTTP workbench to transfer this body, or use the original downloads.");return;
@@ -3157,12 +3158,15 @@ $("bodyFitWorkbench").onclick=()=>{
     notify("A body handoff is still opening. Finish or close that Workbench tab first.");return;
   }
   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
-  const url=new URL("index.html",import.meta.url);url.searchParams.set("bodyFitImport",token);
+  const url=new URL(knit?"knit.html":"index.html",import.meta.url);url.searchParams.set("bodyFitImport",token);
   const target=window.open(url.href,"_blank");
   if(!target) {notify("Workbench popup blocked. Download the fit report and choose it with the same model there.");return;}
   bodyFitTransfer={target,token,sources:bodyFitSources};
-  notify("Workbench opened with the accepted body. Choose garment and measurement evidence there, then confirm the wearer.");
-};
+  notify(knit?"Knitting opened. Confirm the wearer there before drafting, draping or extracting a shell.":
+    "Workbench opened with the accepted body. Choose garment and measurement evidence there, then confirm the wearer.");
+}
+$("bodyFitWorkbench").onclick=()=>sendBodyFit(false);
+$("bodyFitKnit").onclick=()=>sendBodyFit(true);
 $("bodyFitCancel").onclick=()=>{withdrawBodyFit(); $("bodyFitStatus").textContent="Body fit or saved-fit loading cancelled; no report published.";};
 for(const id of ["bodyFitInput","bodyFitModel","bodyFitSaved"]) for(const event of ["change","click","cancel"]) {
   $(id).addEventListener(event,()=>{

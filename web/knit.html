@@ -56,6 +56,22 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <p id="error" role="alert" hidden></p>
 
+<section id="photoBodyImport" hidden>
+  <h2>Body from Photo</h2>
+  <p id="photoBodyStatus" role="status"></p>
+  <div id="photoBodyActions" hidden>
+    <p>Confirm the wearer in each section. Drafting and draping also need your original measurements.
+      The engine checks the report and model when you run each step. Model estimates stay MODEL_FIT.</p>
+    <div class="row">
+      <a href="#exportSection" id="photoBodyDraft">4. Draft a garment</a>
+      <a href="#drapeSection">5. Drape a knit</a>
+      <a href="#shellSection" id="photoBodyShell">8. Extract an ease shell</a>
+    </div>
+    <div id="photoBodyFiles" class="downloads"></div>
+  </div>
+  <button id="clearPhotoBody" type="button">Clear Photo body and use local files</button>
+</section>
+
 <section id="swatchSection">
   <h2>1. Stepped Calibration Swatch Kit (Exp-3)</h2>
   <p>Before running any garment program on a knitting machine, knit, wash, and block a hard-capped calibration swatch (<code>CalibrationSwatchOnly</code>: max 80 needles, 200 courses, 50% speed, 60% takedown, 40 m yarn) to measure real yarn gauge, shrinkage, and drift.</p>
@@ -675,6 +691,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   </div>
   <div id="exportMeasuredInputs" hidden>
     <p>Choose garment dimensions and signed circumference ease below, or open an existing design file. The local engine reads body girths from your original measurements or your accepted fitted body. Garment lengths remain your design choices.</p>
+    <label hidden><input id="exportPhotoConsent" type="checkbox" autocomplete="off"> The <a href="#photoBodyImport">body from Photo</a> and these measurements belong to the same wearer. Use both for this draft.</label>
     <div class="row">
       <label>Design Source
         <select id="exportBodyDesignMode">
@@ -687,7 +704,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <label>Accepted Body Report (optional) <input id="exportBodyFit" type="file" accept=".json,application/json"></label>
       <label>Matching Body Model (optional) <input id="exportBodyModel" type="file"></label>
     </div>
-    <p>An accepted report and matching model must be supplied together. Model-derived girths retain their MODEL_FIT basis; source measurements remain separate evidence.</p>
+    <p>An accepted report and matching model must be supplied together. Model-derived girths retain their MODEL_FIT basis. Source measurements remain separate evidence.</p>
     <div id="bodyDesignControls">
       <div class="row">
         <label>Garment
@@ -823,6 +840,23 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   <div id="exportOut" hidden>
     <h3>Verified Garment Artifacts</h3>
     <p id="exportSummary"></p>
+    <div id="exportBodyEvidence" hidden>
+      <h4>Body sizing and measurement readiness</h4>
+      <p id="exportBodyBasis"></p>
+      <div id="exportReadiness"></div>
+      <details id="exportComparisons" hidden>
+        <summary>Compare the accepted body with the supplied measurements</summary>
+        <p>Differences are model minus target in millimetres, rounded to 0.001 mm. These checks did not refit the body.</p>
+        <div class="preview-box">
+          <table>
+            <thead><tr><th>Dimension</th><th>Model</th><th>Target</th><th>Difference</th></tr></thead>
+            <tbody id="exportComparisonRows"></tbody>
+          </table>
+        </div>
+      </details>
+      <p>Keep the ZIP private. It includes the source measurements and any supplied body report.
+        See <code>body_draft.json</code> for full precision.</p>
+    </div>
     <div id="exportDownloads" class="downloads"></div>
     <div class="row">
       <button id="useExportedForDrapeBtn" type="button" disabled>Use Pattern in Section 5 (Drape)</button>
@@ -838,6 +872,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   <p>Simulate a saved knit pattern using its stitch topology, relaxed gauge and an explicitly selected material. Choose your local body model and original measurements; an accepted body report reuses that exact shape. The material selection must supply the required membrane, mass and contact properties, with explicit permission for any estimates.</p>
   <p>This drape route places supported panels and torso tubes on the torso, shell-derived sleeves on their named left or right arm, and body-sized tubular beanies on the selected body's posed head. A sleeve needs its same-side wrist-cuff and armhole boundaries; its cuff starts at the selected body's wrist, with the supplied gauge and length preserved. Two proximal loops support the sleeve simulation.</p>
   <p>A beanie starts at the actual posed head crown with its source gauge and real small crown opening preserved. Its loops remain free during contact and gravity simulation, without hidden support pins or a virtual crown cap. The crown still requires permanent manual finishing; its sewn closure is not simulated, and the result does not establish fit. Bent-elbow sleeves, branched pullovers and trousers, unplaced shell tubes, cables and short-row surfaces still require additional support.</p>
+  <label hidden><input id="drapePhotoConsent" type="checkbox" autocomplete="off"> The <a href="#photoBodyImport">body from Photo</a> and these measurements belong to the same wearer. Use both for this drape.</label>
   <div class="row">
     <label>Knit Pattern JSON <input id="drapePattern" type="file" accept=".json,application/json"></label>
     <label>Material Selection JSON <input id="drapeMaterial" type="file" accept=".json,application/json"></label>
@@ -1182,6 +1217,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <button id="cancelShell" type="button" disabled>Cancel current work</button>
   </div>
   <div id="shellAnnyInputs">
+    <label hidden><input id="shellPhotoConsent" type="checkbox" autocomplete="off"> Use the <a href="#photoBodyImport">body from Photo</a> for this wearer's shell.</label>
     <div class="row">
       <label>Accepted Body Report JSON (required)
         <input id="shellBodyFit" type="file" accept=".json,application/json">

@@ -8,17 +8,10 @@ const root = path.resolve(__dirname, "..");
 const html = fs.readFileSync(path.join(root, "web/knit.html"), "utf8");
 const worker = fs.readFileSync(path.join(root, "web/knit-worker.js"), "utf8");
 const page = fs.readFileSync(path.join(root, "web/knit-page.js"), "utf8");
-const bodyDesignModule = fs.readFileSync(path.join(root, "web/knit-body-design.js"), "utf8");
+const { BODY_KNIT_FIELDS, buildBodyKnitInput } = require("../web/knit-body-design.js");
 const bodyDesignImport = 'import { BODY_KNIT_FIELDS, buildBodyKnitInput } from "./knit-body-design.js";';
 assert(page.includes(bodyDesignImport), "page must use the shared guided design builder");
-const bodyDesignScript = bodyDesignModule
-  .replace("export const BODY_KNIT_FIELDS", "const BODY_KNIT_FIELDS")
-  .replace("export function buildBodyKnitInput", "function buildBodyKnitInput");
-const pageScript = "const { BODY_KNIT_FIELDS, buildBodyKnitInput } = (() => {\n" +
-  bodyDesignScript + "\nreturn { BODY_KNIT_FIELDS, buildBodyKnitInput };\n})();\n" +
-  page.replace(bodyDesignImport, "");
-const { BODY_KNIT_FIELDS, buildBodyKnitInput } = new Function(bodyDesignScript +
-  "\nreturn { BODY_KNIT_FIELDS, buildBodyKnitInput };")();
+const pageScript = page.replace(bodyDesignImport, "");
 const nav = fs.readFileSync(path.join(root, "web/atelier-assets/navigation.js"), "utf8");
 
 // 1. Navigation wiring
@@ -343,6 +336,7 @@ class MockEl {
     this.hidden = false;
     this.disabled = false;
     this.children = [];
+    this.parentElement = {};
     this.handlers = {};
     this.width = 160;
     this.height = 160;
@@ -481,6 +475,7 @@ let workerInstance = null;
 const windowHandlers = {};
 
 const ctx = vm.createContext({
+  BODY_KNIT_FIELDS, buildBodyKnitInput,
   JSON, Number, String, Boolean, Error, Map, WeakMap, Set, Math, Array, Object, Uint8Array, TextEncoder, TextDecoder,
   atob, btoa,
   Blob,
@@ -2148,6 +2143,43 @@ assert.equal(measuredExport.payload.input_json, rawDesign);
 assert.equal(measuredExport.payload.measurements_json, rawMeasurements);
 assert.equal(Object.hasOwn(measuredExport.payload, "machine"), false);
 assert.equal(Object.hasOwn(measuredExport, "model_bytes"), false);
+replyExport(measuredExport.request);
+// Received evidence must preclude an accidental measurements-only draft.
+const photoSources = { fit: localFile(rawBodyFit), model: new Blob([new Uint8Array([1, 9, 7])]) };
+ctx.showPhotoBody(photoSources, "Received");
+await elMap.runExport.handlers.click();
+assert.equal(posted.at(-1), measuredExport);
+assert.match(elMap.error.textContent, /Confirm the wearer/);
+elMap.exportPhotoConsent.checked = true;
+await elMap.runExport.handlers.click();
+const photoExport = posted.at(-1);
+assert.equal(photoExport.payload.body_fit_json, rawBodyFit);
+assert.equal(photoExport.payload.measurements_json, rawMeasurements);
+assert.deepEqual(Array.from(photoExport.model_bytes), [1, 9, 7]);
+replyExport(photoExport.request, { ...exportResult, body_source: {
+  body_values_basis: "MODEL_FIT",
+  measurement_readiness: {
+    hat: { status: "NOT_READY", blocking: ["head"], advisories: ["Check the band"], remeasure_request: ["Repeat the tape"] },
+    cuff: { status: "READY_REFERENCE", blocking: [], note: "Public prior", for_real_child: ["Check wrist"], advisories: [], remeasure_request: [] },
+  },
+  measurement_comparisons: [{ name: "head", body_mm: 402.44, target_mm: 406, residual_mm: -3.56 }],
+} });
+assert.match(elMap.exportBodyBasis.textContent, /MODEL_FIT/);
+assert.deepEqual(elMap.exportReadiness.children[0].children.map(e => e.textContent),
+  ["hat · NOT_READY · Check head", "Check the band", "Repeat the tape"]);
+assert.equal(elMap.exportReadiness.children[1].children[2].textContent, "Check wrist");
+assert.deepEqual(elMap.exportComparisonRows.children[0].children.map(e => e.textContent),
+  ["head", "402.440", "406.000", "-3.560"]);
+elMap.exportMeasurements.handlers.change();
+assert.equal(elMap.exportPhotoConsent.checked, false);
+assert.equal(elMap.exportBodyEvidence.hidden, true);
+assert.equal(elMap.exportComparisonRows.children.length, 0);
+assert.equal(elMap.exportDownloads.children.length, 0);
+ctx.showPhotoBody({}, "Cancelled");
+await elMap.runExport.handlers.click();
+assert.match(elMap.error.textContent, /Photo body unavailable/);
+assert.equal(posted.at(-1), photoExport);
+ctx.showPhotoBody(null, "");
 elMap.exportBodyFit.files = [localFile(rawBodyFit)];
 const beforeUnpairedBody = posted.length;
 await elMap.runExport.handlers.click();
@@ -2478,6 +2510,21 @@ const marked = posted.at(-1);
 assert.equal(marked.payload.pattern_json, "\ufeff" + rawPattern);
 workerInstance.onmessage({ data: { type: "error", kind: "drape", request: marked.request, message: "Invalid JSON" } });
 elMap.drapePattern.files = [localFile(rawPattern)];
+ctx.showPhotoBody(photoSources, "Received");
+await elMap.runDrape.handlers.click();
+assert.match(elMap.error.textContent, /Confirm the wearer/);
+elMap.drapePhotoConsent.checked = true;
+await elMap.runDrape.handlers.click();
+const photoDrape = posted.at(-1);
+assert.equal(photoDrape.type, "drape");
+assert.equal(photoDrape.payload.body_fit_json, rawBodyFit);
+assert.equal(photoDrape.payload.measurements_json, rawMeasurements);
+assert.deepEqual(Array.from(photoDrape.model_bytes), [1, 9, 7]);
+elMap.drapeMeasurements.handlers.change();
+assert.equal(elMap.drapePhotoConsent.checked, false);
+workerInstance.onmessage({ data: { type: "error", kind: "drape", request: photoDrape.request, message: "Stale drape" } });
+assert.equal(elMap.error.hidden, true);
+ctx.showPhotoBody(null, "");
 await elMap.runDrape.handlers.click();
 const drapeReq = posted.at(-1);
 assert.equal(drapeReq.type, "drape");
@@ -3936,6 +3983,21 @@ elMap.dyeAgeClass.value = "calibration_swatch_only";
   oldReturnWorker.onmessage({ data: { type: "result", kind: "export", request: cancelledReturn.request, result: returnResult } });
   assert.equal(elMap.exportOut.hidden, true);
   workerInstance.onmessage({ data: { type: "ready" } });
+  // A returned receipt switches Section 4 to saved mode, but its original
+  // Photo-sized pattern in Section 5 must still retire with that body.
+  elMap.exportKind.value = "measured";
+  elMap.exportKind.handlers.change();
+  ctx.showPhotoBody(photoSources, "Received");
+  elMap.exportPhotoConsent.checked = elMap.drapePhotoConsent.checked = true;
+  await elMap.runExport.handlers.click();
+  assert.equal(posted.at(-1).type, "measured");
+  replyExport(posted.at(-1).request, { ...returnResult, pattern_json: returnedPattern });
+  elMap.useExportedForDrapeBtn.handlers.click();
+  await completeReturnDrape();
+  ctx.clearPhotoBody();
+  assert.equal(elMap.drapePatternHandoff.hidden, true);
+  assert.equal(elMap.exportPatternHandoff.hidden, true);
+  assert.equal(elMap.drapeOut.hidden, true);
   for (const [id, saved] of Object.entries(restoredInputs)) {
     elMap[id].value = saved.value;
     elMap[id].files = saved.files;

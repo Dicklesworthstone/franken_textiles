@@ -163,6 +163,9 @@ route; accepted reports can be reused in ordinary body checks and drapes with th
 On the [photo page](web/photo.html#bodyFitSaved), an accepted fit can also show all 21 model
 dimensions or [compare independent tape repeats](docs/multi-frame-body-fit.md#compare-independent-tapes)
 before drafting. Missing measurements and out-of-budget repeats stay visible in the local download.
+You can also [send an accepted body to Knitting](docs/multi-frame-body-fit.md#use-the-accepted-body-in-knitting)
+to draft a garment, drape a supported knit or extract an ease shell. The draft shows measurement
+readiness, remeasurement requests and model differences separately from export verification.
 
 ### Material substitutions and heat
 

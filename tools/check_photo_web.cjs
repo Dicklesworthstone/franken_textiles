@@ -691,6 +691,7 @@ async function bodyFitWorkflow(browser,origin) {
   };
   const absent=async()=>{
     assert.equal(await page.locator('#bodyFitResult').isVisible(),false);
+    assert.equal(await page.isDisabled('#bodyFitKnit'),true);
     assert.equal(await page.locator('#bodyFitDownloads a').count(),0);
     assert.equal(await page.locator('#bodyTapeDownloads a').count(),0);
     assert.equal(await page.locator('#bodyTapeFields fieldset').count(),0);
@@ -997,6 +998,68 @@ async function bodyFitWorkflow(browser,origin) {
     assert.equal(estimates.shape_source.report_sha256,sha256(originalReport));
     assert.equal(estimates.dimensions.length,21);assert.equal(estimates.passed,undefined);
     assert.ok(Math.abs(estimates.dimensions.find(d=>d.name==='stature').model_mm-1300)<0.001);
+    const [knit]=await Promise.all([page.waitForEvent('popup'),page.click('#bodyFitKnit')]);
+    knit.on('pageerror',e=>errors.push(String(e)));
+    try {
+      await knit.waitForSelector('#photoBodyFiles a');
+      assert.equal(knit.url(),origin+'/knit.html');
+      assert.equal(await knit.evaluate(()=>window.opener),null);
+      assert.equal(await knit.locator('#photoBodyFiles a').count(),2);
+      await page.fill('#bodyFitIterations','48');await absent();
+      for(const [name,expected] of [['body-fit-report.json',Buffer.from(originalReport)],['body-model.ftxbody',fs.readFileSync(path.join(native,'model.ftxbody'))]]) {
+        const [file]=await Promise.all([knit.waitForEvent('download'),knit.click(`#photoBodyFiles a[download="${name}"]`)]);
+        assert.deepEqual(fs.readFileSync(await file.path()),expected);
+      }
+      await knit.click('#photoBodyDraft');
+      assert.equal(await knit.inputValue('#exportKind'),'measured');
+      for(const section of ['export','drape']) {
+        const consent='#'+section+'PhotoConsent', measurements='#'+section+'Measurements';
+        assert.equal(await knit.isVisible('#'+section+'BodyFit'),false);
+        assert.equal(await knit.isDisabled(consent),true);
+        await knit.setInputFiles(measurements,{name:'measurements.json',mimeType:'application/json',buffer:Buffer.from('{}')});
+        await knit.check(consent);
+        await knit.setInputFiles(measurements,[]);
+        assert.equal(await knit.isChecked(consent),false);
+      }
+      await knit.click('#photoBodyShell');
+      assert.equal(await knit.isVisible('#shellModel'),false);
+      await knit.click('#runShell');
+      assert.match(await knit.textContent('#error'),/Confirm the wearer/);
+      await knit.check('#shellPhotoConsent');await knit.click('#runShell');
+      await knit.waitForFunction(()=>!document.getElementById('error').hidden || !document.getElementById('shellOut').hidden);
+      assert.match(await knit.textContent('#error'),/upperarm01\.L/,'The synthetic rig cannot supply sleeve anatomy');
+      assert.equal(await knit.locator('#shellDownloads a').count(),0);
+      await knit.click('#clearPhotoBody');
+      assert.equal(await knit.locator('#photoBodyFiles a').count(),0);
+      assert.equal(await knit.isVisible('#shellModel'),true);
+      assert.equal(await knit.isChecked('#shellPhotoConsent'),false);
+      await knit.click('#runShell');
+      assert.match(await knit.textContent('#error'),/Choose an accepted body report/);
+    } finally {await knit.close();}
+    // Leave the receiver waiting so wrong sources can be tried before cancellation.
+    const [waiting]=await Promise.all([page.waitForEvent('popup'),page.evaluate(()=>{
+      window.open('knit.html?bodyFitImport='+'a'.repeat(32),'_blank');
+    })]);
+    try {
+      await waiting.waitForSelector('#photoBodyImport');
+      const states=await waiting.evaluate(()=>{
+        const sender=window.opener, token='a'.repeat(32);
+        const data={type:'ftx-body-fit-sources',token,fit:new Blob(['{}']),model:new Blob(['test'])};
+        function send(fields) {
+          window.dispatchEvent(new MessageEvent('message',{source:sender,origin:location.origin,data,...fields}));
+          return [Boolean(window.opener),document.querySelectorAll('#photoBodyFiles a').length];
+        }
+        return [send({source:window}),send({origin:'null'}),send({data:{...data,token:'b'.repeat(32)}}),
+          send({data:{type:'ftx-body-fit-sources-cancelled',token}}),send({})];
+      });
+      assert.deepEqual(states,[[true,0],[true,0],[true,0],[false,0],[false,0]]);
+      assert.match(await waiting.textContent('#photoBodyStatus'),/changed before transfer/);
+      await waiting.click('#runShell');
+      assert.match(await waiting.textContent('#error'),/Photo body unavailable/);
+    } finally {await waiting.close();}
+    assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage))),
+      {'fab-wb-program':'"zouave_bolero"','fab-wb-bodyMode':'"chart"'});
+    assert.equal(await page.evaluate(()=>sessionStorage.length),0);
     assert.deepEqual(errors,[]);assert.ok(requests.every(r=>r.url.startsWith(origin+'/')&&r.method==='GET'));
     console.log('PASS actual browser body fit: complete native equality, all starts/checks, exact downloads and accepted-body popup sources, immutable received evidence, stale-transfer cancellation, explicit wearer consent, no measurement promotion, no uploads or stored evidence. Artifacts:',work);
   } finally {await context.close();}
