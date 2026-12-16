@@ -174,6 +174,13 @@ The same selection supplies the consumers it can support; an absent mechanical o
 stays absent. Start with the [catalog guide](docs/material-catalog.md) and
 [piece-specific material assignments](docs/piece-materials.md).
 
+To compare fabrics on a saved garment, open **Materials → Bind the same pattern → Open a saved
+Pattern Workbench round**. Choose the original ZIP or select `pattern.json`, `measurements.json`
+and `fit_spec.json` together. This replaces the current pattern, material assignments and wearer
+inputs in this tab. Choose the material and bind again to recompute exports or run a study.
+If the flat check used a fitted body, reopen the ZIP in Pattern Workbench with the original
+model and use **Choose materials** there.
+
 - [Compare heat predictions with independent readings](docs/steady-conduction.md#compare-independent-readings).
   Save a steady heat flux or [cell temperature prediction](docs/material-thermal.md#compare-a-sensor-with-a-cell-centre)
   before taking readings. Reopen it locally to see signed differences, missing trials and coverage

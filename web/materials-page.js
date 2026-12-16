@@ -47,6 +47,7 @@ let studioRevision = 0;
 const traceImport = !sourceQuery.has("roundImport") && sourceQuery.has("traceImport");
 let roundRead = 0, roundToken = sourceQuery.get(traceImport ? "traceImport" : "roundImport");
 const roundFiles = new Map();
+let roundReader = null;
 let photoEvidence = null, photoTransfer = null, photoProblem = null;
 let interfaceChange = null, interfaceRead = 0, interfaceReady = true;
 let elasticChange = null, elasticTargetIds = [];
@@ -10421,6 +10422,7 @@ function installDerivedPattern(raw, label) {
   resetPatternInput(false, true);
   ++roundRead; roundToken = null; window.opener = null;
   roundFiles.delete("patternFile"); $("patternFile").value = "";
+  clearSavedRoundLinks();
   installPattern(raw, label, garments, data);
   outfit = retainedOutfit;
   if (outfit) $("selfContact").checked = true;
@@ -10641,6 +10643,7 @@ for (const [id, operation] of [["compressionRequest", "pressure"], ["compression
   });
 }
 function supplementalChanged(resetConsent) {
+  if (roundReader) ++roundRead;
   if (resetConsent) $("supplementalConsent").checked = false;
   $("bodyFitConsent").checked = false;
   invalidate(["bodyCheck", "exports", "fold", "heat", "vaporSurface", "coverage", ...bodyDependentStudies("measurements")], true);
@@ -10739,6 +10742,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
       "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol",
       "staticEquilibrium", "staticTolMm", "staticMaxNewton", ...REALISM_SUFFIXES.map(suffix => "drape" + suffix)].includes(id)) {
       ++roundRead; roundToken = null; window.opener = null; roundFiles.delete(id);
+      if (id === "measurements" || id === "fit") clearSavedRoundLinks();
       if (id === "body" || id === "drapeNedoWeightsFile") showReceivedBody();
     }
     const guidedKeys = guidedSourceStudies(id);
@@ -10856,7 +10860,14 @@ function clearImportFit() {
   selectedImportFit = null;
   clear(["importFit"]); $("importFitFiles").replaceChildren(); $("importFitNote").hidden = true;
 }
+function clearSavedRoundLinks() {
+  clear(["savedRoundFiles"]);
+  $("savedRoundFiles").replaceChildren();
+}
 function clearRoundSources() {
+  roundReader?.terminate(); roundReader = null;
+  clearSavedRoundLinks();
+  $("reviewRoundBody").hidden = false;
   cancelPhotoReturn();
   clearImportFit();
   ++roundRead; roundToken = null; roundFiles.clear(); window.opener = null;
@@ -10865,6 +10876,53 @@ function clearRoundSources() {
   $("roundImportNote").hidden = true;
 }
 $("clearRoundImport").onclick = () => { clearRoundSources(); resetPatternInput(); controls(); };
+$("savedRound").onchange = () => {
+  const files = Array.from($("savedRound").files);
+  if (!files.length) return;
+  $("savedRound").value = "";
+  clearRoundSources();
+  clearPhotoEvidence();
+  for (const id of ["patternFile", "measurements", "fit", "body", "bodyFitFile", "supplementalFiles", "scenarioBody"]) $(id).value = "";
+  const pattern = resetPatternInput(), revision = roundRead;
+  $("roundImportNote").hidden = false;
+  $("reviewRoundBody").hidden = true;
+  $("roundImportText").textContent = "Reading the saved sources locally…";
+  // The pattern worker can read source bytes before Wasm initialization. Never import a saved verdict.
+  const finish = result => {
+    if (roundReader !== reader) return;
+    reader?.terminate(); roundReader = null;
+    if (revision !== roundRead || pattern !== patternRead) {
+      $("roundImportNote").hidden = true;
+      return;
+    }
+    try {
+      if (result.type !== "roundInputs") throw Error(result.message || "Unable to read the saved round.");
+      if (result.model || result.bodyFit != null) {
+        throw Error("This round used a fitted body. Reopen the ZIP with its original model in Pattern Workbench before choosing materials.");
+      }
+      installPattern(result.pattern, "Saved round pattern.json");
+      roundFiles.set("patternFile", result.pattern);
+      roundFiles.set("measurements", result.measurements);
+      roundFiles.set("fit", result.fit);
+      $("fitSource").value = "file";
+      $("roundImportText").textContent = "Opened saved sources. Choose materials and bind to run fresh checks. Manual selections replace the saved inputs. Select a body separately for draping.";
+      for (const [name, raw] of [["pattern.json", result.pattern], ["measurements.json", result.measurements], ["fit_spec.json", result.fit]]) {
+        link("savedRoundFiles", $("savedRoundFiles"), { name, text:raw, mime:"application/json" });
+      }
+    } catch (e) {
+      roundFiles.clear(); clearSavedRoundLinks(); resetPatternInput();
+      $("roundImportText").textContent = "Could not open this round. " + e.message;
+    }
+    controls();
+  };
+  let reader = null;
+  try {
+    reader = roundReader = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    reader.onmessage = e => finish(e.data);
+    reader.onerror = () => finish({message:"The local Pattern Workbench reader failed."});
+    reader.postMessage({type:"openRound", files, request:revision});
+  } catch (e) { finish(e); }
+};
 const roundOrigin = new URL(window.location.href).origin;
 function offerCheckedGarment(op, msg, request) {
   const input = request.garmentInputs, effective = msg.evaluatedInputs, section = sections.get(op);

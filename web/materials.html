@@ -654,9 +654,15 @@ zero wearer PII, and never promotes <code>Evidence::Estimate</code> to <code>Mea
 <p id="patternName">No pattern loaded. Export pattern.json from the drafting page or load an existing pattern.</p>
 <p id="materialPdf" hidden><a class="wb-download" href="atelier-assets/bolero-a4.pdf" download="studio-bolero-a4.pdf">Download this bolero · A4 PDF</a></p>
 <figure class="wb-marker" id="materialMarker"><img id="marker" alt="Current native cutting layout on the selected material roll" hidden><figcaption>Native roll layout</figcaption></figure>
-<p id="roundImportNote" hidden><span id="roundImportText"></span>
-<a href="#bodySources">Review body sources and downloads</a>
+<p id="roundImportNote" hidden><span id="roundImportText" role="status"></span>
+<span class="links" id="savedRoundFiles"></span>
+<a id="reviewRoundBody" href="#bodySources">Review body sources and downloads</a>
 <button id="clearRoundImport" type="button">Clear received round</button></p>
+<label>Open a saved Pattern Workbench round
+<input id="savedRound" type="file" multiple accept=".zip,.json,application/zip,application/json"></label>
+<p class="note">Choose the original ZIP or select pattern.json, measurements.json and fit_spec.json together.
+This replaces the pattern, assignments and wearer inputs. Review the new selections before binding.
+For a flat check on a fitted model, reopen the ZIP in the <a href="index.html?blank=1">Pattern Workbench</a> with the original body sources.</p>
 <label>Original pattern or joint outfit JSON <input id="patternFile" type="file" accept=".json,application/json"></label>
 <details><summary>Import evaluated GarmentCode panels and stitches</summary>
 <label>Evaluated GarmentCode JSON <input id="garmentcodeSource" type="file" accept=".json,application/json"></label>

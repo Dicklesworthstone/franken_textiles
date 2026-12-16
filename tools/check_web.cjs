@@ -89,8 +89,6 @@ async function directAlterations(browser, origin) {
       }
     };
   });
-  const page = await context.newPage(), manual = await context.newPage();
-  for (const tab of [page,manual]) tab.on("pageerror", e => errors.push(String(e)));
   const fixture = JSON.parse(fs.readFileSync(path.join(root,"tests/fixtures/oracle/web/webapp.json"),"utf8"));
   const input = fixture.cases.find(c => c.id === "file-pattern-spec").input;
   const pattern = JSON.stringify(input.pattern).replace('"meta":{','"meta":{"source_sequence":18446744073709551615,"signed_probe":-0.0,"float_probe":1.0,');
@@ -117,13 +115,16 @@ async function directAlterations(browser, origin) {
     assert.equal(await tab.textContent("#openRoundStatus"),"");
     await settled(tab);
   }
+  // Each workbench loads a full Wasm engine. Open it only when needed.
+  async function auditTab() {
+    const tab=await context.newPage();tab.on("pageerror", e => errors.push(String(e)));
+    await tab.goto(origin+"/?blank=1");await tab.waitForFunction(() => !document.getElementById("go").disabled);
+    await tab.check('input[name="program"][value="audit"]');
+    await tab.check('input[name="bodyMode"][value="file"]');
+    await upload(tab,"measFile",measurements);await upload(tab,"fitFile",fit);
+    return tab;
+  }
   try {
-    for (const tab of [page,manual]) {
-      await tab.goto(origin+"/?blank=1");await tab.waitForFunction(() => !document.getElementById("go").disabled);
-      await tab.check('input[name="program"][value="audit"]');
-      await tab.check('input[name="bodyMode"][value="file"]');
-      await upload(tab,"measFile",measurements);await upload(tab,"fitFile",fit);
-    }
     const drafted = await context.newPage();drafted.on("pageerror", e => errors.push(String(e)));
     await drafted.addInitScript(() => localStorage.setItem("fab-wb-nappies","true"));
     await drafted.goto(origin+"/?blank=1");await drafted.waitForFunction(() => !document.getElementById("go").disabled);
@@ -283,6 +284,7 @@ async function directAlterations(browser, origin) {
     console.log("PASS saved references recheck both cuts, reject a different wearer, reproduce the worksheet and preserve edit and undo");
     await drafted.close();
     console.log("PASS drafted garment alteration preserves tape fields and a previously hidden nappy preference");
+    let manual=await auditTab();
     const oldCache=JSON.parse(measurements);
     oldCache.fused.arm_length.value_mm=999;
     const sourceFiles=[["measurements.json",JSON.stringify(oldCache)],["pattern.json",pattern],["fit_spec.json",fit]]
@@ -321,6 +323,56 @@ async function directAlterations(browser, origin) {
     assert.equal(await manual.$eval("#fitFile",el=>el.files[0].name),"fitFile.json");
     assert.equal(await manual.isVisible("#results"),false);
     console.log("PASS saved ZIP and source trio reopen exactly, refuse damaged or incomplete inputs, and yield to newer edits");
+    await manual.close();
+    const materials=await context.newPage();
+    materials.on("pageerror",e=>errors.push(String(e)));
+    await materials.goto(origin+"/materials.html?blank=1");
+    await materials.waitForFunction(()=>document.getElementById("status").textContent.startsWith("Ready"));
+    const readRound=async (files,expected)=>{
+      await materials.setInputFiles("#savedRound",files);
+      await materials.waitForFunction(()=>/^(Opened|Could not)/.test(document.getElementById("roundImportText").textContent));
+      assert.match(await materials.textContent("#roundImportText"),expected);
+      assert.equal(await materials.locator('#outputs a[download$=".zip"],#bindFiles a[download]').count(),0);
+    };
+    const received=name=>bytes(materials,'#savedRoundFiles a[download="'+name+'"]');
+    for(const id of ["measurements","fit","body","bodyFitFile","supplementalFiles","scenarioBody"])await upload(materials,id,"{}");
+    await readRound(sourceFiles,/^Opened/);
+    for(const f of sourceFiles)assert.ok(f.buffer.equals(await received(f.name)),f.name+" retains its original bytes");
+    for(const id of ["measurements","fit","body","bodyFitFile","supplementalFiles","scenarioBody"])
+      assert.equal(await materials.$eval("#"+id,e=>e.files.length),0);
+    await readRound(archive(longZip),/^Opened/);
+    const sourceZip=path.join(work,"long.zip");
+    fs.writeFileSync(sourceZip,longZip,{flag:"wx"});
+    const originalFile=name=>execFileSync("unzip",["-p",sourceZip,name]);
+    for(const f of sourceFiles)assert.ok(originalFile(f.name).equals(await received(f.name)));
+    assert.equal(await materials.isDisabled("#exports"),true);
+    const folded=materials.locator('details.wb-fold:not([open]) > summary,details:not([open]) > summary:has-text("Edit or import the source selection")');
+    while(await folded.count())await folded.first().click();
+    await materials.fill("#selection",JSON.stringify({id:"fs/il019-dusty-lotus-softened",allow_estimates:false}));
+    for(const op of ["inspect","bind","exports"]){
+      if(op==="bind")await materials.click("#assign");
+      await materials.click("#"+op);
+      await materials.waitForFunction(op=>document.getElementById("status").textContent.startsWith(op+" complete") ||
+        !document.getElementById("error").hidden,op,{timeout:90000});
+      assert.equal(await materials.isVisible("#error"),false,await materials.textContent("#error"));
+    }
+    const rebound=path.join(work,"linen.zip");
+    fs.writeFileSync(rebound,await bytes(materials,'#outputs a[download$=".zip"]'),{flag:"wx"});
+    for(const name of ["measurements.json","fit_spec.json","validation.json"])
+      assert.ok(originalFile(name).equals(execFileSync("unzip",["-p",rebound,name])),name+" after material binding");
+    await readRound(archive(corrupt),/Damaged round input pattern.json/);
+    assert.equal(await materials.isDisabled("#bind"),true);
+    assert.equal(await materials.locator("#savedRoundFiles a").count(),0);
+    await materials.evaluate(()=>window.__holdRound=true);
+    await materials.setInputFiles("#savedRound",archive(longZip));
+    await materials.waitForFunction(()=>!!window.__heldRound);
+    await upload(materials,"fit",fit);
+    await materials.evaluate(()=>{const h=window.__heldRound;h.worker.dispatchEvent(new MessageEvent("message",{data:h.data}));});
+    assert.equal(await materials.isDisabled("#bind"),true);
+    assert.equal(await materials.$eval("#fit",e=>e.files[0].name),"fit.json");
+    await materials.close();
+    console.log("PASS Materials opens original saved sources, rechecks the failed sleeve after binding linen and withdraws stale sources");
+    manual=await auditTab();
     const alteredFit=JSON.parse(fit);
     alteredFit.points[0].body_scale=0.5;alteredFit.points[0].body_offset_mm=12;
     alteredFit.points[0].label="</section><img src=x onerror=alert(1)>";
@@ -380,6 +432,9 @@ async function directAlterations(browser, origin) {
     assert.equal(await manual.isVisible("#keepFlat"),false);
     assert.equal(await manual.isVisible("#saveMuslin"),false);
     console.log("PASS worksheet escapes labels, preserves unmeasurable points and refuses changed fit, seam and unscaled sources");
+    await manual.close();
+    const rechecks=[];
+    const page=await auditTab();
     const cases = [
       ["slash-spread",["--piece","front","--axis","x","--at","50","--add","2"],{alterPiece:"front",alterAxis:"x"},{alterAt:"50",alterAdd:"2"}],
       ["move",["--piece","front","--vertex","side_hem","--dx","0","--dy","-2"],{alterPiece:"front",alterVertex:"side_hem"},{alterDx:"0",alterDy:"-2"}],
@@ -407,9 +462,7 @@ async function directAlterations(browser, origin) {
       assert.ok((await bytes(page,"#alterDownload")).equals(native),op+": exact native altered pattern");
       assert.match(native.toString(),/18446744073709551615/);assert.match(native.toString(),/"signed_probe": -0\.0/);
       assert.match(native.toString(),/"float_probe": 1\.0/);
-      await round(manual,native.toString());
-      assert.ok((await bytes(page,'#resFiles a[download$=".zip"]')).equals(await bytes(manual,'#resFiles a[download$=".zip"]')),op+": complete rechecked ZIP equals ordinary manual upload");
-      console.log("PASS browser alteration "+op+": native pattern bytes and complete ordinary-round ZIP agree");
+      rechecks.push({op,source:native.toString(),zip:await savedZip(page)});
       lastPattern = native;
     }
     await page.bringToFront();
@@ -430,13 +483,19 @@ async function directAlterations(browser, origin) {
     assert.ok((await bytes(page,"#alterDownload")).equals(lastPattern),"Superseded native result cannot replace working source");
     assert.equal(await page.isVisible("#results"),false);
     await page.click("#undoAlter");await settled(page);
-    await round(manual,pattern);
-    assert.ok((await bytes(page,'#resFiles a[download$=".zip"]')).equals(await bytes(manual,'#resFiles a[download$=".zip"]')),"Undo restores complete original round");
+    rechecks.push({op:"undo",source:pattern,zip:await savedZip(page)});
     const downloadEvent = page.waitForEvent("download");await page.click("#alterDownload");const download = await downloadEvent;
     assert.equal(await download.failure(),null);assert.ok(fs.readFileSync(await download.path()).equals(originalPattern));
+    assert.equal(await page.evaluate(() => Object.values(localStorage).some(text=>text.includes("source_sequence"))),false);
+    await page.close();
+    manual=await auditTab();
+    for(const {op,source,zip} of rechecks){
+      await round(manual,source);
+      assert.ok(zip.equals(await savedZip(manual)),op+": complete rechecked ZIP equals ordinary manual upload");
+      console.log("PASS browser alteration "+op+": complete ordinary-round ZIP agrees");
+    }
     assert.deepEqual(errors,[]);
     assert.ok(requests.filter(r=>/^https?:/.test(r.url)).every(r=>r.url.startsWith(origin+"/")&&r.method==="GET"));
-    assert.equal(await page.evaluate(() => Object.values(localStorage).some(text=>text.includes("source_sequence"))),false);
     console.log("PASS browser alteration refusal, stale-worker cancellation, undo, download and local-only inputs; evidence "+work);
   } finally {await context.close();}
 }
