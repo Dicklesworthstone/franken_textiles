@@ -1,5 +1,5 @@
 import * as T from "three";
-import { axes, cutPosition, dress, type Arm } from "./form";
+import { axes, bodiceGirth, cutPosition, skirtGirth, type Arm, type Dress } from "./form";
 
 type Point = [number, number];
 type Landmarks = Record<"shoulderLeft" | "shoulderRight" | "waist" | "chest", readonly number[]>;
@@ -19,15 +19,10 @@ function hull(points:Point[]){
   }
   return chain(points).concat(chain(points.reverse()));
 }
-function girth(y:number){
-  if(y<9)return dress.waist+(84-dress.waist)*y/9;
-  if(y<20)return 84+(dress.bust-84)*(y-9)/11;
-  return y<23?dress.bust:dress.bust-(y-23)*.7;
-}
 
 // Register the cut on the evaluated skin. Keep the available cloth length when a cross-section
 // is too large by opening its side closure. This geometric wrap does not solve cloth contact.
-export function registerDress(garment:T.Group,surface:T.BufferGeometry,armAt:(i:number)=>Arm|null){
+export function registerDress(garment:T.Group,surface:T.BufferGeometry,armAt:(i:number)=>Arm|null,dress:Dress){
   const index=surface.getIndex()!,body=surface.getAttribute("position");
   const items=garment.children.map(o=>{
     const mesh=o as T.Mesh<T.BufferGeometry>;mesh.updateMatrix();
@@ -139,10 +134,9 @@ export function registerDress(garment:T.Group,surface:T.BufferGeometry,armAt:(i:
         cuts[y+60].push([T.MathUtils.lerp(body.getX(a),body.getX(b),t),T.MathUtils.lerp(body.getZ(a),body.getZ(b),t)]);
       }
     }
-    const rows=Array.from({length:31},(_,i)=>section([...cuts[60+i]],girth(i),landmarks.waist[2]));
+    const rows=Array.from({length:31},(_,i)=>section([...cuts[60+i]],bodiceGirth(dress,i),landmarks.waist[2]));
     const skirt=Array.from({length:31},(_,i)=>{
-      const t=i/30,desired=dress.waist+(dress.gatheredEdge-dress.waist)*(1-Math.exp(-t/.115))+(dress.hem-dress.gatheredEdge)*t;
-      return section(cuts[60-2*i],desired,landmarks.waist[2],i*2);
+      return section(cuts[60-2*i],skirtGirth(dress,i/30),landmarks.waist[2],i*2);
     });
     function onBodice(angle:number,y:number){
       const h=T.MathUtils.clamp(y,0,30),i=Math.min(29,Math.floor(h)),a=rows[i](angle),b=rows[i+1](angle);
@@ -152,7 +146,7 @@ export function registerDress(garment:T.Group,surface:T.BufferGeometry,armAt:(i:
     for(const {mesh,p,source} of items){
       for(let i=0;i<p.count;i++){
         const x=source[3*i],y=source[3*i+1],z=source[3*i+2];
-        const [rx,rz]=axes(girth(Math.max(0,y))),radial=Math.hypot(x/rx,z/rz);
+        const [rx,rz]=axes(bodiceGirth(dress,Math.max(0,y))),radial=Math.hypot(x/rx,z/rz);
         let a=Math.atan2(x/rx,z/rz);if(a< -Math.PI/2)a+=tau;
         const side=mesh.userData.sideSeam;
         if(side&&i%(side+1)===side)a=1.5*Math.PI;
@@ -162,7 +156,7 @@ export function registerDress(garment:T.Group,surface:T.BufferGeometry,armAt:(i:
           const trim=mesh.userData.hem?.11:0;
           p.setXYZ(i,T.MathUtils.lerp(s[0],t[0],level-j)+trim*Math.sin(a),waist+y,T.MathUtils.lerp(s[1],t[1],level-j)+trim*Math.cos(a));
         }else if(y>24){
-          const start=onBodice(a,24),{x:flatX,isFront}=cutPosition(a);
+          const start=onBodice(a,24),{x:flatX,isFront}=cutPosition(a,dress);
           const v=T.MathUtils.clamp((y-24)/(dress.shoulderToWaist-24),0,1);
           const xx=T.MathUtils.lerp(start[0],flatX,T.MathUtils.smoothstep(v,0,1));
           const crown=shoulderPeaks[flatX<0?0:1];

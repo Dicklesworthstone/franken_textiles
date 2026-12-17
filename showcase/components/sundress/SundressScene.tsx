@@ -10,10 +10,10 @@ import { loadSundressBody } from "../fittedBody";
 import { formMaterial } from "../atelier3d/studio";
 import { skinColours, type Finish } from "../doll/figure";
 import { styleFigure } from "./styling";
-import { initial, type Arm, type Form, type Readings } from "./form";
+import { initial, type Arm, type Dress, type Form, type Readings } from "./form";
 
 export type View = "Full length" | "Bodice" | "Side seam";
-type Props = {form:Form;finish:Finish;view:View;onArm:(arm:Arm,angle:number)=>void;onError:()=>void;onReadings:(v:Readings)=>void};
+type Props = {form:Form;dress:Dress;finish:Finish;view:View;onArm:(arm:Arm,angle:number)=>void;onError:()=>void;onReadings:(v:Readings)=>void};
 declare global {
   interface Window { ftxDressFrame?: (form:Form, yaw:number, zoom?: number,targetY?:number,portrait?:boolean)=>Readings }
 }
@@ -34,11 +34,17 @@ function heightRuler() {
   plaque.position.set(-54,95.04,-14);return plaque;
 }
 
-export default function SundressScene({form,finish,view,onArm,onError,onReadings}:Props){
+function disposeMeshes(root:T.Object3D,extra:T.Material[]=[]){
+  const resources=new Set<T.BufferGeometry|T.Material|T.Texture>(extra);
+  root.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.LineSegments){resources.add(o.geometry);for(const m of [o.material].flat()){resources.add(m);if(m.map)resources.add(m.map);}}});
+  resources.forEach(r=>r.dispose());
+}
+
+export default function SundressScene({form,dress,finish,view,onArm,onError,onReadings}:Props){
   const host=useRef<HTMLDivElement>(null);
   const [native,setNative]=useState<Awaited<ReturnType<typeof loadSundressBody>>|null>(null);
-  const latest=useRef({form,finish,view,onArm,onError,onReadings}),redraw=useRef<(()=>void)|null>(null);
-  useEffect(()=>{latest.current={form,finish,view,onArm,onError,onReadings};redraw.current?.();},[form,finish,view,onArm,onError,onReadings]);
+  const latest=useRef({form,dress,finish,view,onArm,onError,onReadings}),redraw=useRef<(()=>void)|null>(null);
+  useEffect(()=>{latest.current={form,dress,finish,view,onArm,onError,onReadings};redraw.current?.();},[form,dress,finish,view,onArm,onError,onReadings]);
   useEffect(()=>{
     let alive=true;
     loadSundressBody().then(body=>{
@@ -74,9 +80,19 @@ export default function SundressScene({form,finish,view,onArm,onError,onReadings
     const body=new T.Mesh<T.BufferGeometry,T.Material[]>(native.geometry,linen);
     let styled:ReturnType<typeof styleFigure>|undefined;
     body.castShadow=body.receiveShadow=true;
-    const garment=buildDress(),wrap=registerDress(garment,native.geometry,native.armAt);
+    let pattern=latest.current.dress,garment=buildDress(pattern),wrap=registerDress(garment,native.geometry,native.armAt,pattern);
     const ruler=heightRuler();scene.add(body,garment,ruler);
     function fit(params:Form):Readings{
+      if(pattern!==latest.current.dress){
+        scene.remove(garment);
+        disposeMeshes(garment);
+        pattern=latest.current.dress;
+        garment=buildDress(pattern);
+        // Select the same torso faces for both garments, independent of the current pose.
+        native!.apply(initial);
+        wrap=registerDress(garment,native!.geometry,native!.armAt,pattern);
+        scene.add(garment);
+      }
       const {landmarks,height,bust,waist,weight}=native!.apply(params);
       const {finish}=latest.current;
       if(finish!=="Linen"){
@@ -105,6 +121,7 @@ export default function SundressScene({form,finish,view,onArm,onError,onReadings
     redraw.current=()=>{
       const {form,view}=latest.current;latest.current.onReadings(fit(form));
       if(lastView!==view){
+        ruler.visible=view==="Full length";
         // A named view starts from the figure's axis again, wherever the visitor had moved the view.
         const base=view==="Bodice"?137:view==="Side seam"?115:89,delta=new T.Vector3(0,base,0).sub(controls.target);
         controls.target.add(delta);camera.position.add(delta);camera.zoom=view==="Full length"?1:2.4;
@@ -168,9 +185,8 @@ export default function SundressScene({form,finish,view,onArm,onError,onReadings
       look.dispose();controls.removeEventListener("change",paint);controls.dispose();
       el.removeEventListener("pointerdown",down,true);el.removeEventListener("pointermove",move);el.removeEventListener("pointerup",up);el.removeEventListener("pointercancel",up);el.removeEventListener("lostpointercapture",up);
       el.removeEventListener("keydown",key);el.removeEventListener("webglcontextlost",lost);
-      const resources=new Set<T.BufferGeometry|T.Material|T.Texture>([form,...(styled?.materials??[])]);
-      scene.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.LineSegments){resources.add(o.geometry);for(const m of [o.material].flat()){resources.add(m);if(m.map)resources.add(m.map);}}});
-      resources.forEach(r=>r.dispose());light.shadow.dispose();renderer.dispose();renderer.forceContextLoss();el.remove();
+      disposeMeshes(scene,[form,...(styled?.materials??[])]);
+      light.shadow.dispose();renderer.dispose();renderer.forceContextLoss();el.remove();
     };
   },[native]);
   return <div className="sd-scene" ref={host}>{!native&&<span className="sd-loading" role="status">Loading the fitted figure…</span>}</div>;

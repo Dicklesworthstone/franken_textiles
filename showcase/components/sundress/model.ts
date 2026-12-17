@@ -1,5 +1,5 @@
 import * as T from "three";
-import { axes, dress, neckline } from "./form";
+import { axes, bodiceGirth, neckline, skirtGirth, type Dress } from "./form";
 import { sprigPrint } from "../atelier3d/weave";
 
 const tau = Math.PI*2;
@@ -34,33 +34,26 @@ function line(parent:T.Object3D,points:number[][],width:number,mat:T.Material,cl
   const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(p[0],p[1],p[2])),closed);
   return put(parent,new T.TubeGeometry(curve,Math.max(24,points.length),width,7,closed),mat);
 }
-function bodiceRadius(y:number){
-  if(y<9)return dress.waist+(84-dress.waist)*y/9;
-  if(y<20)return 84+(dress.bust-84)*(y-9)/11;
-  if(y<23)return dress.bust;
-  return dress.bust-(y-23)*.7;
-}
-function bodicePoint(a:number,t:number) {
-  const y=t*neckline(a);
-  const [rx,rz]=axes(bodiceRadius(y));return [rx*Math.sin(a),y,rz*Math.cos(a)];
-}
-function skirtSection(a:number,t:number){
-  const [rx,rz]=axes(dress.waist);
-  const fold=(.3+.7*t)*(.8*Math.cos(18*a+.45*t)+.32*Math.cos(11*a-.8*t));
-  return [(rx+18*t+4*t*t+(2.6*t+.28)*fold)*Math.sin(a),(rz+17*t+3*t*t+(2.6*t+.28)*fold)*Math.cos(a)];
-}
-const skirtScales=new Map<number,number>();
-function skirtPoint(a:number,t:number){
-  let scale=skirtScales.get(t);
-  if(scale===undefined) {
-    const circumference=dress.waist+(dress.gatheredEdge-dress.waist)*(1-Math.exp(-t/.115))+(dress.hem-dress.gatheredEdge)*t;
-    let perimeter=0,previous=skirtSection(0,t);
-    for(let i=1;i<=144;i++){const p=skirtSection(tau*i/144,t);perimeter+=Math.hypot(p[0]-previous[0],p[1]-previous[1]);previous=p;}
-    scale=circumference/perimeter;skirtScales.set(t,scale);
+export function buildDress(dress:Dress) {
+  function bodicePoint(a:number,t:number) {
+    const y=t*neckline(a,dress);
+    const [rx,rz]=axes(bodiceGirth(dress,y));return [rx*Math.sin(a),y,rz*Math.cos(a)];
   }
-  const [x,z]=skirtSection(a,t);return [x*scale,-dress.skirtLength*t+.65*t**2*Math.sin(11*a+.5),z*scale];
-}
-export function buildDress() {
+  function skirtSection(a:number,t:number){
+    const [rx,rz]=axes(dress.waist);
+    const fold=(.3+.7*t)*(.8*Math.cos(18*a+.45*t)+.32*Math.cos(11*a-.8*t));
+    return [(rx+18*t+4*t*t+(2.6*t+.28)*fold)*Math.sin(a),(rz+17*t+3*t*t+(2.6*t+.28)*fold)*Math.cos(a)];
+  }
+  const skirtScales=new Map<number,number>();
+  function skirtPoint(a:number,t:number){
+    let scale=skirtScales.get(t);
+    if(scale===undefined) {
+      let perimeter=0,previous=skirtSection(0,t);
+      for(let i=1;i<=144;i++){const p=skirtSection(tau*i/144,t);perimeter+=Math.hypot(p[0]-previous[0],p[1]-previous[1]);previous=p;}
+      scale=skirtGirth(dress,t)/perimeter;skirtScales.set(t,scale);
+    }
+    const [x,z]=skirtSection(a,t);return [x*scale,-dress.skirtLength*t+.65*t**2*Math.sin(11*a+.5),z*scale];
+  }
   // The same print the solver-draped dress wears.
   const g=new T.Group(),base=sprigPrint(), bodiceMap=base.clone(),skirtMap=base.clone();
   bodiceMap.repeat.set(2.35,1.0);skirtMap.repeat.set(3.6,1.85);
@@ -78,7 +71,7 @@ export function buildDress() {
   line(g,angles.map(a=>skirtPoint(a,.981)),.11,piping,true).userData.hem=true;
   const waist=skin(3,96,(u,i)=>{const a=u-Math.PI/2,[rx,rz]=axes(dress.waist+.5+i*.8);return [(rx+.25)*Math.sin(a),i*.95,(rz+.25)*Math.cos(a)];});put(g,waist,band).userData.sideSeam=96;
   for(let i=0;i<6;i++){
-    const y=3+i*4.3,[,rz]=axes(bodiceRadius(y));
+    const y=3+i*4.3,[,rz]=axes(bodiceGirth(dress,y));
     oval(g,piping,0,y,rz+.15,.46,.45,.22);
   }
   return g;
