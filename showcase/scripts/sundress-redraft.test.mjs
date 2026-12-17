@@ -2,6 +2,7 @@
 // Run with: FTX_STUDIO_URL=http://127.0.0.1:3000 node --test scripts/sundress-redraft.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,6 +28,17 @@ before(async () => {
 after(async () => {
   await browser?.close();
 });
+
+function checkWaistPrint(round, note) {
+  const pattern = JSON.parse(round.patternJson);
+  for (const side of ["front", "back"]) {
+    const seam = round.seams.find(s => s.seam === `gather_${side}`);
+    assert.equal(pattern.pieces.find(p => p.id === `skirt_${side}`).note, note);
+    assert.ok(note.includes(`${seam.len_a_mm} mm evenly`) && note.endsWith(`the ${seam.len_b_mm} mm bodice waist.`));
+  }
+  const svg = new TextDecoder().decode(round.files.svg.bytes);
+  assert.equal(svg.split(note).length - 1, 2);
+}
 
 test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ease increase, and matches native ftx validate", () => {
   const basePatternJson = readFileSync(new URL("../public/exhibits/sundress/dress-pattern.json", import.meta.url), "utf8");
@@ -65,6 +77,7 @@ test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ea
   assert.equal(bustBoost.second.passedSeams, 8);
   assert.equal(bustBoost.deltaBustMm, 30);
   assert.equal(bustBoost.deltaWaistMm, 0);
+  checkWaistPrint(bustBoost.second, "Gather 507 mm evenly to the 390 mm bodice waist.");
   const sideR = bustBoost.seamDeltas.find(s => s.seam === "bodice_side_R");
   assert.ok(sideR && Math.abs(sideR.deltaAMm) >= 1.0, `expected bodice_side_R length to change, got ${sideR?.deltaAMm}`);
   assert.notEqual(
@@ -90,6 +103,7 @@ test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ea
   assert.equal(closeRun.first.status, "NOT_CONVERGED");
   assert.equal(closeRun.second.status, "CONVERGED");
   assert.equal(closeRun.second.passedSeams, 8);
+  checkWaistPrint(closeRun.second, "Gather 539.5 mm evenly to the 415 mm bodice waist.");
   assert.equal(closeRun.first.files.pdf.name, "GARDEN_SUNDRESS_A4.pdf");
   assert.equal(closeRun.second.files.pdf.name, "SUNDRESS_REDRAFT_A4.pdf");
   assert.equal(closeRun.first.files.pdf.fingerprint, unchanged.first.files.pdf.fingerprint, "first draft PDF must remain preserved");
@@ -108,6 +122,8 @@ test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ea
   assert.equal(lightRun.first.status, "NOT_CONVERGED");
   assert.equal(lightRun.second.status, "CONVERGED");
   assert.equal(lightRun.second.passedSeams, 8);
+  checkWaistPrint(lightRun.first, "Ease 409.5 mm evenly onto the 390 mm bodice waist.");
+  checkWaistPrint(lightRun.second, "Ease 454.1 mm evenly onto the 432.5 mm bodice waist.");
 
   if (existsSync(NATIVE_FTX)) {
     const dir = mkdtempSync(path.join(tmpdir(), "ftx-sundress-redraft-"));
@@ -137,6 +153,37 @@ test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ea
       assert.ok(Math.abs(cliSeam.len_a_mm - s.secondLenAMm) < 0.05, `${s.seam} native=${cliSeam.len_a_mm} wasm=${s.secondLenAMm}`);
     }
   }
+});
+
+test("The solved Garden print differs from the recording inputs only in the two waist notes", async () => {
+  const read = name => readFileSync(new URL(`../public/exhibits/sundress/${name}.json`, import.meta.url), "utf8");
+  const solved = JSON.parse(read("second-cut-summary"));
+  const { second, refusal } = runSundressRedraft(ftx, {
+    basePatternJson: read("light-pattern"), cut: "light", chestCm: 95.3, waistCm: 79.4,
+    model: { weightKg: 53.6, tapesMm: { arm_length: 565, back_neck_to_waist: 429, chest: 953,
+      crotch_height: 771, head: 550, hip: 963, knee_height: 473, neck_base: 370,
+      shoulder_length: 110, stature: 1675, waist: 794, waist_height: 1013 } },
+  });
+  assert.equal(refusal, null);
+  const note = "Ease 448.4 mm evenly onto the 427 mm bodice waist.";
+  checkWaistPrint(second, note);
+  const inputs = await second.inputs.text();
+  const hash = text => createHash("sha256").update(text).digest("hex");
+  assert.equal(hash(inputs), solved.correctedPrintInputsSha256);
+  assert.equal(inputs.split(note).length - 1, 2);
+  assert.equal(hash(inputs.replaceAll(note, "Ease 409.5 mm evenly onto the 390 mm bodice waist.")), solved.sourceInputsSha256);
+});
+
+test("A smaller waist keeps handwritten instructions and refuses mismatched ratios", () => {
+  const base = JSON.parse(readFileSync(new URL("../public/exhibits/sundress/light-pattern.json", import.meta.url), "utf8"));
+  base.pieces.find(p => p.id === "skirt_back").note = "Match the stripes.";
+  const draft = () => runSundressRedraft(ftx, { basePatternJson: JSON.stringify(base), cut: "light", waistCm: 68 });
+  const { second } = draft();
+  const pieces = JSON.parse(second.patternJson).pieces;
+  assert.equal(pieces.find(p => p.id === "skirt_front").note, "Ease 388.5 mm evenly onto the 370 mm bodice waist.");
+  assert.equal(pieces.find(p => p.id === "skirt_back").note, "Match the stripes.");
+  base.seams.find(s => s.id === "gather_back").ratio = 1.3;
+  assert.throws(draft, /gather ratio/);
 });
 
 test("Underarm tangents stay true across the size range and a kink still withholds a printable cut", () => {
@@ -177,6 +224,7 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
   await draft.click();
   const compare = room.getByRole("link", { name: /Compare both cuts/ });
   await compare.waitFor({timeout:35000});
+  assert.match(await room.innerText(), /Ease 454\.1 mm evenly onto the 432\.5 mm bodice waist\./);
   assert.deepEqual(await room.locator(".sd-tapes small").allTextContents().then(rows => rows.map(row=>row.split("Δ ")[1])),
     ["0.0","0.0","0.0","0.0"]);
   assert.deepEqual(await room.locator(".sd-table b").allTextContents(), ["+4.0","+6.0"]);
@@ -421,6 +469,9 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   assert.match(assets[0], /^%PDF-/);
   assert.match(assets[1], /<svg/);
   const pattern = assets[2];
+  assert.equal(pattern.pieces.find(p => p.id === "skirt_front").note, "Ease 448.4 mm evenly onto the 427 mm bodice waist.");
+  const instruction = room.getByText(/Ease 448\.4 mm evenly onto the 427 mm bodice waist\./);
+  assert.ok(await instruction.isVisible());
   const replay = page.getByRole("region", { name: "Solved second cut" });
   await replay.locator('canvas[data-ready="cotton"][data-finish="Deep"][data-frame="249"]').waitFor();
   assert.match(await replay.innerText(), /63\.7 mm in front and 94\.2 mm in back/);
@@ -465,6 +516,7 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   const pdf = await files.locator("a").first().getAttribute("href");
   await button("Gathered").click();
   assert.equal(await files.count(), 0);
+  assert.equal(await instruction.count(), 0);
   assert.equal(await replay.count(), 0);
   assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), pdf), false);
   await bench.goto("about:blank");

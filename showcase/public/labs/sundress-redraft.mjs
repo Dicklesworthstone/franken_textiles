@@ -141,6 +141,7 @@ function readRound(round, saveRound = false) {
     if (page.errors?.length) {
       throw new Error(page.errors.map(e => (typeof e === "string" ? e : e.message)).join(" · "));
     }
+    if (saveRound === "walk") return { seams: page.validation?.seams ?? [] };
     const files = {};
     for (const [type, suffix] of [
       ["pdf", "_A4.pdf"],
@@ -320,6 +321,18 @@ function comparePanels(firstPatternObj, secondPatternObj) {
   return panels;
 }
 
+// Only the generated Garden instruction belongs to the redraft. Leave a maker's own text intact.
+function waistNote(seams, side, ratio) {
+  const walk = seams.find(s => s.seam === `gather_${side}`);
+  if (walk?.a !== `skirt_${side}/gather` || walk.b !== `bodice_${side}/waist` ||
+      !(walk.len_a_mm > 0 && walk.len_b_mm > 0)) {
+    throw new Error(`Cannot read the ${side} skirt and bodice waist lengths.`);
+  }
+  return ratio === 1.05
+    ? `Ease ${walk.len_a_mm} mm evenly onto the ${walk.len_b_mm} mm bodice waist.`
+    : `Gather ${walk.len_a_mm} mm evenly to the ${walk.len_b_mm} mm bodice waist.`;
+}
+
 export function runSundressRedraft(
   ftx,
   { basePatternJson, cut = "dress", chestCm = 93.5, waistCm = 77.0, reqBustEaseMm = 40, reqWaistEaseMm = 60, model, tape },
@@ -372,8 +385,10 @@ export function runSundressRedraft(
   const unchanged = Math.abs(deltaBustMm) < 1e-6 && Math.abs(deltaWaistMm) < 1e-6;
 
   // Read the authoritative gather ratio straight from the pattern document (1.3 gathered vs 1.05 lightly eased).
-  const gatherSeam = baseObj.seams?.find(s => s.id === "gather_front");
-  const gatherRatio = Number(gatherSeam?.ratio ?? 1.3);
+  const gatherRatio = baseObj.seams?.find(s => s.id === "gather_front")?.ratio;
+  if (![1.05, 1.3].includes(gatherRatio) || baseObj.seams.find(s => s.id === "gather_back")?.ratio !== gatherRatio) {
+    throw new Error("Both Garden waist seams must use the same supported gather ratio.");
+  }
 
   // 2. Apply real native `ftx.alter_pattern` operations symmetrically across front/back bodice and skirt.
   let alteredJson = basePatternJson;
@@ -427,10 +442,17 @@ export function runSundressRedraft(
     size_label: tape ? "Private tape redraft" : `Synthetic adult ${chest.toFixed(1)}/${waist.toFixed(1)} cm · ease +${reqBust}/+${reqWaist} mm`,
   };
 
-  const second = readRound(
-    ftx.run(JSON.stringify({ body, pattern: secondObj, fit_spec: fitSpec }), today, created),
-    "current",
-  );
+  const runCut = () => ftx.run(JSON.stringify({ body, pattern: secondObj, fit_spec: fitSpec }), today, created);
+  if (deltaWaistMm !== 0) {
+    // Use the actual post-alteration walks, including the validator's rounding, before printing.
+    const walked = readRound(runCut(), "walk");
+    for (const side of ["front", "back"]) {
+      const panel = secondObj.pieces.find(p => p.id === `skirt_${side}`);
+      const original = waistNote(first.seams, side, gatherRatio);
+      if (panel.note === original) panel.note = waistNote(walked.seams, side, gatherRatio);
+    }
+  }
+  const second = readRound(runCut(), "current");
   // Valid PDF bytes and matching seam lengths alone can still leave a kink at a joined edge.
   let refusal = null;
   if (second.status !== "CONVERGED" || second.passedSeams !== 8 || second.totalSeams !== 8 ||

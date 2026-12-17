@@ -78,7 +78,7 @@ function SolvedCut({finish}:{finish:Finish}){
     <div className="sd-controls">
       <p className="kicker">Recorded simulation · {solved.armDeg}° arms</p>
       <h2>The second cut, sewn</h2>
-      <p>This recording matches the exported pattern, measurements and ease targets. The solver refitted Anny to those targets. Its bust was {Math.abs(solved.bodyFit.chest.residual_mm).toFixed(1)} mm smaller and its waist {Math.abs(solved.bodyFit.waist.residual_mm).toFixed(1)} mm smaller.</p>
+      <p>The recording uses the same pattern geometry, measurements and ease targets. Only the two printed waist instructions have changed since the solve. The solver refitted Anny to those targets. Its bust was {Math.abs(solved.bodyFit.chest.residual_mm).toFixed(1)} mm smaller and its waist {Math.abs(solved.bodyFit.waist.residual_mm).toFixed(1)} mm smaller.</p>
       <p><strong>Check the hem on a muslin.</strong> It rose {front} mm in front and {back} mm in back from the starting wrap. The dress is sleeveless. These shifts alone cannot tell us why it rode up.</p>
       <p>The {solved.spacingMm} mm mesh settled with no gating flags. Contact checks passed on {solved.checkedPhysicalFrames} physical frames. The earlier folding sequence illustrates placement.</p>
       <p>At 20 mm the skirt crossed the body during sewing. Shorter time steps cleared contact, but the cloth was still moving too quickly after 406 gravity steps.</p>
@@ -109,10 +109,15 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
   const current=body&&draft?.shape===shape&&draft.request.cut===cut?draft.request:null;
   useEffect(()=>{setDraft(undefined);},[shape,cut,failed]);
   const {result,busy,error,urls}=useSundressRedraft(current);
-  const checked=useMemo(()=>result?.refusal===null&&result.second.patternJson
-    ?readDress(JSON.parse(result.second.patternJson)):null,[result]);
-  const dress=checked&&!compareOriginal?checked:original;
-  const recorded=checked&&solved.settled&&!solved.gating.length&&result?.second.inputsSha256===solved.sourceInputsSha256;
+  const checked=useMemo(()=>{
+    if(result?.refusal!==null||!result.second.patternJson)return null;
+    const pattern:Parameters<typeof readDress>[0]=JSON.parse(result.second.patternJson);
+    const note=(id:string)=>pattern.pieces.find(p=>p.id===id)?.note;
+    const front=note("skirt_front");
+    return {dress:readDress(pattern),waistNote:front===note("skirt_back")?front:null};
+  },[result]);
+  const dress=checked&&!compareOriginal?checked.dress:original;
+  const recorded=checked&&solved.settled&&!solved.gating.length&&result?.second.inputsSha256===solved.correctedPrintInputsSha256;
   function reset(privateMode:boolean){
     setDraft(undefined);setTape(privateMode?blankTapes:null);setForm(initial);setView("Full length");
   }
@@ -207,6 +212,7 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
             {(error||result?.refusal)&&<p role="alert">{error||result?.refusal}</p>}
             {checked&&result&&<><p role="status">{result.unchanged?"Original already matches. ":""}{result.second.passedSeams}/{result.second.totalSeams} seams passed. Flat checks only. Verify fit with a muslin.</p>
               <a className="sd-return" href="#adjustable">Compare on the form ↑</a>
+              {checked.waistNote&&<p><strong>Second cut · each skirt panel</strong><br/>{checked.waistNote}</p>}
               <div aria-label="Second cut files" role="group">
                 <span>Second cut</span>
                 {([["A4 PDF",urls.secondPdf],["SVG",urls.secondSvg],["JSON",urls.secondJson],["Round ZIP",urls.secondZip]] as const).map(([name,file])=>
