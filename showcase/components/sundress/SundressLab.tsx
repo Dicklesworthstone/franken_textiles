@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { axes, readDress, initial, samples, round, type Arm, type Dress, type Readings } from "./form";
 import { useSundressRedraft, type RedraftRequest } from "./SundressRedraftLab";
 import type { View } from "./SundressScene";
-import SundressSewn, {cuts, FigureFinishes, frontSkirt, type DressChoice, type DressCut} from "./SundressSewn";
+import SundressSewn, {cuts, FigureFinishes, frontSkirt, looks, type DressChoice, type DressCut} from "./SundressSewn";
+import solved from "../../public/exhibits/sundress/second-cut-summary.json";
 import type { Finish } from "../doll/figure";
 import SundressSit from "./SundressSit";
 import ConstructionStudy from "../construction/ConstructionStudy";
@@ -15,6 +16,9 @@ import Crumbs from "../site/Crumbs";
 import "./sundress.css";
 
 const Scene=dynamic(()=>import("./SundressScene"),{ssr:false});
+const Replay=dynamic(()=>import("../atelier3d/SolverDrape"),{ssr:false});
+const exampleForm={...initial,bust:96.5,waist:80.5,left:solved.armDeg,right:solved.armDeg};
+const solvedViews={"Full length":{target:.9,span:.95,yaw:-.32},Bodice:{target:1.22,span:.34,yaw:-.25},Back:{target:.9,span:.95,yaw:Math.PI-.32}};
 const originals={dress:readDress(cuts.dress.pattern),light:readDress(cuts.light.pattern)};
 function signed(n:number) {const v=round(n);return (v>0?"+":"")+v.toFixed(1);}
 
@@ -55,6 +59,35 @@ export default function SundressLab(){
   </main><SiteFooter/></>;
 }
 
+function SolvedCut({finish}:{finish:Finish}){
+  const [preset,setPreset]=useState("Full length");
+  const {front,back}=solved.hemRiseMm;
+  return <section id="solved-redraft" className="sd-solved" aria-label="Solved second cut">
+    <div className="sd-sewn-board">
+      <Replay source="/exhibits/sundress/second-cut" recording={solved} look="cotton" looks={looks}
+        sundressFigure={{finish}} opensFinished views={solvedViews} view={{preset}}
+        label="Recorded sewing and drape of this second cut on the refitted Anny body. Drag to rotate and scroll to zoom."/>
+      <div className="sd-viewbar"><div>{Object.keys(solvedViews).map(name=>
+        <button key={name} aria-pressed={preset===name} onClick={()=>setPreset(name)}>{name}</button>)}</div>
+        <a href="#adjustable">Return to the adjustable form ↑</a></div>
+    </div>
+    <div className="sd-controls">
+      <p className="kicker">Recorded simulation · {solved.armDeg}° arms</p>
+      <h2>The second cut, sewn</h2>
+      <p>This recording matches the exported pattern, measurements and ease targets. The solver refitted Anny to those targets. Its bust was {Math.abs(solved.bodyFit.chest.residual_mm).toFixed(1)} mm smaller and its waist {Math.abs(solved.bodyFit.waist.residual_mm).toFixed(1)} mm smaller.</p>
+      <p><strong>Check the hem on a muslin.</strong> It rose {front} mm in front and {back} mm in back from the starting wrap. The dress is sleeveless. These shifts alone cannot tell us why it rode up.</p>
+      <p>The {solved.spacingMm} mm mesh settled with no gating flags. Contact checks passed on {solved.checkedPhysicalFrames} physical frames. The earlier folding sequence illustrates placement.</p>
+      <p>At 20 mm the skirt crossed the body during sewing. Shorter time steps cleared contact, but the cloth was still moving too quickly after 406 gravity steps.</p>
+      <p>The cloth uses synthetic defaults. The print and skin finish affect appearance only. Changing arm angles moves the preview above.</p>
+      <details><summary>Repeat the native solve</summary>
+        <p>Extract the Round ZIP. Run this command in that folder with the converted Anny model and a new output directory.</p>
+        <code>ftx drape pattern.json --measurements measurements.json --fit fit_spec.json --model anny-0.6.1-default.ftxbody --out second-cut {solved.solverArguments.join(" ")}</code>
+        <p>Final solver residual {solved.finalResidualN.toFixed(3)} N. Edge strain ranged from {solved.edgeStrainPercent.min}% to {solved.edgeStrainPercent.max}%.</p>
+      </details>
+    </div>
+  </section>;
+}
+
 export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
   const [form,setForm]=useState(initial),[view,setView]=useState<View>("Full length"),[failed,setFailed]=useState(false);
   const shape=[form.height,form.weight,form.bust,form.waist].join("/");
@@ -63,6 +96,7 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
   const body=!failed&&reading?.shape===shape?reading.body:null;
   const original=originals[cut];
   const [draft,setDraft]=useState<{shape:string;request:RedraftRequest}>();
+  const [exampleRequested,setExampleRequested]=useState(false);
   const [compareOriginal,setCompareOriginal]=useState(false);
   const current=body&&draft?.shape===shape&&draft.request.cut===cut?draft.request:null;
   useEffect(()=>{setDraft(undefined);},[shape,cut,failed]);
@@ -70,16 +104,23 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
   const checked=useMemo(()=>result?.refusal===null&&result.second.patternJson
     ?readDress(JSON.parse(result.second.patternJson)):null,[result]);
   const dress=checked&&!compareOriginal?checked:original;
-  function redraft(){
+  const recorded=checked&&solved.settled&&!solved.gating.length&&result?.second.inputsSha256===solved.sourceInputsSha256;
+  const redraft=useCallback(()=>{
     if(!body)return;
     setCompareOriginal(false);
     setDraft({shape,request:{cut,chestCm:round(body.bust),waistCm:round(body.waist),
+      model:{weightKg:round(body.weight),tapesMm:body.tapesMm},
       reqBustEaseMm:original.bustBand[1]*10,reqWaistEaseMm:original.waistBand[1]*10}});
-  }
+  },[body,cut,original,shape]);
+  useEffect(()=>{
+    if(!exampleRequested)return;
+    if(failed||form!==exampleForm||cut!=="light"){setExampleRequested(false);return;}
+    if(body){setExampleRequested(false);redraft();}
+  },[exampleRequested,failed,form,cut,body,redraft]);
   const arm=useCallback((side:Arm,angle:number)=>setForm(p=>({...p,[side]:angle})),[]);
   const fail=useCallback(()=>setFailed(true),[]);
   const measurements=[["Stature","height",154,184,"cm"],["Body mass","weight",45,74,"kg"],["Bust girth","bust",78,108,"cm"],["Waist girth","waist",60,94,"cm"]] as const;
-  return <div className="sd-desk"><section id="adjustable" className="sd-board" aria-label="Interactive sundress">
+  return <><div className="sd-desk"><section id="adjustable" className="sd-board" aria-label="Interactive sundress">
         {!failed&&<FigureFinishes figure={figure} tryOn={tryOn}/>}
         <div className="sd-stage">{failed?<InlineFilm id="wardrobe-sundress" title="Recorded geometric sundress study" controls/>:
           <Scene form={form} dress={dress} finish={figure?.finish ?? "Linen"} view={view} onArm={arm} onError={fail} onReadings={read}/>}
@@ -124,16 +165,24 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
               <a className="sd-return" href="#adjustable">Compare on the form ↑</a>
               <div aria-label="Second cut files" role="group">
                 <span>Second cut</span>
-                {([["A4 PDF",urls.secondPdf],["SVG",urls.secondSvg],["JSON",urls.secondJson]] as const).map(([name,file])=>
+                {([["A4 PDF",urls.secondPdf],["SVG",urls.secondSvg],["JSON",urls.secondJson],["Round ZIP",urls.secondZip]] as const).map(([name,file])=>
                   file&&<a key={name} href={file.url} download={file.name}>{name} ↓</a>)}
-              </div></>}
+              </div>
+              {urls.secondZip&&<>
+                <p>The ZIP includes the pattern, ease targets, model estimates and chart values. Reopen it as a saved cut.</p>
+                <a href={urls.secondZip.open} target="_blank" rel="noopener">Open in pattern workbench ↗</a>
+              </>}</>}
+            {recorded?<div><a href="#solved-redraft"><strong>Replay this sewn second cut ↓</strong></a></div>:
+              <div><button disabled={busy||exampleRequested} onClick={()=>{
+                setView("Full length");setCut("light");setForm(exampleForm);setExampleRequested(true);
+              }}>Load solved example</button><span>Beyond garment · lightly eased · 35°</span></div>}
             <a href="/wardrobe/sundress/redraft/">Explore other ease targets in the sample lab →</a>
           </div></>}
         </div>
         <div className="sd-section"><h2>Arm pose</h2></div><div className="sd-poses">{([["At rest",14,19],["Reach",83,29],["Raised",115,106]] as const).map(([name,left,right])=>
           <button key={name} disabled={failed} aria-pressed={form.left===left&&form.right===right} onClick={()=>setForm(p=>({...p,left,right}))}>{name}</button>)}</div>
         <details><summary>Adjust each arm</summary>{(["left","right"] as const).map(side=><label key={side}>{side} arm<output>{form[side]}°</output><input type="range" min="4" max="125" value={form[side]} disabled={failed} aria-label={side+" arm angle"} onChange={e=>arm(side,Number(e.target.value))}/></label>)}</details>
-      </section></div>;
+      </section></div>{recorded&&<SolvedCut finish={figure?.finish??"Linen"}/>}</>;
 }
 
 function PatternNotes({cut}:{cut:DressCut}){

@@ -369,6 +369,10 @@ During setup, panels bend in separate stations. Playback cuts to the accepted we
 state because interpolating a path from a pattern board to a posed body can cross cloth.
 The reference fold and zip functions remain covered by the kinematics fixtures.
 
+For spec 04 F10, the reference attributes every torso hem rise to a set-in sleeve. With no
+simulated sleeve role the port reports the rise from the wrap and the arm pose alone. The
+threshold, rounding and advisory status are unchanged (`ride_up_diagnostics_retain_each_authored_initial_arm_angle`, ftx-1jsv).
+
 | Behaviour | Reference | Port | Reason |
 |---|---|---|---|
 | Self-contact start admission | kinematic relaxation stops by plain-edge strain, without a cloth self-contact admission policy | only when requested self-contact rejects the final start, select the latest earlier completed 200-iteration block that passes the ordinary scene builder and actual contact policy; otherwise retain refusal | `kat_fitted::chart_trousers_self_contact_start` reproduces a crossed chart-trouser cuff and checks 2 mm recovery plus a 50 mm refusal. Accepted/rejected counts, actual initial strain and a repair advisory are reported. Body-only/reference start fixtures remain unchanged; no audit exemption or physical-fit claim |

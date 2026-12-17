@@ -14,8 +14,10 @@ A Next.js sewing studio that runs FrankenTextiles on the visitor's device.
   full-size A4 patterns are available beside the controls.
 - **Wear the sundress.** At `/wardrobe/sundress/`, drag either hand or use the arm controls.
   Adjust stature, body mass, bust and waist on an adult figure sampled from the native Anny fit.
-  The browser interpolates fitted surfaces and arm poses. The dress keeps its original cut.
-  The four-panel pattern, SVG and tiled A4 PDF come from the native pipeline.
+  The browser interpolates fitted surfaces and arm poses. **Redraft for this form** checks the
+  second cut against the displayed bust and waist. Switch between cuts, download the round ZIP,
+  or open it directly in the pattern workbench. The workbench checks the inputs again. Keep the
+  ZIP before editing the wearer or closing the tab. It contains model estimates and chart values.
 - **Dress a hussar.** At `/wardrobe/hussar/`, compare the Swedish Blue and Yellow regiments of
   1761, turn the isolated pelisse, and inspect the dolman's chest cord. The reconstructed garment and its native
   two-pass DST braid sampler share an original motif. The page cites the Swedish military-history
@@ -69,6 +71,17 @@ The hussar patterns are original reconstructions of textile items. Footwear and 
 Both sundresses use the same fitted body mesh, a 270 mm front starting radius and a 1 mm cloth contact barrier. The rear starting radii are 240 mm for the gathered cut and 255 mm for the eased cut. On the gathered cut a 120 mm band with a compression factor of 0.002 represents pleats finer than the 20 mm mesh (spec 04 §5.4). Its skirt corners dropped a median 41 mm during gravity while its least-moved corners held their sewn height to within 1 mm. Both runs settled. All 163 recorded physical states of each cut clear the full body and other cloth triangles.
 
 The lightly eased cut shortens each skirt waist edge from 507 to 409.5 mm with the bodice and hem fixed. At the wearer's waist, the centre-front clearance is 90.7 mm on the gathered cut and 31.1 mm on the eased cut. Both studies include the point cache, waist section and full-size PDF. Reproduce the eased version with `prepare-sundress.py --gather-ratio 1.05` and `prepare-sundress-drape.py --lightly-eased`. The adjustable figure illustrates changes in flat bodice ease.
+
+**Load solved example** redrafts the lightly eased skirt on the larger synthetic form. The replay
+requires a matching SHA-256 of `pattern.json`, `measurements.json` and `fit_spec.json` concatenated
+in that order. The page gives the native command. The 24 mm mesh settled and passed contact checks
+at all 163 physical frames. The front and back hems rose 63.7 and 94.2 mm from the initial wrap.
+Check the hem on a muslin. Other redrafts and the adjustable poses show geometric previews.
+
+Changing only the mesh spacing to 20 mm led to a body crossing during sewing. Adding
+`--time-step-s 0.016666666666666666 --sew 30` cleared contact on all 437 physical frames,
+but after 406 gravity steps the peak speed over the last three was 3.19 mm/s. The limit
+is 1 mm/s. The drift check passed while the numerical settling check failed.
 
 The homepage construction player shows the flat pieces, matching seams and dressed endpoint for each reference cut. The material maps use the same CC0 linen scan as the load experiments. The two dolmans share a solved jacket shell. The fez rolls up from its drafted cone geometry. For the ensemble both garments come from a single joint solve. Each curved panel occupies its own space on the board. The film cuts to the admitted start and plays the recorded sewing and gravity positions.
 

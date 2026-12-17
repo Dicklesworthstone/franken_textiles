@@ -517,11 +517,16 @@ pub fn metrics(mesh: &GarmentMesh, input: &MetricsInput) -> Value {
                 )
             },
         );
-        flags.push(format!(
-            "the body rides up {} mm with {arms} (set-in sleeve pulls the side up; a lower cap or more \
-             underarm room frees the arm)",
-            fixed(mean(&torso_rise), 0),
-        ));
+        let mm = fixed(mean(&torso_rise), 0);
+        // F10 also fires on skirt hems placed about the torso (spec 04 §6.5).
+        flags.push(if mesh.instances.iter().any(|id| piece_def(id)["role"] == "sleeve") {
+            format!(
+                "the body rides up {mm} mm with {arms} (set-in sleeve pulls the side up; a lower cap or more \
+                 underarm room frees the arm)"
+            )
+        } else {
+            format!("mean hem rise from the initial wrap is {mm} mm with {arms}")
+        });
     }
 
     // Settledness: drift of window means, not speed.
@@ -846,7 +851,18 @@ mod girth_coverage_tests {
     fn ride_up_diagnostics_retain_each_authored_initial_arm_angle() {
         let mut raw = pattern(false).raw().clone();
         raw["pieces"][0]["edges"][0]["id"] = json!("hem");
-        let pattern = Pattern::new(raw);
+        // A sleeve omitted from simulation cannot pull on the simulated garment.
+        raw["pieces"][1]["role"] = json!("sleeve");
+        let pattern = Pattern::new(raw.clone());
+        raw["pieces"][1]["sim"] = json!(true);
+        raw["pieces"][1]["placement"]["part"] = json!("arm");
+        let sleeved = Pattern::new(raw);
+        for (pattern, has_sleeve) in [(pattern, false), (sleeved, true)] {
+            check_ride_up(pattern, has_sleeve);
+        }
+    }
+
+    fn check_ride_up(pattern: Pattern, has_sleeve: bool) {
         let mesh = build_garment(&pattern, 10.).unwrap();
         let wrapped: Vec<_> = mesh
             .verts2d
@@ -893,12 +909,18 @@ mod girth_coverage_tests {
                     arm_pose,
                 },
             );
+            let expected = if has_sleeve {
+                format!(
+                    "the body rides up 50 mm {description} (set-in sleeve pulls the side up; a lower cap or more underarm room frees the arm)"
+                )
+            } else {
+                format!("mean hem rise from the initial wrap is 50 mm {description}")
+            };
             assert!(
-                report["flags"].as_array().unwrap().iter().any(|flag| {
-                    flag.as_str()
-                        .unwrap()
-                        .contains(&format!("the body rides up 50 mm {description}"))
-                }),
+                report["flags"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(expected)),
                 "{report}"
             );
         }

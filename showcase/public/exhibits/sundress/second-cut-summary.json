@@ -1,0 +1,222 @@
+{
+ "sourceInputsSha256": "fddee2329c25435fbcbcaf3f2600f4b62123066c5870e6bfb226ab7feed1497c",
+ "checkedPhysicalFrames": 163,
+ "hemRiseMm": { "front": 63.7, "back": 94.2 },
+ "vertices": 2394,
+ "triangles": 4394,
+ "frames": 37,
+ "phases": {
+  "drape": 150,
+  "fold": 70,
+  "sew": 12,
+  "zip": 18
+ },
+ "cords": 0,
+ "buttons": 0,
+ "instances": [
+  "bodice_back",
+  "bodice_front",
+  "skirt_back",
+  "skirt_front"
+ ],
+ "sourcePc2Sha256": "f815c6cb487a91a2ca75e28c516feafaeae1367a3aad1e0d09a1cdf021d41da2",
+ "layoutIntegrity": "sha256-1Cm0L4HW3ScculIlIxpoo0edXikhSJ/dksJGHb+u5AA=",
+ "geometryIntegrity": "sha256-PIe3aCtAhGy6+aM6XMobgy2DEV+da1PdqMavl2BjwqU=",
+ "style": "SUNDRESS_REDRAFT",
+ "spacingMm": 24.0,
+ "solverArguments": [
+  "--spacing-mm",
+  "24",
+  "--cvt-iters",
+  "3",
+  "--time-subdivision",
+  "--arm-deg",
+  "35",
+  "--drape",
+  "150",
+  "--max-settle-steps",
+  "256",
+  "--self-contact-mm",
+  "1",
+  "--compression",
+  "0.05",
+  "--compression-model",
+  "principal",
+  "--construction-standard",
+  "--hands",
+  "full",
+  "--start-self-repulsion",
+  "--start-repulsion-max-checks",
+  "128000000"
+ ],
+ "armDeg": 35.0,
+ "settled": true,
+ "gating": [],
+ "flags": [
+  "mean hem rise from the initial wrap is 79 mm with arms at 35\u00b0"
+ ],
+ "edgeStrainPercent": {
+  "max": 6.09,
+  "min": -35.38,
+  "p95": 0.38
+ },
+ "massKg": 0.24654921857302659,
+ "areaM2": 1.0884,
+ "sewingPairs": 128,
+ "selfContact": true,
+ "scope": {
+  "basis": "complete_pattern",
+  "excluded_instances": [],
+  "excluded_seams": [],
+  "simulated_instances": [
+   "bodice_front",
+   "skirt_front",
+   "bodice_back",
+   "skirt_back"
+  ],
+  "simulated_seams": [
+   {
+    "id": "bodice_side_R",
+    "index": 0
+   },
+   {
+    "id": "shoulder_R",
+    "index": 1
+   },
+   {
+    "id": "skirt_side_R",
+    "index": 2
+   },
+   {
+    "id": "bodice_side_L",
+    "index": 3
+   },
+   {
+    "id": "shoulder_L",
+    "index": 4
+   },
+   {
+    "id": "skirt_side_L",
+    "index": 5
+   },
+   {
+    "id": "gather_front",
+    "index": 6
+   },
+   {
+    "id": "gather_back",
+    "index": 7
+   }
+  ]
+ },
+ "fabric": {
+  "areal_kg_m2": 0.2,
+  "bending_Nm": 3e-05,
+  "tensile_N_m": 8000.0
+ },
+ "bodyFit": {
+  "arm_length": {
+   "body_mm": 562.7,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": -0.19558843326205988,
+   "residual_mm": -2.3470611991447186,
+   "sigma_mm": 12.0,
+   "target_mm": 565.0
+  },
+  "back_neck_to_waist": {
+   "body_mm": 429.5,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": 0.04489752365046703,
+   "residual_mm": 0.5387702838056043,
+   "sigma_mm": 12.0,
+   "target_mm": 429.0
+  },
+  "chest": {
+   "body_mm": 948.8,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": -0.34872311997545086,
+   "residual_mm": -4.1846774397054105,
+   "sigma_mm": 12.0,
+   "target_mm": 953.0
+  },
+  "crotch_height": {
+   "body_mm": 774.0,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": 0.24820833184030752,
+   "residual_mm": 2.97849998208369,
+   "sigma_mm": 12.0,
+   "target_mm": 771.0
+  },
+  "head": {
+   "body_mm": 549.2,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": -0.06823335604476218,
+   "residual_mm": -0.8188002725371462,
+   "sigma_mm": 12.0,
+   "target_mm": 550.0
+  },
+  "hip": {
+   "body_mm": 960.3,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": -0.22586502240509768,
+   "residual_mm": -2.7103802688611722,
+   "sigma_mm": 12.0,
+   "target_mm": 963.0
+  },
+  "knee_height": {
+   "body_mm": 476.1,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": 0.25713624047131134,
+   "residual_mm": 3.085634885655736,
+   "sigma_mm": 12.0,
+   "target_mm": 473.0
+  },
+  "neck_base": {
+   "body_mm": 375.2,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": 0.4358479198972039,
+   "residual_mm": 5.230175038766447,
+   "sigma_mm": 12.0,
+   "target_mm": 370.0
+  },
+  "shoulder_length": {
+   "body_mm": 108.2,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": -0.1467412503020403,
+   "residual_mm": -1.7608950036244835,
+   "sigma_mm": 12.0,
+   "target_mm": 110.0
+  },
+  "stature": {
+   "body_mm": 1674.8,
+   "effective_sigma_mm": 2.0,
+   "normalized_residual": -0.07708163077938934,
+   "residual_mm": -0.15416326155877869,
+   "sigma_mm": null,
+   "target_mm": 1675.0
+  },
+  "waist": {
+   "body_mm": 788.3,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": -0.47781830676569825,
+   "residual_mm": -5.733819681188379,
+   "sigma_mm": 12.0,
+   "target_mm": 794.0
+  },
+  "waist_height": {
+   "body_mm": 1013.6,
+   "effective_sigma_mm": 12.0,
+   "normalized_residual": 0.05122450052346039,
+   "residual_mm": 0.6146940062815247,
+   "sigma_mm": 12.0,
+   "target_mm": 1013.0
+  }
+ },
+ "wallSeconds": 209.0,
+ "compressionFactor": 0.05,
+ "bodyOffsetMm": {
+  "target": 1.5,
+  "achieved": 1.5
+ },
+ "finalResidualN": 0.7331146697467179
+}

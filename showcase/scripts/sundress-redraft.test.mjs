@@ -155,6 +155,7 @@ test("Underarm tangents stay true across the size range and a kink still withhol
   assert.equal(second.passedSeams, 8);
   assert.match(second.checks, /^PASS:/);
   assert.equal(second.status, "NOT_CONVERGED");
+  assert.equal(second.files.zip, undefined);
   assert.match(refusal, /arm_R/);
 });
 
@@ -173,17 +174,43 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   assert.deepEqual(tapes, ["95.3", "79.4"]);
   await button("Redraft for this form").click();
   await files.waitFor({ timeout: 35000 });
-  const assets = await files.locator("a").evaluateAll(links => Promise.all(links.map(async link => {
+  const assets = await files.locator("a:not([download$='.zip'])").evaluateAll(links => Promise.all(links.map(async link => {
     const text = await (await fetch(link.href)).text();
     return link.download.endsWith(".json") ? JSON.parse(text) : text.slice(0, 512);
   })));
   assert.match(assets[0], /^%PDF-/);
   assert.match(assets[1], /<svg/);
   const pattern = assets[2];
+  const replay = page.getByRole("region", { name: "Solved second cut" });
+  await replay.locator('canvas[data-ready="cotton"][data-finish="Deep"][data-frame="249"]').waitFor();
+  assert.match(await replay.innerText(), /63\.7 mm in front and 94\.2 mm in back/);
+  assert.match(await replay.innerText(), /20 mm the skirt crossed/);
+  assert.match(await replay.innerText(), /still moving too quickly after 406 gravity steps/);
   assert.equal(pattern.seams.find(s => s.id === "gather_front").ratio, 1.05);
   const front = pattern.pieces.find(p => p.id === "bodice_front");
   assert.equal(front.vertices.br[0] * 4, 993);
   assert.equal(front.vertices.wr[0] * 4, 854);
+  const download = page.waitForEvent("download");
+  await files.getByRole("link", { name: /Round ZIP/ }).click();
+  const zip = await download;
+  assert.equal(zip.suggestedFilename(), "SUNDRESS_REDRAFT_pattern_files.zip");
+  const open = room.getByRole("link", { name: /Open in pattern workbench/ });
+  const url = new URL(await open.getAttribute("href"), site).href;
+  const popup = page.waitForEvent("popup");
+  await open.click();
+  const bench = await popup;
+  t.after(() => bench.close());
+  await bench.locator("#draftOverview:not([hidden])").waitFor();
+  assert.match(await bench.locator("#draftSummary").innerText(), /CONVERGED.*8 seams checked/);
+  const input = id => bench.locator("#" + id).evaluate(async el => JSON.parse(await el.files[0].text()));
+  assert.deepEqual(await input("patternFile"), pattern);
+  assert.deepEqual((await input("fitFile")).points.map(p => p.target_mm[1]), [40, 60]);
+  const { records, wearer } = await input("measFile");
+  assert.equal(wearer.weight_kg, 53.6);
+  assert.equal(records.filter(r => r.provenance === "MODEL_FIT").length, 12);
+  assert.equal(records.filter(r => r.provenance === "CHART_PRIOR").length, 3);
+  assert.equal(records.length, 15);
+  assert.deepEqual(["chest","waist","hip"].map(name => records.find(r => r.name === name).value_mm), [953,794,963]);
   assert.deepEqual(await room.locator(".sd-table b").allTextContents(), ["+4.0", "+6.0"]);
   await button("Raised").click();
   const second = await canvas.screenshot();
@@ -198,13 +225,30 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   const pdf = await files.locator("a").first().getAttribute("href");
   await button("Gathered").click();
   assert.equal(await files.count(), 0);
+  assert.equal(await replay.count(), 0);
   assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), pdf), false);
+  await bench.goto("about:blank");
+  await bench.goto(url);
+  await bench.locator("#openRoundStatus").filter({ hasText: "expired" }).waitFor();
+  assert.equal(await bench.locator("#draftOverview").isVisible(), false);
+  await bench.locator("#openRound").setInputFiles(await zip.path());
+  await bench.locator("#draftOverview:not([hidden])").waitFor();
+  assert.deepEqual(await input("patternFile"), pattern);
   await button("Redraft for this form").click();
   await button("Reference").click();
+  await button("Lightly eased").click();
+  await button("Redraft for this form").click();
+  await files.waitFor({ timeout: 35000 });
+  assert.equal(await replay.count(), 0, "a different wearer must not inherit the recording");
   await button("Beyond garment").click();
   assert.equal(await button("Redraft for this form").isEnabled(), true);
   assert.equal(await files.count(), 0);
   assert.equal(await canvas.evaluate(el => el.isConnected), true);
+  await button("Reset").click();
+  await button("Load solved example").click();
+  await replay.locator('canvas[data-frame="249"]').waitFor({timeout:35000});
+  assert.deepEqual(await room.locator("[data-fitted]").allTextContents(), tapes);
+  assert.equal(await button("Lightly eased").getAttribute("aria-pressed"), "true");
 });
 
 test("Sundress redraft page preserves first draft, prevents stale downloads, updates outlines/seams, and fits phone", async () => {
@@ -223,11 +267,13 @@ test("Sundress redraft page preserves first draft, prevents stale downloads, upd
     assert.equal(await page.locator('[data-download="first-pdf"]').getAttribute("download"), "GARDEN_SUNDRESS_A4.pdf");
     assert.equal(await page.locator('[data-download="second-pdf"]').getAttribute("download"), "SUNDRESS_REDRAFT_A4.pdf");
     const initialFp = await page.locator('[data-download="second-pdf"]').getAttribute("data-fingerprint");
+    assert.equal(await page.locator('[data-download="second-zip"]').count(), 1);
 
     // Switching to Reference immediately marks the previous second cut STALE and locks/removes stale second downloads!
     await page.locator('button[data-wearer="reference"]').click();
     await page.locator('[data-download-locked="true"]').waitFor({ timeout: 5000 });
     assert.equal(await page.locator('[data-download="second-pdf"]').count(), 0, "stale second PDF link must be unavailable");
+    assert.equal(await page.locator('[data-download="second-zip"]').count(), 0);
     assert.equal(await page.locator('[data-download="first-pdf"]').count(), 1, "preserved first draft remains available");
 
     // Request checked second cut on Reference (unchanged request -> 0.00 mm shift, matching outlines).

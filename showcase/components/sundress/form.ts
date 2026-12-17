@@ -14,7 +14,7 @@ export const samples=native.runs.map(run=>({name:run.form,bust:cm(point(run,"bus
 export const initial = { height: 168, bust:samples[0].bust, waist:samples[0].waist, weight:52, left: 14, right: 19 };
 export type Form = typeof initial;
 export type Arm = "left" | "right";
-export type Readings = Pick<Form,"height"|"weight"|"bust"|"waist"> & {hem:number};
+export type Readings = Pick<Form,"height"|"weight"|"bust"|"waist"> & {hem:number;tapesMm:Record<string,number>};
 export const round=(n:number)=>Math.round(n*10)/10;
 
 type Piece = typeof gathered.pieces[number];

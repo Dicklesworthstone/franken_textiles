@@ -8,7 +8,7 @@ type Anchor = "headTop"|"neck"|"chin"|"waist"|"chest"|"hip"|"eyeLeft"|"eyeRight"
   "shoulderLeft"|"shoulderRight"|"wristLeft"|"wristRight";
 export type BodyLandmarks = Record<Anchor, Point>;
 export type BodyControls = Omit<Girths,"weight"> & {weight?:number; left:number; right:number};
-type Sample = {name:string; targets:Girths; outcomes:Girths; landmarks:BodyLandmarks[]};
+type Sample = {name:string; targets:Girths; outcomes:Girths; landmarks:BodyLandmarks[]; native_tapes:Record<string,{body_mm:number}>};
 type GeometryInfo = {vertices:number; indices:number; skinIndices:number};
 type DressInfo = GeometryInfo & {base:Girths; domains:Record<Axis,[number,number]>; angles:number[]; samples:Sample[]};
 type Part = "head"|"leftHand"|"rightHand";
@@ -155,7 +155,15 @@ export async function loadSundressBody() {
     for(const axis of axes) for(const {sample,weight} of active) {
       readings[axis]+=(info.samples[sample].outcomes[axis]-base.outcomes[axis])*weight;
     }
-    return {...readings,landmarks};
+    // The same independent shape offsets as the surface. These are model
+    // estimates interpolated between native samples, never observed tapes.
+    const tapesMm:Record<string,number>={};
+    for(const [name,baseTape] of Object.entries(base.native_tapes)){
+      let mm=baseTape.body_mm;
+      for(const {sample,weight} of active) mm+=(info.samples[sample].native_tapes[name].body_mm-baseTape.body_mm)*weight;
+      tapesMm[name]=Math.round(mm);
+    }
+    return {...readings,landmarks,tapesMm};
   }
   function armAt(faceIndex:number):"left"|"right"|null {
     if (!Number.isInteger(faceIndex) || faceIndex<0 || faceIndex>=index.length/3) return null;

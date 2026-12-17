@@ -684,6 +684,10 @@ Flags:
   and `gating`. `verdict` is absent otherwise.
 - **Ride-up.** Only when not LOST: if the torso rise list is non-empty and its mean is > 25 mm, raise the advisory
   ride-up flag.
+  The reference F10 text below assumes a set-in sleeve. In the native report, when no simulated
+  piece has role `sleeve`, describe the mean hem rise from the initial wrap without assigning a cause.
+  The sleeveless Garden sundress in ftx-1jsv had front and back skirt rises of 63.7 and 94.2 mm.
+  Neither reading identifies the cause.
 
 ### 6.6 Bands (`bands.{instance}`)
 

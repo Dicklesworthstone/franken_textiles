@@ -21,6 +21,11 @@
 .sd-compare span{margin-left:auto;font:500 11px var(--mono)}
 .sd-redraft{margin:12px 0 3px;padding:12px;background:#edf0e5;border-left:3px solid #307568;font-size:13px}
 .sd-redraft>div{margin:6px 0;font-size:12px}.sd-redraft a{font-size:12px;text-decoration:underline;text-underline-offset:2px}
+.sd-solved{margin-top:18px;display:grid;grid-template-columns:minmax(0,1.68fr) minmax(284px,.76fr);border:1px solid #bbc0b2;border-radius:5px;overflow:hidden;scroll-margin-top:75px}
+.sd-solved .sd-controls{font-size:14px;line-height:1.55;min-width:0}.sd-solved code{overflow-wrap:anywhere;font-size:12px}
+.sd-solved .sd-viewbar{flex-wrap:wrap;font-size:12px}.sd-solved a{text-decoration:underline}
+@media(max-width:760px){.sd-solved{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.sd-board .sd-stage{margin-bottom:32px}.sd-stage>.sd-stage-caption{left:0;right:0;bottom:-32px;height:32px;justify-content:center;border:0;border-radius:0}}
 .sd-redraft>a:last-child{display:inline-block;margin-top:8px}
 .sd-redraft>button{width:100%;min-height:36px;background:#21594e;border-color:#21594e;color:#fffaf0;font-weight:600}
 .sd-redraft button:disabled{opacity:.7}.sd-redraft [role=alert]{color:#962f20}

@@ -93,7 +93,7 @@ export default function SundressScene({form,dress,finish,view,onArm,onError,onRe
         wrap=registerDress(garment,native!.geometry,native!.armAt,pattern);
         scene.add(garment);
       }
-      const {landmarks,height,bust,waist,weight}=native!.apply(params);
+      const {landmarks,height,bust,waist,weight,tapesMm}=native!.apply(params);
       const {finish}=latest.current;
       if(finish!=="Linen"){
         if(!styled){
@@ -106,7 +106,7 @@ export default function SundressScene({form,dress,finish,view,onArm,onError,onRe
       }else body.material=linen;
       if(styled)styled.head.visible=finish!=="Linen";
       el.dataset.finish=finish;
-      return {height,bust,waist,weight,hem:wrap(landmarks)};
+      return {height,bust,waist,weight,tapesMm,hem:wrap(landmarks)};
     }
     const plinth=new T.Mesh(new T.CylinderGeometry(32,33.25,2.25,80),new T.MeshStandardMaterial({color:0xb7a99a,roughness:.91}));
     plinth.position.y=-.6;plinth.receiveShadow=plinth.castShadow=true;scene.add(plinth);

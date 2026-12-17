@@ -64,27 +64,37 @@ export function buildFitSpec(reqBustEaseMm = 40, reqWaistEaseMm = 60) {
   };
 }
 
-function makeBodyRequest(chestCm, waistCm) {
+function makeBodyRequest(chestCm, waistCm, model) {
+  const tapes = model?.tapesMm ?? { chest: chestCm * 10, waist: waistCm * 10 };
+  if (model && (!model.tapesMm || !Number.isFinite(tapes.stature) || !Number.isFinite(model.weightKg) ||
+      tapes.chest !== Math.round(chestCm * 10) || tapes.waist !== Math.round(waistCm * 10))) {
+    throw new Error("The fitted model no longer matches these girths. Recheck the form.");
+  }
+  // prepare-sundress.py::body supplies the synthetic chart used by the flat
+  // landmark provider. The display samples have no slope, scye or hip width.
+  // Keep those priors distinct from Anny and from independent measurements.
+  const chart = model ? {} : { stature: 1680, hip: Math.max(960, waistCm * 10 + 200),
+    waist_height: 1010, back_neck_to_waist: 425, neck_base: 350, shoulder_length: 125,
+    crotch_height: 770, head: 550, knee_height: 470, arm_length: 565 };
+  const prior = { provenance: "CHART_PRIOR", method: "Synthetic sundress landmark chart",
+    notes: "Illustrative construction and uncertainty only." };
   return {
-    mode: "tape",
-    stature_cm: 168,
-    age_months: 360,
-    sex: "female",
-    tape: {
-      chest: Number(chestCm),
-      waist: Number(waistCm),
-      hip: Number(Math.max(96, waistCm + 20).toFixed(1)),
-      waist_height: 101.0,
-      back_neck_to_waist: 42.5,
-      shoulder_slope_deg: 15,
-      neck_base: 35.0,
-      shoulder_length: 12.5,
-      armscye_depth: 21.5,
-      crotch_height: 77.0,
-      head: 55.0,
-      knee_height: 47.0,
-      arm_length: 56.5,
-      hip_width: 34.5,
+    mode: "file",
+    measurements: {
+      schema: "fabric-measurements/1",
+      wearer: { label: model ? "Synthetic Anny fitting room" : "Synthetic sundress study",
+        age_months: 360, sex: "female", stature_mm: tapes.stature ?? 1680,
+        stature_provenance: model ? "MODEL_FIT" : "CHART_PRIOR", weight_kg: model?.weightKg },
+      records: [
+        // No adult chart prior for these model estimates. Use ftx-measure's MODEL_FIT default.
+        ...Object.entries(tapes).map(([name, value_mm]) => ({
+          name, value_mm, sigma_mm: 12, provenance: model ? "MODEL_FIT" : "CHART_PRIOR",
+          method: model ? "Interpolated Anny 0.6.1 study" : "Synthetic sundress target",
+        })),
+        ...Object.entries({ ...chart, armscye_depth: 215, hip_width: 345 })
+          .map(([name, value_mm]) => ({ ...prior, name, value_mm, sigma_mm: 12 })),
+        { ...prior, name: "shoulder_slope_deg", value_deg: 15, sigma_deg: 5 },
+      ],
     },
   };
 }
@@ -101,7 +111,7 @@ function fnvHex(bytes) {
   return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
 }
 
-function readRound(round) {
+function readRound(round, saveRound = false) {
   try {
     const page = JSON.parse(round.page());
     if (page.errors?.length) {
@@ -117,6 +127,10 @@ function readRound(round) {
       const bytes = round.file(source.name);
       files[type] = { bytes, name: source.name, byteLength: bytes.length, fingerprint: fnvHex(bytes) };
     }
+    if (saveRound && page.zip && page.basis?.flat === "CONVERGED") {
+      const bytes = round.zip();
+      files.zip = { bytes, name: round.zip_name(), byteLength: bytes.length };
+    }
     const patBytes = round.file("pattern.json");
     const patternJson = patBytes ? new TextDecoder("utf-8", { fatal: true }).decode(patBytes) : null;
     const seams = page.validation?.seams ?? [];
@@ -131,6 +145,9 @@ function readRound(round) {
       totalSeams: seams.length,
       checks: page.exports?.checks ?? null,
       patternJson,
+      // Hash only the three original solver inputs, in CLI order. ZIP metadata and
+      // print layout can change without changing the simulated garment.
+      inputs: files.zip ? new Blob([patBytes, round.file("measurements.json"), round.file("fit_spec.json")]) : undefined,
       files,
     };
   } finally {
@@ -281,7 +298,7 @@ function comparePanels(firstPatternObj, secondPatternObj) {
 
 export function runSundressRedraft(
   ftx,
-  { basePatternJson, cut = "dress", chestCm = 93.5, waistCm = 77.0, reqBustEaseMm = 40, reqWaistEaseMm = 60 },
+  { basePatternJson, cut = "dress", chestCm = 93.5, waistCm = 77.0, reqBustEaseMm = 40, reqWaistEaseMm = 60, model },
 ) {
   if (!basePatternJson || typeof basePatternJson !== "string") {
     throw new Error("Base sundress pattern JSON is required.");
@@ -302,7 +319,7 @@ export function runSundressRedraft(
 
   const baseObj = JSON.parse(basePatternJson);
   const fitSpec = buildFitSpec(reqBust, reqWaist);
-  const body = makeBodyRequest(chest, waist);
+  const body = makeBodyRequest(chest, waist, model);
 
   // 1. Evaluate the fixed first draft completely untouched — preserving its exact geometry & export names.
   const first = readRound(
@@ -379,6 +396,7 @@ export function runSundressRedraft(
 
   const second = readRound(
     ftx.run(JSON.stringify({ body, pattern: secondObj, fit_spec: fitSpec }), TODAY, CREATED),
+    true,
   );
   // Valid PDF bytes and matching seam lengths alone can still leave a kink at a joined edge.
   let refusal = null;
@@ -458,10 +476,18 @@ if (typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof Dedicat
         cut: data.cut,
         chestCm: data.chestCm,
         waistCm: data.waistCm,
+        model: data.model,
         reqBustEaseMm: data.reqBustEaseMm,
         reqWaistEaseMm: data.reqWaistEaseMm,
       });
       if (latest !== data.id) return;
+      const { inputs } = result.second;
+      delete result.second.inputs;
+      if (data.model && inputs && !result.refusal && self.crypto?.subtle) {
+        const hash = await crypto.subtle.digest("SHA-256", await inputs.arrayBuffer());
+        if (latest !== data.id) return;
+        result.second.inputsSha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+      }
       const transfers = [];
       for (const stage of [result.first, result.second]) {
         for (const file of Object.values(stage.files)) {

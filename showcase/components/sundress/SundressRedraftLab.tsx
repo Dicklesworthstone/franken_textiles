@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import SiteHeader from "../site/SiteHeader";
+import { workbench } from "../site/links";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
 import { SUNDRESS_WEARERS } from "../../public/labs/sundress-wearers.mjs";
@@ -34,7 +35,8 @@ type StageReport = {
   totalSeams: number;
   checks: string | null;
   patternJson: string | null;
-  files: { pdf?: FileBundle; svg?: FileBundle };
+  inputsSha256?: string;
+  files: { pdf?: FileBundle; svg?: FileBundle; zip?: Omit<FileBundle,"fingerprint"> };
 };
 
 type PanelDiff = {
@@ -79,6 +81,7 @@ type RedraftResult = {
     cut: CutKind;
     chestCm: number;
     waistCm: number;
+    model?: { weightKg: number; tapesMm: Record<string, number> };
     reqBustEaseMm: number;
     reqWaistEaseMm: number;
   };
@@ -103,6 +106,7 @@ type DownloadUrls = {
   secondPdf?: { url: string; name: string; fp: string };
   secondSvg?: { url: string; name: string; fp: string };
   secondJson?: { url: string; name: string };
+  secondZip?: { url: string; name: string; open: string };
 };
 
 export type RedraftRequest = RedraftResult["request"];
@@ -346,6 +350,12 @@ export function useSundressRedraft(request: RedraftRequest | null) {
           url: URL.createObjectURL(new Blob([next.second.patternJson], { type: "application/json" })),
           name: "SUNDRESS_REDRAFT_pattern.json",
         };
+      }
+      const zip = next.second.files.zip;
+      if (next.refusal === null && zip) {
+        const url = URL.createObjectURL(new Blob([new Uint8Array(zip.bytes)], { type: "application/zip" }));
+        // Only the temporary object ID travels in the fragment. The workbench rechecks the inputs.
+        nextUrls.secondZip = { url, name: zip.name, open: workbench("index") + "?blank#saved-cut=" + url.split("/").pop() };
       }
       setReply({ request, result: next, urls: nextUrls });
     };
@@ -695,6 +705,14 @@ export default function SundressRedraftLab() {
                         {urls.secondJson.name} ↓
                       </a>
                     )}
+                    {urls.secondZip && <>
+                      <a className="sr-dl-sec" href={urls.secondZip.url} download={urls.secondZip.name} data-download="second-zip">
+                        Round ZIP with synthetic inputs ↓
+                      </a>
+                      <a className="sr-dl-sec" href={urls.secondZip.open} target="_blank" rel="noopener">
+                        Open in pattern workbench ↗
+                      </a>
+                    </>}
                   </div>
                 )}
               </div>
