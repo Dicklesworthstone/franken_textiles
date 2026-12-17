@@ -71,6 +71,7 @@ const cutIds = ["dress", "light"] as const;
 
 /** What the sewn stage reads from a drape's packaged `<stem>-summary.json`. */
 interface DressDrape {
+  bodyFit: typeof gathered.bodyFit;
   vertices: number; phases: { sew: number; drape: number }; flags: string[]; gating: string[]; solverArguments: string[];
   edgeStrainPercent: { p95: number }; armDeg: number; settled: boolean; bodyOffsetMm: { achieved: number; target: number };
   finalResidualN: number; fabric: { areal_kg_m2: number; bending_Nm: number }; spacingMm: number; solverRevision: string;
@@ -81,7 +82,7 @@ type DrapedPattern = { seams: (WaistSeam & { id: string })[]; pieces: { id: stri
 type Draped = { stem: string; report: DressDrape; section: typeof gatheredSection; pattern: DrapedPattern };
 const UNSOURCED = "unsourced";
 // Per cut, the cloths it was draped in. `unsourced` is the first published drape, on the solver's synthetic default
-// cloth; the muslin worksheet below still predicts from it.
+// cloth. It remains the predeclared muslin trial.
 const draped: Record<DressCut, Record<string, Draped>> = {
   dress: {
     shirting: { stem: "dress-shirting", report: dressShirting, section: dressShirtingSection, pattern: dressShirtingPattern },
@@ -98,6 +99,18 @@ const draped: Record<DressCut, Record<string, Draped>> = {
   },
 };
 const clothIds = [...MATERIALS.map(m => m.id).filter(id => cutIds.some(c => id in draped[c])), UNSOURCED];
+// A single-cut recording cannot predict a change of skirt. Never fill a
+// missing half of the physical comparison with another fabric's result.
+const trials = [UNSOURCED, ...MATERIALS.map(m => m.id)].filter(id => cutIds.every(cut => {
+  const report = draped[cut][id]?.report;
+  return report?.settled && !report.gating.length;
+})).map(id => ({
+  id, name: id === UNSOURCED ? "Original trial · synthetic cloth" : MATERIALS.find(m => m.id === id)!.name,
+  cuts: {
+    dress: { ...cuts.dress, ...draped.dress[id] },
+    light: { ...cuts.light, ...draped.light[id] },
+  },
+}));
 // The dress's own sprig cotton is drawn for the shirting and the unsourced cloth.
 export const lookOf = (id: string) => id === "shirting" || id === UNSOURCED ? "cotton" : id;
 // What each cloth did, read off its drape (front, side and back views at the last frame).
@@ -227,5 +240,5 @@ export default function SundressSewn({cut,setCut,figure,tryOn,cloth,setCloth}:Dr
         <p>Recorded <code>fold.pc2</code> SHA-256<code className="sd-replay-hash">{drape.sourcePc2Sha256}</code></p>
       </div>
     </details>
-  </section><MuslinTrial cuts={cuts}/></>;
+  </section><MuslinTrial trials={trials} shown={shown}/></>;
 }

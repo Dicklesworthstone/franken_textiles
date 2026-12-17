@@ -967,6 +967,32 @@ test("a sewist can compare two muslins privately and retrieve the instructions f
     assert.match(sheet, /predicted -31.9 mm, observed \+7.5 mm, residual \+39.4 mm/);
     assert.match(sheet, /Synthetic browser check only/);
     assert.match(sheet, /Native trajectory SHA-256 [a-f0-9]{64}/);
+    const cloth = trial.getByRole("combobox", {name:"Worksheet cloth"});
+    assert.deepEqual((await cloth.locator("option").evaluateAll(opts=>opts.map(o=>o.value))).sort(),["denim","shirting","unsourced"]);
+    const back = trial.getByRole("group", {name:"Centre back"});
+    for (const [id, change] of [["denim","+7.7"],["shirting","-33.2"]]) {
+      await cloth.selectOption(id);
+      assert.equal(await gathered.inputValue(),"");
+      assert.equal(await notes.inputValue(),"");
+      assert.ok((await back.locator("output").innerText()).includes(`predicted ${change} mm`));
+      const [first,second] = await back.getByRole("textbox").all();
+      await first.fill("6"); await second.fill("14");
+      const record = await download();
+      assert.ok(record.includes(`predicted ${change} mm, observed +8.0 mm, residual ${id==="denim"?"+0.3":"+41.2"} mm`));
+      assert.doesNotMatch(record,/Synthetic browser check/);
+      for(const cut of ["dress","light"]) {
+        const summary = await (await page.request.get(new URL(`/exhibits/sundress/${cut}-${id}-summary.json`,site).href)).json();
+        assert.ok(record.includes(summary.sourcePc2Sha256) && record.includes(String(summary.finalResidualN)));
+        await position.selectOption(cut+"-back");
+        const span=await slice.locator("[data-ruler]").evaluate(line=>line.y2.baseVal.value-line.y1.baseVal.value);
+        const section=await (await page.request.get(new URL(`/exhibits/sundress/${cut}-${id}-section.json`,site).href)).json();
+        assert.ok(Math.abs(span-section.backGapMm)<0.051);
+      }
+    }
+    await cloth.selectOption("unsourced");
+    assert.equal(await notes.inputValue(),"Synthetic browser check only.");
+    assert.equal(await eased.inputValue(),"7,5");
+    assert.equal(await back.getByRole("textbox").first().inputValue(),"");
     await gathered.fill("0\n12\n6");
     await eased.fill("7,5\n8,5");
     assert.match(await front.innerText(), /3 readings · 0–12 mm · mean 6.0 mm/);
