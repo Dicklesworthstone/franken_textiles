@@ -38,12 +38,27 @@ label { white-space: nowrap; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 #error { color: var(--bad); }
 #section { margin: 12px 0; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-#section summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+#section summary, #referenceFlags summary { color: var(--accent); cursor: pointer; font-weight: 600; }
 #section input[type=number] { width: 6em; padding: 4px; font: inherit; }
 #section input[type=range] { flex-basis: 120px; }
 #section svg { display: block; margin: auto; width: 100%; height: 216px; }
 #rulers { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; font-variant-numeric: tabular-nums; }
 #rulers strong { white-space: nowrap; }
+#comparison { width: 100%; max-width: 32rem; margin: 6px auto; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
+#comparison th, #comparison td { padding: 4px; border-bottom: 1px solid var(--line); }
+#comparison th:first-child { text-align: left; }
+#comparison th[scope=row]::before { content: ""; display: inline-block; width: 1em; margin-right: 6px; vertical-align: middle; }
+#comparison tr:first-child th[scope=row]::before { border-top: 3px solid #2688d8; }
+#comparison tr:nth-child(2) th[scope=row]::before { border-top: 3px dashed #c25598; }
+#title, #referenceStatus, #referenceFlags { overflow-wrap: anywhere; }
+#referenceFlags div { white-space: pre-line; }
+#referenceFlags { margin-bottom: 12px; }
+@media (min-width: 960px) {
+  main:has(#section[open]) { max-width: 1360px; display: grid; grid-template-columns: 1.2fr 1fr; column-gap: 16px; }
+  main:has(#section[open]) > * { grid-column: 1 / -1; }
+  main:has(#section[open]) > :is(#stage,.controls) { grid-column: 1; }
+  main:has(#section[open]) > #section { grid-column: 2; grid-row: 3 / 6; margin: 0 0 12px; }
+}
 </style>
 <script type="importmap">
 { "imports": { "three": "__FTX_THREE_MODULE__",
@@ -76,19 +91,39 @@ label { white-space: nowrap; }
     </span>
   </div>
   <details id="section" hidden>
-    <summary>Measure a cross-section of the final drape</summary>
+    <summary>Measure a cross-section or compare saved drapes</summary>
     <div class="controls">
       <label>Height <input id="level" type="number" step="0.1" min="0" required> mm</label>
       <input id="slice" aria-label="Section height in millimetres" type="range" min="0" step="0.1">
       <button type="button" id="resetLevel">Reset height</button>
     </div>
+    <div class="controls">
+      <input type="file" id="referenceFile" accept=".html,.htm" hidden>
+      <button type="button" id="compare">Compare with a saved viewer</button>
+      <button type="button" id="forget" hidden>Remove reference</button>
+      <span id="referenceStatus" role="status" class="mut">Choose the other fold_viewer.html on this device.</span>
+      <label id="swap" hidden><input id="showReference" type="checkbox"> Show reference garment in 3D</label>
+    </div>
     <svg id="profile" role="img" aria-label="Top view of body and cloth at the selected height, front at bottom"></svg>
     <div id="rulers" role="status"></div>
+    <div id="pair" hidden>
+      <table id="comparison" aria-label="Simulated centreline gaps in millimetres" aria-live="polite">
+        <thead><tr><th>Gap (mm)</th><th>Front</th><th>Back</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Current</th><td></td><td></td></tr>
+          <tr><th scope="row">Reference</th><td></td><td></td></tr>
+          <tr><th scope="row">Change</th><td></td><td></td></tr>
+        </tbody>
+      </table>
+      <p class="mut">Change is current minus reference, rounded after subtraction. A dash means no clear crossing.
+        The pink line traces the reference. Playback returns to the current garment. Fabric and solver settings may differ.</p>
+    </div>
     <p class="mut">Height above the lowest body point. Top view with front at bottom. The thin outline traces the form, blue traces the cloth.
       Each ruler runs from the largest closed body section to the first cloth surface on that centreline.
       Negative means the cloth is inside the displayed form. Check the outlines for limbs, folds and openings.
       These are simulated distances. Check fit on a muslin.</p>
   </details>
+  <details id="referenceFlags" hidden><summary></summary><div></div></details>
   <p class="mut">Drag to turn, scroll or pinch to zoom. Seam colours match the flat pattern (the same colour on both
     sides of a seam). Strain is the cloth at the end of the drape: red stretched, blue compressed (±3 %). Studio and
     legible shading are display aids for reading folds, not measured fabric finishes. This is the simulation, judged
@@ -102,6 +137,63 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 const D = /*__FOLD_DATA__*/null;
 const $ = (id) => document.getElementById(id);
 const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+// Read the same JSON boundaries as sync_viewer_report. Never open the other
+// document, import its modules, or insert any of its markup in this page.
+function readReference(html) {
+  const prefix = "\nconst D = ", start = html.indexOf(prefix);
+  const end = html.indexOf(";\nconst $ = ",start+prefix.length);
+  const invalid = new Error("Choose a complete fold-up viewer with a physical cloth recording.");
+  if (start < 0 || end < 0) throw invalid;
+  let data;
+  try { data = JSON.parse(html.slice(start+prefix.length,end)); } catch { throw invalid; }
+  if (data?.schema !== "fabric-fold-viewer/1") throw invalid;
+  if (data.body?.vertices !== D.body.vertices || data.body?.triangles !== D.body.triangles) {
+    throw new Error("The recorded form or pose differs. Choose a viewer with the identical body mesh.");
+  }
+  const {vertices,frames,triangles,report,lo,hi} = data;
+  const {first_physical,positions_f32} = data.contact_replay || {};
+  if (![vertices,frames,first_physical].every(Number.isSafeInteger) ||
+      vertices < 3 || first_physical < 0 || first_physical >= frames ||
+      typeof positions_f32 !== "string" || positions_f32.length !== (frames-first_physical)*vertices*16 ||
+      typeof triangles !== "string" || !triangles.length || triangles.length % 16 ||
+      /[^A-Za-z0-9+/]/.test(positions_f32) || /[^A-Za-z0-9+/]/.test(triangles)) throw invalid;
+  if (vertices > 100000 || triangles.length > 100000*16) {
+    throw new Error("Comparison supports up to 100,000 cloth vertices and 100,000 triangles.");
+  }
+  // Each xyz float32 or uint32 triple takes 16 base64 characters. Decode
+  // only the last physical frame, independent of the other cut's topology.
+  const final = new Float32Array(bytes(positions_f32.slice(-vertices*16)).buffer);
+  const faces = new Uint32Array(bytes(triangles).buffer);
+  // Bounds are rounded to six decimal places in metres. Round the outer
+  // ends to float32 too, as done when writing the physical cache.
+  if (![lo,hi].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) throw invalid;
+  const low = lo.map(v => Math.fround(v - 0.0000005)), high = hi.map(v => Math.fround(v + 0.0000005));
+  if (!final.every((v,i) => Number.isFinite(v) && v >= low[i%3] && v <= high[i%3]) ||
+      faces.some(i => i >= vertices)) throw invalid;
+  if (![report?.gating,report?.advisory].every(list => Array.isArray(list) && list.every(s => typeof s === "string"))
+      || typeof report.settled !== "boolean") throw invalid;
+  function colour(key) {
+    const rgb = data.colours?.[key];
+    if (typeof rgb !== "string" || rgb.length !== vertices*4 || /[^A-Za-z0-9+/]/.test(rgb)) throw invalid;
+    return new THREE.BufferAttribute(bytes(rgb),3,true);
+  }
+  const seam = colour("seam_rgb"), strain = colour("strain_rgb");
+  return {final,faces,report,seam,strain,geometry:surface(final,faces)};
+}
+
+// Recorded positions use z up. The display uses y up and faces the viewer.
+function surface(xyz,faces) {
+  const positions = new Float32Array(xyz.length);
+  for (let i=0; i<xyz.length; i+=3) {
+    positions[i] = xyz[i]; positions[i+1] = xyz[i+2]; positions[i+2] = -xyz[i+1];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.BufferAttribute(positions,3));
+  g.setIndex(new THREE.BufferAttribute(faces,1));
+  g.computeVertexNormals();
+  return g;
+}
 
 // Use the half-open plane convention of the sundress muslin study. Intersect
 // edges in index order so both adjacent triangles produce the same endpoint.
@@ -177,18 +269,24 @@ function sectionRulers(bodyLines, clothLines) {
     return Number.isFinite(skin+fabric) ? { x, from: y+sign*skin, to: y+sign*fabric, mm: fabric-skin } : null;
   });
 }
+function verdict(element, r) {
+  const {gating = [], advisory = [], settled, numerically_settled, arm_pose} = r;
+  const gate = document.createElement("span"), numerical = document.createElement("span");
+  gate.className = gating.length ? "bad" : "ok";
+  gate.textContent = gating.length ? gating.length + " gating flag(s)" : "no gating flags";
+  numerical.textContent = "numerical check " + (numerically_settled === true ? "passed"
+    : numerically_settled === false ? "failed" : "unavailable");
+  if (numerically_settled === false) numerical.className = "bad";
+  element.replaceChildren(gate, " · " + advisory.length + " advisory · drift check " +
+    (settled ? "passed" : "failed") + " · ", numerical);
+  if (Number.isFinite(arm_pose?.left_abduction_deg) && Number.isFinite(arm_pose.right_abduction_deg)) {
+    element.append(` · left arm ${arm_pose.left_abduction_deg}°, right arm ${arm_pose.right_abduction_deg}°`);
+  } else if (Number.isFinite(r.arm_deg)) element.append(` · arms at ${r.arm_deg}°`);
+  element.title = [...gating,...advisory].join("\n");
+}
 try {
   $("title").textContent = D.title + " — fold-up";
-  const r = D.report || {};
-  const gate = (r.gating || []).length;
-  const numerical = r.numerically_settled === true ? "numerical check passed"
-    : r.numerically_settled === false ? '<span class="bad">numerical check failed</span>'
-    : "numerical check unavailable";
-  $("verdict").innerHTML = (gate ? `<span class="bad">${gate} gating flag(s)</span>` : `<span class="ok">no gating flags</span>`) +
-    ` · ${(r.advisory || []).length} advisory · ${r.settled ? "drift check passed" : "drift check failed"} · ${numerical}` +
-    (r.arm_pose ? ` · left arm ${r.arm_pose.left_abduction_deg}°, right arm ${r.arm_pose.right_abduction_deg}°` :
-      Number.isFinite(r.arm_deg) ? ` · arms at ${r.arm_deg}°` : "");
-  $("verdict").title = [...(r.gating || []), ...(r.advisory || [])].join("\n");
+  verdict($("verdict"),D.report || {});
 
   const V = D.vertices, F = D.frames;
   const Q = new Uint16Array(bytes(D.positions).buffer);
@@ -233,14 +331,11 @@ try {
   const scene = new THREE.Scene();
   scene.add(cloth);
   scene.add(wire);
-  let body = null, sectionLine = null, initialSection = null;
-  if (D.body.vertices) {                                   // Blender is z-up, three.js y-up: (x, y, z) -> (x, z, -y)
-    const bv = new Float32Array(bytes(D.body.vertices).buffer), b2 = new Float32Array(bv.length);
-    for (let i = 0; i < bv.length; i += 3) { b2[i] = bv[i]; b2[i + 1] = bv[i + 2]; b2[i + 2] = -bv[i + 1]; }
-    const bg = new THREE.BufferGeometry();
-    bg.setAttribute("position", new THREE.BufferAttribute(b2, 3));
-    bg.setIndex(new THREE.BufferAttribute(new Uint32Array(bytes(D.body.triangles).buffer), 1));
-    bg.computeVertexNormals();
+  let body = null, sectionLine = null, initialSection = null, reference = null;
+  const showReference = $("showReference");
+  if (D.body.vertices) {
+    const bv = new Float32Array(bytes(D.body.vertices).buffer);
+    const bg = surface(bv,new Uint32Array(bytes(D.body.triangles).buffer));
     body = new THREE.Mesh(bg, new THREE.MeshPhysicalMaterial({
       color: 0xd2ad94,
       roughness: 0.78,
@@ -277,7 +372,64 @@ try {
         initialSection = {height: level.valueAsNumber, front: front?.mm, back: back?.mm};
       }
       const profile = $("profile"), rulers = $("rulers");
-      const material = new THREE.LineBasicMaterial({color:0x1182d9, depthTest:false, transparent:true});
+      const material = new THREE.LineBasicMaterial({vertexColors:true, depthTest:false, transparent:true});
+      const currentColour = new THREE.Color(0x1182d9), referenceColour = new THREE.Color(0xc25598);
+      const fileInput = $("referenceFile"), status = $("referenceStatus"), flags = $("referenceFlags");
+      const cells = $("comparison").querySelectorAll("td");
+      function clearReference(loading = false) {
+        reference?.geometry.dispose();
+        reference = null;
+        if (!loading) fileInput.value = "";
+        $("forget").hidden = !loading;
+        $("swap").hidden = true;
+        if (showReference.checked) { showReference.checked = false; setFrame(frame); }
+        flags.open = false;
+        flags.querySelector("summary").removeAttribute("title");
+        flags.querySelector("summary").textContent = flags.querySelector("div").textContent = "";
+        status.className = "mut";
+        status.textContent = loading ? "Reading local recording…" : "Choose the other fold_viewer.html on this device.";
+        redrawSection();
+      }
+      $("compare").onclick = () => fileInput.click();
+      $("forget").onclick = () => clearReference();
+      showReference.onchange = () => { pause(); setFrame(F-1); };
+      fileInput.onchange = async () => {
+        const file = fileInput.files[0];
+        if (!file) return;
+        clearReference(true);
+        try {
+          if (file.size > 64*1024*1024) throw new Error("Choose a viewer up to 64 MiB.");
+          const html = await file.text();
+          if (fileInput.files[0] !== file) return;
+          reference = readReference(html);
+          const {gating,advisory} = reference.report;
+          const summary = flags.querySelector("summary");
+          verdict(summary,reference.report);
+          summary.prepend("Reference · ");
+          flags.querySelector("div").textContent = [...gating.map(s => "Gating · " + s), ...advisory.map(s => "Advisory · " + s)].join("\n") || "No recorded flags.";
+          status.textContent = "Reference · " + file.name;
+          $("swap").hidden = false;
+          if (section.open) { pause(); setFrame(F-1); }
+          redrawSection();
+        } catch (error) {
+          if (fileInput.files[0] !== file) return;
+          clearReference();
+          status.className = "bad";
+          status.textContent = error.message;
+        }
+      };
+      function showComparison(current, other) {
+        $("pair").hidden = false;
+        for (let i=0; i<2; ++i) {
+          const a = current[i]?.mm, b = other[i]?.mm;
+          for (const [row,value] of [a,b,a-b].entries()) {
+            const cell = cells[2*row+i];
+            const signed = row === 2 && value > 0 ? "+" : "";
+            cell.textContent = Number.isFinite(value) ? signed + value.toFixed(1) : "—";
+            cell.className = row !== 2 && value < 0 ? "bad" : "";
+          }
+        }
+      }
       function redrawSection() {
         if (sectionLine) {
           scene.remove(sectionLine);
@@ -286,6 +438,9 @@ try {
         }
         profile.replaceChildren();
         rulers.replaceChildren();
+        flags.hidden = !section.open || !reference;
+        $("pair").hidden = true;
+        for (const cell of cells) cell.textContent = "";
         if (!section.open) return;
         if (!level.validity.valid) {
           rulers.textContent = "Enter a height from 0 to " + level.max + " mm to one decimal place.";
@@ -293,7 +448,8 @@ try {
         }
         slider.value = level.value;
         const {z,skin,clothLines,gaps} = atHeight(level.valueAsNumber);
-        const bounds = new THREE.Box2(), trace = [];
+        const other = reference && sliceAt(reference.final,reference.faces,z);
+        const bounds = new THREE.Box2(), trace = [], colours = [];
         function path(d, colour, width) {
           const line = document.createElementNS("http://www.w3.org/2000/svg","path");
           line.setAttribute("d", d);
@@ -303,13 +459,19 @@ try {
           line.setAttribute("vector-effect","non-scaling-stroke");
           profile.append(line);
         }
-        for (const lines of [skin,clothLines]) {
+        for (const lines of [skin,clothLines,other]) {
+          if (!lines?.length) continue;
+          const colour = lines === other ? referenceColour : currentColour;
           for (const segment of lines) for (const [x,y] of segment) {
             bounds.expandByPoint(new THREE.Vector2(x,-y));
-            if (lines === clothLines) trace.push(x/1000,z,-y/1000);
+            if (lines !== skin) {
+              trace.push(x/1000,z,-y/1000);
+              colours.push(colour.r,colour.g,colour.b);
+            }
           }
           const d = lines.map(([[x,y],[u,v]]) => `M${x} ${-y}L${u} ${-v}`).join("");
-          if (lines.length) path(d,lines === skin ? "currentColor" : "#2688d8",lines === skin ? 1.25 : 2.5);
+          path(d,lines === skin ? "currentColor" : lines === other ? "#c25598" : "#2688d8",lines === skin ? 1.25 : 2.5);
+          if (lines === other) profile.lastChild.setAttribute("stroke-dasharray","5 3");
         }
         if (!bounds.isEmpty()) {
           const {min,max} = bounds.expandByScalar(10);
@@ -318,6 +480,7 @@ try {
         if (trace.length) {
           const g = new THREE.BufferGeometry();
           g.setAttribute("position",new THREE.Float32BufferAttribute(trace,3));
+          g.setAttribute("color",new THREE.Float32BufferAttribute(colours,3));
           sectionLine = new THREE.LineSegments(g,material);
           sectionLine.renderOrder = 2;
           sectionLine.visible = frame === F-1;
@@ -330,12 +493,14 @@ try {
             if (gap.mm < 0) text.className = "bad";
             path(`M${gap.x} ${-gap.from}V${-gap.to}`,gap.mm < 0 ? "var(--bad)" : "#d47722",4);
           }
-          rulers.append(text);
+          if (!reference) rulers.append(text);
         }
+        if (reference) showComparison(gaps,sectionRulers(skin,other));
       }
       section.hidden = Math.max(floor,hem) >= Math.min(top,neck);
       section.ontoggle = () => {
         if (section.open) { pause(); setFrame(F-1); }
+        else if (showReference.checked) { showReference.checked = false; setFrame(frame); }
         redrawSection();
       };
       level.oninput = redrawSection;
@@ -488,10 +653,21 @@ try {
   function setFrame(f) {
     frame = Math.max(0, Math.min(F - 1, Math.round(f)));
     if (sectionLine) sectionLine.visible = frame === F-1;
-    if (frame < F - 1 && strainChoice.checked) {
+    if (frame < F - 1) {
       seamChoice.checked = true;
-      geo.setAttribute("color", seamColour);
+      showReference.checked = false;
     }
+    const other = showReference.checked && reference;
+    const active = other ? other.geometry : geo;
+    if (cloth.geometry !== active) {
+      cloth.geometry = wire.geometry = active;
+      $("title").textContent = other ? $("referenceStatus").textContent : D.title + " — fold-up";
+      verdict($("verdict"),other ? other.report : D.report || {});
+    }
+    const strain = other ? other.strain : colours.strain_rgb;
+    strainChoice.disabled = !strain;
+    if (!strain) seamChoice.checked = true;
+    active.setAttribute("color", strainChoice.checked ? strain : other ? other.seam : seamColour);
     const o = frame * V * 3;
     const physical = solved && frame >= contact.first_physical;
     const start = physical ? (frame - contact.first_physical) * V * 3 : 0;
@@ -508,8 +684,8 @@ try {
     const box = frame < cut ? boardBox : dressedBox;
     if (fittedBox !== box) fitCamera(box);
     $("frame").value = frame;
-    $("phase").textContent = frame === 0 && cut > 0 ? "Flat pattern pieces" : D.phase[frame];
-    $("count").textContent = `${frame + 1} / ${F}`;
+    $("phase").textContent = other ? "Reference · final drape" : frame === 0 && cut > 0 ? "Flat pattern pieces" : D.phase[frame];
+    $("count").textContent = other ? "Reference" : `${frame + 1} / ${F}`;
   }
   $("frame").max = F - 1;
   // reduced motion: open paused on the board, the visitor presses Play
@@ -526,11 +702,10 @@ try {
     $("play").textContent = playing ? "Pause" : "Play";
     if (playing && frame >= F - 1) { setFrame(0); clock = 0; }
   });
-  seamChoice.addEventListener("change", () => geo.setAttribute("color", seamColour));
+  seamChoice.addEventListener("change", () => setFrame(frame));
   strainChoice.addEventListener("change", () => {
     pause();
     setFrame(F - 1);
-    geo.setAttribute("color", colours.strain_rgb);
   });
   $("showBody").addEventListener("change", () => setFrame(frame));
   $("showWire").addEventListener("change", (e) => {

@@ -1157,6 +1157,33 @@ async function offlineViewer(browser, file) {
       await page.click("#resetLevel");
       check(await level.inputValue() === initial && await outline.count() > 0,
         "reset restores the original plane and cuts through the geometry again");
+      const reference = page.locator("#referenceFile"), pair = page.locator("#comparison");
+      await reference.setInputFiles(file);
+      await pair.waitFor({timeout:10000});
+      const values = await pair.locator("td").allTextContents();
+      check(values.slice(0,2).every((v,i) => v === values[i+2] && values[i+4] === (v === "—" ? "—" : "0.0")),
+        "the same recording gives zero change wherever both surfaces cross the plane");
+      await page.check("#showReference");
+      check(/Reference/.test(await page.textContent("#phase")), "the reference can be inspected in 3D");
+      await slider.press("Home");
+      check(!await page.isChecked("#showReference") && await pair.isVisible(),
+        "scrubbing restores the current recording and keeps the final comparison");
+      await slider.press("End");
+      await level.fill("-1");
+      check(!await pair.isVisible() && !await outline.count(), "invalid levels also clear the comparison");
+      await page.click("#resetLevel");
+      await page.check("#showReference");
+      await page.click("#forget");
+      check(!await pair.isVisible() && await page.isVisible("#rulers strong:first-child"),
+        "removing the local reference restores the single recording");
+      check(!await page.isChecked("#showReference") && /Draped/.test(await page.textContent("#phase")),
+        "the reference mesh is detached on removal");
+      await reference.setInputFiles({name:"other.html", mimeType:"text/html",
+        buffer:Buffer.from('<script>window.openedOther = true</script>\nconst D = {"schema":"fabric-fold-viewer/1","body":{}};\nconst $ = ')});
+      await page.locator("#referenceStatus.bad").waitFor();
+      check(/form or pose differs/.test(await page.textContent("#referenceStatus")) &&
+        !await page.evaluate(() => window.openedOther) && !await pair.isVisible(),
+        "a different form is refused without executing the selected document");
       await page.click("#section summary");
     }
     await page.check("input[name=colour][value=strain_rgb]");

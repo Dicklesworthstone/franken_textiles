@@ -321,6 +321,9 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   assert.deepEqual(waistReadings, ["Front 73.8 mm", "Back 13.2 mm"]);
   await view.locator("#level").fill(String(height - 100));
   assert.notDeepEqual(await view.locator("#rulers strong").allTextContents(), waistReadings);
+  const recording = bench.waitForEvent("download");
+  await bench.locator('a[download="fold_viewer.html"]').click();
+  const redraft = await (await recording).path();
   const downloaded = bench.waitForEvent("download");
   await sheet.click();
   const html = readFileSync(await (await downloaded).path(), "utf8");
@@ -334,7 +337,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   for (const reading of waistReadings) {
     const [side, mm] = reading.split(" ");
     assert.ok(Number.isFinite(Number(mm)));
-    assert.ok(html.includes(`Waist gap · ${side.toLowerCase()} at ${height} mm · ${Number(mm)} mm`));
+    assert.ok(html.includes(`Waist gap · ${side.toLowerCase()} at ${height} mm · ${mm} mm`));
   }
   // Load the other pattern from the checked pair without replacing the
   // editable redraft or borrowing its (quite different) flat verdict.
@@ -356,16 +359,32 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   const table = bench.locator("#cutComparison");
   assert.ok((await table.locator("tr").filter({hasText:"Advisories"}).innerText()).includes(bust));
   assert.match(await table.innerText(), /Flat check\s+NOT_CONVERGED\s+CONVERGED/);
-  assert.match(await table.innerText(), /Waist gap · front at 1013 mm\s+30\.8\s+73\.8\s+\+43/);
+  // Independent native sections put the two front surfaces at -226.089
+  // and -269.019 mm. Subtracting the rounded gaps instead gives 43.0.
+  assert.match(await table.innerText(), /Waist gap · front at 1013 mm\s+30\.8\s+73\.8\s+\+42\.9\b/);
+  assert.match(await table.innerText(), /Waist gap · back at 1013 mm\s+5\.3\s+13\.2\s+\+7\.9\b/);
+  // The viewer now hosts the original, so the direction reverses here.
+  await view.locator("#section summary").click();
+  await view.locator("#referenceFile").setInputFiles(redraft);
+  await view.locator("#comparison").waitFor();
+  assert.deepEqual(await view.locator("#comparison td").allTextContents(),
+    ["30.8","5.3","73.8","13.2","-42.9","-7.9"]);
+  await view.locator("#showReference").check();
+  assert.ok(!(await view.locator("#verdict").getAttribute("title")).includes(bust));
+  await view.locator("#forget").click();
+  assert.ok((await view.locator("#verdict").getAttribute("title")).includes(bust));
   const paired = bench.waitForEvent("download");
   await sheet.click();
   await page.setContent(readFileSync(await (await paired).path(), "utf8"));
   const front = page.locator("section").filter({hasText:"Waist gap · centre front"});
   const gaps = front.locator("textarea");
-  assert.deepEqual(await gaps.evaluateAll(els => els.map(el => el.dataset.mm)), ["30.8","73.8"]);
+  assert.deepEqual(await front.locator("article p").allTextContents(), ["Predicted gap 30.8 mm","Predicted gap 73.8 mm"]);
+  const [before, after] = await gaps.evaluateAll(els => els.map(el => Number(el.dataset.mm)));
+  assert.ok(Math.abs(before - 30.832) < 0.001 && Math.abs(after - 73.762) < 0.001);
+  assert.match(await front.innerText(), /predicted change 42\.9 mm/);
   await gaps.first().fill("0\n2");
   await gaps.last().fill("44,5");
-  assert.match(await front.innerText(), /Observed change \+43\.5 mm\s+· change minus prediction \+0\.5 mm/);
+  assert.match(await front.innerText(), /Observed change \+43\.5 mm\s+· change minus prediction \+0\.6 mm/);
   await gaps.last().fill("-2");
   assert.match(await front.innerText(), /Observed change unavailable/);
   assert.equal(await front.locator(".response").textContent(), "");

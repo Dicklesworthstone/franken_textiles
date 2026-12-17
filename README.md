@@ -423,6 +423,16 @@ leave a gap blank if you cannot measure it without moving a fold. Repeated readi
 the observed change between cuts are kept separately from flat garment ease. Negative
 simulated gaps indicate penetration and have no physical measurement target.
 
+To compare two finished drapes offline, open the current `fold_viewer.html`, expand
+**Measure a cross-section** and choose **Compare with a saved viewer**. Select the
+earlier HTML file as the reference. Both recordings need the identical body mesh
+and pose, plus physical replay frames. The garment meshes can differ. Switch
+**Show reference garment in 3D** to inspect seams or strain from the same camera.
+The solid blue and dashed pink outlines show the current and reference sections.
+Change is current minus reference, calculated before rounding. The viewer reads
+the selected file locally. Check the two simulation reports for differences in
+materials and settings. The viewer compares geometry only.
+
 To reshape a curved seam while keeping its endpoints fixed, move an individual Bézier control in
 millimetres along the drafted piece’s x/y axes. For example, this moves the second cubic control
 on the bolero sleeve’s front cap 2 mm to the right. Quadratic edges have control `0` and cubic edges

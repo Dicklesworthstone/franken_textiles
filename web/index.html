@@ -1604,7 +1604,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (!gaps.some(Number.isFinite)) return "";
       const cells = gaps.map((mm,i) => {
         if (mm == null) return `<article>${names[i]} · No comparable gap</article>`;
-        return `<article><b>${names[i]} · ${planes[i].height} mm above the soles</b><p>Predicted gap ${mm} mm</p>
+        return `<article><b>${names[i]} · ${planes[i].height} mm above the soles</b><p>Predicted gap ${mm.toFixed(1)} mm</p>
           <label>Observed gap (mm)<textarea aria-label="${names[i]} centre ${side} gap in mm" data-gap data-mm="${mm}"
           maxlength="1024" rows="2" autocomplete="off" spellcheck="false"></textarea></label><output aria-live="polite"></output></article>`;
       }).join("");
@@ -1616,7 +1616,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       position from a fixed horizontal reference at centre front and back. Dress the form and let the fabric settle naturally.</p>
       <p>Measure horizontally to the innermost cloth at each mark. Enter 0 for contact. Leave the field blank if measuring
       would move a fold. Redress for each repeat and enter one gap per line. Positive differences mean more clearance.
-      Check circumference and physical fit separately.</p>${sections}</aside>`;
+      Changes use the unrounded predictions. Check circumference and physical fit separately.</p>${sections}</aside>`;
   }
   function worksheetFolds(cuts, names) {
     const folds = cuts.length === 2 ? [referenceCut, currentCut] : [currentCut];
@@ -1632,7 +1632,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const evidence = Object.entries(fold.checks).filter(([name]) => !(name in cuts[i].checks))
         .map(([name, value]) => `<p${name === "Drape gates" && value !== "none" ? ' class="flag"' : ""}>${esc(name)} · ${esc(value)}</p>`).join("");
       const levels = [...fold.rows].filter(([key]) => /^(Hem rise · |Front − back hem rise|Band shift · |Waist gap · )/.test(key))
-        .map(([key, [mm]]) => `<p>${esc(key)} · ${Number.isFinite(mm) ? mm + " mm" : "unavailable"}</p>`).join("");
+        .map(([key, [mm]]) => `<p>${esc(key)} · ${Number.isFinite(mm) ? cutValue(key,mm) + " mm" : "unavailable"}</p>`).join("");
       return `<article>${title}${evidence}${levels}</article>`;
     }).join("");
     const residuals = new Map();
@@ -1797,14 +1797,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     compareCuts(a, b, out, "Cut comparison",
       "Same targets, body, material and fold settings. All lengths in mm. Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional. Check physical fit with a muslin.");
   }
+  function cutValue(key, mm, delta = false) {
+    if (key.startsWith("Waist gap · ")) return mm.toFixed(1);
+    return delta ? Number(mm.toFixed(3)) : mm;
+  }
   function compareCuts(a, b, out, heading, note) {
     const changed = changedBasis(a, b);
     if (changed.length) {
       out.textContent = "Cuts cannot be compared. Restore the same " + changed.join(", ") + " or forget the reference.";
       return;
     }
-    const cell = ([mm, status, residual, message] = []) => {
-      const value = Number.isFinite(mm) ? mm : "—";
+    const cell = (key, [mm, status, residual, message] = []) => {
+      const value = Number.isFinite(mm) ? cutValue(key,mm) : "—";
       if (!status || status === "IN_BAND" || status === "PASS") return value + (status ? " " + status : "");
       const miss = Number.isFinite(residual) && residual !== 0
         ? ` (${Math.abs(residual)} mm ${residual > 0 ? "above" : "below"} limit)` : "";
@@ -1815,10 +1819,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const before = a.rows.get(k), after = b.rows.get(k);
       const diff = Number.isFinite(before?.[0]) && Number.isFinite(after?.[0]) ? after[0] - before[0] : NaN;
       const delta = Number.isFinite(diff)
-        ? (diff > 0 ? "+" : "") + Number(diff.toFixed(3)) : "—";
+        ? (diff > 0 ? "+" : "") + cutValue(k,diff,true) : "—";
       const ordinary = !before?.[1] || before[1] === "IN_BAND" || before[1] === "PASS";
       const rows = diff === 0 && ordinary && before[1] === after[1] ? unchanged : changes;
-      rows.push(`<tr><th scope="row">${esc(k)}</th><td>${cell(before)}</td><td>${cell(after)}</td><td>${delta}</td></tr>`);
+      rows.push(`<tr><th scope="row">${esc(k)}</th><td>${cell(k,before)}</td><td>${cell(k,after)}</td><td>${delta}</td></tr>`);
     }
     const verdict = (key, value) => (key === "Drape gates" && value !== "none") || /^(NOT_READY|NOT_CONVERGED|FAIL|BLOCKED)/.test(value)
       ? `<strong class="FAIL">${esc(value)}</strong>` : esc(value ?? "—");
@@ -2587,10 +2591,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           if (cut) cut.waist = {height:waist};
           const readings = ["front","back"].map(side => {
             const value = gaps[side];
-            const mm = Number.isFinite(value) ? Number(value.toFixed(1)) : null;
-            if (cut && value >= 0) cut.waist[side] = mm;
+            // Subtract before rounding, including in the downloaded worksheet.
+            const mm = Number.isFinite(value) ? value : null;
+            if (cut && mm !== null && mm >= 0) cut.waist[side] = mm;
             cut?.rows.set(`Waist gap · ${side} at ${waist} mm`, [mm]);
-            return side + (mm === null ? " unavailable" : ` ${mm} mm`);
+            return side + (mm === null ? " unavailable" : ` ${mm.toFixed(1)} mm`);
           });
           const line = document.createElement("p");
           line.textContent = "Simulated centreline waist gap · " + readings.join(" · ");
