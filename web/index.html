@@ -32,6 +32,11 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 label { display: block; }
 .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .row > label { flex: 1 1 140px; }
+#rollForm .row { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); }
+#rollForm label { min-width: 0; }
+#rollLayout { overflow-wrap: anywhere; }
+#rollStatus:not(:empty) { margin: 12px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+#rollSheet { margin: 10px 0; }
 input[type=number], input[type=text], select, textarea {
   width: 100%; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
   border-radius: 6px; padding: 7px 9px;
@@ -278,6 +283,31 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <p id="resDraftBody" class="mut" hidden></p>
     <div id="resGate"></div>
     <div id="resFiles" class="files"></div>
+    <details id="rollLayout" hidden>
+      <summary>Plan fabric for this cut</summary>
+      <p>All explicit cut pieces on one woven roll, single ply, following the marked grain.
+        <span id="rollAllowance"></span> <span id="rollNominal"></span></p>
+      <form id="rollForm">
+        <div class="row">
+          <label>Roll width (mm)<input id="rollWidth" type="number" required min="0" step="any"></label>
+          <label>Garments<input id="rollCopies" type="number" required min="1" max="4096" value="1"></label>
+          <label>Piece gap (mm)<input id="rollGap" type="number" required min="0" step="any" value="2"></label>
+          <label>Each selvage (mm)<input id="rollEdge" type="number" required min="0" step="any" value="5"></label>
+          <label>Each end (mm)<input id="rollEnd" type="number" required min="0" step="any" value="10"></label>
+        </div>
+        <p><label><input id="rollCompact" type="checkbox"> Try a tighter layout within a fixed search budget</label></p>
+        <p class="mut">Use the full width including selvages. The estimate applies only to a layout copy.
+          Your pattern and drape keep their fabric settings.</p>
+        <button type="submit" id="planRoll" class="primary">Estimate on this roll</button>
+      </form>
+      <p id="rollStatus" role="status"></p>
+      <div id="rollSheet" class="sheet" hidden><img id="rollPreview" alt="Single-ply layout along the roll"></div>
+      <div id="rollFiles" class="files"></div>
+      <p class="mut">Allow extra for shrinkage, print matching and any separate lining. A layout gives one possible length.
+        Check the flat results above and sew a muslin before cutting your final fabric.</p>
+    </details>
+    <p id="rollNeedsMaterials" class="mut" hidden>This pattern declares fabric or different cutting materials.
+      Use the Material Workbench to plan each roll.</p>
     <p><button id="chooseMaterials" type="button" disabled>Choose materials</button>
       <span class="mut">Open this round’s pattern, measurements and fit contract in the local Material Workbench. Bind materials there before running a consumer; body selection is separate.</span></p>
     <div class="sheet"><img id="resPreview" alt="the pattern pieces as exported (master SVG)"></div>
@@ -555,6 +585,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let alterationBase = null, alterationRequest = 0, alterationBusy = false;
   let alterationSource = null, alterationSourceTargets = null, alterationSourceRequest = 0, alterationSourceBusy = false;
   let flatPreviewRequest = 0, flatPreviewBusy = false, flatPreviewUrl = null;
+  let rollRequest = 0;
+  const rollUrls = [];
   let photoEvidence = null, photoImportProblem = null, photoToken = new URL(location.href).searchParams.get("photoImport");
   function clearPhotoImport() {if(photoToken)window.opener=null;photoEvidence=photoToken=photoImportProblem=null;$("photoImportNote").hidden=true;}
   let nextRequest = 0, roundRequest = 0, bodyRequest = 0, foldRequest = 0, fieldsRequest = 0;
@@ -699,9 +731,59 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     store.set("style-" + program, $("style").value);
     return '{"body":' + bodyText + ',"program":' + JSON.stringify(program) + ',"style":' + style + exportOptions() + '}';
   }
-  function blobLink(bytes, name, label, mime) {
-    const u = URL.createObjectURL(new Blob([bytes], { type: mime })); urls.push(u);
+  function blobLink(bytes, name, label, mime, pool = urls) {
+    const u = URL.createObjectURL(new Blob([bytes], { type: mime })); pool.push(u);
     return `<a href="${u}" download="${esc(name)}">${esc(label)}</a>`;
+  }
+  function clearRoll() {
+    rollRequest = ++nextRequest;
+    $("planRoll").disabled = dead;
+    $("rollStatus").textContent = "";
+    $("rollFiles").replaceChildren();
+    $("rollSheet").hidden = true;
+    $("rollPreview").removeAttribute("src");
+    for (const url of rollUrls.splice(0)) URL.revokeObjectURL(url);
+  }
+  $("rollForm").addEventListener("input", clearRoll);
+  $("rollForm").addEventListener("submit", event => {
+    event.preventDefault();
+    if (dead || $("rollLayout").hidden || $("planRoll").disabled) return;
+    clearRoll();
+    $("planRoll").disabled = true;
+    $("rollStatus").textContent = "Laying out cut pieces…";
+    worker.postMessage({ type: "planRoll", request: rollRequest, round: roundRequest,
+      width: $("rollWidth").valueAsNumber, copies: $("rollCopies").valueAsNumber,
+      gap: $("rollGap").valueAsNumber, edge: $("rollEdge").valueAsNumber, end: $("rollEnd").valueAsNumber,
+      compact: $("rollCompact").checked });
+  });
+  function showRoll(msg) {
+    $("planRoll").disabled = false;
+    const metres = (Math.ceil(msg.length * 1000) / 1000).toFixed(3);
+    $("rollStatus").textContent = metres + " m including end margins · " + msg.count +
+      " cut pieces · " + (100 * msg.utilization).toFixed(1) + "% of the roll area used." +
+      (msg.nesting?.budget_exhausted ? " Search budget reached." : "") +
+      (msg.preview ? "" : " Preview unavailable. " + (msg.refusal || "See the full plan."));
+    const file = (text, name, label) => blobLink(text, name, label, "application/json", rollUrls);
+    $("rollFiles").innerHTML = (msg.preview ? blobLink(msg.preview, "roll.svg", "Layout SVG", "image/svg+xml", rollUrls) : "") +
+      file(msg.plan, "cut-plan.json", "Cut plan") + file(msg.pattern, "roll-pattern.json", "Layout-only pattern") +
+      file(msg.options, "roll-options.json", "Layout settings");
+    if (msg.preview) {
+      // Native hairlines are fractions of a millimetre. Style only the image at screen scale.
+      const unit = Math.min(msg.width, msg.length) * 1000;
+      const style = "<style>#stock{fill:#fffdf6}.cut-exterior{fill:#e2eee9;stroke:#235d55}" +
+        "g[data-instance]:nth-child(even) .cut-exterior{fill:#ebdfca;stroke:#745331}" +
+        "g[data-instance] :is(path,circle){vector-effect:non-scaling-stroke;stroke-width:1.25px}" +
+        ".grain{stroke:#983b16;stroke-dasharray:5 3;marker-end:url(#screen-arrow)}" +
+        "#labels{font-size:" + unit * .03 + "px;transform:translateY(" + unit * .028 +
+        "px);font-weight:bold;fill:#202825;paint-order:stroke;stroke:#fffdf6;stroke-width:" + unit * .005 + "px}</style>" +
+        '<defs><marker id="screen-arrow" viewBox="0 0 4 4" refX="4" refY="2" orient="auto" markerUnits="userSpaceOnUse"' +
+        ' markerWidth="' + unit * .03 + '" markerHeight="' + unit * .03 + '"><path fill="#983b16" d="M0 0L4 2L0 4Z"/></marker></defs>';
+      const image = new Blob([msg.preview.replace("</svg>", style + "</svg>")], { type: "image/svg+xml" });
+      const url = URL.createObjectURL(image);
+      rollUrls.push(url);
+      $("rollPreview").src = url;
+      $("rollSheet").hidden = false;
+    }
   }
   function intervalName(i, count) {
     return (i ? "notch " + i : "start") + " → " + (i + 1 === count ? "end" : "notch " + (i + 1));
@@ -1999,6 +2081,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   });
   window.addEventListener("pagehide", () => {
     cancelSavedRead();
+    clearRoll();
     if (heldFiles || displayedReference) dropFold();
     referenceFlat = null; showFlat();
     referenceCut = null; showCuts();
@@ -2041,6 +2124,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
     cancelSavedRead();
+    clearRoll();
+    $("rollLayout").hidden = $("rollNeedsMaterials").hidden = true;
     currentFlat = null; showFlat();
     cutRound = null;
     alterationRequest = ++nextRequest; alterationBusy = false;
@@ -2294,13 +2379,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (dead) return;
     const expected = { fields: fieldsRequest, result: roundRequest, bodyReady: bodyRequest, nedoWeightsReady: nedoWeightsRequest,
       bodyChecked: bodyCheckRequest, foldProgress: foldRequest, folded: foldRequest, altered: alterationRequest,
-      alterSourceReady: alterationSourceRequest, flatPreviewReady: flatPreviewRequest };
+      alterSourceReady: alterationSourceRequest, flatPreviewReady: flatPreviewRequest, rollReady: rollRequest };
     if (msg.type in expected && msg.request !== expected[msg.type]) return;
     if (msg.type === "error" && !msg.fatal) {
       const request = { fields: fieldsRequest, run: roundRequest, body: bodyRequest, nedoWeights: nedoWeightsRequest,
         fold: foldRequest, inspectBody: bodyCheckRequest, alter: alterationRequest,
-        alterSource: alterationSourceRequest, flatPreview: flatPreviewRequest }[msg.op];
+        alterSource: alterationSourceRequest, flatPreview: flatPreviewRequest, planRoll: rollRequest }[msg.op];
       if (request !== undefined && msg.request !== request) return;
+      if (msg.op === "planRoll") {
+        $("planRoll").disabled = false;
+        $("rollStatus").textContent = msg.detail || msg.message;
+        return;
+      }
     }
     if (msg.type === "roundInputs" || msg.type === "savedReference" || (msg.type === "error" && msg.op === "openRound" && !msg.fatal)) {
       if (!savedRequest || msg.request !== savedRequest) return;
@@ -2363,6 +2453,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         ? Object.fromEntries(["pattern", "measurements", "fit"].map(id =>
           [id, new Blob([msg.roundSources[id]], { type: "application/json" })])) : null;
       $("chooseMaterials").disabled = !materialSources;
+      $("rollLayout").hidden = !msg.rollAvailable;
+      $("rollNeedsMaterials").hidden = !msg.rollNeedsMaterials;
+      $("rollAllowance").textContent = msg.rollAllowance == null ? "Using the pattern’s own allowances."
+        : "Using the export seam allowance of " + msg.rollAllowance + " mm.";
+      $("rollNominal").textContent = msg.rollNominal == null ? "" : "The pattern lists a width of " + msg.rollNominal + " mm.";
       offerAlterations(msg.alterationSources, msg.request);
       // a new round's pattern: the last fold-up (its links revoked above) belongs to another one
       dropFold();
@@ -2383,6 +2478,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       alterationSourceTargets = msg.targets; alterationSourceBusy = false;
       alterationSourceOptions(); alterationControls();
       $("alterStatus").textContent = "Curve source checked. Choose its physical instance and edge.";
+    } else if (msg.type === "rollReady") {
+      if (msg.round === roundRequest) showRoll(msg);
     } else if (msg.type === "flatPreviewReady") {
       if (!alterationBase || msg.round !== alterationBase.request || !(msg.png instanceof Uint8Array)) return;
       flatPreviewBusy = false;
@@ -2841,7 +2938,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         throw Error("Associate the accepted fit with this wearer before drafting.");
       }
       status("Drafting, checking and exporting…");
-      worker.postMessage({ type: "run", request, req, ...(draftOnBody ? {
+      const sa = $("exSa").value === "" ? null : Number($("exSa").value);
+      worker.postMessage({ type: "run", request, req, sa, ...(draftOnBody ? {
         draftOnBody: true, body: bodyRequest, bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked
       } : {}) });
     } catch (e) {

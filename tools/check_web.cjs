@@ -134,10 +134,37 @@ async function directAlterations(browser, origin) {
     await drafted.click("#go");await settled(drafted);
     const patternHash=async tab=>sha(Buffer.from(await tab.evaluate(()=>window.__lastAlterationSource)));
     const baseline=await patternHash(drafted),shortZip=await savedZip(drafted);
+    await drafted.click("#rollLayout summary");
+    assert.equal(await drafted.inputValue("#rollWidth"),"");
+    await drafted.fill("#rollWidth","1500");
+    await drafted.click("#planRoll");
+    await drafted.waitForSelector("#rollPreview[src]");
+    assert.ok(await drafted.$eval("#rollPreview",async img=>{await img.decode();return img.naturalWidth>0;}));
+    const rollFile=name=>bytes(drafted,'#rollFiles a[download="'+name+'"]');
+    const replay=[path.join(work,"roll-pattern.json"),path.join(work,"roll-options.json")];
+    for(const file of replay) fs.writeFileSync(file,await rollFile(path.basename(file)),{flag:"wx"});
+    const layout=JSON.parse(fs.readFileSync(replay[0]));
+    assert.equal(layout.fabric.material.record.properties.width.evidence,"estimate");
+    assert.deepEqual(layout.pieces,JSON.parse(await drafted.evaluate(()=>window.__lastAlterationSource)).pieces);
+    const plan=JSON.parse(await rollFile("cut-plan.json"));
+    assert.equal(plan.rolls[0].placements.length,5); // unfolded back and two pairs
+    assert.equal(plan.options.seam_allowance_mm,null);
+    assert.deepEqual(plan,JSON.parse(execFileSync(ftx,["materials","cut-plan",...replay,"--json"])).result);
+    const svg=path.join(work,"marker.svg");
+    execFileSync(ftx,["materials","cut-svg",...replay,"0",svg]);
+    assert.ok((await rollFile("roll.svg")).equals(fs.readFileSync(svg)));
+    await drafted.fill("#rollWidth","100");
+    assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
+    await drafted.click("#planRoll");
+    await drafted.locator("#rollStatus").filter({hasText:"crossgrain"}).waitFor();
+    assert.ok(shortZip.equals(await savedZip(drafted)));
+    assert.equal(await patternHash(drafted),baseline);
     await drafted.click("#keepFlat");
     await drafted.click("#styleSection summary");
     const style=JSON.parse(await drafted.inputValue("#style"));
     await drafted.fill("#style",JSON.stringify({...style,sleeve_extra:65}));
+    assert.equal(await drafted.isVisible("#rollLayout"),false);
+    assert.equal(await drafted.textContent("#rollStatus"),"");
     assert.equal(await drafted.isVisible("#flatReference"),true);
     assert.equal(await drafted.locator("#flatComparison tr").count(),0);
     await drafted.click("#go");await settled(drafted);
@@ -286,6 +313,9 @@ async function directAlterations(browser, origin) {
     console.log("PASS drafted garment alteration preserves tape fields and a previously hidden nappy preference");
     let manual=await auditTab();
     const oldCache=JSON.parse(measurements);
+    await round(manual,fs.readFileSync(replay[0],"utf8"));
+    assert.ok(await manual.isVisible("#rollNeedsMaterials"));
+    assert.equal(await manual.isVisible("#rollLayout"),false);
     oldCache.fused.arm_length.value_mm=999;
     const sourceFiles=[["measurements.json",JSON.stringify(oldCache)],["pattern.json",pattern],["fit_spec.json",fit]]
       .map(([name,raw])=>({name,mimeType:"application/json",buffer:Buffer.from(raw)}));

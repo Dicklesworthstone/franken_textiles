@@ -7,6 +7,7 @@ let nedoWeights = null; // validated local .ftxnedo / NEDW bytes, kept in worker
 let docs = null; // the last round's pattern, measurements and fit spec (JSON text)
 let bodyRound = null; // body checking also works when the garment has no fold-up placement
 let alterationRound = null; // exact successfully checked source; an operation never edits it in place
+let rollRound = null; // layout uses a separate width-only binding, never the drape's fabric
 let bodyRequest, nedoWeightsRequest, foldRequest;
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -155,6 +156,39 @@ function checkedThumbPose(value) {
   }
   return out;
 }
+function planRoll(msg) {
+  if (!rollRound || msg.round !== rollRound.request) throw Error("Check the current pattern before planning fabric.");
+  if (typeof ftx.material_bind !== "function" || typeof ftx.roll_job !== "function") {
+    throw Error("Rebuild web/pkg via ./tools/build_web.sh to plan fabric.");
+  }
+  if (!Number.isFinite(msg.width) || msg.width <= 0) throw Error("Enter the full roll width in millimetres.");
+  if (!Number.isSafeInteger(msg.copies) || ![msg.gap, msg.edge, msg.end].every(Number.isFinite)) {
+    throw Error("Enter a whole number of garments and fill in all three clearances.");
+  }
+  const record = {
+    id: "workbench-roll", name: "Entered woven roll", form: "woven",
+    properties: { width: { value: msg.width / 1000, unit: "m", evidence: "estimate",
+      source: "entry", method: "Roll width entered for a single-ply layout" } },
+    sources: { entry: { reference: "local:roll-width", accessed_on: clock().today, note: "Estimate for layout only" } }
+  };
+  const binding = JSON.parse(ftx.material_bind(rollRound.pattern, JSON.stringify({
+    schema: "ftx-material-bindings/1", default: { id: record.id, record, allow_estimates: true }
+  })));
+  if (binding.geometry_changed !== false) throw Error("The roll binding changed the cut geometry.");
+  const options = JSON.stringify({ copies: msg.copies, gap_mm: msg.gap, edge_margin_mm: msg.edge,
+    end_margin_mm: msg.end, seam_allowance_mm: rollRound.sa, ...(msg.compact ? { nesting: {} } : {}) });
+  const job = JSON.parse(ftx.roll_job(binding.pattern_json, options, 0));
+  const plan = JSON.parse(job.plan_json);
+  if (job.schema !== "ftx-roll-job/1" || job.roll_index !== 0 || plan.schema !== "ftx-roll-cut-plan/1" ||
+      plan.rolls.length !== 1 || plan.pattern_sha256 !== binding.pattern_sha256) {
+    throw Error("The layout does not match this single-roll cut.");
+  }
+  const roll = plan.rolls[0];
+  return { type: "rollReady", request: msg.request, round: msg.round, pattern: binding.pattern_json, options,
+    plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message,
+    width: roll.width_m, length: roll.length_m, count: roll.placements.length,
+    utilization: roll.utilization, nesting: roll.nesting };
+}
 let dead = false; // set when the module traps: its memory and handles can no longer be trusted
 
 onmessage = async (ev) => {
@@ -210,6 +244,7 @@ onmessage = async (ev) => {
         docs = null; // a refused replacement must never leave the previous garment available
         bodyRound = null;
         alterationRound = null;
+        rollRound = null;
         requestText = typeof msg.req === "string" ? msg.req : JSON.stringify(msg.req);
       }
       const { today, created } = clock();
@@ -262,6 +297,23 @@ onmessage = async (ev) => {
         }
         result = { type: "result", request: msg.request, res, blobs, foldable,
           bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable };
+        if (!reference && roundSources && res.status !== "BLOCKED" && data.meta?.scale_status !== "UNSCALED") {
+          // A material label is informational, but different labels can denote different stock.
+          const pieces = data.pieces;
+          // The built-in woven drafts carry legacy simulation coefficients, not material selections.
+          const fabric = data.fabric;
+          const legacyWoven = fabric?.kind === "woven" && !("material" in fabric || "material_id" in fabric ||
+            "interfaces" in fabric || "layers" in fabric);
+          if (("fabric" in data && !legacyWoven) || pieces.some(p => "fabric" in p || "material_id" in p ||
+              ("material" in p && typeof p.material !== "string") || p.material !== pieces[0].material)) {
+            result.rollNeedsMaterials = true;
+          } else {
+            rollRound = { request: msg.request, pattern, sa: msg.sa ?? null };
+            result.rollAvailable = true;
+            result.rollAllowance = rollRound.sa;
+            if (legacyWoven && Number.isFinite(fabric.width_mm)) result.rollNominal = fabric.width_mm;
+          }
+        }
         if (foldable && roundSources && gardenSundress(data, fit)) {
           result.sundress = { hasAge: Number.isFinite(JSON.parse(measurements).wearer?.age_months) };
         }
@@ -292,6 +344,7 @@ onmessage = async (ev) => {
       }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));
     }
+    if (msg.type === "planRoll") return postMessage(planRoll(msg));
     if (msg.type === "flatPreview") {
       if (!alterationRound || msg.round !== alterationRound.request) throw Error("The pattern changed; run a current round first.");
       if (typeof ftx.flat_preview_png !== "function") throw Error("Rebuild web/pkg via ./tools/build_web.sh to render labelled PNG previews.");

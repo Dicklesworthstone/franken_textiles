@@ -358,6 +358,20 @@ new source files or changed inputs invalidate pending results and old exports. D
 accept patterns up to 4 MiB, 128 drafted pieces and 8192 drafted edges. Flat checks, measurement
 readiness and any subsequent drape retain their separate verdicts.
 
+Open **Plan fabric for this cut** below the downloads to estimate a single-ply woven layout.
+Enter the full roll width in millimetres, including both selvages. Check the number of garments,
+piece gap and margins before choosing **Estimate on this roll**. The planner expands pairs and
+folds, follows the marked grain and uses the round’s seam allowances. A piece too wide for the
+usable width stops the plan. The optional tighter layout has a fixed search budget.
+Allow separately for lining without its own cut pieces, shrinkage and print matching.
+
+The entered width is an estimate on a separate layout copy. Keep the original round for fitting
+and draping. Use **Choose materials** for patterns with material selections or different cutting
+labels. Download **Layout-only pattern** and **Layout settings** to reproduce the plan and
+full-size SVG locally with `ftx materials cut-plan roll-pattern.json roll-options.json --json` and
+`ftx materials cut-svg roll-pattern.json roll-options.json 0 roll.svg`. The SVG is a planning
+preview. Check the flat warnings and a muslin before committing cloth.
+
 Open **Seam walk and truing** to find the two edges to join and the direction to walk side B.
 The panel opens automatically for a warning or failure. Follow the seam lines from the start of
 side A. Check each notch in order. A positive residual means extra length on A after accounting
