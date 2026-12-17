@@ -1588,7 +1588,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (!matches[i]) return `<article>${title}No matching fold held.</article>`;
       const evidence = Object.entries(fold.checks).filter(([name]) => !(name in cuts[i].checks))
         .map(([name, value]) => `<p${name === "Drape gates" && value !== "none" ? ' class="flag"' : ""}>${esc(name)} · ${esc(value)}</p>`).join("");
-      const levels = [...fold.rows].filter(([key]) => /^(Hem rise · |Front − back hem rise|Band shift · )/.test(key))
+      const levels = [...fold.rows].filter(([key]) => /^(Hem rise · |Front − back hem rise|Band shift · |Waist gap · )/.test(key))
         .map(([key, [mm]]) => `<p>${esc(key)} · ${Number.isFinite(mm) ? mm + " mm" : "unavailable"}</p>`).join("");
       return `<article>${title}${evidence}${levels}</article>`;
     }).join("");
@@ -1602,6 +1602,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       `<p><b>${labels.join(" and ")} · MODEL_FIT minus supplied target (mm)</b><br>${esc(text)}</p>`).join("");
     return `<aside id="predictedFold"><h2>Fold predictions</h2>
       <p>Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional.
+      Waist gaps run from the model to the first cloth surface on the centreline at the stated height above the lowest body point.
       Check the hang separately on the wearer and record observations below.</p><div>${panels}</div>${tape}
       <p>Targets may include chart priors. Keep the full simulation report for uncertainty and unrounded values.</p></aside>`;
   }
@@ -1869,6 +1870,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   function dropFold() {                                     // the last fold-up's viewer, links and their URLs
     currentCut = null; showCuts();
+    $("foldView").onload = null;
     $("foldLog").textContent = ""; $("foldSummary").textContent = "";
     $("foldView").classList.add("hidden"); $("foldView").removeAttribute("src");
     foldUrls.forEach((u) => URL.revokeObjectURL(u)); foldUrls = [];
@@ -2480,7 +2482,40 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         foldUrls.push(source);
         $("foldSummary").innerHTML += ` · <a download="body_fit.json" href="${source}">Original accepted body fit</a>`;
       }
-      $("foldView").src = u; $("foldView").classList.remove("hidden");
+      // Keep the downloaded viewer byte-identical to native. A standing
+      // reference height cannot locate the waist on a bent form.
+      // The fitted landmark can have sub-micron precision. Round only the
+      // section plane to the viewer's step, leaving the report untouched.
+      const fittedHeight = bodyTape(r.body)?.waist_height?.body_mm;
+      const waist = Number.isFinite(fittedHeight) ? Number(fittedHeight.toFixed(1)) : null;
+      const standing = (r.body?.legs ?? "standing") === "standing" && (r.body?.leg_fraction ?? 1) === 1
+        && (r.body?.hip_abduction_deg ?? 0) === 0;
+      const preset = standing && r.self_contact?.enabled && waist > 0
+        && typeof msg.viewer === "string" && msg.viewer.includes('id="section"');
+      const frame = $("foldView"), src = preset ? u + "#level-mm=" + waist : u;
+      if (preset) {
+        $("foldSummary").innerHTML +=
+          `<p>Open “Measure a cross-section” in the viewer below. The starting height is the model’s waist estimate (${waist} mm). Enter this height again in the downloaded viewer.</p>`;
+        const cut = currentCut;
+        frame.onload = () => {
+          if (frame.contentDocument?.URL !== src || cut !== currentCut) return;
+          frame.onload = null;
+          const gaps = frame.contentWindow.__fold?.initialSection;
+          if (!gaps || gaps.height !== waist) return;
+          const readings = ["front","back"].map(side => {
+            const value = gaps[side];
+            const mm = Number.isFinite(value) ? Number(value.toFixed(1)) : null;
+            cut?.rows.set(`Waist gap · ${side} at ${waist} mm`, [mm]);
+            return side + (mm === null ? " unavailable" : ` ${mm} mm`);
+          });
+          const line = document.createElement("p");
+          line.textContent = "Simulated centreline waist gap · " + readings.join(" · ");
+          $("foldSummary").append(line);
+          if (cut) showCuts();
+        };
+      }
+      frame.src = src;
+      frame.classList.remove("hidden");
       finished();
     } else if (msg.type === "error") {
       if (!folding || msg.op === "fold") status("");     // a stray field error keeps the fold's status

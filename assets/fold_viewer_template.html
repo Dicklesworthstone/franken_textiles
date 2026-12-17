@@ -37,6 +37,13 @@ button.primary { background: var(--accent); color: var(--accent-fg); border-colo
 label { white-space: nowrap; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 #error { color: var(--bad); }
+#section { margin: 12px 0; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+#section summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+#section input[type=number] { width: 6em; padding: 4px; font: inherit; }
+#section input[type=range] { flex-basis: 120px; }
+#section svg { display: block; margin: auto; width: 100%; height: 216px; }
+#rulers { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; font-variant-numeric: tabular-nums; }
+#rulers strong { white-space: nowrap; }
 </style>
 <script type="importmap">
 { "imports": { "three": "__FTX_THREE_MODULE__",
@@ -68,6 +75,20 @@ label { white-space: nowrap; }
       <button type="button" data-view="back">Back</button>
     </span>
   </div>
+  <details id="section" hidden>
+    <summary>Measure a cross-section of the final drape</summary>
+    <div class="controls">
+      <label>Height <input id="level" type="number" step="0.1" min="0" required> mm</label>
+      <input id="slice" aria-label="Section height in millimetres" type="range" min="0" step="0.1">
+      <button type="button" id="resetLevel">Reset height</button>
+    </div>
+    <svg id="profile" role="img" aria-label="Top view of body and cloth at the selected height, front at bottom"></svg>
+    <div id="rulers" role="status"></div>
+    <p class="mut">Height above the lowest body point. Top view with front at bottom. The thin outline traces the form, blue traces the cloth.
+      Each ruler runs from the largest closed body section to the first cloth surface on that centreline.
+      Negative means the cloth is inside the displayed form. Check the outlines for limbs, folds and openings.
+      These are simulated distances. Check fit on a muslin.</p>
+  </details>
   <p class="mut">Drag to turn, scroll or pinch to zoom. Seam colours match the flat pattern (the same colour on both
     sides of a seam). Strain is the cloth at the end of the drape: red stretched, blue compressed (±3 %). Studio and
     legible shading are display aids for reading folds, not measured fabric finishes. This is the simulation, judged
@@ -81,6 +102,81 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 const D = /*__FOLD_DATA__*/null;
 const $ = (id) => document.getElementById(id);
 const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+// Use the half-open plane convention of the sundress muslin study. Intersect
+// edges in index order so both adjacent triangles produce the same endpoint.
+function sliceAt(xyz, faces, z) {
+  const segments = [];
+  for (let i = 0; i < faces.length; i += 3) {
+    const hits = [];
+    for (let j = 0; j < 3; ++j) {
+      let a = 3 * faces[i+j], b = 3 * faces[i+(j+1)%3];
+      if ((xyz[a+2] < z) === (xyz[b+2] < z)) continue;
+      if (b < a) [a,b] = [b,a];
+      const t = (z - xyz[a+2]) / (xyz[b+2] - xyz[a+2]);
+      const at = k => 1000 * (xyz[a+k] + t * (xyz[b+k] - xyz[a+k]));
+      hits.push([at(0), at(1)]);
+    }
+    if (hits.length === 2 && (hits[0][0] !== hits[1][0] || hits[0][1] !== hits[1][1])) segments.push(hits);
+  }
+  return segments;
+}
+function mainLoop(segments) {
+  // A hand or sleeve can share the height. Group only the body, never join
+  // separate garment edges across a closure. Keys are in 0.00001 mm units.
+  const key = p => p.map(n => Math.round(n * 1e5)).join(",");
+  const adjacent = new Map(), seen = new Set();
+  for (const line of segments) for (const p of line) {
+    const k = key(p);
+    if (!adjacent.has(k)) adjacent.set(k, []);
+    adjacent.get(k).push(line);
+  }
+  let longest = 0, loop = null;
+  for (const line of segments) {
+    if (seen.has(line)) continue;
+    const chain = [line];
+    seen.add(line);
+    let length = 0, closed = true;
+    for (const [a,b] of chain) {
+      length += Math.hypot(b[0]-a[0], b[1]-a[1]);
+      for (const p of [a,b]) {
+        const links = adjacent.get(key(p));
+        if (links.length !== 2) closed = false;
+        for (const next of links) if (!seen.has(next)) { seen.add(next); chain.push(next); }
+      }
+    }
+    // Treat equal perimeters at the displayed 0.1 mm precision as ambiguous.
+    // Otherwise summation noise can arbitrarily pick one of two mirrored legs.
+    length = Math.round(length * 10);
+    if (length < longest) continue;
+    loop = closed && chain.length >= 3 && length > longest ? chain : null;
+    longest = length;
+  }
+  return loop;
+}
+function sectionRulers(bodyLines, clothLines) {
+  const loop = mainLoop(bodyLines);
+  if (!loop) return [];
+  const middle = k => {
+    let low = Infinity, high = -Infinity;
+    for (const line of loop) for (const p of line) { low = Math.min(low,p[k]); high = Math.max(high,p[k]); }
+    return (low+high)/2;
+  };
+  const x = middle(0), y = middle(1);
+  function first(lines, sign) {
+    let depth = Infinity;
+    for (const [a,b] of lines) {
+      if ((a[0] > x) === (b[0] > x)) continue;
+      const d = sign * (a[1] + (x-a[0]) * (b[1]-a[1]) / (b[0]-a[0]) - y);
+      if (d > 0) depth = Math.min(depth,d);
+    }
+    return depth;
+  }
+  return [-1,1].map(sign => {
+    const skin = first(loop,sign), fabric = first(clothLines,sign);
+    return Number.isFinite(skin+fabric) ? { x, from: y+sign*skin, to: y+sign*fabric, mm: fabric-skin } : null;
+  });
+}
 try {
   $("title").textContent = D.title + " — fold-up";
   const r = D.report || {};
@@ -137,7 +233,7 @@ try {
   const scene = new THREE.Scene();
   scene.add(cloth);
   scene.add(wire);
-  let body = null;
+  let body = null, sectionLine = null, initialSection = null;
   if (D.body.vertices) {                                   // Blender is z-up, three.js y-up: (x, y, z) -> (x, z, -y)
     const bv = new Float32Array(bytes(D.body.vertices).buffer), b2 = new Float32Array(bv.length);
     for (let i = 0; i < bv.length; i += 3) { b2[i] = bv[i]; b2[i + 1] = bv[i + 2]; b2[i + 2] = -bv[i + 1]; }
@@ -155,6 +251,97 @@ try {
     body.castShadow = true;
     body.receiveShadow = true;
     scene.add(body);
+    if (solved && solved.length === (F - contact.first_physical) * V * 3 && solved.length) {
+      const final = solved.subarray(solved.length - V * 3);
+      const range = points => {
+        let low = Infinity, high = -Infinity;
+        for (let i=2; i<points.length; i+=3) { low = Math.min(low,points[i]); high = Math.max(high,points[i]); }
+        return [low,high];
+      };
+      const [floor,top] = range(bv), [hem,neck] = range(final);
+      const level = $("level"), slider = $("slice"), section = $("section");
+      const defaultHeight = (500*(Math.min(top,neck) + Math.max(floor,hem) - 2*floor)).toFixed(1);
+      const preset = new URLSearchParams(location.hash.slice(1)).get("level-mm");
+      slider.max = level.max = String(Math.floor((top-floor)*10000)/10);
+      const atHeight = mm => {
+        const z = floor + mm / 1000;
+        const skin = sliceAt(bv, bg.index.array, z), clothLines = sliceAt(final, geo.index.array, z);
+        return {z, skin, clothLines, gaps: sectionRulers(skin, clothLines)};
+      };
+      const initial = preset && Number(preset)>0 && Number(preset)<=Number(level.max) ? preset : defaultHeight;
+      level.value = initial;
+      if (preset === initial && level.validity.valid) {
+        // Only the requested plane belongs to the worksheet. Later slider edits
+        // explore this recording without changing either cut's predictions.
+        const [front,back] = atHeight(level.valueAsNumber).gaps;
+        initialSection = {height: level.valueAsNumber, front: front?.mm, back: back?.mm};
+      }
+      const profile = $("profile"), rulers = $("rulers");
+      const material = new THREE.LineBasicMaterial({color:0x1182d9, depthTest:false, transparent:true});
+      function redrawSection() {
+        if (sectionLine) {
+          scene.remove(sectionLine);
+          sectionLine.geometry.dispose();
+          sectionLine = null;
+        }
+        profile.replaceChildren();
+        rulers.replaceChildren();
+        if (!section.open) return;
+        if (!level.validity.valid) {
+          rulers.textContent = "Enter a height from 0 to " + level.max + " mm to one decimal place.";
+          return;
+        }
+        slider.value = level.value;
+        const {z,skin,clothLines,gaps} = atHeight(level.valueAsNumber);
+        const bounds = new THREE.Box2(), trace = [];
+        function path(d, colour, width) {
+          const line = document.createElementNS("http://www.w3.org/2000/svg","path");
+          line.setAttribute("d", d);
+          line.setAttribute("fill","none");
+          line.setAttribute("stroke",colour);
+          line.setAttribute("stroke-width",width);
+          line.setAttribute("vector-effect","non-scaling-stroke");
+          profile.append(line);
+        }
+        for (const lines of [skin,clothLines]) {
+          for (const segment of lines) for (const [x,y] of segment) {
+            bounds.expandByPoint(new THREE.Vector2(x,-y));
+            if (lines === clothLines) trace.push(x/1000,z,-y/1000);
+          }
+          const d = lines.map(([[x,y],[u,v]]) => `M${x} ${-y}L${u} ${-v}`).join("");
+          if (lines.length) path(d,lines === skin ? "currentColor" : "#2688d8",lines === skin ? 1.25 : 2.5);
+        }
+        if (!bounds.isEmpty()) {
+          const {min,max} = bounds.expandByScalar(10);
+          profile.setAttribute("viewBox", [min.x,min.y,max.x-min.x,max.y-min.y].join(" "));
+        }
+        if (trace.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute("position",new THREE.Float32BufferAttribute(trace,3));
+          sectionLine = new THREE.LineSegments(g,material);
+          sectionLine.renderOrder = 2;
+          sectionLine.visible = frame === F-1;
+          scene.add(sectionLine);
+        }
+        for (const [i,label] of ["Front","Back"].entries()) {
+          const gap = gaps[i], text = document.createElement("strong");
+          text.textContent = label + (gap ? " " + gap.mm.toFixed(1) + " mm" : " unavailable");
+          if (gap) {
+            if (gap.mm < 0) text.className = "bad";
+            path(`M${gap.x} ${-gap.from}V${-gap.to}`,gap.mm < 0 ? "var(--bad)" : "#d47722",4);
+          }
+          rulers.append(text);
+        }
+      }
+      section.hidden = Math.max(floor,hem) >= Math.min(top,neck);
+      section.ontoggle = () => {
+        if (section.open) { pause(); setFrame(F-1); }
+        redrawSection();
+      };
+      level.oninput = redrawSection;
+      slider.oninput = () => { level.value = slider.value; redrawSection(); };
+      $("resetLevel").onclick = () => { level.value = initial; redrawSection(); };
+    }
   }
   const hemi = new THREE.HemisphereLight(0xfdfbf7, 0x8c8578, 1.15);
   scene.add(hemi);
@@ -300,6 +487,7 @@ try {
   let frame = 0;
   function setFrame(f) {
     frame = Math.max(0, Math.min(F - 1, Math.round(f)));
+    if (sectionLine) sectionLine.visible = frame === F-1;
     if (frame < F - 1 && strainChoice.checked) {
       seamChoice.checked = true;
       geo.setAttribute("color", seamColour);
@@ -373,7 +561,7 @@ try {
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
-  window.__fold = { frames: F, setFrame, pause };   // for tests
+  window.__fold = { frames: F, setFrame, pause, initialSection, sectionRulers };
   document.body.dataset.ready = "1";
 } catch (e) {
   $("error").textContent = "Could not show the fold-up: " + e.message;

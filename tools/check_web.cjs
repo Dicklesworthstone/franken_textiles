@@ -1130,6 +1130,35 @@ async function offlineViewer(browser, file) {
     check(await page.textContent("#count") === `${frames} / ${frames}`, "the frame counter reaches the final retained frame");
     const draped = await canvas.screenshot({ path: path.join(work, "draped.png") });
     check(sha(board) !== sha(draped), "different retained geometry changes the rendered pixels");
+    if (await page.isVisible("#section")) {
+      const distances = await page.evaluate(() => {
+        const box = (x, y, w, h) => {
+          const p = [[x-w,y-h],[x+w,y-h],[x+w,y+h],[x-w,y+h]];
+          return p.map((a,i) => [a,p[(i+1)%4]]);
+        };
+        const torso = box(0,0,100,105), arm = box(220,0,20,40), cloth = box(0,-20,110,115);
+        const gaps = (skin, dress) => window.__fold.sectionRulers(skin,dress).map(r => r?.mm ?? null);
+        return [
+          gaps([...arm,...torso],cloth), gaps(torso,[...cloth,...box(0,0,200,120)]),
+          gaps(torso,cloth.slice(1)), gaps(torso,torso), gaps(torso,[]),
+          gaps([...torso,...box(800,0,100.001,105)],cloth), gaps([...torso.slice(1),...arm],cloth)
+        ];
+      });
+      require("node:assert/strict").deepEqual(distances,
+        [[30,-10],[15,-10],[null,-10],[0,0],[null,null],[],[]]);
+      await page.click("#section summary");
+      await page.locator("#rulers strong").first().waitFor();
+      const level = page.locator("#level"), outline = page.locator("#profile path");
+      const initial = await level.inputValue();
+      check(await outline.count() > 0, "the final section draws the recorded surfaces");
+      await level.fill("-1");
+      check(await outline.count() === 0 && !await page.locator("#rulers strong").count(),
+        "an invalid level clears both the section and its measurements");
+      await page.click("#resetLevel");
+      check(await level.inputValue() === initial && await outline.count() > 0,
+        "reset restores the original plane and cuts through the geometry again");
+      await page.click("#section summary");
+    }
     await page.check("input[name=colour][value=strain_rgb]");
     await page.uncheck("#showBody");
     await page.click("#play");

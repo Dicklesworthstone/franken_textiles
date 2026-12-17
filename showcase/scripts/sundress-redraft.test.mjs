@@ -253,7 +253,8 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
 
 test("Garden sundress drapes the checked tape redraft and attaches its own predictions", {
   skip: !process.env.FTX_TEST_ANNY_MODEL && "requires FTX_TEST_ANNY_MODEL",
-  timeout: 1200000,
+  // The opt-in CPU solve alone can take over 16 minutes on a busy host.
+  timeout: 35 * 60_000,
 }, async t => {
   const page = await browser.newPage({ reducedMotion: "reduce", userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
   t.after(() => page.close());
@@ -273,6 +274,9 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   t.after(() => bench.close());
   const sheet = bench.locator("#saveMuslin").filter({hasText:"two-cut"});
   await sheet.waitFor({timeout:45000});
+  // Once both ZIPs are checked, the workbench must own the inputs independently
+  // of the original tab and its GPU surfaces.
+  await page.goto("about:blank");
   const picker = bench.waitForEvent("filechooser");
   await bench.locator("#sundressBody").click();
   await (await picker).setFiles(process.env.FTX_TEST_ANNY_MODEL);
@@ -280,26 +284,54 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   // A different custom pose must neither leak into the study nor be overwritten by it.
   await bench.locator("#bodyArmDeg").fill("47");
   await bench.locator("#sundressGo").click();
-  await bench.locator('a[download="sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:1000000});
+  await bench.locator('a[download="sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:30 * 60_000});
   assert.ok(await bench.locator("#errorBox").isHidden(), await bench.locator("#errorText").innerText());
   const read = name => bench.locator('a[download="' + name + '"]').evaluate(async link => (await fetch(link.href)).json());
   const settings = await read("fold-settings.json"), r = await read("sim_report.json");
+  t.diagnostic(JSON.stringify({ vertices: r.vertices, steps: r.frames, hem: r.hem_rise_mm,
+    bust: r.landmarks?.bust, gating: r.gating, settled: r.numerical?.settled }));
   assert.equal(settings.spacing_mm, 24);
+  assert.equal(r.vertices, 2411);
+  assert.equal(r.frames.sew, 12);
+  assert.equal(r.frames.drape, 150);
   assert.equal(r.compression_factor, 0.05);
   assert.equal(r.arm_deg, 35);
   assert.equal(r.self_contact.thickness_mm, 1);
   assert.equal(r.self_contact.audit, "passed");
   assert.equal(r.body.fit.tape.chest.target_mm, 965);
   assert.equal(r.body.fit.tape.waist.target_mm, 805);
+  const {body_mm, target_mm, residual_mm} = r.body.fit.tape.waist;
+  assert.ok(Math.abs(body_mm - target_mm - residual_mm) <= 0.05);
   assert.equal(r.style, "SUNDRESS_REDRAFT");
   assert.deepEqual(r.gating, []);
   assert.equal(r.numerical.settled, true);
   assert.ok(await bench.locator("#foldView").isVisible());
+  await bench.locator("#foldSummary").getByText(/Simulated centreline waist gap/).waitFor();
+  const view = bench.frameLocator("#foldView");
+  await view.locator("#section summary").click();
+  const height = Number(r.body.fit.tape.waist_height.body_mm.toFixed(1));
+  assert.equal(Number(await view.locator("#level").inputValue()), height);
+  await view.locator("#rulers strong").first().waitFor();
+  const waistReadings = await view.locator("#rulers strong").allTextContents();
+  // Independent horizontal sections of the native Garden recording.
+  assert.deepEqual(waistReadings, ["Front 73.8 mm", "Back 13.2 mm"]);
+  await view.locator("#level").fill(String(height - 100));
+  assert.notDeepEqual(await view.locator("#rulers strong").allTextContents(), waistReadings);
   const downloaded = bench.waitForEvent("download");
   await sheet.click();
   const html = readFileSync(await (await downloaded).path(), "utf8");
   assert.match(html, /No matching fold held/);
-  assert.ok(html.includes("Hem rise · skirt_front/hem · " + r.hem_rise_mm["skirt_front/hem"] + " mm"));
+  for (const side of ["front","back"]) {
+    const key = "skirt_" + side + "/hem";
+    assert.ok(Number.isFinite(r.hem_rise_mm[key]));
+    assert.ok(html.includes("Hem rise · " + key + " · " + r.hem_rise_mm[key] + " mm"));
+  }
+  assert.ok(html.includes("90th percentile " + r.landmarks.bust.ring_strain_p90_pct + "%"));
+  for (const reading of waistReadings) {
+    const [side, mm] = reading.split(" ");
+    assert.ok(Number.isFinite(Number(mm)));
+    assert.ok(html.includes(`Waist gap · ${side.toLowerCase()} at ${height} mm · ${Number(mm)} mm`));
+  }
   assert.equal(await bench.locator("#bodyArmDeg").inputValue(), "47");
   await bench.locator("#bodyFile").setInputFiles([]);
   assert.ok(await bench.locator("#sundressGo").isDisabled());
