@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
@@ -74,6 +74,7 @@ type SeamDiff = {
 };
 
 type RedraftResult = {
+  refusal: string | null;
   request: {
     cut: CutKind;
     chestCm: number;
@@ -104,9 +105,7 @@ type DownloadUrls = {
   secondJson?: { url: string; name: string };
 };
 
-function requestKey(cut: CutKind, chestCm: number, waistCm: number, reqBustEaseMm: number, reqWaistEaseMm: number) {
-  return `${cut}|${chestCm.toFixed(1)}|${waistCm.toFixed(1)}|${reqBustEaseMm}|${reqWaistEaseMm}`;
-}
+export type RedraftRequest = RedraftResult["request"];
 
 function signed(n: number, digits = 1) {
   const s = n.toFixed(digits);
@@ -290,62 +289,30 @@ function PinnedSilhouetteBoard({
   );
 }
 
-export default function SundressRedraftLab() {
-  const [cut, setCut] = useState<CutKind>("dress");
-  const [chestCm, setChestCm] = useState(93.5);
-  const [waistCm, setWaistCm] = useState(77.0);
-  const [reqBustEaseMm, setReqBustEaseMm] = useState(40);
-  const [reqWaistEaseMm, setReqWaistEaseMm] = useState(60);
-  const [selectedPanel, setSelectedPanel] = useState<string>("bodice_front");
-  const [pinFirst, setPinFirst] = useState(true);
-
-  const [result, setResult] = useState<RedraftResult | null>(null);
-  const [appliedKey, setAppliedKey] = useState<string>("");
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  const [urls, setUrls] = useState<DownloadUrls>({});
-
-  const workerRef = useRef<Worker | null>(null);
-  const reqIdRef = useRef(0);
-  const urlsRef = useRef<DownloadUrls>({});
-
-  const revokeUrls = useCallback((bag: DownloadUrls) => {
-    for (const item of Object.values(bag)) {
-      if (item?.url) URL.revokeObjectURL(item.url);
-    }
-  }, []);
-
-  const currentKey = requestKey(cut, chestCm, waistCm, reqBustEaseMm, reqWaistEaseMm);
-  const isStale = !result || busy || Boolean(error) || appliedKey !== currentKey;
-
-  const dispatchRedraft = useCallback(
-    (params: { cut: CutKind; chestCm: number; waistCm: number; reqBustEaseMm: number; reqWaistEaseMm: number }) => {
-      const worker = workerRef.current;
-      if (!worker) return;
-      const id = ++reqIdRef.current;
-      setBusy(true);
-      setError("");
-      worker.postMessage({ id, ...params });
-    },
-    [],
-  );
-
+// One explicit request owns its worker and local files. An edit in the fitting
+// room withdraws the request, even if the worker is still compiling the engine.
+export function useSundressRedraft(request: RedraftRequest | null) {
+  const [reply, setReply] = useState<{
+    request: RedraftRequest; result?: RedraftResult; urls?: DownloadUrls; error?: string;
+  }>();
   useEffect(() => {
-    const worker = new Worker("/labs/sundress-redraft.mjs", {
-      type: "module",
-    });
-    workerRef.current = worker;
-
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: RedraftResult; error?: string }>) => {
-      if (data.id !== reqIdRef.current) return;
-      if (data.error) {
-        setError(data.error);
-        setBusy(false);
-        return;
-      }
-      if (!data.result) return;
+    if (!request) {
+      setReply(undefined);
+      return;
+    }
+    const nextUrls: DownloadUrls = {};
+    let worker: Worker;
+    try {
+      worker = new Worker("/labs/sundress-redraft.mjs", { type: "module" });
+    } catch {
+      setReply({ request, error: "The local pattern checker could not start." });
+      return;
+    }
+    worker.onerror = ev => setReply({ request, error: ev.message || "Redraft worker failed." });
+    worker.onmessage = ({ data }: MessageEvent<{ result?: RedraftResult; error?: string }>) => {
+      worker.terminate();
+      if (!data.result) return setReply({ request, error: data.error || "Missing check result." });
       const next = data.result;
-      const nextUrls: DownloadUrls = {};
       if (next.first.files.pdf) {
         nextUrls.firstPdf = {
           url: URL.createObjectURL(new Blob([new Uint8Array(next.first.files.pdf.bytes)], { type: "application/pdf" })),
@@ -360,57 +327,51 @@ export default function SundressRedraftLab() {
           fp: next.first.files.svg.fingerprint,
         };
       }
-      if (next.second.files.pdf) {
+      if (next.refusal === null && next.second.files.pdf) {
         nextUrls.secondPdf = {
           url: URL.createObjectURL(new Blob([new Uint8Array(next.second.files.pdf.bytes)], { type: "application/pdf" })),
           name: next.second.files.pdf.name,
           fp: next.second.files.pdf.fingerprint,
         };
       }
-      if (next.second.files.svg) {
+      if (next.refusal === null && next.second.files.svg) {
         nextUrls.secondSvg = {
           url: URL.createObjectURL(new Blob([new Uint8Array(next.second.files.svg.bytes)], { type: "image/svg+xml" })),
           name: next.second.files.svg.name,
           fp: next.second.files.svg.fingerprint,
         };
       }
-      if (next.second.patternJson) {
+      if (next.refusal === null && next.second.patternJson) {
         nextUrls.secondJson = {
           url: URL.createObjectURL(new Blob([next.second.patternJson], { type: "application/json" })),
           name: "SUNDRESS_REDRAFT_pattern.json",
         };
       }
-      revokeUrls(urlsRef.current);
-      urlsRef.current = nextUrls;
-      setUrls(nextUrls);
-      setResult(next);
-      setAppliedKey(
-        requestKey(
-          next.request.cut,
-          next.request.chestCm,
-          next.request.waistCm,
-          next.request.reqBustEaseMm,
-          next.request.reqWaistEaseMm,
-        ),
-      );
-      setBusy(false);
+      setReply({ request, result: next, urls: nextUrls });
     };
-
-    worker.onerror = ev => {
-      setError(ev.message || "Redraft worker failed.");
-      setBusy(false);
-    };
-
-    // Initial checked redraft on the "Close (93.5 / 77.0 cm)" warning case.
-    dispatchRedraft({ cut: "dress", chestCm: 93.5, waistCm: 77.0, reqBustEaseMm: 40, reqWaistEaseMm: 60 });
-
+    worker.postMessage({ id: 1, ...request });
     return () => {
+      worker.onmessage = worker.onerror = null;
       worker.terminate();
-      workerRef.current = null;
-      revokeUrls(urlsRef.current);
-      urlsRef.current = {};
+      for (const item of Object.values(nextUrls)) URL.revokeObjectURL(item.url);
     };
-  }, [dispatchRedraft, revokeUrls]);
+  }, [request]);
+  const current = reply?.request === request ? reply : undefined;
+  return { result: current?.result, urls: current?.urls ?? {}, busy: Boolean(request && !current), error: current?.error };
+}
+
+export default function SundressRedraftLab() {
+  const [cut, setCut] = useState<CutKind>("dress");
+  const [chestCm, setChestCm] = useState(93.5);
+  const [waistCm, setWaistCm] = useState(77.0);
+  const [reqBustEaseMm, setReqBustEaseMm] = useState(40);
+  const [reqWaistEaseMm, setReqWaistEaseMm] = useState(60);
+  const [selectedPanel, setSelectedPanel] = useState<string>("bodice_front");
+  const [pinFirst, setPinFirst] = useState(true);
+  const [request, dispatchRedraft] = useState({ cut, chestCm, waistCm, reqBustEaseMm, reqWaistEaseMm });
+  const { result, urls, busy, error } = useSundressRedraft(request);
+  const isStale = !result || request.cut !== cut || request.chestCm !== chestCm || request.waistCm !== waistCm ||
+    request.reqBustEaseMm !== reqBustEaseMm || request.reqWaistEaseMm !== reqWaistEaseMm;
 
   const firstBust = result?.first.points.find(p => p.id === "bust");
   const firstWaist = result?.first.points.find(p => p.id === "waist");
@@ -538,7 +499,8 @@ export default function SundressRedraftLab() {
                   {error}
                 </p>
               )}
-              {!isStale && result && (
+              {!isStale && result?.refusal && <p className="sr-error-banner" role="alert">{result.refusal}</p>}
+              {!isStale && result?.refusal === null && (
                 <p className="sr-fresh-banner" role="status" data-stale="false">
                   {result.outlinesIdentical
                     ? "Unchanged request — second cut matches the fixed first draft with 0.0 mm shift."
@@ -696,12 +658,14 @@ export default function SundressRedraftLab() {
                 <p className="sr-export-meta" data-metric="export-fp">
                   {isStale
                     ? "Downloads locked until the updated request finishes checking."
-                    : `Seams ${result?.second.passedSeams}/${result?.second.totalSeams} PASS · ${result?.second.checks} · PDF #${urls.secondPdf?.fp ?? "—"}`}
+                    : `Seams passed ${result?.second.passedSeams}/${result?.second.totalSeams} · ${result?.second.checks} · PDF #${urls.secondPdf?.fp ?? "—"}`}
                 </p>
                 {isStale ? (
                   <p className="sr-dl-locked" data-download-locked="true">
                     Stale result — click <strong>Request checked second cut</strong> to generate fresh exports.
                   </p>
+                ) : result?.refusal !== null ? (
+                  <p className="sr-dl-locked" data-download-locked="true">Second cut withheld. Review the failed checks above.</p>
                 ) : (
                   <div className="sr-dl-row">
                     {urls.secondPdf && (

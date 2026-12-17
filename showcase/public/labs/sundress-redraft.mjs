@@ -123,6 +123,8 @@ function readRound(round) {
     const points = page.validation?.points ?? [];
     return {
       status: page.basis?.flat ?? "UNKNOWN",
+      truing: page.validation?.truing ?? [],
+      worst: page.validation?.worst ?? [],
       points,
       seams,
       passedSeams: seams.filter(s => s.status === "PASS").length,
@@ -337,6 +339,16 @@ export function runSundressRedraft(
         ops.push({ op: "move", piece, vertex: "ur", dx: db, dy: 0 });
         ops.push({ op: "move", piece, vertex: "bl", dx: -db, dy: 0 });
         ops.push({ op: "move", piece, vertex: "ul", dx: -db, dy: 0 });
+        // The underarm tangent must travel with its endpoint. Moving the endpoint
+        // already moves a chord-relative handle by ((1-t)db, -h·db) on the right
+        // and (-t·db, -h·db) on the left. Apply only the remaining displacement.
+        const panel = baseObj.pieces.find(p => p.id === piece);
+        for (const [edge, control] of [["arm_R", 0], ["arm_L", 1]]) {
+          const curve = panel.edges.find(e => e.id === edge)?.curve;
+          if (curve?.type !== "cubic") throw new Error(`Expected a cubic armhole at ${piece}/${edge}.`);
+          const [t, h] = curve.c[control];
+          ops.push({ op: "move-control", piece, edge, control, dx: (t - control) * db, dy: h * db });
+        }
       }
       if (Math.abs(dw) >= 1e-6) {
         ops.push({ op: "move", piece, vertex: "wr", dx: dw, dy: 0 });
@@ -368,6 +380,15 @@ export function runSundressRedraft(
   const second = readRound(
     ftx.run(JSON.stringify({ body, pattern: secondObj, fit_spec: fitSpec }), TODAY, CREATED),
   );
+  // Valid PDF bytes and matching seam lengths alone can still leave a kink at a joined edge.
+  let refusal = null;
+  if (second.status !== "CONVERGED" || second.passedSeams !== 8 || second.totalSeams !== 8 ||
+      !["bust", "waist"].every(id => second.points.some(p => p.id === id && p.status === "IN_BAND"))) {
+    refusal = second.worst.join(" · ") || `Flat validation returned ${second.status}. Review the pattern before cutting.`;
+  } else if (!second.checks?.startsWith("PASS:") || !second.patternJson ||
+             !second.files.pdf?.byteLength || !second.files.svg?.byteLength) {
+    refusal = "The second cut did not produce a complete set of checked files.";
+  }
 
   const firstObjResolved = JSON.parse(first.patternJson ?? basePatternJson);
   const secondObjResolved = JSON.parse(second.patternJson ?? JSON.stringify(secondObj));
@@ -397,6 +418,7 @@ export function runSundressRedraft(
 
   return {
     request: { cut, chestCm: chest, waistCm: waist, reqBustEaseMm: reqBust, reqWaistEaseMm: reqWaist },
+    refusal,
     fitSpec,
     gatherRatio,
     unchanged,
