@@ -25,6 +25,63 @@ after(async () => {
   await browser?.close();
 });
 
+test("the WebGL sundress keeps the chosen figure through replay, a cut change and a fitting", async t => {
+  const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 390, height: 844 },
+    userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
+  t.after(() => page.close());
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", msg => {
+    if (msg.type() === "error" || msg.text().includes("plain sundress figure")) errors.push(msg.text());
+  });
+  await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+  await page.goto(new URL("/live/?garment=sundress", site).href);
+  await page.locator('.live-fallback a[href$="#try-on"]').click();
+  const board = page.locator("#try-on"), stage = page.locator(".sd-board"), sit = page.locator("#sitting");
+  const finish = (root, name) => root.getByRole("group", { name: "Figure finish" }).getByRole("button", { name, exact: true });
+  const shown = name => board.locator(`canvas[data-ready][data-finish="${name}"]`).waitFor();
+  await shown("Warm");
+  const canvas = await board.locator("canvas").elementHandle();
+  const replay = board.getByRole("slider", { name: "Sewing replay frame" });
+  assert.equal(await replay.inputValue(), await replay.getAttribute("max"));
+  await replay.press("Home");
+  await shown("Linen");
+  await finish(board, "Warm").click();
+  await shown("Warm");
+  await finish(board, "Deep").click();
+  await shown("Deep");
+  assert.equal(await canvas.evaluate(el => el.isConnected), true);
+  assert.equal(await replay.inputValue(), await replay.getAttribute("max"));
+  await page.getByRole("group", { name: "Skirt waist cut" }).getByRole("button", { name: /Lightly eased/ }).click();
+  await board.getByRole("group", { name: "Cloth the dress was sewn in" }).getByRole("button", { name: "Silk" }).click();
+  await board.locator('canvas[data-ready="silk"][data-finish="Deep"]').waitFor();
+  await stage.locator('canvas[data-finish="Deep"]').waitFor();
+  await sit.locator('canvas[data-ready="light-silk"][data-finish="Deep"]').waitFor();
+  const step = sit.getByRole("slider", { name: "Recorded step" });
+  const seated = await step.inputValue();
+  assert.ok(Number(seated) > 0);
+  const readings = page.locator(".sd-table");
+  const before = await readings.innerText();
+  await finish(stage, "Light").click();
+  await stage.locator('canvas[data-finish="Light"]').waitFor();
+  await shown("Light");
+  await sit.locator('canvas[data-finish="Light"]').waitFor();
+  assert.equal(await step.inputValue(), seated);
+  await step.press("End");
+  await sit.locator(`canvas[data-finish="Light"][data-frame="${await step.getAttribute("max")}"]`).waitFor();
+  assert.equal(await readings.innerText(), before);
+  await page.getByRole("button", { name: "Raised", exact: true }).click();
+  await finish(stage, "Linen").click();
+  await stage.locator('canvas[data-finish="Linen"]').waitFor();
+  await sit.getByRole("group", { name: "Cloth the sitting dress is sewn in" }).getByRole("button", { name: "Denim" }).click();
+  await board.locator('canvas[data-ready="denim"]').waitFor();
+  await board.getByRole("button", { name: "Solver default" }).click();
+  await sit.locator('canvas[data-ready="light-shirting"]').waitFor();
+  assert.match(await sit.innerText(), /no sitting recording/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+});
+
 function packedFixture(source) {
   const prefix = new URL(`../public/exhibits/${source}`, import.meta.url);
   const meta = JSON.parse(readFileSync(new URL(`${prefix.href}.json`), "utf8"));

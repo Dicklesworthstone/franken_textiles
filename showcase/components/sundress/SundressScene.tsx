@@ -8,10 +8,12 @@ import { buildDress } from "./model";
 import { registerDress } from "./registration";
 import { loadSundressBody } from "../fittedBody";
 import { formMaterial } from "../atelier3d/studio";
+import { skinColours, type Finish } from "../doll/figure";
+import { styleFigure } from "./styling";
 import { initial, type Arm, type Form, type Readings } from "./form";
 
 export type View = "Full length" | "Bodice" | "Side seam";
-type Props = {form:Form;view:View;onArm:(arm:Arm,angle:number)=>void;onError:()=>void;onReadings:(v:Readings)=>void};
+type Props = {form:Form;finish:Finish;view:View;onArm:(arm:Arm,angle:number)=>void;onError:()=>void;onReadings:(v:Readings)=>void};
 declare global {
   interface Window { ftxDressFrame?: (form:Form, yaw:number, zoom?: number,targetY?:number,portrait?:boolean)=>Readings }
 }
@@ -32,11 +34,11 @@ function heightRuler() {
   plaque.position.set(-54,95.04,-14);return plaque;
 }
 
-export default function SundressScene({form,view,onArm,onError,onReadings}:Props){
+export default function SundressScene({form,finish,view,onArm,onError,onReadings}:Props){
   const host=useRef<HTMLDivElement>(null);
   const [native,setNative]=useState<Awaited<ReturnType<typeof loadSundressBody>>|null>(null);
-  const latest=useRef({form,view,onArm,onError,onReadings}),redraw=useRef<(()=>void)|null>(null);
-  useEffect(()=>{latest.current={form,view,onArm,onError,onReadings};redraw.current?.();},[form,view,onArm,onError,onReadings]);
+  const latest=useRef({form,finish,view,onArm,onError,onReadings}),redraw=useRef<(()=>void)|null>(null);
+  useEffect(()=>{latest.current={form,finish,view,onArm,onError,onReadings};redraw.current?.();},[form,finish,view,onArm,onError,onReadings]);
   useEffect(()=>{
     let alive=true;
     loadSundressBody().then(body=>{
@@ -67,15 +69,27 @@ export default function SundressScene({form,view,onArm,onError,onReadings}:Props
     Object.assign(light.shadow.camera,{left:-120,right:120,top:135,bottom:-135,near:.1,far:650});light.shadow.camera.updateProjectionMatrix();
     light.shadow.bias=-.00012;light.shadow.normalBias=.05;light.shadow.radius=3.5;scene.add(light,light.target);
     const rim=new T.DirectionalLight(0xffdbb4,1.65);rim.position.set(100,170,-165);scene.add(rim);
-    // The figure is a tailor's form in the fitted body's own shape. Skin, a face and hair are not part of the
-    // body model, so none are drawn.
     // This scene is in centimetres.
-    const form=formMaterial(undefined,{scale:100}),body=new T.Mesh(native.geometry,[form,form]);
+    const form=formMaterial(undefined,{scale:100}),linen=[form,form];
+    const body=new T.Mesh<T.BufferGeometry,T.Material[]>(native.geometry,linen);
+    let styled:ReturnType<typeof styleFigure>|undefined;
     body.castShadow=body.receiveShadow=true;
     const garment=buildDress(),wrap=registerDress(garment,native.geometry,native.armAt);
     const ruler=heightRuler();scene.add(body,garment,ruler);
     function fit(params:Form):Readings{
       const {landmarks,height,bust,waist,weight}=native!.apply(params);
+      const {finish}=latest.current;
+      if(finish!=="Linen"){
+        if(!styled){
+          styled=styleFigure(native!.geometry,landmarks,null);
+          scene.add(styled.head);
+        }
+        styled.materials[0].color.set(skinColours[finish]);
+        styled.apply(landmarks);
+        body.material=styled.materials;
+      }else body.material=linen;
+      if(styled)styled.head.visible=finish!=="Linen";
+      el.dataset.finish=finish;
       return {height,bust,waist,weight,hem:wrap(landmarks)};
     }
     const plinth=new T.Mesh(new T.CylinderGeometry(32,33.25,2.25,80),new T.MeshStandardMaterial({color:0xb7a99a,roughness:.91}));
@@ -154,7 +168,7 @@ export default function SundressScene({form,view,onArm,onError,onReadings}:Props
       look.dispose();controls.removeEventListener("change",paint);controls.dispose();
       el.removeEventListener("pointerdown",down,true);el.removeEventListener("pointermove",move);el.removeEventListener("pointerup",up);el.removeEventListener("pointercancel",up);el.removeEventListener("lostpointercapture",up);
       el.removeEventListener("keydown",key);el.removeEventListener("webglcontextlost",lost);
-      const resources=new Set<T.BufferGeometry|T.Material|T.Texture>();
+      const resources=new Set<T.BufferGeometry|T.Material|T.Texture>([form,...(styled?.materials??[])]);
       scene.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.LineSegments){resources.add(o.geometry);for(const m of [o.material].flat()){resources.add(m);if(m.map)resources.add(m.map);}}});
       resources.forEach(r=>r.dispose());light.shadow.dispose();renderer.dispose();renderer.forceContextLoss();el.remove();
     };

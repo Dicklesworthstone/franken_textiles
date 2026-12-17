@@ -7,7 +7,10 @@ import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atel
 import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
 import type { DrapeLook } from "../atelier3d/SolverDrape";
-import { posed, readForm, toThree, type Form } from "../doll/form";
+import { posed, readForm, recordedSundress, skinMaterial, toThree, type Form } from "../doll/form";
+import { skinColours, type Finish } from "../doll/figure";
+import { insetDisplayForm } from "../atelier3d/cloth";
+import { dressDetails } from "./styling";
 
 // A sundress drape sitting down and standing up again on the whole reference form, replayed from a recorded solver
 // trajectory. The published drape's last solver state was resumed in the browser engine on the posable form, then
@@ -44,8 +47,9 @@ export type SitView = keyof typeof VIEWS;
 export const SIT_VIEWS = Object.keys(VIEWS) as SitView[];
 
 /** The recorded sit of one cloth. `onFrame` reports the frame on show; `segment` plays a stretch of frames. */
-export default function SitStage({ stem, recording, look, view, segment, label, onFrame, onFailure }: {
+export default function SitStage({ stem, recording, look, view, segment, label, finish, onFrame, onFailure }: {
   stem: string; recording: SitRecording; look: DrapeLook; view: SitView;
+  finish: Finish;
   /** Play from frame `from` to `to` at the cloth's own pace (one frame per 0.05 s); a new object restarts it. */
   segment: { from: number; to: number } | { at: number } | null;
   /** The canvas's accessible name. */
@@ -53,10 +57,10 @@ export default function SitStage({ stem, recording, look, view, segment, label, 
   onFrame: (frame: number) => void; onFailure: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const apply = useRef<{ show(frame: number): void; turn(view: SitView): void } | null>(null);
+  const apply = useRef<{ show(frame: number): void; turn(view: SitView): void; refresh(): void } | null>(null);
   const callbacks = useRef({ onFrame, onFailure });
-  const latest = useRef({ view, segment, label });
-  useEffect(() => { callbacks.current = { onFrame, onFailure }; latest.current = { view, segment, label }; });
+  const latest = useRef({ view, segment, label, finish });
+  useEffect(() => { callbacks.current = { onFrame, onFailure }; latest.current = { view, segment, label, finish }; });
 
   useEffect(() => {
     const surface = host.current!, abort = new AbortController(), { signal } = abort;
@@ -132,17 +136,40 @@ export default function SitStage({ stem, recording, look, view, segment, label, 
       studio.frame(centre, size.length() / 2);
 
       const cloth3 = new Float32Array(n * 3);
+      let full: ReturnType<typeof recordedSundress> | undefined;
+      let human: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial> | undefined;
+      let details: ReturnType<typeof dressDetails> | undefined;
       let shown = -1;
       const show = (frame: number) => {
         const f = Math.max(0, Math.min(frameCount - 1, Math.round(frame)));
-        if (f === shown) return;
-        toThree(posed(form, recording.baseArmDeg, recording.baseArmDeg, extra(f)), body.getAttribute("position").array as Float32Array);
+        const finish = latest.current.finish;
+        if (f === shown && el.dataset.finish === finish) return;
+        const raw = posed(form, recording.baseArmDeg, recording.baseArmDeg, extra(f));
+        toThree(raw, body.getAttribute("position").array as Float32Array);
         body.getAttribute("position").needsUpdate = true; body.computeVertexNormals();
-        garment.update(toThree(frames.subarray(f * n * 3, (f + 1) * n * 3), cloth3));
+        figure.visible = finish === "Linen";
+        if (finish !== "Linen") {
+          full ??= recordedSundress(form.base, form.triangles);
+          // Linen is inset in its vertex shader. Use the same inset on the
+          // freshly posed, hidden mesh for the skin under the dress.
+          full.pose(raw, insetDisplayForm(body, .0025).points);
+          if (!human) {
+            human = new T.Mesh(full.geometry, skinMaterial());
+            human.castShadow = human.receiveShadow = true;
+            scene.add(human);
+            details = dressDetails(human, draw);
+            disposables.push(human.geometry, human.material, details);
+          }
+          details?.pose();
+          human.material.color.set(skinColours[finish]);
+        }
+        if (human) human.visible = !figure.visible;
+        el.dataset.finish = finish;
+        if (f !== shown) garment.update(toThree(frames.subarray(f * n * 3, (f + 1) * n * 3), cloth3));
         studio.key.shadow.needsUpdate = true; shown = f; el.dataset.frame = String(f);
         draw(); callbacks.current.onFrame(f);
       };
-      apply.current = { show, turn };
+      apply.current = { show, turn, refresh: () => show(shown) };
       el.dataset.ready = stem;
       const segment = latest.current.segment;
       show(segment && "at" in segment ? segment.at : 0); turn(latest.current.view);
@@ -158,6 +185,7 @@ export default function SitStage({ stem, recording, look, view, segment, label, 
   }, [stem, recording, look]);
 
   useEffect(() => { apply.current?.turn(view); }, [view]);
+  useEffect(() => { apply.current?.refresh(); }, [finish]);
 
   // A segment plays at the cloth's own pace: each recorded step is 0.05 s of cloth time.
   useEffect(() => {

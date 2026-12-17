@@ -13,6 +13,9 @@ import { makeTrim, pelisseTies, type RecordedTrim } from "./trim";
 import { insetDisplayForm } from "./cloth";
 import { portraitPose, wardrobeInset } from "./portrait";
 import { MATERIALS } from "../doll/materials";
+import { recordedSundress, skinMaterial } from "../doll/form";
+import { skinColours, type Finish } from "../doll/figure";
+import { dressDetails } from "../sundress/styling";
 import { useCoveredDepth, type Fabric } from "./weave";
 import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
 import "./solver-drape.css";
@@ -51,6 +54,8 @@ export interface SolverDrapeProps {
   /** With `headless`: keep the head but smooth it into a plain mannequin head with no face (for a figure that
    *  wears a hat or helmet), instead of ending the form at the neck. */
   head?: "smooth";
+  /** Only for the adult standing sundress. A new selection returns to the dressed frame. */
+  sundressFigure?: { finish: Finish };
   /** Modelled, not draped, pieces worn with the outfit (hats, helmets, belts, boots, braid ornaments, fur): a
    *  `ftx-outfit-accessories/1` file built from the settled drape (scripts/outfit-accessories.py), shown on the
    *  settled garment only. */
@@ -443,7 +448,9 @@ export default function SolverDrape(props: SolverDrapeProps) {
     const view = props.views[props.view.preset];
     // A queued playback tick can still arrive after a switch to Portrait.
     // Keep the display pinned to the endpoint until playback takes ownership.
-    const finish = info && (props.portrait || (selected && (view?.headwear || view?.footwear || view?.cuffPanel)));
+    const pickedFigure = props.sundressFigure && props.sundressFigure !== latest.current.sundressFigure;
+    if (pickedFigure) offered.current = true;
+    const finish = info && (props.portrait || pickedFigure || (selected && (view?.headwear || view?.footwear || view?.cuffPanel)));
     const index = finish ? info.frames - 1 : frame;
     latest.current = { ...props, frame: index, tinted };
     if (finish && (playing || frame !== index)) { play(false); setFrame(index); }
@@ -889,13 +896,38 @@ export default function SolverDrape(props: SolverDrapeProps) {
       let stance: string | undefined;
       if (headEgg) insetDisplayForm(headEgg, FORM_INSET);
       let shownTint: boolean | undefined;
+      let shownFinish: Finish = "Linen";
+      let human: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial> | undefined;
       function change() {
         const next = latest.current, look = next.looks[next.look];
         const index = Math.max(0, Math.min(frameCount - 1, Math.round(next.frame < 0 ? frameCount - 1 : next.frame)));
         // Loading the sheet and updating playback controls do not alter the
         // 3D scene. A new view object still resets a manually steered camera.
         const portrait = index === hung ? next.portrait : undefined;
-        if (index === shownFrame && portrait === stance && next.look === shownLook && next.view === shownView && next.tinted === shownTint) return;
+        const finish = index === hung ? next.sundressFigure?.finish ?? "Linen" : "Linen";
+        if (index === shownFrame && portrait === stance && next.look === shownLook && next.view === shownView && next.tinted === shownTint && finish === shownFinish) return;
+        if (finish !== shownFinish) {
+          if (finish !== "Linen") {
+            if (!human) {
+              const full = recordedSundress(bodyXYZ, bodyIndex);
+              full.pose(bodyXYZ, surface.points);
+              human = new T.Mesh(full.geometry, skinMaterial());
+              human.castShadow = human.receiveShadow = true;
+              mount.add(human);
+              disposables.push(human.geometry, human.material);
+              disposables.push(dressDetails(human, () => {
+                studio.key.shadow.needsUpdate = true;
+                draw();
+              }));
+            }
+            human.material.color.set(skinColours[finish]);
+          }
+          figure.visible = finish === "Linen";
+          if (human) human.visible = !figure.visible;
+          shownFinish = finish;
+          studio.key.shadow.needsUpdate = true;
+        }
+        if (next.sundressFigure) el.dataset.finish = finish;
         shownTint = next.tinted;
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }

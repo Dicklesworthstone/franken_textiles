@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import type { SitRecording, SitView } from "./SitStage";
-import { cuts, looks, lookOf, type DressCut } from "./SundressSewn";
+import { cuts, FigureFinishes, looks, lookOf, type DressCut, type DressChoice } from "./SundressSewn";
 import { MATERIALS } from "../doll/materials";
 import dressShirting from "../../public/exhibits/sundress/sit/dress-shirting.json";
 import dressLeather from "../../public/exhibits/sundress/sit/dress-leather.json";
@@ -44,13 +44,12 @@ function phase(r: SitRecording, frame: number) {
   return sit > 0 ? `Standing up · hips and knees at ${sit}°` : "Standing · the cloth settles";
 }
 
-export default function SundressSit({ cut: pageCut, setCut }: { cut: DressCut; setCut: (cut: DressCut) => void }) {
+export default function SundressSit({ cut: pageCut, setCut, figure, tryOn, cloth: chosen, setCloth }: DressChoice) {
   // The page's cut, or a recorded one when the page's cut has no recording.
   const cut = CUTS.includes(pageCut) ? pageCut : CUTS[0];
   const cloths = clothsOf(cut);
-  const [chosen, setChosen] = useState(cloths[0]);
-  // A cloth this cut was not recorded in shows the cut's lightest one.
-  const cloth = cloths.includes(chosen) ? chosen : cloths[0];
+  // Match the standing stage's fallback on a cut change.
+  const cloth = chosen && cloths.includes(chosen) ? chosen : "shirting";
   const stem = `${cut}-${cloth}`, r = recordings[stem], seated = r.walks[0].steps, last = r.frames.length - 1;
   const [segment, setSegment] = useState<Segment>({ at: 0 });
   const [frame, setFrame] = useState(0);
@@ -80,9 +79,10 @@ export default function SundressSit({ cut: pageCut, setCut }: { cut: DressCut; s
   const sit = r.walks[0], stand = r.walks[1];
   return <section className="sd-sewn sd-sit" id="sitting" aria-labelledby="sit-title">
     <div className="sd-sewn-board">
+      {!failed && <FigureFinishes figure={figure} tryOn={tryOn}/>}
       <div className="sd-sewn-stage" ref={stage}>
         {failed ? <p className="sd-sewn-failed" role="status">3D unavailable: the recording could not be drawn here.</p> :
-          <Stage stem={stem} recording={r} look={looks[lookOf(cloth)]} view={view} segment={segment}
+          <Stage stem={stem} recording={r} look={looks[lookOf(cloth)]} view={view} segment={segment} finish={figure?.finish ?? "Linen"}
             label={`The sundress, ${cuts[cut].name.toLowerCase()}, in ${material.name.toLowerCase()}, sitting down and standing up on the reference form, replayed from the solver's recorded steps`}
             onFrame={setFrame} onFailure={() => setFailed(true)} />}
         <p className="sd-sit-readout" aria-live="polite">{phase(r, Math.min(frame, last))}</p>
@@ -99,16 +99,18 @@ export default function SundressSit({ cut: pageCut, setCut }: { cut: DressCut; s
           onClick={() => setCut(id)}>{cuts[id].name}</button>)}</div>
       <div className="sd-cloths" role="group" aria-label="Cloth the sitting dress is sewn in">{cloths.map(id =>
         <button type="button" key={id} aria-pressed={cloth === id} disabled={failed}
-          onClick={() => setChosen(id)}>{MATERIALS.find(m => m.id === id)!.name}</button>)}</div>
+          onClick={() => setCloth(id)}>{MATERIALS.find(m => m.id === id)!.name}</button>)}</div>
       <div className="sd-viewbar"><div>{VIEWS.map(v => <button type="button" key={v} aria-pressed={view === v} disabled={failed} onClick={() => setView(v)}>{v}</button>)}</div>
         <p>Drag to turn · scroll to zoom · right-drag to move</p></div>
     </div>
     <div className="sd-sewn-text">
       <p className="kicker">Recorded solver steps</p>
       <h3 id="sit-title">Sitting down · {cuts[cut].name.toLowerCase()} · {material.name.toLowerCase()}</h3>
-      <p>The dress from the stage above, in the same cut and cloth, starts exactly where its drape settled, and the form
-        sits: hips and knees bend from 0° to 45° at {r.speedDegS}° a second, hold while the cloth settles, then stand up
-        again. Each frame is one solver step of {r.stepSeconds * 1000} ms; change the cloth to see the same motion in another.</p>
+      <p>{chosen === "unsourced"
+        ? "The solver default has no sitting recording. This comparison uses cotton shirting in the same cut."
+        : "The recording starts with the settled dress in the same cut and cloth as the standing view."}{" "}
+        The hips and knees bend from 0° to 45° at {r.speedDegS}° a second, hold while the cloth settles, then straighten
+        again. Each frame is one solver step of {r.stepSeconds * 1000} ms.</p>
       <p>Every frame is the browser engine’s own solver step, recorded and replayed here at the cloth’s pace. For a live
         solve, the posing room moves a lighter jacket as you pose it.</p>
       <dl className="sd-readings">

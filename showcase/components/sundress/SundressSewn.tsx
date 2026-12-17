@@ -35,6 +35,7 @@ import lightDenim from "../../public/exhibits/sundress/light-denim-summary.json"
 import lightDenimSection from "../../public/exhibits/sundress/light-denim-section.json";
 import lightDenimPattern from "../../public/exhibits/sundress/light-denim-pattern.json";
 import { MATERIALS } from "../doll/materials";
+import { finishes, skinColours, type Finish } from "../doll/figure";
 import TorsoSlice from "../construction/TorsoSlice";
 import { ConstructionMotion } from "../construction/ConstructionStudy";
 import MuslinTrial from "./MuslinTrial";
@@ -119,14 +120,27 @@ export function frontSkirt(pattern: Pick<typeof gatheredPattern, "pieces">) {
 type WaistSeam = { ratio?: number; gather_relief_mm?: number; gather_compression?: number };
 
 export type DressCut = (typeof cutIds)[number];
-export default function SundressSewn({cut,setCut}:{cut:DressCut;setCut:(cut:DressCut)=>void}) {
+type FigureChoice = { figure?: { finish: Finish }; tryOn: (finish: Finish) => void };
+export type DressChoice = FigureChoice & {
+  cut: DressCut; setCut: (cut: DressCut) => void;
+  cloth?: string; setCloth: (id: string) => void;
+};
+export function FigureFinishes({figure,tryOn}: FigureChoice) {
+  return <div className="sd-cloths sd-finishes" role="group" aria-label="Figure finish">
+    <span>Try on</span>
+    {finishes.map(finish => <button type="button" key={finish} aria-pressed={(figure?.finish ?? "Linen") === finish}
+      onClick={() => tryOn(finish)}>
+      <i aria-hidden="true" style={{ backgroundColor: finish === "Linen" ? "#e3dac5" : skinColours[finish] }} />{finish}
+    </button>)}
+  </div>;
+}
+export default function SundressSewn({cut,setCut,figure,tryOn,cloth,setCloth}:DressChoice) {
   const [view, setView] = useState<{ preset: (typeof cameras)[number] }>({ preset: "Full length" });
   const [failedStem, setFailedStem] = useState<string | null>(null);
-  const [cloth, setCloth] = useState("shirting");
   // After a visitor picks a cloth, each drape opens settled, so cloths compare at a click (Play replays the making).
-  const [picked, setPicked] = useState(false);
+  const picked = !!cloth || !!figure;
   // A cloth this cut was not draped in shows the shirting.
-  const shown = draped[cut][cloth] ? cloth : "shirting";
+  const shown = cloth && draped[cut][cloth] ? cloth : "shirting";
   const {report: drape, section, stem, pattern} = draped[cut][shown]!;
   const {pdf} = cuts[cut];
   const material = MATERIALS.find(m => m.id === shown);
@@ -156,14 +170,15 @@ export default function SundressSewn({cut,setCut}:{cut:DressCut;setCut:(cut:Dres
           <span><strong>{cuts[id].name}</strong><small>{waist} → 390 mm</small></span></button>;
       })}</div>
     </div>
-    <div className="sd-sewn-board">
+    <div className="sd-sewn-board" id="try-on">
+      {failedStem !== stem && <FigureFinishes figure={figure} tryOn={tryOn}/>}
       {failedStem === stem ? <ConstructionMotion key={cut} garment={cut === "light" ? "eased" : "sundress"}/> :
       <Making key={stem} source={source} recording={drape} looks={looks} look={lookOf(shown)} views={views} view={view} opensFinished={picked} className="sd-making" onFailure={()=>setFailedStem(stem)}
-        captureHook="ftxDressFrameDrape" pieceName={panel => pieces[panel] ?? panel}
+        sundressFigure={figure} captureHook="ftxDressFrameDrape" pieceName={panel => pieces[panel] ?? panel}
         label="The garden sundress from flat pattern to sewn dress, made by the cloth solver on the reference form. Drag or use arrow keys to turn, and plus or minus to zoom.">
         <div className="sd-stage-caption"><i /> Fitted Anny body <span>·</span> solver drape</div></Making>}
       <div className="sd-cloths" role="group" aria-label="Cloth the dress was sewn in">{clothIds.map(id =>
-        <button type="button" key={id} aria-pressed={shown === id} disabled={!draped[cut][id]} onClick={() => { setCloth(id); setPicked(true); }}
+        <button type="button" key={id} aria-pressed={shown === id} disabled={!draped[cut][id]} onClick={() => setCloth(id)}
           title={draped[cut][id] ? undefined : "Not draped in this cut"}>{id === UNSOURCED ? "Solver default" : MATERIALS.find(m => m.id === id)!.name}</button>)}</div>
       <div className="sd-viewbar">{failedStem === stem ? <><p role="status">Recorded construction · 3D unavailable</p>
         <button type="button" onClick={()=>setFailedStem(null)}>Retry 3D</button></> : <><div>{cameras.map(preset =>
@@ -171,7 +186,7 @@ export default function SundressSewn({cut,setCut}:{cut:DressCut;setCut:(cut:Dres
         <p>Drag to turn · scroll to zoom · right-drag to move</p></>}</div>
     </div>
     <div className="sd-sewn-text"><p className="kicker">From flat pattern to sewn dress</p><h3>{cuts[cut].name} · {shown === UNSOURCED ? "solver default cloth" : material!.name.toLowerCase()}</h3>
-      <p>Follow the shoulders, side seams and waist as the solver joins the four pieces. Use <b>Waist profile</b> to inspect the folds from the side.</p>
+      <p>Choose a figure finish to see the sewn dress. Skin, eyes and hair are illustrative. The making plays on the linen form. Use <b>Waist profile</b> to inspect the folds from the side.</p>
       <p className="sd-cloth-says">{clothSays[shown]}{material && " Same cut, same form, same solver settings for every measured cloth, each sewn and settled natively; the notes below give each drape’s numbers."}</p>
       <a href={pdf} download>Full-size A4 pattern for this cut ↓</a>
       <dl className="sd-readings">

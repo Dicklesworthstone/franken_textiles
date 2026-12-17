@@ -24,7 +24,7 @@ const noiseFunctions = `
   }
 `;
 
-export function applyNativeSkin(material:MeshStandardMaterial, garment:"hussar"|"sundress") {
+export function applyNativeSkin(material:MeshStandardMaterial, garment:"hussar"|"sundress", unitsPerCm = 1) {
   const inherited=material.onBeforeCompile;
   const originalKey=material.customProgramCacheKey();
   material.onBeforeCompile=function(shader,renderer) {
@@ -67,14 +67,14 @@ export function applyNativeSkin(material:MeshStandardMaterial, garment:"hussar"|
         vec3 alongX=dFdx(-vViewPosition),alongY=dFdy(-vViewPosition);
         vec3 acrossX=cross(alongY,normal),acrossY=cross(normal,alongX);
         float normDet=dot(alongX,acrossX);
-        float relief=((ridge-.5)*.0017-pore*.003)*(1.-nailZone*.85);
+        float relief=((ridge-.5)*.0017-pore*.003)*(1.-nailZone*.85)*${unitsPerCm.toFixed(4)};
         normal=normalize(abs(normDet)*normal-sign(normDet)*(dFdx(relief)*acrossX+dFdy(relief)*acrossY));`)
       .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
         float grazing=pow(1.-max(0.,dot(geometryViewDir,normal)),2.);
         float thinSkin=earZone*.19+lidZone*.10+lipZone*.075+.028*surfaceDetails.a;
         reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.76,.18,.09)*grazing*thinSkin;`);
   };
-  material.customProgramCacheKey=()=>originalKey+"-mpfb-surface-"+garment;
+  material.customProgramCacheKey=()=>originalKey+"-mpfb-surface-"+garment+"-"+unitsPerCm;
   material.needsUpdate=true;
 }
 

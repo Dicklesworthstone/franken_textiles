@@ -31,11 +31,7 @@ export function toThree(source: ArrayLike<number>, target: Float32Array = new Fl
  * Bind the blend in the rest pose so lifting an arm never changes it. */
 export function fullFigure(display: { base: Float32Array; tris: Uint32Array; k: number; bones: Uint32Array; weights: Float32Array },
   bones: readonly { name: string }[], neckCut: number) {
-  const geometry = new THREE.BufferGeometry();
-  const xyz = new Float32Array(display.base.length);
-  const points = new THREE.BufferAttribute(xyz, 3);
-  const colour = new Float32Array(xyz.length), detail = new Float32Array(points.count);
-  for (let v = 0; v < points.count; v++) {
+  return figureSurface(display.base, display.tris, neckCut, v => {
     let hand = 0, tip = 0;
     for (let j = v * display.k; j < (v + 1) * display.k; j++) {
       if (!display.weights[j]) continue;
@@ -43,13 +39,42 @@ export function fullFigure(display: { base: Float32Array; tris: Uint32Array; k: 
       if (/^(wrist|finger|metacarpal)/.test(name)) hand += display.weights[j];
       if (/^finger\d-3/.test(name)) tip += display.weights[j];
     }
-    const head = THREE.MathUtils.smoothstep(display.base[3*v+2], neckCut - .035, neckCut);
+    return { hand, tip };
+  });
+}
+
+/** The standing and seated sundress recordings share one adult rest mesh. There are
+ * no bone weights in a replay. In this pose the hands hang outside the hips,
+ * so blend from the wrist to the palm without downloading the live rig. */
+export function recordedSundress(base: Float32Array, tris: Uint32Array) {
+  // The reference form's side neck point plus 30 mm, in solver coordinates.
+  return figureSurface(base, tris, .579, v => {
+    const out = THREE.MathUtils.smoothstep(Math.abs(base[3*v]), .30, .35);
+    const down = -base[3*v+2];
+    return { hand: out * THREE.MathUtils.smoothstep(down, -.025, .055),
+      tip: out * THREE.MathUtils.smoothstep(down, .13, .21) };
+  });
+}
+
+export function skinMaterial() {
+  return new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .56, specularIntensity: .38 });
+}
+
+function figureSurface(base: Float32Array, tris: Uint32Array, neckCut: number,
+  weights: (v: number) => { hand: number; tip: number }) {
+  const geometry = new THREE.BufferGeometry();
+  const xyz = new Float32Array(base.length);
+  const points = new THREE.BufferAttribute(xyz, 3);
+  const colour = new Float32Array(xyz.length), detail = new Float32Array(points.count);
+  for (let v = 0; v < points.count; v++) {
+    const { hand, tip } = weights(v);
+    const head = THREE.MathUtils.smoothstep(base[3*v+2], neckCut - .035, neckCut);
     detail[v] = Math.max(head, Math.min(1, hand));
     colour.set([1, 1 - .06 * hand - .1 * tip, 1 - .08 * hand - .1 * tip], v * 3);
   }
   geometry.setAttribute("position", points);
   geometry.setAttribute("color", new THREE.BufferAttribute(colour, 3));
-  geometry.setIndex(new THREE.BufferAttribute(display.tris, 1));
+  geometry.setIndex(new THREE.BufferAttribute(tris, 1));
   function pose(skin: Float32Array, inset: Float32Array) {
     // Raw skinned rows are z-up. The inset form is y-up and may include an appended neck ring.
     toThree(skin, xyz);

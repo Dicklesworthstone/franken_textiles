@@ -13,7 +13,9 @@ import { dolmanCuffs } from "../hussar/cuff";
 import { extendFormNeck, insetDisplayForm, type FormSurface } from "../atelier3d/cloth";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import { fabrics, useCoveredDepth, type Fabric } from "../atelier3d/weave";
-import { fullFigure, toThree } from "../doll/form";
+import { fullFigure, skinMaterial, toThree } from "../doll/form";
+import { skinColours, type Finish } from "../doll/figure";
+import { dressDetails } from "../sundress/styling";
 import { LivePlayback } from "./playback";
 
 const FORM_INSET = 0.0025;
@@ -71,8 +73,6 @@ interface EngineModule {
 interface RigModule { skin(surface: RigSurface, transforms: Affine[]): Float32Array }
 
 export type LiveCloth = { id: string; name: string; header: string; data: string };
-const skinColours = { Light: "#efc3a9", Warm: "#be825e", Deep: "#704434" };
-type Finish = "Linen" | keyof typeof skinColours;
 export type LiveStatus = {
   phase: "checking" | "loading" | "live" | "unsupported" | "failed";
   finish?: Finish;
@@ -722,7 +722,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         // The GPU and production solver keep their original contact surface.
         const { geometry: surface, pose } = fullFigure(display, engine.rig.bones, neckCut);
         figureSurface = { points: surface.attributes.position.array as Float32Array, triangles: display.tris };
-        const skin = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .56, specularIntensity: .38 });
+        const skin = skinMaterial();
         useCoveredDepth(skin);
         figure = new THREE.Mesh(surface, skin);
         figure.castShadow = figure.receiveShadow = true;
@@ -730,9 +730,15 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         scene.add(figure);
         disposables.push(surface, skin);
         const top = new THREE.Box3().setFromBufferAttribute(at).max.y;
+        let details: ReturnType<typeof dressDetails> | undefined;
         poseFigure = () => {
           if (!figure?.visible || !displayedForm) return;
           pose(displayRows.length ? displayRows : display.base, displayedForm.points);
+          if (!details) {
+            details = dressDetails(figure, invalidateSurface);
+            disposables.push(details);
+          }
+          details.pose();
         };
         status.finish = "Linen";
         finishFigure = finish => {

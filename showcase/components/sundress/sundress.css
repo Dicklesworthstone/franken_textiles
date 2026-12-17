@@ -26,6 +26,10 @@
 .sd-sewn{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(280px,.9fr);margin-top:28px;border:1px solid #bbc0b2;border-radius:5px;overflow:hidden;scroll-margin-top:84px}
 .sd-sewn-board{min-width:0;background:#e7e5d9;display:flex;flex-direction:column}
 .sd-cloths{display:flex;flex-wrap:wrap;gap:6px;padding:9px 12px;border-top:1px solid #c2c4b8}.sd-page .sd-cloths button:disabled{opacity:.45;cursor:not-allowed}
+.sd-sewn-board{scroll-margin-top:75px}
+.sd-finishes{align-items:center;border-top:0;background:#f6f1e3;font:500 12px var(--sans)}
+.sd-finishes span{margin-right:4px}.sd-finishes i{display:inline-block;width:12px;height:12px;border:1px solid #92765366;border-radius:50%;vertical-align:-2px;margin-right:5px}
+@media(max-width:480px){.sd-finishes{padding:6px;gap:4px}.sd-page .sd-finishes button{padding-inline:5px;flex:1}.sd-finishes span{display:none}}
 @media(pointer:coarse){.sd-page .sd-cloths button{min-height:44px}}
 .sd-cloth-says{font-size:15px;line-height:1.5;color:#3f4a40}
 .sd-sources{list-style:none;padding:0;margin:0 0 10px;font-size:12.5px;line-height:1.5;color:#515c50;break-inside:avoid}.sd-sources li{margin-bottom:4px}

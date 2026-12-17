@@ -3,7 +3,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { axes, dress, initial, samples, round, type Arm, type Readings } from "./form";
 import type { View } from "./SundressScene";
-import SundressSewn, {cuts, frontSkirt, type DressCut} from "./SundressSewn";
+import SundressSewn, {cuts, FigureFinishes, frontSkirt, type DressCut} from "./SundressSewn";
+import type { Finish } from "../doll/figure";
 import SundressSit from "./SundressSit";
 import ConstructionStudy from "../construction/ConstructionStudy";
 import InlineFilm from "../InlineFilm";
@@ -26,8 +27,18 @@ function EaseSection({name,girth}:{name:"bust"|"waist";girth:number}){
 
 export default function SundressLab(){
   const [cut,setCut]=useState<DressCut>("dress");
+  const [cloth,setCloth]=useState<string>();
   const chosen = cuts[cut];
-  useEffect(()=>{if(new URLSearchParams(location.search).get("garment")==="eased")setCut("light");},[]);
+  const [figure,setFigure]=useState<{finish:Finish}>();
+  const tryOn=(finish:Finish)=>setFigure({finish});
+  const selection={cut,setCut,cloth,setCloth,figure,tryOn};
+  useEffect(()=>{
+    if(new URLSearchParams(location.search).get("garment")==="eased")setCut("light");
+    if(location.hash==="#try-on"){
+      setFigure({finish:"Warm"});
+      document.getElementById("try-on")?.scrollIntoView({behavior:"instant"});
+    }
+  },[]);
   const [form,setForm]=useState(initial),[view,setView]=useState<View>("Full length"),[failed,setFailed]=useState(false);
   const [body,setBody]=useState<Readings|null>(null);
   const arm=useCallback((side:Arm,angle:number)=>setForm(p=>({...p,[side]:angle})),[]);
@@ -39,11 +50,12 @@ export default function SundressLab(){
       <div className="sd-intro"><p>Follow a four-piece dress from the cutting table to a fitted Anny form. Compare two skirt cuts, then change the wearer’s proportions to explore the bodice ease.</p>
         <a href={chosen.pdf} download>Full-size sewing pattern PDF ↓</a><small>A4 · {chosen.pages} pages · print at 100%</small><a href="#muslin">Compare a sewn sample</a> · <a href="/wardrobe/sundress/compare/">Compare two native drapes →</a> · <a href="/live/?garment=sundress">Pose it live →</a></div></div>
       <ConstructionStudy choices={["sundress","eased"]} value={cut==="light"?"eased":"sundress"} onSelect={garment=>setCut(garment==="eased"?"light":"dress")}/>
-      <SundressSewn cut={cut} setCut={setCut}/>
-      <SundressSit cut={cut} setCut={setCut}/>
+      <SundressSewn {...selection}/>
+      <SundressSit {...selection}/>
       <div className="sd-desk"><section className="sd-board" aria-label="Interactive sundress">
+        {!failed&&<FigureFinishes figure={figure} tryOn={tryOn}/>}
         <div className="sd-stage">{failed?<InlineFilm id="wardrobe-sundress" title="Recorded geometric sundress study" controls/>:
-          <Scene form={form} view={view} onArm={arm} onError={fail} onReadings={setBody}/>}
+          <Scene form={form} finish={figure?.finish ?? "Linen"} view={view} onArm={arm} onError={fail} onReadings={setBody}/>}
           {!failed && <div className="sd-stage-caption"><i/> Fitted Anny body <span>·</span> geometric garment</div>}</div>
         <div className="sd-viewbar"><div>{(["Full length","Bodice","Side seam"] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>{
           setView(v);if(v==="Side seam")setForm(f=>({...f,right:Math.max(75,f.right)}));

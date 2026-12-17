@@ -8,6 +8,7 @@ import Crumbs from "../site/Crumbs";
 import type { LiveCloth, LiveCommand, LiveStatus } from "./LiveFigure";
 import { playbackRate } from "./playback";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
+import { finishes } from "../doll/figure";
 import "./live.css";
 
 const LiveFigure = dynamic(() => import("./LiveFigure"), { ssr: false, loading: () => <div className="live-stage" /> });
@@ -98,6 +99,7 @@ export default function LiveRoom() {
     history.replaceState(null, "", url.pathname + url.search);
   };
   const live = status.phase === "live";
+  const unavailable = status.phase === "unsupported" || status.phase === "failed";
   const stretch = status.check?.stretch ?? status.refine?.stretch;
   const g = GARMENTS.find(x => x.id === garment)!;
   const garmentWord = g.name.split(",")[0].toLowerCase().replace("zouave ", "");
@@ -121,13 +123,16 @@ export default function LiveRoom() {
             <figcaption className="live-state">
               <span className="live-dot" aria-hidden="true" /><span role="status" aria-live="polite">{stateLine(status, garmentWord)}</span>
             </figcaption>
-            {(status.phase === "unsupported" || status.phase === "failed") && <div className="live-fallback">
+            {unavailable && garment === "sundress" && <div className="live-dress-still" aria-hidden="true" />}
+            {unavailable && <div className="live-fallback">
               <p>{status.message}</p>
-              <p>Current Chrome and Edge, Safari 26 and Firefox on Windows have WebGPU. Meanwhile the{" "}
+              {garment === "sundress" ? <p>Turn the full figure and compare fabrics and skirt cuts in WebGL.{" "}
+                <a href="/wardrobe/sundress/#try-on">Try on the recorded sundress →</a></p> :
+              <p>The{" "}
                 <a href="/studies/pose/">posing room</a> moves the bolero with the production solver in WebAssembly, and the{" "}
-                <a href="/sections/studies/">drape gallery</a> plays the recorded drapes.</p>
+                <a href="/sections/studies/">drape gallery</a> plays the recorded drapes.</p>}
             </div>}
-            <p className="live-help">{status.grabbing ? `Moving the ${status.grabbing}` : "Drag the form to pose it · drag the background to turn · pinch or ctrl-scroll to zoom"}</p>
+            {!unavailable && <p className="live-help">{status.grabbing ? `Moving the ${status.grabbing}` : "Drag the form to pose it · drag the background to turn · pinch or ctrl-scroll to zoom"}</p>}
           </figure>
 
           <aside className="live-panel">
@@ -141,11 +146,11 @@ export default function LiveRoom() {
             {garment === "sundress" && status.finish && <>
               <h2 className="live-h2">Figure</h2>
               <div className="live-chips" role="group" aria-label="Figure finish">
-                {(["Linen", "Light", "Warm", "Deep"] as const).map(finish =>
+                {finishes.map(finish =>
                   <button key={finish} type="button" aria-pressed={status.finish === finish}
                     onClick={() => command.current?.({ kind: "finish", finish })}>{finish}</button>)}
               </div>
-              <p className="live-note">Linen shows the dress form. The three skin tones show the full figure. All use the same body, pose and cloth simulation.</p>
+              <p className="live-note">Linen shows the dress form. The three skin tones show the full figure with illustrative eyes and hair. All use the same body, pose and cloth simulation.</p>
             </>}
 
             <h2 className="live-h2">Pose</h2>

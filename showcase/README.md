@@ -174,8 +174,11 @@ same everywhere and no scene invents its own lighting or materials.
   The weave is laid out in flat-pattern coordinates, so it follows each piece's grain. Seams are
   drawn as a ditch with topstitching and unsewn edges as a corded binding or a turned hem. The weave,
   the seam finish and the edge finish are drawing, not simulation.
-- **Bodies.** A body is shown as a tailor's form: the fitted body's own shape in a plain matt finish.
-  Skin, a face and hair are not part of the body model, so none are drawn.
+- **Bodies.** The default is a matt tailor's form. The adult sundress also has a choice of skin
+  tones in the [recorded try-on](/wardrobe/sundress/#try-on), the adjustable geometric preview
+  and [live view](/live/?garment=sundress). Eyes, hair and skin shading are illustrative.
+  They leave the Anny shape, collision surface, recorded cloth and tape readings unchanged.
+  The sewing replay returns to linen until the finished frame.
 - **What must not be shown.** A pose with no garment on it, or two garments that were solved
   separately in a view where they overlap. A run the solver refuses is left out of the exhibit and
   its refusal goes in the notes.

@@ -13,7 +13,7 @@ import { Poser } from "../public/live/engine/ik.mjs";
 import { vertexNormals } from "../public/live/engine/body-gpu.mjs";
 import { garmentModel, handCrossing, reconstructDiscreteShells, sleeveCollider } from "../public/live/engine/live-engine.mjs";
 import { LivePlayback, playbackRate } from "../components/live/playback.ts";
-import { fullFigure, toThree } from "../components/doll/form.ts";
+import { fullFigure, recordedSundress, toThree } from "../components/doll/form.ts";
 import { insetDisplayForm } from "../components/atelier3d/cloth.ts";
 import { BufferAttribute, BufferGeometry } from "three";
 
@@ -285,6 +285,35 @@ test("a hand dragged into the chest stops at the trunk instead of passing throug
   assert.ok(lowest >= Math.min(start, 0.01) - 0.002, `the forearm or hand entered the trunk (clearance ${lowest} m)`);
 });
 
+test("all nine sundress replays share the fitted skin, rigid head anchors and standing display rows", () => {
+  const read = path => readFileSync(new URL("../public/" + path, import.meta.url));
+  const header = JSON.parse(read("live/sundress/form.json"));
+  const rig = parseRig(header, gunzipSync(read("live/sundress/form.bin.gz")));
+  const d = rig.surfaces.display;
+  for (const vertex of [11995, 5408, 1054]) {
+    const j = vertex * d.k;
+    assert.equal(rig.bones[d.bones[j]].name, "head");
+    assert.equal(d.weights[j], 1);
+  }
+  const info = JSON.parse(read("fitted-bodies/sundress.json"));
+  const fitted = gunzipSync(read("fitted-bodies/sundress.bin.gz"));
+  assert.equal(info.skinIndices, d.tris.length);
+  assert.ok(info.indices > info.skinIndices);
+  assert.ok(d.tris.every((v, i) => v === fitted.readUInt16LE(2*i)));
+  const sit = JSON.parse(read("exhibits/sundress/sit/woman.json")).arrays;
+  const bytes = gunzipSync(read("exhibits/sundress/sit/woman.bin.gz"));
+  assert.ok(d.base.every((x, i) => x === bytes.readFloatLE(sit.display_vertices.offset + 4*i)));
+  assert.ok(d.tris.every((x, i) => x === bytes.readUInt32LE(sit.display_triangles.offset + 4*i)));
+  for (const stem of ["dress", "dress-shirting", "dress-denim", "dress-leather",
+    "light", "light-shirting", "light-denim", "light-linen", "light-silk"]) {
+    const data = gunzipSync(read("exhibits/sundress/" + stem + ".gz"));
+    assert.equal(data.readUInt32LE(0), d.vertices);
+    assert.equal(data.readUInt32LE(4), d.tris.length);
+    assert.ok(d.base.every((x, i) => x === data.readFloatLE(16 + 4*i)), stem);
+    assert.ok(d.tris.every((x, i) => x === data.readUInt32LE(16 + d.base.byteLength + 4*i)), stem);
+  }
+});
+
 test("the full sundress figure preserves the posed fingers and head and the dress form under the bodice", () => {
   const dir = new URL("../public/live/sundress/", import.meta.url);
   const header = JSON.parse(readFileSync(new URL("form.json", dir)));
@@ -304,6 +333,18 @@ test("the full sundress figure preserves the posed fingers and head and the dres
     form.setIndex(new BufferAttribute(d.tris, 1));
     form.computeVertexNormals();
     const { points } = insetDisplayForm(form, .0025), saved = points.slice();
+    if (name === "rest") {
+      const recorded = recordedSundress(d.base, d.tris);
+      recorded.pose(d.base, points);
+      const vertices = recorded.geometry.attributes.position.array;
+      assert.deepEqual(xyz(vertices, finger), xyz(standing, finger));
+      for (const v of [11995, 5408, 1054]) assert.deepEqual(xyz(vertices, v), xyz(standing, v));
+      assert.ok(vertices.every((n, i) => {
+        const v = Math.floor(i / 3);
+        return Math.abs(standing[3*v]) > .20 || standing[3*v+1] > .52 || n === points[i];
+      }), "recording preserves the torso inset");
+      recorded.geometry.dispose();
+    }
     pose(raw, points);
     const shown = geometry.attributes.position.array;
     assert.deepEqual(raw, original);

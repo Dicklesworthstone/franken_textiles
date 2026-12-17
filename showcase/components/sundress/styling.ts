@@ -1,5 +1,6 @@
 import * as T from "three";
 import { applyNativeEyes, applyNativeSkin } from "../nativeSkin";
+import { loadSundressBody } from "../fittedBody";
 
 type Face = Record<"headTop"|"chin"|"eyeLeft"|"eyeRight",readonly number[]>;
 const tau=2*Math.PI;
@@ -48,7 +49,7 @@ function projectPortrait(material:T.MeshStandardMaterial,texture:T.Texture,restS
 export function styleFigure(g:T.BufferGeometry,f:Face,portrait:T.Texture|null){
   const p=g.getAttribute("position"),idx=g.getIndex()!,eyeY=f.eyeLeft[1],eyeZ=f.eyeLeft[2];
   const eyes={left:{value:new T.Vector3()},right:{value:new T.Vector3()}};
-  const eye=new T.MeshStandardMaterial({color:"#ede0cf",roughness:.26});
+  const eye=new T.MeshStandardMaterial({color:"#c4b4a5",roughness:.36});
   eye.onBeforeCompile=s=>{
     s.uniforms.eyeLeft=eyes.left;s.uniforms.eyeRight=eyes.right;
     s.vertexShader="varying vec3 eyePos;\n"+s.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\neyePos=position;");
@@ -81,20 +82,36 @@ export function styleFigure(g:T.BufferGeometry,f:Face,portrait:T.Texture|null){
       const lipMask=(x/2.37)**2+((y-center)/(y>center?.63:.79))**2;
       color.lerp(lip,.9*(1-T.MathUtils.smoothstep(lipMask,.68,1.16)));
     }
-    colors.set([color.r,color.g,color.b],i*3);
+    // Keep the local blush and lip colour relative to the selected skin tone.
+    colors.set([color.r/skinColor.r,color.g/skinColor.g,color.b/skinColor.b],i*3);
   }
   g.setAttribute("color",new T.BufferAttribute(colors,3));
-  const head=new T.Group(),headTriangles:number[]=[];
+  // All hair and brow rays are horizontal. Index triangles by the centimetre
+  // bands they cross so a strand only tests one narrow slice of the head.
+  const head=new T.Group(),bands=new Map<number,number[]>();
   const skinEntries=g.groups[0]?.count??idx.count;
   for(let i=0;i<skinEntries;i+=3){
     const a=idx.getX(i),b=idx.getX(i+1),c=idx.getX(i+2);
-    if(Math.min(p.getY(a),p.getY(b),p.getY(c))>f.chin[1]-.7)headTriangles.push(a,b,c);
+    const low=Math.min(p.getY(a),p.getY(b),p.getY(c)),high=Math.max(p.getY(a),p.getY(b),p.getY(c));
+    if(low<=f.chin[1]-.7)continue;
+    for(let row=Math.floor(low*4);row<=Math.floor(high*4);row++){
+      if(!bands.has(row))bands.set(row,[]);
+      bands.get(row)!.push(a,b,c);
+    }
   }
+  const headTriangles:number[]=[],ranges=new Map<number,number>();
+  for(const [row,indices] of bands){ranges.set(row,headTriangles.length);headTriangles.push(...indices);}
   const headG=new T.BufferGeometry();headG.setAttribute("position",new T.Float32BufferAttribute(p.array.slice(),3));headG.setIndex(headTriangles);
   const headMat=new T.MeshBasicMaterial({side:T.DoubleSide}),shell=new T.Mesh(headG,headMat);
   const picker=new T.Raycaster();
+  function hitAt(y:number){
+    const row=Math.floor(y*4),offset=ranges.get(row);
+    if(offset===undefined)return;
+    headG.setDrawRange(offset,bands.get(row)!.length);
+    return picker.intersectObject(shell,false)[0];
+  }
   function faceZ(x:number,y:number){
-    picker.set(new T.Vector3(x,y,eyeZ+15),new T.Vector3(0,0,-1));return picker.intersectObject(shell,false)[0]?.point.z??eyeZ;
+    picker.set(new T.Vector3(x,y,eyeZ+15),new T.Vector3(0,0,-1));return hitAt(y)?.point.z??eyeZ;
   }
   const hair=new T.MeshStandardMaterial({color:0xffffff,roughness:.62,vertexColors:true,side:T.DoubleSide});
   if(portrait)projectPortrait(hair,portrait,false);
@@ -102,10 +119,10 @@ export function styleFigure(g:T.BufferGeometry,f:Face,portrait:T.Texture|null){
   const rootZ=f.headTop[2]-.55,topY=f.headTop[1];
   function sweep(u:number,v:number){
     const a=u*tau-Math.PI,front=Math.cos(a),s=Math.sin(a);
-    const edge=eyeY-3.05+8.6*front-.48*Math.max(0,front)*Math.cos(a*2+.45)+.86*Math.sin(2*a+.18)*Math.max(0,front)+.12*Math.sin(5*a+.25);
+    const edge=eyeY-3.05+(front>0?8.6:4.2)*front-.48*Math.max(0,front)*Math.cos(a*2+.45)+.86*Math.sin(2*a+.18)*Math.max(0,front)+.12*Math.sin(5*a+.25);
     const scalpY=edge+(topY-.035-edge)*Math.sin(v*Math.PI/2);
     const dir=new T.Vector3(s,0,front),start=new T.Vector3(0,scalpY,rootZ).addScaledVector(dir,18);
-    picker.set(start,dir.clone().negate());const hit=picker.intersectObject(shell,false)[0];
+    picker.set(start,dir.clone().negate());const hit=hitAt(scalpY);
     const radius=hit?18-hit.distance:Math.sqrt(Math.max(0,1-((scalpY-(topY-10))/10)**2))*8;
     const flow=17*a+9*v+2.2*Math.sin(a+.5)*Math.sin(v*Math.PI);
     const wave=.06*Math.cos(flow)+.018*Math.cos(2*flow+.6);
@@ -154,7 +171,7 @@ export function styleFigure(g:T.BufferGeometry,f:Face,portrait:T.Texture|null){
       const browG=sectionGrid(3,30,(u,v)=>{
         const x=sign*(1.37+3.55*u),y=eyeY+1.04+.56*Math.sin(Math.PI*u)-.09*u+
           (v-.5)*(.12+.34*Math.sin(Math.PI*(.16+.84*u)));
-        return [x,y,faceZ(x,y)+.048];
+        return [x,y,faceZ(x,y)+.075];
       },(u,v)=>dark.clone().lerp(chestnut,.18+.45*v+.10*Math.sin(85*u)));
       head.add(new T.Mesh(browG,hair));
     }
@@ -171,4 +188,69 @@ export function styleFigure(g:T.BufferGeometry,f:Face,portrait:T.Texture|null){
     head.scale.set((lm.eyeLeft[0]-lm.eyeRight[0])/restSpan,(lm.headTop[1]-lm.chin[1])/restHeight,(lm.eyeLeft[2]-lm.headTop[2])/restDepth);
   }
   apply(f);return {materials:[skin,eye],head,apply};
+}
+
+// Both temples and the crown are rigidly weighted to the head on the sundress
+// rig. Read the frame from the actual displayed pose, including readback lag.
+function skull(g: T.BufferGeometry) {
+  const point = (v: number) => new T.Vector3().fromBufferAttribute(g.getAttribute("position"), v);
+  const left = point(11995), right = point(5408), top = point(1054);
+  const centre = left.clone().lerp(right, .5);
+  const x = left.sub(right).normalize(), z = x.clone().cross(top.sub(centre)).normalize();
+  return new T.Matrix4().makeBasis(x, z.clone().cross(x), z).setPosition(centre);
+}
+
+/** The solver mesh ends at the last skin triangle. The fitted exhibit has
+ * the same skin topology followed by two eye surfaces. Draw only those eyes
+ * and the styling on top of the solver mesh, never a second body. */
+export function dressDetails(figure: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>, redraw: () => void) {
+  const group = new T.Group();
+  group.matrixAutoUpdate = false;
+  let fromCm: T.Matrix4 | undefined, disposed = false;
+  const pose = () => {
+    if (!fromCm) return;
+    group.matrix.multiplyMatrices(skull(figure.geometry), fromCm);
+    group.matrixWorldNeedsUpdate = true;
+  };
+  void loadSundressBody().then(({ geometry, landmarks }) => {
+    if (disposed) { geometry.dispose(); return; }
+    const skin = figure.geometry, index = skin.getIndex()!, eyes = geometry.groups[1];
+    if (!eyes || eyes.start !== index.count ||
+        !index.array.every((v, i) => geometry.getIndex()!.getX(i) === v)) {
+      geometry.dispose();
+      throw Error("The fitted sundress skin topology has changed");
+    }
+    fromCm = new T.Matrix4().makeScale(.01, .01, .01).multiply(skull(geometry).invert());
+    // The fitting-room samples differ slightly from the solved head. Cast
+    // against the latter in fitted centimetres, leaving the native eyes alone.
+    const toCm = skull(skin).multiply(fromCm).invert();
+    const p = geometry.getAttribute("position"), v = new T.Vector3();
+    for (let i = 0; i < skin.attributes.position.count; i++) {
+      if (p.getY(i) <= landmarks.chin[1] - 1) continue;
+      v.fromBufferAttribute(skin.attributes.position, i).applyMatrix4(toCm);
+      p.setXYZ(i, v.x, v.y, v.z);
+    }
+    const styled = styleFigure(geometry, landmarks, null);
+    styled.materials[0].dispose();
+    for (const key of ["skinRest", "skinZones", "skinDetail"]) {
+      skin.setAttribute(key, geometry.getAttribute(key));
+    }
+    applyNativeSkin(figure.material, "sundress", .01);
+    geometry.setDrawRange(eyes.start, eyes.count);
+    group.add(styled.head, new T.Mesh(geometry, styled.materials[1]));
+    pose();
+    figure.add(group);
+    redraw();
+  }).catch(error => {
+    if (!disposed) console.warn("Showing the plain sundress figure without styling", error);
+  });
+  return { pose, dispose() {
+    disposed = true;
+    group.traverse(child => {
+      if (child instanceof T.Mesh || child instanceof T.LineSegments) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
+    });
+  } };
 }
