@@ -139,6 +139,74 @@ test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ea
   }
 });
 
+test("Underarm tangents stay true across the size range and a kink still withholds a printable cut", () => {
+  const basePatternJson = readFileSync(new URL("../public/exhibits/sundress/dress-pattern.json", import.meta.url), "utf8");
+  for (const [chestCm, waistCm] of [[78, 58], [108, 94]]) {
+    const { second, refusal } = runSundressRedraft(ftx, { basePatternJson, chestCm, waistCm });
+    assert.equal(refusal, null);
+    assert.equal(second.status, "CONVERGED");
+    const arms = second.truing.filter(t => t.seam.startsWith("bodice_side"));
+    assert.equal(arms.length, 2);
+    for (const t of arms) assert.ok(Math.abs(t.deviation_deg) < 0.1);
+  }
+  const kink = JSON.parse(basePatternJson);
+  kink.pieces.find(p => p.id === "bodice_front").edges.find(e => e.id === "arm_R").curve.c[0][1] = 0;
+  const { second, refusal } = runSundressRedraft(ftx, { basePatternJson: JSON.stringify(kink) });
+  assert.equal(second.passedSeams, 8);
+  assert.match(second.checks, /^PASS:/);
+  assert.equal(second.status, "NOT_CONVERGED");
+  assert.match(refusal, /arm_R/);
+});
+
+test("The fitting room checks the displayed Anny girths and selected skirt, then retires superseded cuts", async t => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
+    userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
+  t.after(() => page.close());
+  await page.goto(new URL("/wardrobe/sundress/?garment=eased#adjustable", site).href);
+  const room = page.locator(".sd-desk"), button = name => room.getByRole("button", { name, exact: true });
+  const canvas = await room.locator("canvas[data-ready]").elementHandle();
+  const files = room.getByRole("group", { name: "Second cut files" });
+  await button("Deep").click();
+  await button("Beyond garment").click();
+  await room.locator('[data-fitted="bust"]').filter({ hasText: "95.3" }).waitFor();
+  const tapes = await room.locator("[data-fitted]").allTextContents();
+  assert.deepEqual(tapes, ["95.3", "79.4"]);
+  await button("Redraft for this form").click();
+  await files.waitFor({ timeout: 35000 });
+  const assets = await files.locator("a").evaluateAll(links => Promise.all(links.map(async link => {
+    const text = await (await fetch(link.href)).text();
+    return link.download.endsWith(".json") ? JSON.parse(text) : text.slice(0, 512);
+  })));
+  assert.match(assets[0], /^%PDF-/);
+  assert.match(assets[1], /<svg/);
+  const pattern = assets[2];
+  assert.equal(pattern.seams.find(s => s.id === "gather_front").ratio, 1.05);
+  const front = pattern.pieces.find(p => p.id === "bodice_front");
+  assert.equal(front.vertices.br[0] * 4, 993);
+  assert.equal(front.vertices.wr[0] * 4, 854);
+  assert.deepEqual(await room.locator(".sd-table b").allTextContents(), ["+4.0", "+6.0"]);
+  await button("Raised").click();
+  const second = await canvas.screenshot();
+  await button("Original").click();
+  assert.deepEqual(await room.locator(".sd-table b").allTextContents(), ["-1.3", "-1.4"]);
+  assert.notDeepEqual(await canvas.screenshot(), second);
+  await button("Second cut").click();
+  assert.equal(await canvas.getAttribute("data-finish"), "Deep");
+  assert.equal(await button("Raised").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await room.locator("[data-fitted]").allTextContents(), tapes);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const pdf = await files.locator("a").first().getAttribute("href");
+  await button("Gathered").click();
+  assert.equal(await files.count(), 0);
+  assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), pdf), false);
+  await button("Redraft for this form").click();
+  await button("Reference").click();
+  await button("Beyond garment").click();
+  assert.equal(await button("Redraft for this form").isEnabled(), true);
+  assert.equal(await files.count(), 0);
+  assert.equal(await canvas.evaluate(el => el.isConnected), true);
+});
+
 test("Sundress redraft page preserves first draft, prevents stale downloads, updates outlines/seams, and fits phone", async () => {
   const page = await browser.newPage({
     viewport: { width: 1180, height: 860 },
