@@ -441,6 +441,18 @@ Change is current minus reference, calculated before rounding. The viewer reads
 the selected file locally. Check the two simulation reports for differences in
 materials and settings. The viewer compares geometry only.
 
+Choose **plain cloth** to see folds without seam or strain colours. The swatch
+colours both cuts alike. **Finish** changes the form's display colour. Turn off
+**Trace height on garment** for an unobstructed view. These choices leave the
+recorded geometry, measurements and material properties unchanged.
+
+At the final frame, **Save comparison** downloads one private HTML file. It
+reopens offline with the selected cut, camera, colours and section height.
+**Reset height** returns to that saved plane. The file contains the body,
+current replay, final reference mesh and both sets of warnings. Keep the
+original reference viewer for its animation. Removing a reference from the
+open page leaves any files already saved on disk intact.
+
 To reshape a curved seam while keeping its endpoints fixed, move an individual Bézier control in
 millimetres along the drafted piece’s x/y axes. For example, this moves the second cubic control
 on the bolero sleeve’s front cap 2 mm to the right. Quadratic edges have control `0` and cubic edges

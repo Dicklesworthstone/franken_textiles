@@ -29,6 +29,8 @@ p { margin: 4px 0 10px; }
          border: 1px solid var(--line); font-size: 13px; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 10px 0; }
 .controls input[type=range] { flex: 1 1 240px; min-width: 0; accent-color: var(--accent); }
+#swap { padding: 5px 9px; color: var(--accent); border-radius: 8px; border: 1px solid var(--accent); cursor: pointer; }
+#swap:has(:checked) { color: var(--accent-fg); background: var(--accent); }
 button, select { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
                  padding: 6px 12px; cursor: pointer; }
 button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); min-width: 84px; }
@@ -50,6 +52,9 @@ label { white-space: nowrap; }
 #comparison th[scope=row]::before { content: ""; display: inline-block; width: 1em; margin-right: 6px; vertical-align: middle; }
 #comparison tr:first-child th[scope=row]::before { border-top: 3px solid #2688d8; }
 #comparison tr:nth-child(2) th[scope=row]::before { border-top: 3px dashed #c25598; }
+#clothColour { width: 2.6rem; height: 2rem; padding: 2px; border: 1px solid var(--line); border-radius: 6px;
+               background: var(--panel); cursor: pointer; }
+#savePair:disabled { opacity: 0.55; cursor: default; }
 #title, #referenceStatus, #referenceFlags { overflow-wrap: anywhere; }
 #referenceFlags div { white-space: pre-line; }
 #referenceFlags { margin-bottom: 12px; }
@@ -72,14 +77,21 @@ label { white-space: nowrap; }
   <p id="verdict" class="mut"></p>
   <div id="stage"><span id="phase"></span></div>
   <div class="controls">
+    <label id="swap" hidden><input id="showReference" type="checkbox"> Show reference garment in 3D</label>
     <button id="play" class="primary" type="button">Pause</button>
     <input id="frame" type="range" min="0" value="0" aria-label="frame">
     <span id="count" class="mut"></span>
   </div>
   <div class="controls">
+    <label><input type="radio" name="colour" id="plain" value="plain"> plain cloth</label>
+    <input id="clothColour" type="color" value="#15716f" aria-label="Plain cloth colour">
     <label><input type="radio" name="colour" value="seam_rgb" checked> seam colours</label>
     <label><input type="radio" name="colour" value="strain_rgb"> strain at the end</label>
     <label><input type="checkbox" id="showBody" checked> dress form</label>
+    <label id="finishLabel" hidden>Finish <select id="finish">
+      <option value="#d2ad94">Studio</option><option value="#efc3a9">Light</option>
+      <option value="#be825e">Warm</option><option value="#704434">Deep</option>
+    </select></label>
     <label><input type="checkbox" id="showWire"> mesh</label>
     <label>shading <select id="shading"><option value="studio" selected>studio</option><option value="legible">legible</option></select></label>
     <label>speed <select id="speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
@@ -102,7 +114,7 @@ label { white-space: nowrap; }
       <button type="button" id="compare">Compare with a saved viewer</button>
       <button type="button" id="forget" hidden>Remove reference</button>
       <span id="referenceStatus" role="status" class="mut">Choose the other fold_viewer.html on this device.</span>
-      <label id="swap" hidden><input id="showReference" type="checkbox"> Show reference garment in 3D</label>
+      <label><input id="showPlane" type="checkbox" checked> Trace height on garment</label>
     </div>
     <svg id="profile" role="img" aria-label="Top view of body and cloth at the selected height, front at bottom"></svg>
     <div id="rulers" role="status"></div>
@@ -117,6 +129,8 @@ label { white-space: nowrap; }
       </table>
       <p class="mut">Change is current minus reference, rounded after subtraction. A dash means no clear crossing.
         The pink line traces the reference. Playback returns to the current garment. Fabric and solver settings may differ.</p>
+      <button type="button" id="savePair" class="primary">Save comparison</button>
+      <p class="mut">Keep this HTML private. It includes the body, current replay, final reference drape and warnings.</p>
     </div>
     <p class="mut">Height above the lowest body point. Top view with front at bottom. The thin outline traces the form, blue traces the cloth.
       Each ruler runs from the largest closed body section to the first cloth surface on that centreline.
@@ -126,10 +140,11 @@ label { white-space: nowrap; }
   <details id="referenceFlags" hidden><summary></summary><div></div></details>
   <p class="mut">Drag to turn, scroll or pinch to zoom. Seam colours match the flat pattern (the same colour on both
     sides of a seam). Strain is the cloth at the end of the drape: red stretched, blue compressed (±3 %). Studio and
-    legible shading are display aids for reading folds, not measured fabric finishes. This is the simulation, judged
+    legible shading help show folds. Plain cloth and form finishes change only the display. This is the simulation, judged
     by the flags above; the muslin is the truth.</p>
   <p id="error"></p>
 </main>
+<script type="application/json" id="savedPair"></script>
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -137,6 +152,10 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 const D = /*__FOLD_DATA__*/null;
 const $ = (id) => document.getElementById(id);
 const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+// Keep the original controls, before rendering adds a canvas, SVG paths or
+// filenames. Never copy live DOM or a previous comparison into a new file.
+const blank = document.documentElement.cloneNode(true);
+blank.querySelector("#savedPair").textContent = "";
 
 // Read the same JSON boundaries as sync_viewer_report. Never open the other
 // document, import its modules, or insert any of its markup in this page.
@@ -147,6 +166,10 @@ function readReference(html) {
   if (start < 0 || end < 0) throw invalid;
   let data;
   try { data = JSON.parse(html.slice(start+prefix.length,end)); } catch { throw invalid; }
+  return referenceMesh(data);
+}
+function referenceMesh(data) {
+  const invalid = new Error("Choose a complete fold-up viewer with a physical cloth recording.");
   if (data?.schema !== "fabric-fold-viewer/1") throw invalid;
   if (data.body?.vertices !== D.body.vertices || data.body?.triangles !== D.body.triangles) {
     throw new Error("The recorded form or pose differs. Choose a viewer with the identical body mesh.");
@@ -163,7 +186,8 @@ function readReference(html) {
   }
   // Each xyz float32 or uint32 triple takes 16 base64 characters. Decode
   // only the last physical frame, independent of the other cut's topology.
-  const final = new Float32Array(bytes(positions_f32.slice(-vertices*16)).buffer);
+  const last = positions_f32.slice(-vertices*16);
+  const final = new Float32Array(bytes(last).buffer);
   const faces = new Uint32Array(bytes(triangles).buffer);
   // Bounds are rounded to six decimal places in metres. Round the outer
   // ends to float32 too, as done when writing the physical cache.
@@ -179,7 +203,16 @@ function readReference(html) {
     return new THREE.BufferAttribute(bytes(rgb),3,true);
   }
   const seam = colour("seam_rgb"), strain = colour("strain_rgb");
-  return {final,faces,report,seam,strain,geometry:surface(final,faces)};
+  // Only keep the validated final frame. Retain the original body identity
+  // so opening the copy repeats the same pose and geometry checks.
+  const {gating,advisory,settled,numerically_settled,arm_deg,arm_pose} = report;
+  const snapshot = {
+    schema:data.schema, body:D.body, vertices, lo, hi, triangles, frames:1,
+    contact_replay:{first_physical:0,positions_f32:last},
+    colours:{seam_rgb:data.colours.seam_rgb,strain_rgb:data.colours.strain_rgb},
+    report:{gating,advisory,settled,numerically_settled,arm_deg,arm_pose},
+  };
+  return {final,faces,report,seam,strain,geometry:surface(final,faces),snapshot};
 }
 
 // Recorded positions use z up. The display uses y up and faces the viewer.
@@ -331,8 +364,9 @@ try {
   const scene = new THREE.Scene();
   scene.add(cloth);
   scene.add(wire);
-  let body = null, sectionLine = null, initialSection = null, reference = null;
+  let body = null, sectionLine = null, initialSection = null, reference = null, restorePair;
   const showReference = $("showReference");
+  const plain = $("plain"), swatch = $("clothColour"), finish = $("finish");
   if (D.body.vertices) {
     const bv = new Float32Array(bytes(D.body.vertices).buffer);
     const bg = surface(bv,new Uint32Array(bytes(D.body.triangles).buffer));
@@ -346,6 +380,8 @@ try {
     body.castShadow = true;
     body.receiveShadow = true;
     scene.add(body);
+    $("finishLabel").hidden = false;
+    finish.onchange = () => body.material.color.set(finish.value);
     if (solved && solved.length === (F - contact.first_physical) * V * 3 && solved.length) {
       const final = solved.subarray(solved.length - V * 3);
       const range = points => {
@@ -363,7 +399,7 @@ try {
         const skin = sliceAt(bv, bg.index.array, z), clothLines = sliceAt(final, geo.index.array, z);
         return {z, skin, clothLines, gaps: sectionRulers(skin, clothLines)};
       };
-      const initial = preset && Number(preset)>0 && Number(preset)<=Number(level.max) ? preset : defaultHeight;
+      let initial = preset && Number(preset)>0 && Number(preset)<=Number(level.max) ? preset : defaultHeight;
       level.value = initial;
       if (preset === initial && level.validity.valid) {
         // Only the requested plane belongs to the worksheet. Later slider edits
@@ -381,7 +417,6 @@ try {
         reference = null;
         if (!loading) fileInput.value = "";
         $("forget").hidden = !loading;
-        $("swap").hidden = true;
         if (showReference.checked) { showReference.checked = false; setFrame(frame); }
         flags.open = false;
         flags.querySelector("summary").removeAttribute("title");
@@ -393,6 +428,21 @@ try {
       $("compare").onclick = () => fileInput.click();
       $("forget").onclick = () => clearReference();
       showReference.onchange = () => { pause(); setFrame(F-1); };
+      $("showPlane").onchange = () => {
+        if (sectionLine) sectionLine.visible = $("showPlane").checked && frame === F-1;
+      };
+      function displayReference(mesh, name) {
+        reference = mesh;
+        const {gating,advisory} = reference.report;
+        const summary = flags.querySelector("summary");
+        verdict(summary,reference.report);
+        summary.prepend("Reference · ");
+        flags.querySelector("div").textContent = [...gating.map(s => "Gating · " + s), ...advisory.map(s => "Advisory · " + s)].join("\n") || "No recorded flags.";
+        status.textContent = "Reference · " + name;
+        $("forget").hidden = false;
+        if (section.open) { pause(); setFrame(F-1); }
+        redrawSection();
+      }
       fileInput.onchange = async () => {
         const file = fileInput.files[0];
         if (!file) return;
@@ -401,21 +451,61 @@ try {
           if (file.size > 64*1024*1024) throw new Error("Choose a viewer up to 64 MiB.");
           const html = await file.text();
           if (fileInput.files[0] !== file) return;
-          reference = readReference(html);
-          const {gating,advisory} = reference.report;
-          const summary = flags.querySelector("summary");
-          verdict(summary,reference.report);
-          summary.prepend("Reference · ");
-          flags.querySelector("div").textContent = [...gating.map(s => "Gating · " + s), ...advisory.map(s => "Advisory · " + s)].join("\n") || "No recorded flags.";
-          status.textContent = "Reference · " + file.name;
-          $("swap").hidden = false;
-          if (section.open) { pause(); setFrame(F-1); }
-          redrawSection();
+          displayReference(readReference(html), file.name);
         } catch (error) {
           if (fileInput.files[0] !== file) return;
           clearReference();
           status.className = "bad";
           status.textContent = error.message;
+        }
+      };
+      $("savePair").onclick = () => {
+        if (!reference || !level.validity.valid || frame !== F-1 || !fitDistance) return;
+        const state = {
+          cut:reference.snapshot, height:level.valueAsNumber, other:showReference.checked,
+          paint:document.querySelector("input[name=colour]:checked").value,
+          colour:swatch.value, finish:finish.value, shading:$("shading").value,
+          body:$("showBody").checked, wire:wire.visible, plane:$("showPlane").checked,
+          target:controls.target.toArray(), eye:camera.position.toArray(), fit:fitDistance,
+        };
+        const slot = blank.querySelector("#savedPair");
+        slot.textContent = JSON.stringify(state).replace(/</g,"\\u003c");
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob(["<!doctype html>\n",blank.outerHTML],{type:"text/html"}));
+        slot.textContent = "";
+        link.download = "fold-comparison.html";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      };
+      restorePair = state => {
+        level.value = state.height;
+        if (!level.validity.valid) throw Error("Invalid saved section height.");
+        const mesh = referenceMesh(state.cut);
+        initial = level.value;
+        swatch.value = state.colour;
+        finish.value = state.finish;
+        finish.onchange();
+        $("shading").value = state.shading;
+        applyShading(state.shading);
+        $("showBody").checked = state.body;
+        $("showWire").checked = state.wire;
+        $("showWire").dispatchEvent(new Event("change"));
+        $("showPlane").checked = state.plane;
+        (state.paint === "plain" ? plain : state.paint === "strain_rgb" ? strainChoice : seamChoice).checked = true;
+        showReference.checked = state.other;
+        section.open = true;
+        resize();
+        displayReference(mesh, "saved final drape");
+        if (Number.isFinite(state.fit) && state.fit > 0 &&
+            [state.target,state.eye].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) {
+          // Restore exact coordinates on the same viewport. On another
+          // screen scale only the orbit radius, just like fitCamera.
+          controls.target.fromArray(state.target);
+          camera.position.fromArray(state.eye);
+          if (fitDistance !== state.fit) {
+            camera.position.sub(controls.target).multiplyScalar(fitDistance/state.fit).add(controls.target);
+          }
+          controls.update();
         }
       };
       function showComparison(current, other) {
@@ -438,7 +528,7 @@ try {
         }
         profile.replaceChildren();
         rulers.replaceChildren();
-        flags.hidden = !section.open || !reference;
+        $("swap").hidden = flags.hidden = !section.open || !reference;
         $("pair").hidden = true;
         for (const cell of cells) cell.textContent = "";
         if (!section.open) return;
@@ -483,7 +573,7 @@ try {
           g.setAttribute("color",new THREE.Float32BufferAttribute(colours,3));
           sectionLine = new THREE.LineSegments(g,material);
           sectionLine.renderOrder = 2;
-          sectionLine.visible = frame === F-1;
+          sectionLine.visible = $("showPlane").checked && frame === F-1;
           scene.add(sectionLine);
         }
         for (const [i,label] of ["Front","Back"].entries()) {
@@ -652,9 +742,10 @@ try {
   let frame = 0;
   function setFrame(f) {
     frame = Math.max(0, Math.min(F - 1, Math.round(f)));
-    if (sectionLine) sectionLine.visible = frame === F-1;
+    $("savePair").disabled = frame !== F-1;
+    if (sectionLine) sectionLine.visible = $("showPlane").checked && frame === F-1;
     if (frame < F - 1) {
-      seamChoice.checked = true;
+      if (strainChoice.checked) seamChoice.checked = true;
       showReference.checked = false;
     }
     const other = showReference.checked && reference;
@@ -666,7 +757,12 @@ try {
     }
     const strain = other ? other.strain : colours.strain_rgb;
     strainChoice.disabled = !strain;
-    if (!strain) seamChoice.checked = true;
+    if (!strain && strainChoice.checked) seamChoice.checked = true;
+    if (clothMat.vertexColors === plain.checked) {
+      clothMat.vertexColors = !plain.checked;
+      clothMat.needsUpdate = true;
+    }
+    clothMat.color.set(plain.checked ? swatch.value : 0xffffff);
     active.setAttribute("color", strainChoice.checked ? strain : other ? other.seam : seamColour);
     const o = frame * V * 3;
     const physical = solved && frame >= contact.first_physical;
@@ -703,6 +799,8 @@ try {
     if (playing && frame >= F - 1) { setFrame(0); clock = 0; }
   });
   seamChoice.addEventListener("change", () => setFrame(frame));
+  plain.onchange = () => setFrame(frame);
+  swatch.oninput = () => { plain.checked = true; setFrame(frame); };
   strainChoice.addEventListener("change", () => {
     pause();
     setFrame(F - 1);
@@ -718,6 +816,13 @@ try {
   });
   applyShading($("shading").value);
   setFrame(0);
+  if ($("savedPair").textContent && restorePair) {
+    try { restorePair(JSON.parse($("savedPair").textContent)); }
+    catch (e) {
+      $("error").textContent = "Could not restore the comparison. " + e.message;
+    }
+    $("savedPair").textContent = "";
+  }
 
   function loop(now) {
     const dt = Math.min(0.1, (now - last) / 1000);

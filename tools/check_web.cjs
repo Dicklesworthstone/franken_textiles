@@ -1146,7 +1146,8 @@ async function offlineViewer(browser, file) {
       });
       require("node:assert/strict").deepEqual(distances,
         [[30,-10],[15,-10],[null,-10],[0,0],[null,null],[],[]]);
-      await page.click("#section summary");
+      if (!await page.locator("#section").evaluate(el => el.open)) await page.click("#section summary");
+      if (await page.isVisible("#forget")) await page.click("#forget");
       await page.locator("#rulers strong").first().waitFor();
       const level = page.locator("#level"), outline = page.locator("#profile path");
       const initial = await level.inputValue();
@@ -1163,10 +1164,41 @@ async function offlineViewer(browser, file) {
       const values = await pair.locator("td").allTextContents();
       check(values.slice(0,2).every((v,i) => v === values[i+2] && values[i+4] === (v === "—" ? "—" : "0.0")),
         "the same recording gives zero change wherever both surfaces cross the plane");
+      // A reference is data even after a round trip through a new HTML file.
+      const data = text => text.split("\nconst D = ")[1].split(";\nconst $ = ")[0];
+      const record = JSON.parse(data(html));
+      const note = "</script><script>window.openedOther = true</script>";
+      record.report.advisory.push(note);
+      await reference.setInputFiles({name:"private-filename.html", mimeType:"text/html",
+        buffer:Buffer.from("\nconst D = " + JSON.stringify(record) + ";\nconst $ = ")});
+      await pair.waitFor({timeout:10000});
       await page.check("#showReference");
       check(/Reference/.test(await page.textContent("#phase")), "the reference can be inspected in 3D");
+      const save = page.locator("#savePair");
+      await page.check("#plain");
+      await page.selectOption("#finish", {label:"Deep"});
+      await page.uncheck("#showPlane");
+      const pending = page.waitForEvent("download");
+      await save.click();
+      const copy = path.join(work, "fold-comparison.html");
+      await (await pending).saveAs(copy);
+      const saved = fs.readFileSync(copy,"utf8");
+      check(data(saved) === data(html), "the comparison preserves every byte of the current recording");
+      const selected = JSON.parse(saved.split('id="savedPair">')[1].split("</script>")[0]);
+      check(selected.cut.frames === 1 && selected.cut.contact_replay.positions_f32.length === selected.cut.vertices*16,
+        "saving retains only the final physical frame of the reference");
+      await page.goto(pathToFileURL(copy).href);
+      await pair.waitFor({timeout:15000});
+      check(!saved.includes("private-filename.html") && !await page.evaluate(() => window.openedOther) &&
+        (await page.textContent("#referenceFlags div")).includes(note),
+        "saved warnings remain inert text and the local filename stays private");
+      check(await page.isChecked("#plain") && await page.isChecked("#showReference") &&
+        !await page.isChecked("#showPlane") && await page.inputValue("#finish") === "#704434" &&
+        await level.inputValue() === initial && await page.textContent("#play") === "Play",
+        "the private copy opens paused on the selected garment, height and finishes");
+      require("node:assert/strict").deepEqual(await pair.locator("td").allTextContents(), values);
       await slider.press("Home");
-      check(!await page.isChecked("#showReference") && await pair.isVisible(),
+      check(!await page.isChecked("#showReference") && await pair.isVisible() && await save.isDisabled(),
         "scrubbing restores the current recording and keeps the final comparison");
       await slider.press("End");
       await level.fill("-1");
@@ -1178,6 +1210,7 @@ async function offlineViewer(browser, file) {
         "removing the local reference restores the single recording");
       check(!await page.isChecked("#showReference") && /Draped/.test(await page.textContent("#phase")),
         "the reference mesh is detached on removal");
+      check(!await save.isVisible(), "removing the reference retires the paired download");
       await reference.setInputFiles({name:"other.html", mimeType:"text/html",
         buffer:Buffer.from('<script>window.openedOther = true</script>\nconst D = {"schema":"fabric-fold-viewer/1","body":{}};\nconst $ = ')});
       await page.locator("#referenceStatus.bad").waitFor();
