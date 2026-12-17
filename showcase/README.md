@@ -14,10 +14,10 @@ A Next.js sewing studio that runs FrankenTextiles on the visitor's device.
   full-size A4 patterns are available beside the controls.
 - **Wear the sundress.** At `/wardrobe/sundress/`, drag either hand or use the arm controls.
   Adjust stature, body mass, bust and waist on an adult figure sampled from the native Anny fit.
-  The browser interpolates fitted surfaces and arm poses. **Redraft for this form** checks the
-  second cut against the displayed bust and waist. Switch between cuts, download the round ZIP,
-  or open it directly in the pattern workbench. The workbench checks the inputs again. Keep the
-  ZIP before editing the wearer or closing the tab. It contains model estimates and chart values.
+  The browser interpolates fitted surfaces and arm poses. **Redraft for this form** uses the displayed
+  sample girths. **My measurements** uses today's adult tape readings directly. Switch between
+  cuts, download the round ZIP, or open the pair in the pattern workbench. Keep the ZIPs private
+  and save them before editing the wearer or closing the tab.
 - **Dress a hussar.** At `/wardrobe/hussar/`, compare the Swedish Blue and Yellow regiments of
   1761, turn the isolated pelisse, and inspect the dolman's chest cord. The reconstructed garment and its native
   two-pass DST braid sampler share an original motif. The page cites the Swedish military-history
@@ -71,6 +71,21 @@ The hussar patterns are original reconstructions of textile items. Footwear and 
 Both sundresses use the same fitted body mesh, a 270 mm front starting radius and a 1 mm cloth contact barrier. The rear starting radii are 240 mm for the gathered cut and 255 mm for the eased cut. On the gathered cut a 120 mm band with a compression factor of 0.002 represents pleats finer than the 20 mm mesh (spec 04 §5.4). Its skirt corners dropped a median 41 mm during gravity while its least-moved corners held their sewn height to within 1 mm. Both runs settled. All 163 recorded physical states of each cut clear the full body and other cloth triangles.
 
 The lightly eased cut shortens each skirt waist edge from 507 to 409.5 mm with the bodice and hem fixed. At the wearer's waist, the centre-front clearance is 90.7 mm on the gathered cut and 31.1 mm on the eased cut. Both studies include the point cache, waist section and full-size PDF. Reproduce the eased version with `prepare-sundress.py --gather-ratio 1.05` and `prepare-sundress-drape.py --lightly-eased`. The adjustable figure illustrates changes in flat bodice ease.
+
+**My measurements** accepts stature 154–184 cm, mass 45–74 kg, bust 78–108 cm and waist 60–94 cm.
+The adjustable form uses the existing adult samples to approximate these four inputs. Each Δ shows
+the interpolated estimate minus the entered value. Even if these differences round to zero, the full
+Anny refit can differ. The pattern takes the entered girths with 40 mm bust ease and 60 mm waist ease.
+The bodice and skirt lengths stay fixed. The workbench labels the three tape readings separately
+from model estimates and chart assumptions. Enter age in years for a later body check with your local
+Anny model. The optional sex setting also applies to that refit. Review its residuals before draping.
+
+**Compare both cuts in workbench** opens the second cut for editing and checks the original as a
+reference. The two export names identify one Garden sundress under the same fit contract. Measurements,
+seams, panel roles and construction must match. Under **Finished measurements** download the two-cut
+worksheet to compare the finished bust and waist after sewing. With saved files, open the second ZIP
+and select the original under **Compare with a saved cut**. The separate two-skirt waist-gap study
+uses its own reference wearer and cloth recordings.
 
 **Load solved example** redrafts the lightly eased skirt on the larger synthetic form. The replay
 requires a matching SHA-256 of `pattern.json`, `measurements.json` and `fit_spec.json` concatenated

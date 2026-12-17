@@ -34,8 +34,10 @@ both recordings cleared the replay check. Only the shorter cut reached the reque
 
 **[The Pattern Room](showcase/README.md)** lets you drag a live WebGPU-solved figure (`/live/`), try a sundress on an adjustable adult form,
 compare two Swedish hussar uniforms from 1761, browse ten settled children's costumes (`/wardrobe/outfits/`), inspect spectral geometry-video compression and wrinkle bands (`/experiments/geometry-video/`), inspect shaped machine-knit garments and yarn dyeing (`/knitting/`), or follow a single flat sleeve into a sewn bolero.
-The sundress reports signed ease, redrafts the bodice and skirt to the model's girths, and opens
-the checked cut in the pattern workbench. Choose **Load solved example** to replay one recorded second cut. The historical wardrobe
+The sundress reports signed ease and redrafts the bodice and skirt. Choose **My measurements**
+to cut from adult bust and waist readings. **Compare both cuts in workbench** rechecks the original
+and redraft together and offers a private two-cut muslin worksheet.
+Choose **Load solved example** on a sample form to replay one recorded second cut. The historical wardrobe
 includes a machine-readable braid sample. Material experiments replay native grip forces, wash shrinkage, thermal conduction, friction, and
 specimen geometry as you stretch or twist the cloth. The gallery also lets you draft a bolero, trousers
 or a fez and send the actual pattern to the cutting table. Rendered films play alongside the exhibits.

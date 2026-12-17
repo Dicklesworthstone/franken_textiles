@@ -99,6 +99,30 @@ function makeBodyRequest(chestCm, waistCm, model) {
   };
 }
 
+// Use the workbench tape catalogue (including definition IDs and uncertainty).
+// The flat landmark provider also needs heights and lengths the wearer didn't
+// supply. Keep those estimates separate, never fuse them into an observed tape.
+function tapeBody(ftx, chest, waist, model, tape, today) {
+  if (!model || ![[chest,78,108],[waist,60,94],[tape.heightCm,154,184],[tape.weightKg,45,74]]
+    .every(([v,lo,hi]) => Number.isFinite(v) && v >= lo && v <= hi && Number.isInteger(v * 10))) {
+    throw Error("Use adult measurements within the preview ranges, with at most one decimal place.");
+  }
+  if (tape.ageYears !== undefined && (!Number.isInteger(tape.ageYears) || tape.ageYears < 18 || tape.ageYears > 110)) {
+    throw Error("Provide the adult age in whole years or leave it blank.");
+  }
+  if (tape.sex !== undefined && !["F","M"].includes(tape.sex)) throw Error("Unknown body model setting.");
+  const measurements = JSON.parse(ftx.measurement_file(JSON.stringify({
+    mode: "tape", stature_cm: tape.heightCm, weight_kg: tape.weightKg, tape: { chest, waist },
+    age_months: tape.ageYears === undefined ? undefined : tape.ageYears * 12, sex: tape.sex,
+  }), today));
+  const { chest: bustMm, waist: waistMm } = model.tapesMm;
+  const estimates = makeBodyRequest(bustMm / 10, waistMm / 10, model).measurements;
+  const supplied = new Set(measurements.records.map(r => r.name));
+  measurements.records.push(...estimates.records.filter(r => !supplied.has(r.name)));
+  delete measurements.fused; // run() recomputes from the complete set of source records.
+  return { mode: "file", measurements };
+}
+
 function fnvHex(bytes) {
   // Deterministic lightweight fingerprint for quick byte-identity checks in worker & UI.
   let h1 = 0x811c9dc5;
@@ -127,7 +151,7 @@ function readRound(round, saveRound = false) {
       const bytes = round.file(source.name);
       files[type] = { bytes, name: source.name, byteLength: bytes.length, fingerprint: fnvHex(bytes) };
     }
-    if (saveRound && page.zip && page.basis?.flat === "CONVERGED") {
+    if (page.zip && (saveRound === "reference" || page.basis?.flat === "CONVERGED")) {
       const bytes = round.zip();
       files.zip = { bytes, name: round.zip_name(), byteLength: bytes.length };
     }
@@ -147,7 +171,7 @@ function readRound(round, saveRound = false) {
       patternJson,
       // Hash only the three original solver inputs, in CLI order. ZIP metadata and
       // print layout can change without changing the simulated garment.
-      inputs: files.zip ? new Blob([patBytes, round.file("measurements.json"), round.file("fit_spec.json")]) : undefined,
+      inputs: saveRound === "current" && files.zip ? new Blob([patBytes, round.file("measurements.json"), round.file("fit_spec.json")]) : undefined,
       files,
     };
   } finally {
@@ -298,7 +322,7 @@ function comparePanels(firstPatternObj, secondPatternObj) {
 
 export function runSundressRedraft(
   ftx,
-  { basePatternJson, cut = "dress", chestCm = 93.5, waistCm = 77.0, reqBustEaseMm = 40, reqWaistEaseMm = 60, model },
+  { basePatternJson, cut = "dress", chestCm = 93.5, waistCm = 77.0, reqBustEaseMm = 40, reqWaistEaseMm = 60, model, tape },
 ) {
   if (!basePatternJson || typeof basePatternJson !== "string") {
     throw new Error("Base sundress pattern JSON is required.");
@@ -319,11 +343,20 @@ export function runSundressRedraft(
 
   const baseObj = JSON.parse(basePatternJson);
   const fitSpec = buildFitSpec(reqBust, reqWaist);
-  const body = makeBodyRequest(chest, waist, model);
+  // Keep the published synthetic rounds reproducible. A private tape round
+  // uses the wearer's local date and minute, just like the workbench.
+  let today = TODAY, created = CREATED;
+  if (tape) {
+    const now = new Date(), pad = n => String(n).padStart(2, "0");
+    today = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+    created = `${today}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  }
+  const body = tape ? tapeBody(ftx, chest, waist, model, tape, today) : makeBodyRequest(chest, waist, model);
 
   // 1. Evaluate the fixed first draft completely untouched — preserving its exact geometry & export names.
   const first = readRound(
-    ftx.run(JSON.stringify({ body, pattern: baseObj, fit_spec: fitSpec }), TODAY, CREATED),
+    ftx.run(JSON.stringify({ body, pattern: baseObj, fit_spec: fitSpec }), today, created),
+    "reference",
   );
 
   const firstBustPt = first.points.find(p => p.id === "bust");
@@ -391,12 +424,12 @@ export function runSundressRedraft(
   secondObj.meta = {
     ...(secondObj.meta ?? {}),
     title: unchanged ? "Garden sundress (unchanged check)" : "Garden sundress (redrafted)",
-    size_label: `Synthetic adult ${chest.toFixed(1)}/${waist.toFixed(1)} cm · ease +${reqBust}/+${reqWaist} mm`,
+    size_label: tape ? "Private tape redraft" : `Synthetic adult ${chest.toFixed(1)}/${waist.toFixed(1)} cm · ease +${reqBust}/+${reqWaist} mm`,
   };
 
   const second = readRound(
-    ftx.run(JSON.stringify({ body, pattern: secondObj, fit_spec: fitSpec }), TODAY, CREATED),
-    true,
+    ftx.run(JSON.stringify({ body, pattern: secondObj, fit_spec: fitSpec }), today, created),
+    "current",
   );
   // Valid PDF bytes and matching seam lengths alone can still leave a kink at a joined edge.
   let refusal = null;
@@ -477,13 +510,14 @@ if (typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof Dedicat
         chestCm: data.chestCm,
         waistCm: data.waistCm,
         model: data.model,
+        tape: data.tape,
         reqBustEaseMm: data.reqBustEaseMm,
         reqWaistEaseMm: data.reqWaistEaseMm,
       });
       if (latest !== data.id) return;
       const { inputs } = result.second;
       delete result.second.inputs;
-      if (data.model && inputs && !result.refusal && self.crypto?.subtle) {
+      if (data.model && !data.tape && inputs && !result.refusal && self.crypto?.subtle) {
         const hash = await crypto.subtle.digest("SHA-256", await inputs.arrayBuffer());
         if (latest !== data.id) return;
         result.second.inputsSha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");

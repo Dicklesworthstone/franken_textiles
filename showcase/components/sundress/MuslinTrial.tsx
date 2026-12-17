@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import TorsoSlice from "../construction/TorsoSlice";
+import { sundressNote } from "./form";
 
 type Sample = {
   name: string;
   pdf: string;
   section: { frontGapMm: number; backGapMm: number; heightMm: number; body:number[][]; cloth:number[][];
+    hemRiseMm: { front:number; back:number };
     rulerMm: { x:number; front:{bodyY:number;clothY:number}; back:{bodyY:number;clothY:number} } };
   report: {
     armDeg: number; sourcePc2Sha256: string; spacingMm: number;
@@ -78,7 +80,8 @@ export default function MuslinTrial({ trials, shown }: { trials: Trial[]; shown:
       const { pdf, name, report } = cuts[id];
       lines.push(`${name} · ${location.protocol === "file:" ? pdf.split("/").pop() : new URL(pdf, location.href).href}`,
         `Native trajectory SHA-256 ${report.sourcePc2Sha256}`,
-        `Solver ${report.solverRevision} · final residual ${report.finalResidualN} N · no gating flags`, ...report.flags);
+        `Solver ${report.solverRevision} · final residual ${report.finalResidualN} N · no gating flags`,
+        ...report.flags.map(flag => sundressNote(flag, cuts[id].section.hemRiseMm)));
     }
     for (const row of rows) {
       lines.push("", `Centre ${row.side}`);

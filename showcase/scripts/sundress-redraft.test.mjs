@@ -159,6 +159,95 @@ test("Underarm tangents stay true across the size range and a kink still withhol
   assert.match(refusal, /arm_R/);
 });
 
+test("Private tapes drive both cuts through the workbench and a matching muslin worksheet", async t => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
+    userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
+  t.after(() => page.close());
+  await page.goto(new URL("/wardrobe/sundress/?garment=eased#adjustable", site).href);
+  const room = page.locator(".sd-desk");
+  await room.locator("canvas[data-ready]").waitFor();
+  const button = name => room.getByRole("button", { name, exact: true });
+  const fields = room.locator(".sd-tapes input[inputmode=decimal]");
+  await button("My measurements").click();
+  const draft = button("Redraft from my measurements");
+  for (const [i,v] of ["167.4","53.4","96,5","80.55"].entries()) await fields.nth(i).fill(v);
+  assert.equal(await fields.nth(3).getAttribute("aria-invalid"), "true");
+  assert.equal(await draft.count(), 0);
+  await fields.nth(3).fill("80.5");
+  await draft.click();
+  const compare = room.getByRole("link", { name: /Compare both cuts/ });
+  await compare.waitFor({timeout:35000});
+  assert.deepEqual(await room.locator(".sd-tapes small").allTextContents().then(rows => rows.map(row=>row.split("Δ ")[1])),
+    ["0.0","0.0","0.0","0.0"]);
+  assert.deepEqual(await room.locator(".sd-table b").allTextContents(), ["+4.0","+6.0"]);
+  assert.equal(await page.locator("#solved-redraft").count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const href = await compare.getAttribute("href");
+  assert.match(href, /\?blank#saved-cut=[0-9a-f-]{36}&compare=[0-9a-f-]{36}$/);
+  const opened = page.waitForEvent("popup");
+  await compare.click();
+  const bench = await opened;
+  t.after(() => bench.close());
+  const save = bench.locator("#saveMuslin").filter({hasText:"two-cut"});
+  await save.waitFor({timeout:45000});
+  assert.equal(new URL(bench.url()).hash, "");
+  const input = id => bench.locator("#" + id).evaluate(async el => JSON.parse(await el.files[0].text()));
+  const m = await input("measFile");
+  assert.deepEqual(m.records.filter(r => r.provenance === "MEASURED_TAPE").map(r => [r.name, r.value_mm]),
+    [["stature",1674],["chest",965],["waist",805]]);
+  assert.equal(m.records.filter(r => r.provenance === "MODEL_FIT").length, 9);
+  assert.equal(m.records.filter(r => r.provenance === "CHART_PRIOR").length, 3);
+  assert.equal(m.wearer.weight_kg, 53.4);
+  assert.equal(m.wearer.age_months, null);
+  assert.equal((await input("patternFile")).style, "SUNDRESS_REDRAFT");
+  const pending = bench.waitForEvent("download");
+  await save.click();
+  const sheet = readFileSync(await (await pending).path(), "utf8");
+  assert.match(sheet, /Reference.*?NOT_CONVERGED/s);
+  assert.match(sheet, /Current.*?Flat check CONVERGED/s);
+  assert.match(sheet, /Predicted 940 mm · ease -25 mm/);
+  assert.match(sheet, /Predicted 1005 mm · ease 40 mm/);
+  assert.match(sheet, /Predicted 865 mm · ease 60 mm/);
+  assert.match(sheet, /predicted change 85 mm/);
+  // Distinct export stems are allowed only for this garment. Keep the same
+  // body, targets, piece roles and seam requirements as manual comparisons.
+  await bench.locator("#forgetFlat").click();
+  const fit = await input("fitFile");
+  const saved = bench.locator("#compareSaved");
+  const original = JSON.parse(readFileSync(new URL("../public/exhibits/sundress/light-pattern.json",import.meta.url)));
+  const upload = (pattern, measures=m) => saved.setInputFiles([["pattern",pattern],["measurements",measures],["fit_spec",fit]]
+    .map(([key,obj])=>({name:key+".json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(obj))})));
+  const rejected = bench.locator("#compareSavedStatus");
+  const other = structuredClone(m);
+  other.records.find(r=>r.name==="waist").value_mm += 10;
+  await upload(original,other);
+  await rejected.filter({hasText:"Different measurements"}).waitFor();
+  await upload(JSON.parse(readFileSync(new URL("../public/exhibits/sundress/dress-pattern.json",import.meta.url))));
+  await rejected.filter({hasText:"Different garment, pieces or seams"}).waitFor();
+  await upload({...original,style:"OTHER_DRESS"});
+  await rejected.filter({hasText:"Different garment, pieces or seams"}).waitFor();
+  assert.equal((await input("patternFile")).style, "SUNDRESS_REDRAFT");
+  await fields.nth(2).fill("108");
+  assert.equal(await compare.count(), 0);
+  await room.locator(".sd-tapes small").nth(2).filter({hasText:"Δ -"}).waitFor();
+  await draft.click();
+  await compare.waitFor({timeout:35000});
+  assert.equal(await room.locator('[data-fitted="bust"]').innerText(), "108.0");
+  assert.equal(await room.locator(".sd-table b").first().innerText(), "+4.0");
+  await room.getByText("Optional body check in the workbench").click();
+  await room.getByLabel("Age (years)").fill("250");
+  assert.ok(await draft.isDisabled());
+  assert.equal(await compare.count(), 0);
+  await room.getByLabel("Age (years)").fill("30");
+  await room.getByLabel("Sex for model").selectOption("F");
+  assert.ok(await draft.isEnabled());
+  await fields.nth(2).fill("");
+  assert.equal(await compare.count(), 0);
+  await button("Reset").click();
+  await button("My measurements").click();
+  assert.deepEqual(await fields.evaluateAll(els => els.map(el => el.value)), ["","","",""]);
+});
+
 test("The fitting room checks the displayed Anny girths and selected skirt, then retires superseded cuts", async t => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
     userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });

@@ -7,7 +7,7 @@ type Point = [number, number, number];
 type Anchor = "headTop"|"neck"|"chin"|"waist"|"chest"|"hip"|"eyeLeft"|"eyeRight"|
   "shoulderLeft"|"shoulderRight"|"wristLeft"|"wristRight";
 export type BodyLandmarks = Record<Anchor, Point>;
-export type BodyControls = Omit<Girths,"weight"> & {weight?:number; left:number; right:number};
+export type BodyControls = Omit<Girths,"weight"> & {weight?:number; left:number; right:number; matchTapes?:boolean};
 type Sample = {name:string; targets:Girths; outcomes:Girths; landmarks:BodyLandmarks[]; native_tapes:Record<string,{body_mm:number}>};
 type GeometryInfo = {vertices:number; indices:number; skinIndices:number};
 type DressInfo = GeometryInfo & {base:Girths; domains:Record<Axis,[number,number]>; angles:number[]; samples:Sample[]};
@@ -109,7 +109,7 @@ export async function loadSundressBody() {
     const lo = Math.max(0,hi-1);
     return {lo,hi,u:lo===hi ? 0 : (degrees-info.angles[lo])/(info.angles[hi]-info.angles[lo])};
   }
-  function apply(controls:BodyControls) {
+  function blend(controls:BodyControls) {
     const active: {sample:number; weight:number}[] = [];
     for(const axis of axes) {
       const value=controls[axis] ?? info.base[axis], [low,high]=info.domains[axis], center=info.base[axis];
@@ -117,6 +117,32 @@ export async function loadSundressBody() {
       if(value===center) continue;
       const lower = value<center;
       active.push({sample:sampleIDs.get(axis+(lower?"Low":"High"))!, weight:(value-center)/((lower?low:high)-center)});
+    }
+    const readings={...base.outcomes};
+    for(const axis of axes) for(const {sample,weight} of active) {
+      readings[axis]+=(info.samples[sample].outcomes[axis]-base.outcomes[axis])*weight;
+    }
+    return {active,readings};
+  }
+  function apply(controls:BodyControls) {
+    let {active,readings}=blend(controls);
+    // Samples respond to several controls at once. Correct the small cross-axis
+    // drift in coefficient space before moving any vertices. Only the preview
+    // is bounded by the sampled domain. Report its residual against each tape.
+    if(controls.matchTapes){
+      const trial={...controls,weight:controls.weight??info.base.weight};
+      for(let pass=0;pass<12;pass++){
+        let change=0;
+        for(const axis of axes){
+          const [lo,hi]=info.domains[axis];
+          const error=(controls[axis]??info.base[axis])-readings[axis];
+          const next=Math.min(hi,Math.max(lo,trial[axis]+error));
+          change=Math.max(change,Math.abs(next-trial[axis]));
+          trial[axis]=next;
+        }
+        if(change<1e-6)break;
+        ({active,readings}=blend(trial));
+      }
     }
     const left = pose(controls.left), right = pose(controls.right);
     for(let i=0;i<count;i+=3) {
@@ -150,10 +176,6 @@ export async function loadSundressBody() {
         point[k]=a+(b-a)*u;
       }
       landmarks[key]=point;
-    }
-    const readings={...base.outcomes};
-    for(const axis of axes) for(const {sample,weight} of active) {
-      readings[axis]+=(info.samples[sample].outcomes[axis]-base.outcomes[axis])*weight;
     }
     // The same independent shape offsets as the surface. These are model
     // estimates interpolated between native samples, never observed tapes.

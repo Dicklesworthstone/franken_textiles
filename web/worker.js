@@ -110,9 +110,14 @@ async function flatIdentity(data, sources, validationBody) {
   if (!globalThis.crypto?.subtle || !Array.isArray(data?.pieces) || data.meta?.scale_status === "UNSCALED") return null;
   const pieces = data.pieces.map(p => [p.id, p.role, p.cut?.qty, p.cut?.on_fold,
     p.placement?.part, p.placement?.side, p.placement?.y0_landmark]);
+  // The sundress lab changes the export stem to keep the original files.
+  // Only the comparison scope uses the shared name. Keep the pattern digest,
+  // complete fit contract, wearer, piece structure and seam checks intact.
+  const garment = data.style === "SUNDRESS_REDRAFT" && JSON.parse(sources.fit).garment === "Garden sundress"
+    ? "GARDEN_SUNDRESS" : data.style;
   const [pattern, fit, measurements, body, scope] = await Promise.all([
     hash(sources.pattern), hash(sources.fit), hash(sources.measurements),
-    validationBody ? hash(validationBody) : null, hash(JSON.stringify([data.style, pieces, data.seams]))
+    validationBody ? hash(validationBody) : null, hash(JSON.stringify([garment, pieces, data.seams]))
   ]);
   return { pattern, basis: { "fit targets": fit, measurements, "flat-check body": body, "garment, pieces or seams": scope } };
 }

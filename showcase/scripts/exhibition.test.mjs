@@ -966,6 +966,8 @@ test("a sewist can compare two muslins privately and retrieve the instructions f
     assert.match(sheet, /predicted 83.9 mm, observed 0 mm, residual -83.9 mm/);
     assert.match(sheet, /predicted -31.9 mm, observed \+7.5 mm, residual \+39.4 mm/);
     assert.match(sheet, /Synthetic browser check only/);
+    assert.match(sheet, /The front hem settled .* and the back hem settled/);
+    assert.doesNotMatch(sheet, /set-in sleeve/);
     assert.match(sheet, /Native trajectory SHA-256 [a-f0-9]{64}/);
     const cloth = trial.getByRole("combobox", {name:"Worksheet cloth"});
     assert.deepEqual((await cloth.locator("option").evaluateAll(opts=>opts.map(o=>o.value))).sort(),["denim","shirting","unsourced"]);

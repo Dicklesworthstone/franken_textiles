@@ -82,6 +82,7 @@ type RedraftResult = {
     chestCm: number;
     waistCm: number;
     model?: { weightKg: number; tapesMm: Record<string, number> };
+    tape?: { heightCm: number; weightKg: number; ageYears?: number; sex?: string };
     reqBustEaseMm: number;
     reqWaistEaseMm: number;
   };
@@ -106,6 +107,7 @@ type DownloadUrls = {
   secondPdf?: { url: string; name: string; fp: string };
   secondSvg?: { url: string; name: string; fp: string };
   secondJson?: { url: string; name: string };
+  firstZip?: { url: string; name: string; compare: string };
   secondZip?: { url: string; name: string; open: string };
 };
 
@@ -356,6 +358,11 @@ export function useSundressRedraft(request: RedraftRequest | null) {
         const url = URL.createObjectURL(new Blob([new Uint8Array(zip.bytes)], { type: "application/zip" }));
         // Only the temporary object ID travels in the fragment. The workbench rechecks the inputs.
         nextUrls.secondZip = { url, name: zip.name, open: workbench("index") + "?blank#saved-cut=" + url.split("/").pop() };
+        const reference = next.first.files.zip;
+        if (reference) {
+          const first = URL.createObjectURL(new Blob([new Uint8Array(reference.bytes)], { type: "application/zip" }));
+          nextUrls.firstZip = { url: first, name: reference.name, compare: nextUrls.secondZip.open + "&compare=" + first.split("/").pop() };
+        }
       }
       setReply({ request, result: next, urls: nextUrls });
     };
@@ -712,6 +719,9 @@ export default function SundressRedraftLab() {
                       <a className="sr-dl-sec" href={urls.secondZip.open} target="_blank" rel="noopener">
                         Open in pattern workbench ↗
                       </a>
+                      {urls.firstZip && <a className="sr-dl-sec" href={urls.firstZip.compare} target="_blank" rel="noopener">
+                        Compare both cuts in workbench ↗
+                      </a>}
                     </>}
                   </div>
                 )}

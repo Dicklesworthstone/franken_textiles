@@ -39,6 +39,7 @@ import { finishes, skinColours, type Finish } from "../doll/figure";
 import TorsoSlice from "../construction/TorsoSlice";
 import { ConstructionMotion } from "../construction/ConstructionStudy";
 import MuslinTrial from "./MuslinTrial";
+import { sundressNote } from "./form";
 import CodeBlock from "../site/CodeBlock";
 import { repo } from "../site/links";
 
@@ -212,9 +213,7 @@ export default function SundressSewn({cut,setCut,figure,tryOn,cloth,setCloth}:Dr
         <a href={source+"-section.json"} download>Section coordinates ↓</a></figcaption></figure>
       <div className="sd-sewn-flags">
         {gating.map(flag => <p key={flag} className="sd-flag">Solver flag · {flag}</p>)}
-        {flags.filter(flag => !gating.includes(flag)).map(flag => <p key={flag} className="sd-flag">Solver note · {flag.startsWith("the body rides up ")
-          ? <>The front hem settled {section.hemRiseMm.front} mm above its starting height, and the back hem settled {section.hemRiseMm.back} mm above its starting height.</>
-          : flag}</p>)}
+        {flags.filter(flag => !gating.includes(flag)).map(flag => <p key={flag} className="sd-flag">Solver note · {sundressNote(flag, section.hemRiseMm)}</p>)}
         <p><a href={source+"-pattern.json"} download>Exact pattern and starting placements ↓</a> · <a href={source+"-summary.json"} download>Solver summary ↓</a></p>
       </div>
     </div>

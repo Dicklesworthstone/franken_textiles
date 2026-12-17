@@ -534,7 +534,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let photoEvidence = null, photoImportProblem = null, photoToken = new URL(location.href).searchParams.get("photoImport");
   function clearPhotoImport() {if(photoToken)window.opener=null;photoEvidence=photoToken=photoImportProblem=null;$("photoImportNote").hidden=true;}
   let nextRequest = 0, roundRequest = 0, bodyRequest = 0, foldRequest = 0, fieldsRequest = 0;
-  let savedRequest = 0, savedStatus = null;
+  let savedRequest = 0, savedStatus = null, pairedCut = null;
   const worker = new Worker(new URL("worker.js", location.href), { type: "module" });
   const status = (t) => { $("status").textContent = t; };
   const human = (n) => n.replace(/_deg$/, "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -2023,6 +2023,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
 
   function cancelSavedRead() {
     savedRequest = 0;
+    pairedCut = null;
     if (savedStatus) savedStatus.textContent = "";
     savedStatus = null;
   }
@@ -2032,10 +2033,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $(id).value = "";
     readSavedFiles(id, files, compare);
   });
-  function readSavedFiles(id, files, compare) {
+  function readSavedFiles(id, files, compare, earlier = null) {
     cancelSavedRead();
     if (compare && (!currentFlat || referenceFlat)) return;
     savedRequest = ++nextRequest;
+    if (earlier) pairedCut = { request: savedRequest, earlier };
     savedStatus = $(id+"Status");
     savedStatus.textContent = compare ? "Rechecking the earlier cut…" : "Reading saved inputs locally…";
     worker.postMessage({type:"openRound",request:savedRequest,files,compare,...(compare ? {
@@ -2045,17 +2047,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   async function openLocalCut() {
     // A same-origin object URL lives only as long as the source cut. Never fetch a supplied URL.
-    const match = /^#saved-cut=([0-9a-f-]{36})$/.exec(location.hash);
+    const match = /^#saved-cut=([0-9a-f-]{36})(?:&compare=([0-9a-f-]{36}))?$/.exec(location.hash);
     if (!match || location.origin === "null" || !patternQuery.has("blank")) return;
     history.replaceState(null, "", location.pathname + location.search);
     const request = savedRequest = ++nextRequest;
     savedStatus = $("openRoundStatus");
     savedStatus.textContent = "Opening the local cut…";
     try {
-      const blob = await (await fetch("blob:" + location.origin + "/" + match[1])).blob();
+      const load = async id => {
+        const response = await fetch("blob:" + location.origin + "/" + id);
+        const blob = await response.blob();
+        if (!response.ok || blob.type !== "application/zip") throw Error("Expected a round ZIP");
+        return new File([blob],"round.zip");
+      };
+      const [current, earlier] = await Promise.all([load(match[1]), match[2] ? load(match[2]) : null]);
       if (dead || request !== savedRequest) return;
-      if (blob.type !== "application/zip") throw Error("Expected a round ZIP");
-      readSavedFiles("openRound", [new File([blob],"round.zip")], false);
+      readSavedFiles("openRound", [current], false, earlier);
     } catch {
       if (request === savedRequest) {
         savedRequest = 0;
@@ -2063,7 +2070,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
     }
   }
-  function reopenCut(msg) {
+  function reopenCut(msg, earlier) {
     // Populate the normal file controls so edits, undo and handoffs see exactly what the user sees.
     const fileList = (name, raw) => {
       const transfer = new DataTransfer();
@@ -2092,7 +2099,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         (bodyFitText !== null ? " and confirm the saved fit belongs to this wearer" : "") +
         ", then Draft and check. No saved verdict was carried forward.";
     } else {
-      void runRound();
+      void runRound(false, earlier);
     }
   }
   worker.onmessage = (ev) => {
@@ -2118,7 +2125,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         if (!earlier) savedStatus.textContent = "Could not compare this cut. It has no measurements or seams.";
         else if (changed.length) savedStatus.textContent = "Could not compare cuts. Different " + changed.join(", ") + ".";
         else { cancelSavedRead(); referenceFlat = earlier; showFlat(); }
-      } else reopenCut(msg);
+      } else reopenCut(msg, pairedCut?.request === msg.request ? pairedCut.earlier : null);
       return;
     }
     if (msg.type === "progress") status(msg.text);
@@ -2171,6 +2178,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       bodyCheckable = msg.bodyCheckable === true;
       $("foldBox").classList.toggle("hidden", !foldable);
       foldButton();
+      // Wait for this exact editable cut to be checked. A new input, draft or
+      // manual reference cancels the queued comparison via cancelSavedRead.
+      if (pairedCut?.request === msg.request) {
+        const earlier = pairedCut.earlier;
+        pairedCut = null;
+        if (currentFlat) readSavedFiles("compareSaved", [earlier], true);
+      }
       finished();
     } else if (msg.type === "alterSourceReady") {
       alterationSourceTargets = msg.targets; alterationSourceBusy = false;
@@ -2560,11 +2574,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   $("resetStyle").addEventListener("click", () => {
     $("style").value = JSON.stringify(info[program].style, null, 1); store.set("style-" + program, null); invalidateRound();
   });
-  async function runRound(automatic = false) {
+  async function runRound(automatic = false, earlier = null) {
     automaticRound = automatic === true;
     // disable first: reading an uploaded file is async, and a second click would start a second run
     invalidateRound(false, true);
     const request = roundRequest;
+    if (earlier) pairedCut = { request, earlier };
     $("go").disabled = true;
     $("results").classList.add("hidden"); $("errorBox").classList.add("hidden");
     status("Reading the inputs…");

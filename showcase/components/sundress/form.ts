@@ -12,10 +12,18 @@ function point(run:Report,id:"bust"|"waist"){
 const bustCheck=point(native.runs[0],"bust"),waistCheck=point(native.runs[0],"waist");
 export const samples=native.runs.map(run=>({name:run.form,bust:cm(point(run,"bust").body_mm),waist:cm(point(run,"waist").body_mm)}));
 export const initial = { height: 168, bust:samples[0].bust, waist:samples[0].waist, weight:52, left: 14, right: 19 };
-export type Form = typeof initial;
+export type Form = typeof initial & {matchTapes?:boolean};
 export type Arm = "left" | "right";
 export type Readings = Pick<Form,"height"|"weight"|"bust"|"waist"> & {hem:number;tapesMm:Record<string,number>};
 export const round=(n:number)=>Math.round(n*10)/10;
+
+// Archived F10 messages attribute any hem rise to a sleeve, even on this
+// sleeveless dress. Use the recorded section for the human-readable note.
+export function sundressNote(flag:string, rise:{front:number;back:number}){
+  return flag.startsWith("the body rides up ")
+    ? `The front hem settled ${rise.front} mm above its starting height, and the back hem settled ${rise.back} mm above its starting height.`
+    : flag;
+}
 
 type Piece = typeof gathered.pieces[number];
 function profile(piece:Piece,ids:string[]){

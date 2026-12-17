@@ -6,6 +6,7 @@ import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
 import { publishedGeometry } from "../replayAsset";
+import { sundressNote } from "./form";
 import { COMMON_WORLD_SCALE_M_PER_UNIT, buildCompareMetrics } from "../../public/labs/sundress-compare.mjs";
 import { COMPARE_CAMERAS, type CompareCameraPreset, type SharedCameraState } from "./SundressCompareScene";
 import "./sundress-compare.css";
@@ -286,7 +287,7 @@ function SideViewportCard({
               </summary>
               <ul>
                 {state.summary.flags.map((f, i) => (
-                  <li key={i}>{f}</li>
+                  <li key={i}>{sundressNote(f, state.section.hemRiseMm)}</li>
                 ))}
               </ul>
             </details>
