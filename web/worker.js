@@ -105,6 +105,10 @@ async function hash(value) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
 }
+function gardenSundress(data, fit) {
+  return ["GARDEN_SUNDRESS", "SUNDRESS_REDRAFT"].includes(data.style)
+    && JSON.parse(fit).garment === "Garden sundress";
+}
 // The comparison keeps digests in the tab, never a second wearer's measurements or body report.
 async function flatIdentity(data, sources, validationBody) {
   if (!globalThis.crypto?.subtle || !Array.isArray(data?.pieces) || data.meta?.scale_status === "UNSCALED") return null;
@@ -113,8 +117,7 @@ async function flatIdentity(data, sources, validationBody) {
   // The sundress lab changes the export stem to keep the original files.
   // Only the comparison scope uses the shared name. Keep the pattern digest,
   // complete fit contract, wearer, piece structure and seam checks intact.
-  const garment = data.style === "SUNDRESS_REDRAFT" && JSON.parse(sources.fit).garment === "Garden sundress"
-    ? "GARDEN_SUNDRESS" : data.style;
+  const garment = gardenSundress(data, sources.fit) ? "GARDEN_SUNDRESS" : data.style;
   const [pattern, fit, measurements, body, scope] = await Promise.all([
     hash(sources.pattern), hash(sources.fit), hash(sources.measurements),
     validationBody ? hash(validationBody) : null, hash(JSON.stringify([garment, pieces, data.seams]))
@@ -251,6 +254,9 @@ onmessage = async (ev) => {
         }
         result = { type: "result", request: msg.request, res, blobs, foldable,
           bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable };
+        if (!reference && foldable && roundSources && gardenSundress(data, fit)) {
+          result.sundress = { hasAge: Number.isFinite(JSON.parse(measurements).wearer?.age_months) };
+        }
         // Validation walks the authored seams in order. Only side B can reverse (spec 01 §8.4).
         if (!reference && Array.isArray(data?.seams)) {
           result.reverseB = data.seams.map(s => s.reverse === undefined || truthy(s.reverse));
@@ -377,6 +383,18 @@ onmessage = async (ev) => {
       }
       if (!Number.isSafeInteger(settings.max_settle_steps) || settings.max_settle_steps < 0 || settings.max_settle_steps > 256) {
         throw new Error("Maximum extra settling steps must be a whole number from 0 to 256.");
+      }
+      if (msg.spacingMm !== undefined) {
+        if (!Number.isFinite(msg.spacingMm) || msg.spacingMm < 12 || msg.spacingMm > 24) {
+          throw Error("Browser base mesh spacing must be between 12 and 24 mm.");
+        }
+        settings.spacing_mm = msg.spacingMm;
+      }
+      if (msg.compressionFactor !== undefined) {
+        if (!Number.isFinite(msg.compressionFactor) || msg.compressionFactor <= 0 || msg.compressionFactor > 1) {
+          throw Error("Compression factor must be positive and at most 1.");
+        }
+        settings.compression_factor = msg.compressionFactor;
       }
       if (msg.timeSubdivision !== undefined) {
         const value = msg.timeSubdivision;
@@ -684,6 +702,7 @@ onmessage = async (ev) => {
         settings.start_self_repulsion = out;
       }
       const configured = (!imported && armDeg !== 35) ||
+        settings.spacing_mm !== undefined || settings.compression_factor !== undefined ||
         settings.legs !== "standing" || settings.leg_fraction !== 1 || skinning !== "lbs" ||
         handCollider !== "convex" || footCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
         settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||

@@ -200,6 +200,9 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
   assert.equal(m.wearer.weight_kg, 53.4);
   assert.equal(m.wearer.age_months, null);
   assert.equal((await input("patternFile")).style, "SUNDRESS_REDRAFT");
+  assert.ok(await bench.locator("#sundressGo").isVisible());
+  assert.ok(await bench.locator("#sundressGo").isDisabled());
+  assert.match(await bench.locator("#sundressHint").innerText(), /Include age/);
   const pending = bench.waitForEvent("download");
   await save.click();
   const sheet = readFileSync(await (await pending).path(), "utf8");
@@ -246,6 +249,62 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
   await button("Reset").click();
   await button("My measurements").click();
   assert.deepEqual(await fields.evaluateAll(els => els.map(el => el.value)), ["","","",""]);
+});
+
+test("Garden sundress drapes the checked tape redraft and attaches its own predictions", {
+  skip: !process.env.FTX_TEST_ANNY_MODEL && "requires FTX_TEST_ANNY_MODEL",
+  timeout: 1200000,
+}, async t => {
+  const page = await browser.newPage({ reducedMotion: "reduce", userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
+  t.after(() => page.close());
+  await page.goto(new URL("/wardrobe/sundress/?garment=eased#adjustable", site).href);
+  const room = page.locator(".sd-desk");
+  await room.locator("canvas[data-ready]").waitFor();
+  await room.getByRole("button", { name: "My measurements" }).click();
+  const fields = room.locator(".sd-tapes input[inputmode=decimal]");
+  for (const [i,v] of ["167.4","53.4","96.5","80.5"].entries()) await fields.nth(i).fill(v);
+  await room.getByText("Optional body check in the workbench").click();
+  await room.getByLabel("Age (years)").fill("30");
+  await room.getByLabel("Sex for model").selectOption("F");
+  await room.getByRole("button", { name: "Redraft from my measurements" }).click();
+  const opened = page.waitForEvent("popup");
+  await room.getByRole("link", { name: /Compare both cuts/ }).click();
+  const bench = await opened;
+  t.after(() => bench.close());
+  const sheet = bench.locator("#saveMuslin").filter({hasText:"two-cut"});
+  await sheet.waitFor({timeout:45000});
+  const picker = bench.waitForEvent("filechooser");
+  await bench.locator("#sundressBody").click();
+  await (await picker).setFiles(process.env.FTX_TEST_ANNY_MODEL);
+  await bench.locator("#sundressGo:enabled").waitFor({timeout:120000});
+  // A different custom pose must neither leak into the study nor be overwritten by it.
+  await bench.locator("#bodyArmDeg").fill("47");
+  await bench.locator("#sundressGo").click();
+  await bench.locator('a[download="sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:1000000});
+  assert.ok(await bench.locator("#errorBox").isHidden(), await bench.locator("#errorText").innerText());
+  const read = name => bench.locator('a[download="' + name + '"]').evaluate(async link => (await fetch(link.href)).json());
+  const settings = await read("fold-settings.json"), r = await read("sim_report.json");
+  assert.equal(settings.spacing_mm, 24);
+  assert.equal(r.compression_factor, 0.05);
+  assert.equal(r.arm_deg, 35);
+  assert.equal(r.self_contact.thickness_mm, 1);
+  assert.equal(r.self_contact.audit, "passed");
+  assert.equal(r.body.fit.tape.chest.target_mm, 965);
+  assert.equal(r.body.fit.tape.waist.target_mm, 805);
+  assert.equal(r.style, "SUNDRESS_REDRAFT");
+  assert.deepEqual(r.gating, []);
+  assert.equal(r.numerical.settled, true);
+  assert.ok(await bench.locator("#foldView").isVisible());
+  const downloaded = bench.waitForEvent("download");
+  await sheet.click();
+  const html = readFileSync(await (await downloaded).path(), "utf8");
+  assert.match(html, /No matching fold held/);
+  assert.ok(html.includes("Hem rise · skirt_front/hem · " + r.hem_rise_mm["skirt_front/hem"] + " mm"));
+  assert.equal(await bench.locator("#bodyArmDeg").inputValue(), "47");
+  await bench.locator("#bodyFile").setInputFiles([]);
+  assert.ok(await bench.locator("#sundressGo").isDisabled());
+  assert.ok(await bench.locator("#foldView").isHidden());
+  assert.equal(await bench.locator('#foldSummary a').count(), 0);
 });
 
 test("The fitting room checks the displayed Anny girths and selected skirt, then retires superseded cuts", async t => {

@@ -7053,7 +7053,7 @@ test('drafting worker discards refused replacements, frees failed rounds and che
 
 // The original inline workshop script, using a small DOM transport double. These tests inspect
 // source/result association and handle lifetime, not browser rendering or computed garment physics.
-function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyToken=null,initialize=true,audit=false}={}) {
+function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyToken=null,initialize=true,audit=false,blank=true}={}) {
   const html=read('index.html');
   const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
   assert.equal(new Set(ids).size,ids.length,'index.html must not contain duplicate element IDs');
@@ -7094,7 +7094,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   class LocalURL extends URL {}
   LocalURL.createObjectURL=blob=>{const u=`blob:${++next}`;live.set(u,blob);return u;};
   LocalURL.revokeObjectURL=u=>assert.equal(live.delete(u),true);
-  const context=vm.createContext({Worker,URL:LocalURL,Blob,JSON,Date,TextDecoder,crypto:{getRandomValues:a=>a.fill(5)},location:{href:'https://unit.invalid/'+(traceToken?'?traceImport='+traceToken:materialToken?'?materialImport='+materialToken:photoToken?'?photoImport='+photoToken:bodyToken?'?bodyFitImport='+bodyToken:'?blank=1')},
+  const context=vm.createContext({Worker,URL:LocalURL,Blob,JSON,Date,TextDecoder,crypto:{getRandomValues:a=>a.fill(5)},location:{href:'https://unit.invalid/'+(traceToken?'?traceImport='+traceToken:materialToken?'?materialImport='+materialToken:photoToken?'?photoImport='+photoToken:bodyToken?'?bodyFitImport='+bodyToken:blank?'?blank=1':'')},
     window:{opener,open:(url,target)=>{const popup={url,target,closed:false,messages:[],postMessage(data,origin){this.messages.push({data,origin});}};popups.push(popup);return popup;},
       addEventListener:(name,fn)=>{const previous=windowEvents[name];windowEvents[name]=(...args)=>{previous?.(...args);return fn(...args);};}},
     localStorage:{getItem:key=>audit&&key==='fab-wb-program'?'"audit"':null,setItem(){}},document:{body:{dataset:{}},getElementById:id=>{assert.ok(e[id],id);return e[id];},
@@ -7733,6 +7733,24 @@ test('primary workshop withdraws obsolete rounds and folds while retaining the l
   p.emit({type:'error',op:'run',request:oldRound,message:'obsolete failure'});assert.ok(p.e.errorBox.classList.contains('hidden'));
   p.emit({type:'error',op:'run',request:p.last('run').request,message:'replacement refused'});
   assert.equal(p.e.errorText.textContent,'replacement refused');assert.equal(p.e.foldGo.disabled,true);
+});
+
+test('primary workshop opens a saved cut even if the initial example fields arrive late', async () => {
+  for(const selected of [false,true]){
+    const p=draftingPage({blank:false});
+    if(selected){
+      p.e.openRound.files=[new Blob(['round'])];
+      p.dispatch('openRound','change');
+      assert.ok(p.last('openRound'));
+    }
+    p.emit({type:'fields',request:p.last('fields').request,program:'zouave_bolero',rows:[]});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(!!p.last('run'),!selected);
+    if(selected){
+      p.emit({type:'error',op:'openRound',request:p.last('openRound').request,message:'invalid ZIP'});
+      assert.match(p.e.openRoundStatus.textContent,/invalid ZIP/);
+    }
+  }
 });
 
 test('primary workshop cancels delayed measurement reads and accepts only the latest fields', async () => {

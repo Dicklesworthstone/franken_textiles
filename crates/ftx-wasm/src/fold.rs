@@ -252,6 +252,12 @@ where
 pub struct FoldSettings {
     /// Cloth self-contact offset in millimetres. Zero retains the crossing barrier.
     pub self_contact_mm: f64,
+    /// Base mesh spacing in millimetres, independent of optional local refinement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing_mm: Option<f64>,
+    /// Compressive stiffness relative to tension outside gathered zones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compression_factor: Option<f64>,
     /// Compare the default second sewing duration at the same placement.
     pub two_start: bool,
     /// Arm angle independent of the leg posture and of the tape-fit reference pose.
@@ -360,6 +366,8 @@ impl Default for FoldSettings {
     fn default() -> Self {
         Self {
             self_contact_mm: 2.0,
+            spacing_mm: None,
+            compression_factor: None,
             two_start: false,
             arm_abduction_deg: Pose::A_POSE_DEG,
             arm_pose: None,
@@ -496,6 +504,11 @@ fn validate_browser_schedule(
     options: &DrapeOptions,
     comparison: Option<&TwoStartOptions>,
 ) -> Result<(), String> {
+    // Allow coarsening the ordinary 12 mm mesh without increasing the browser's
+    // base vertex budget. MeshOptions separately checks local refinement.
+    if !(12.0..=24.0).contains(&options.spacing) {
+        return Err("browser base mesh spacing must be between 12 and 24 mm".into());
+    }
     let longest_sewing = comparison.map_or(options.sew_steps, |policy| {
         options.sew_steps.max(policy.alternate_sew_steps)
     });
@@ -548,6 +561,8 @@ fn fold_on_source(
 ) -> Result<Fold, String> {
     let FoldSettings {
         self_contact_mm,
+        spacing_mm,
+        compression_factor,
         two_start,
         arm_abduction_deg,
         arm_pose,
@@ -600,6 +615,8 @@ fn fold_on_source(
     }
     let defaults = DrapeOptions::default();
     let mut opts = DrapeOptions {
+        spacing: spacing_mm.unwrap_or(defaults.spacing),
+        compression: compression_factor.unwrap_or(defaults.compression),
         step: step_s.unwrap_or(defaults.step),
         sew_steps: sew_steps.unwrap_or(defaults.sew_steps),
         drape_steps: drape_steps.unwrap_or(defaults.drape_steps),
@@ -836,6 +853,25 @@ mod tests {
         assert_eq!(options.step, DrapeOptions::default().step);
         value["time_subdivision"]["tolerance"] = json!(1.0);
         assert!(serde_json::from_value::<FoldSettings>(value).is_err());
+    }
+
+    #[test]
+    fn configured_fold_bounds_base_spacing_and_compression() {
+        let mut opts = DrapeOptions {
+            spacing: 24.0,
+            compression: 0.05,
+            ..DrapeOptions::default()
+        };
+        validate_browser_schedule(&opts, None).unwrap();
+        for spacing in [11.99, 24.01, f64::NAN] {
+            opts.spacing = spacing;
+            assert!(validate_browser_schedule(&opts, None).is_err());
+        }
+        opts.spacing = 12.0;
+        for factor in [0.0, 1.01, f64::INFINITY] {
+            opts.compression = factor;
+            assert!(validate_browser_schedule(&opts, None).is_err());
+        }
     }
 
     #[test]
@@ -1355,6 +1391,8 @@ mod tests {
         assert!(def_val.get("integrator").is_none());
         assert!(def_val.get("bending_model").is_none());
         assert!(def_val.get("compression_model").is_none());
+        assert!(def_val.get("spacing_mm").is_none());
+        assert!(def_val.get("compression_factor").is_none());
         assert!(def_val.get("damping").is_none());
         assert!(def_val.get("adaptive_barrier").is_none());
         assert!(def_val.get("stick_slip").is_none());
@@ -1368,6 +1406,8 @@ mod tests {
         assert!(def_val.get("newton_tol_m_s").is_none());
 
         let mut custom = def_val;
+        custom["spacing_mm"] = json!(24.0);
+        custom["compression_factor"] = json!(0.05);
         custom["step_s"] = json!(0.001);
         custom["sew_steps"] = json!(40);
         custom["drape_steps"] = json!(60);

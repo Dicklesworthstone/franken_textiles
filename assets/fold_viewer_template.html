@@ -117,8 +117,8 @@ try {
     sheen: 0.55,
     sheenRoughness: 0.72,
     sheenColor: new THREE.Color(0xf6f2ea),
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
+    // A slope-scaled depth offset pushes steep bodice triangles behind the
+    // body at small viewport sizes. Only the optional wire needs a depth tie-break.
     polygonOffsetUnits: 1,
   });
   const cloth = new THREE.Mesh(geo, clothMat);
@@ -345,7 +345,10 @@ try {
     geo.setAttribute("color", colours.strain_rgb);
   });
   $("showBody").addEventListener("change", () => setFrame(frame));
-  $("showWire").addEventListener("change", (e) => { wire.visible = e.target.checked; });
+  $("showWire").addEventListener("change", (e) => {
+    wire.visible = e.target.checked;
+    clothMat.polygonOffset = wire.visible;
+  });
   $("shading").addEventListener("change", (e) => applyShading(e.target.value));
   document.querySelectorAll("button[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => setCameraView(btn.dataset.view));

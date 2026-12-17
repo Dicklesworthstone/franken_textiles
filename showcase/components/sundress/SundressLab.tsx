@@ -215,6 +215,9 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
               {urls.secondZip&&<>
                 <p>The ZIP includes {tape?"your measurements, ":""}the pattern, ease targets, model estimates and chart values. Reopen it as a saved cut.</p>
                 <a href={urls.secondZip.open} target="_blank" rel="noopener">Open in pattern workbench ↗</a>
+                {tape&&<p>{tape.age
+                  ?"For a fresh cloth simulation, choose your local Anny body model in the workbench and select Drape this sundress. Save the worksheet afterwards to include the predictions."
+                  :"To drape with a local Anny model, include age under Optional body check and redraft."}</p>}
                 {urls.firstZip&&<>
                   <div><a href={urls.firstZip.compare} target="_blank" rel="noopener">Compare both cuts in workbench ↗</a></div>
                   <p>Download the two-cut muslin worksheet there. Keep the <a href={urls.firstZip.url} download={urls.firstZip.name}>original ZIP</a> for comparison. Original flat check · {result.first.status}</p>

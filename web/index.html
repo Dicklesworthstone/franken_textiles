@@ -312,6 +312,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     </div>
     <div id="foldBox" class="hidden">
       <h2 style="margin-top:14px">Fold it up on the selected body</h2>
+      <div id="sundressFold" hidden>
+        <h3>Garden sundress</h3>
+        <p>Simulate the current cut on the selected body. Allow several minutes. Check for crossings and an unsettled skirt.
+          Download the muslin worksheet after the run to include the hem predictions.</p>
+        <p class="row"><button type="button" id="sundressBody">Choose local body model</button>
+          <button type="button" id="sundressGo" disabled>Drape this sundress</button>
+          <span id="sundressHint" class="mut" role="status"></span></p>
+        <details><summary>Fixed study settings · standing, 35° arms, 24 mm mesh</summary>
+          <p>Full hands, 1 mm cloth clearance, three mesh smoothing passes, initial repulsion and standard seam and hem multipliers.
+            The synthetic cloth uses 5% compressive stiffness along principal directions.
+            One sewing path runs for 12 steps, then gravity for 150 steps and up to 256 extra settling steps.
+            Each nominal step lasts 1/24 s and can subdivide. Inspect the flags and body residuals before sewing a muslin.</p>
+        </details>
+        <h3>Custom fold</h3>
+        <p class="mut">The controls below apply only to “Fold it up”.</p>
+      </div>
       <p class="mut">Sews and drapes this pattern as <code>ftx drape</code> does. Cloth contact stays active
         at either clearance. Check the sewn garment on the wearer to assess fit.</p>
       <p class="row"><label><input type="checkbox" id="selfContact" checked> 2 mm cloth clearance</label>
@@ -813,6 +829,16 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const available = !dead && !folding && !bodyChecking && bodyLoaded && bodyFitReady
       && (bodyFitText === null || $("bodyFitConsent").checked);
     $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
+    const sundress = foldable && cutRound?.sundress;
+    $("sundressFold").hidden = !sundress;
+    const missingAge = sundress && !sundress.hasAge && bodyFitText === null;
+    $("sundressBody").hidden = bodyLoaded || missingAge;
+    $("sundressBody").disabled = $("bodyFile").disabled;
+    $("sundressGo").disabled = !available || !sundress || missingAge;
+    $("sundressHint").textContent = missingAge ? "Include age under Optional body check in the fitting room, then redraft."
+      : !bodyLoaded ? "Choose anny-0.6.1-default.ftxbody. It stays on this device."
+      : bodyFitText !== null && !$("bodyFitConsent").checked ? "Associate the accepted shape with this wearer first."
+      : folding ? "Follow the solver log below." : "Uses the fixed study settings below.";
     $("bodyCheckGo").disabled = !available || !bodyCheckable;
   }
   function bodyTape(body) {
@@ -1660,7 +1686,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const contact = sc?.enabled && Number.isFinite(sc.thickness_mm)
       ? `${sc.thickness_mm} mm ${sc.coefficient_basis ? "upper envelope" : "offset"}, audit ${sc.audit ?? "unavailable"}`
       : sc?.enabled === false ? "not simulated" : "unavailable";
-    return { quiet: quiet + quietWindow, drift, offset, contact };
+    const bust = r.landmarks?.bust;
+    const bustStrain = Number.isFinite(bust?.ring_strain_mean_pct) && Number.isFinite(bust.ring_strain_p90_pct)
+      ? `mean ${bust.ring_strain_mean_pct}%, 90th percentile ${bust.ring_strain_p90_pct}%` : null;
+    return { quiet: quiet + quietWindow, drift, offset, contact, bustStrain };
   }
   // Keep only comparison values and source identities. Never retain a previous viewer, mesh or body report.
   function cutSnapshot(msg, evidence, advisory) {
@@ -1669,8 +1698,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!cutRound?.fit || !q?.material_sha256 || !q.body_sha256 || !r.measurements_sha256
         || !r.body?.model_sha256 || !scope?.simulated_instances?.length || !Array.isArray(r.gating)
         || (msg.bodyFitText != null && !r.body.shape_source?.report_sha256)) return null;
+    // The sundress redraft has a new filename stem. Use the checked garment
+    // identity, which also binds the authored pieces and seam requirements.
+    const garment = cutRound.sundress && currentFlat?.basis["garment, pieces or seams"];
     const basis = {
-      "garment or fit targets": JSON.stringify([r.style, cutRound.fit]),
+      "garment or fit targets": JSON.stringify([garment || r.style, cutRound.fit]),
       "pieces or seams": JSON.stringify(scope),
       "measurements or flat-check body": JSON.stringify([r.measurements_sha256, cutRound.model]),
       "body or pose": JSON.stringify([q.body_sha256, r.body.model_sha256, r.body.shape_source, r.arm_deg]),
@@ -1686,6 +1718,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       "Material basis": r.material?.basis || "unavailable",
       "Sewing paths": r.two_start ? "two · " + (r.two_start.status || "unknown") : "one · sensitivity unchecked"
     };
+    if (evidence.bustStrain) checks["Simulated bust strain"] = evidence.bustStrain;
     const rows = dimensionRows(cutRound.points);
     for (const [id, mm] of Object.entries(r.hem_rise_mm || {})) rows.set("Hem rise · " + id, [mm]);
     if (Number.isFinite(r.hem_balance_mm)) rows.set("Front − back hem rise", [r.hem_balance_mm]);
@@ -2036,6 +2069,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function readSavedFiles(id, files, compare, earlier = null) {
     cancelSavedRead();
     if (compare && (!currentFlat || referenceFlat)) return;
+    // A late startup fields reply would start the example and cancel this read.
+    if (!compare) startExample = false;
     savedRequest = ++nextRequest;
     if (earlier) pairedCut = { request: savedRequest, earlier };
     savedStatus = $(id+"Status");
@@ -2079,7 +2114,6 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     };
     const inputs = [fileList("pattern.json",msg.pattern),fileList("fit_spec.json",msg.fit),
       fileList("measurements.json",msg.measurements),fileList("body_fit.json",msg.bodyFit)];
-    startExample = false;
     clearTraceImport(); clearEditedPattern(); clearPhotoImport(); clearBodyImport();
     $("supplementalFiles").value = "";
     $("supplementalConsent").checked = false;
@@ -2162,7 +2196,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     else if (msg.type === "result") {
       $("go").disabled = false; status("Done.");
       renderResult(msg.res, msg.blobs, msg.reverseB);
-      cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis,
+      cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis, sundress: msg.sundress,
         fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [], reverseB: msg.reverseB } : null;
       currentFlat = flatSnapshot(msg); showFlat();
       materialSources = msg.roundSources && !msg.res.errors && msg.res.zip &&
@@ -2269,6 +2303,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       $("foldSummary").innerHTML = `<p><b>${!Array.isArray(r.gating) ? "Drape gates unavailable" : gating.length ? "Gating flags" : "Drape: no gating flag"}</b>`
         + (gating.length ? "<br>" + gating.map(esc).join("<br>") : "")
         + (advisory.length ? `<br><span class="mut">${advisory.map(esc).join("<br>")}</span>` : "")
+        + (evidence.bustStrain ? `<br>Simulated bust strain · ${esc(evidence.bustStrain)}` : "")
+        + Object.entries(r.hem_rise_mm || {}).filter(([, mm]) => Number.isFinite(mm))
+          .map(([id, mm]) => `<br>Hem rise from initial wrap · ${esc(id)} · ${mm} mm`).join("")
         + `<br>Numerical settling: ${esc(evidence.quiet)}. Window drift check: ${esc(evidence.drift)}.`
         + `<br>Body offset achieved / target: ${esc(evidence.offset)}. Self-contact: ${esc(evidence.contact)}.`
         + `<br>Material: ${esc(r.material?.basis || "unavailable")}. ${esc(r.material?.note)}`
@@ -2704,6 +2741,29 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     worker.postMessage({ type: "inspectBody", request: bodyCheckRequest, round: roundRequest, body: bodyRequest,
       bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked });
   });
+  function startFold(settings) {
+    foldRequest = ++nextRequest;
+    folding = true; foldButton(); dropFold();
+    $("errorBox").classList.add("hidden");
+    status(bodyFitText === null ? "Fitting the body, sewing and draping…" : "Checking the accepted shape, sewing and draping…");
+    worker.postMessage({ type: "fold", request: foldRequest, round: roundRequest, body: bodyRequest,
+      bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked, ...settings });
+  }
+  $("sundressBody").addEventListener("click", () => $("bodyFile").click());
+  $("sundressGo").addEventListener("click", () => {
+    if ($("sundressGo").disabled) return;
+    // One complete recipe. Never inherit an unrelated custom pose, material override or time step.
+    startFold({
+      armDeg: 35, handCollider: "full", selfContactMm: 1, spacingMm: 24,
+      compressionFactor: 0.05, compressionModel: "principal", mesh: { cvt_iterations: 3 },
+      schedule: { drape_steps: 150 }, maxSettleSteps: 256,
+      timeSubdivision: { max_halvings: 8, max_trials: 4096 },
+      construction: { hem_width_mm: 20, hem_mass_multiplier: 2.5, hem_bending_multiplier: 5,
+        seam_width_mm: 10, seam_mass_multiplier: 2, seam_bending_multiplier: 3 },
+      startSelfRepulsion: { min_separation_m: 0.004, stiffness: 0.5, period: 5, max_candidate_checks: 128000000 }
+    });
+    $("foldLog").scrollIntoView({block: "center"});
+  });
   $("foldGo").addEventListener("click", () => {
     if ($("foldGo").disabled) return;
     const angle = $("bodyArmDeg").value.trim();
@@ -2745,13 +2805,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
     }
     catch (error) { showError(error.message); return; }
-    foldRequest = ++nextRequest;
-    folding = true; foldButton(); dropFold();
-    $("errorBox").classList.add("hidden");
-    status(bodyFitText === null ? "Fitting the body, sewing and draping…" : "Checking the accepted shape, sewing and draping…");
-    worker.postMessage({ type: "fold", request: foldRequest, round: roundRequest, body: bodyRequest,
+    startFold({
       selfContactMm: $("selfContact").checked ? 2 : 0, twoStart: $("twoStart").checked,
-      bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked,
       armDeg: Number(angle), legs: $("drapeLegs").value,
       ...(armPose !== undefined ? { armPose } : {}),
       legFraction: Number($("drapeLegFraction").value), skinning,

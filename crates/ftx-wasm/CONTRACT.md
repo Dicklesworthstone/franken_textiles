@@ -490,7 +490,20 @@ accept explicit `self_contact_mm`, `two_start`, `arm_abduction_deg`, `legs`
 (`standing`, `seated`, `squat`), `leg_fraction` (0..=1), optional `hip_abduction_deg` (−180..=180,
 default 0, omitted from JSON when zero), and `max_settle_steps` (0..=256).
 Omitted settings mean 2 mm self-contact, one start, 35° arms, standing legs, full leg fraction,
-zero hip abduction, and no additional settling. Set `step_s`, `sew_steps`, `drape_steps` and `newton_tol_m_s`
+zero hip abduction, and no additional settling. Optional `spacing_mm` sets the base mesh spacing
+(12–24 mm, default 12) before local refinement. Optional `compression_factor` sets compressive
+stiffness relative to tension (greater than 0, at most 1, default 1). The shared material
+restrictions and adaptive mesh refinement bounds still apply.
+
+The workbench offers a separate standing study on a checked Garden sundress or its redraft.
+It passes the current round and selected body to this same configured fold, leaving the custom
+controls intact. The 24 mm mesh, 1 mm self-contact, full hands, synthetic 0.05 compression
+factor, principal model, construction multipliers and repelling start are study choices.
+The resulting settings and report are downloadable. A comparison ZIP supplies flat evidence
+only. The worksheet includes a fold only for its matching checked cut. Neither settling nor a
+matching shape establishes physical fit.
+
+Set `step_s`, `sew_steps`, `drape_steps` and `newton_tol_m_s`
 to reproduce a specific integration schedule and correction tolerance. Each sewing path has a
 512-step limit across sewing, gravity and extra settling, including the optional 18-step comparison.
 Both browser fold forms expose an opt-in custom schedule toggle (defaulting to `DrapeOptions::default()`
