@@ -317,7 +317,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <p>Allow several minutes per cut. Check for crossings and an unsettled skirt.
           Download the muslin worksheet after draping to include the predictions.</p>
         <p id="pairHint" hidden>Run each cut once, in either order. Both use the same body and settings.
-          Save each viewer and report before starting the next cut. The comparison keeps both sets of readings.</p>
+          This tab keeps both sets of files for comparison. Save them before changing inputs or forgetting a cut.</p>
         <p class="row"><button type="button" id="sundressBody">Choose local body model</button>
           <button type="button" id="sundressReference" hidden disabled>Drape reference cut</button>
           <button type="button" id="sundressGo" disabled>Drape this sundress</button>
@@ -421,6 +421,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <div id="cutComparison" aria-live="polite"></div>
       <button id="keepCut" type="button" hidden>Keep this fold to compare cuts</button>
       <div id="foldSummary"></div>
+      <div id="heldDownloads"></div>
+      <p id="pairView" hidden>
+        <button id="compareDrapes" type="button">Compare cuts in 3D</button>
+        <span class="mut" id="pairViewHint" role="status"></span>
+      </p>
       <iframe id="foldView" class="hidden" title="the fold-up" style="width:100%;height:560px;border:1px solid var(--line);border-radius:8px"></iframe>
     </div>
   </section>
@@ -831,6 +836,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     for (const id of ["drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) $(id).disabled = !$("drapeStartRepulsion").checked;
     const available = !dead && !folding && !readingSection && !bodyChecking && bodyLoaded && bodyFitReady
       && (bodyFitText === null || $("bodyFitConsent").checked);
+    $("compareDrapes").disabled = readingSection || folding;
     $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
     const sundress = foldable && cutRound?.sundress;
     $("sundressFold").hidden = !sundress;
@@ -1437,7 +1443,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("drapeRepulsionMaxChecks").value = String(r.start_self_repulsion?.max_candidate_checks ?? 32000000);
     foldButton();
   }
-  let foldUrls = [];
+  // Only an active Garden pair holds a second set of downloads. The general
+  // cross-round comparison keeps its numeric snapshot and no wearer files.
+  let activeFiles = null, heldFiles = null, comparisonUrl = null;
   let cutRound = null, currentCut = null, referenceCut = null;
   let currentFlat = null, referenceFlat = null;
   let displayedReference = null, readingSection = false;
@@ -1788,6 +1796,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("pairHint").hidden = $("sundressReference").hidden = !pair;
     $("sundressGo").textContent = pair ? "Drape current cut" : "Drape this sundress";
     $("keepCut").hidden = !b || !!a || pair;
+    $("pairView").hidden = !(pair && a && b && activeFiles?.cut && heldFiles &&
+      !changedBasis(a, b).length && !changedBasis(referenceFlat, currentFlat).length);
+    if (!$("pairView").hidden && !comparisonUrl) describePair();
     out.replaceChildren();
     if (!a || !b) return;
     if (a === b) {
@@ -1833,11 +1844,78 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       + (unchanged.length ? `<details><summary>Unchanged dimensions (${unchanged.length})</summary>${table}${unchanged.join("")}</table></div></details>` : "");
   }
   $("keepCut").onclick = () => { referenceCut = currentCut; showCuts(); };
+  function releaseFiles(files) {
+    if (!files) return;
+    for (const link of files.links.querySelectorAll("a")) URL.revokeObjectURL(link.href);
+    files.links.remove();
+  }
+  function describePair() {
+    const overlay = (displayedReference ? heldFiles : activeFiles).supportsComparison;
+    $("compareDrapes").textContent = overlay ? "Compare cuts in 3D"
+      : displayedReference ? "Show current cut in 3D" : "Show reference cut in 3D";
+    $("pairViewHint").textContent = overlay ? "" : "Earlier viewer. Switching cuts resets the camera.";
+  }
+  function singleView() {
+    if (comparisonUrl) URL.revokeObjectURL(comparisonUrl);
+    comparisonUrl = null;
+    $("compareDrapes").textContent = "Compare cuts in 3D";
+    $("pairViewHint").textContent = "";
+    $("foldView").onload = null;
+  }
+  $("compareDrapes").onclick = () => {
+    if ($("pairView").hidden || $("compareDrapes").disabled) return;
+    const frame = $("foldView");
+    if (comparisonUrl) {
+      singleView();
+      describePair();
+      frame.src = activeFiles.src;
+      return;
+    }
+    // Always host the current cut, even if the reference finished last.
+    const [current, reference] = displayedReference ? [heldFiles, activeFiles] : [activeFiles, heldFiles];
+    if (current.cut !== currentCut || reference.cut !== referenceCut) return;
+    const hint = $("pairViewHint");
+    // A second URL guarantees a fresh load even when the current garment
+    // was already displayed at the same waist fragment.
+    const host = current.supportsComparison ? current : heldFiles;
+    comparisonUrl = URL.createObjectURL(host.viewer);
+    const src = comparisonUrl + new URL(host.src).hash;
+    $("compareDrapes").textContent = "Return to last drape";
+    $("pairView").scrollIntoView({block:"start"});
+    if (!current.supportsComparison) {
+      hint.textContent = (displayedReference ? "Current" : "Reference") + " cut · independent camera";
+      frame.src = src;
+      return;
+    }
+    hint.textContent = "Opening the current cut…";
+    frame.onload = () => {
+      const doc = frame.contentDocument;
+      if (!comparisonUrl || doc?.URL !== src) return;
+      frame.onload = null;
+      const input = doc.getElementById("referenceFile"), section = doc.getElementById("section");
+      if (!input || !section || section.hidden || !doc.defaultView.__fold) {
+        hint.textContent = "No comparable physical cross-section. Check the individual recordings.";
+        return;
+      }
+      // Use exactly the viewer's local file reader, including body/pose,
+      // geometry and size checks. Never execute a reference as a document.
+      const transfer = new DataTransfer();
+      transfer.items.add(reference.viewer);
+      input.files = transfer.files;
+      section.open = true;
+      input.dispatchEvent(new Event("change"));
+      hint.textContent = "Current minus reference. Switch garments in the viewer to keep the same camera.";
+    };
+    frame.src = src;
+  };
   function forgetFoldReference() {
     referenceCut = null;
     if (displayedReference) {
       foldRequest = ++nextRequest; folding = false;
       dropFold(true); status("");
+    } else {
+      releaseFiles(heldFiles); heldFiles = null;
+      if (comparisonUrl) { singleView(); $("foldView").src = activeFiles.src; }
     }
     showCuts(); foldButton();
   }
@@ -1921,6 +1999,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   });
   window.addEventListener("pagehide", () => {
     cancelSavedRead();
+    if (heldFiles || displayedReference) dropFold();
     referenceFlat = null; showFlat();
     referenceCut = null; showCuts();
     materialSources = null;
@@ -1931,15 +2010,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     bodyCheckUrls.forEach(u => URL.revokeObjectURL(u)); bodyCheckUrls = [];
     $("bodyCheckSummary").textContent = ""; $("bodyCheckFiles").textContent = "";
   }
-  function dropFold(keepCurrent = false) {                   // the last fold-up's viewer, links and their URLs
+  function dropFold(keepCurrent = false, retain = null) {
+    singleView();
+    for (const files of [activeFiles, heldFiles]) {
+      if (files && (!retain || files.cut !== retain)) releaseFiles(files);
+    }
+    heldFiles = retain && [activeFiles, heldFiles].find(files => files?.cut === retain);
+    activeFiles = null;
+    if (heldFiles) $("heldDownloads").replaceChildren(heldFiles.links);
     displayedReference = null;
     readingSection = false; $("saveMuslin").disabled = false;
     if (!keepCurrent) currentCut = null;
     showCuts();
-    $("foldView").onload = null;
     $("foldLog").textContent = ""; $("foldSummary").textContent = "";
     $("foldView").classList.add("hidden"); $("foldView").removeAttribute("src");
-    foldUrls.forEach((u) => URL.revokeObjectURL(u)); foldUrls = [];
   }
   function invalidateFold() {
     if (materialTransfer) materialTransfer.files = null;
@@ -2379,8 +2463,6 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const cut = cutSnapshot(msg, evidence, advisory, flat);
       if (displayedReference) referenceCut = cut;
       else currentCut = cut;
-      showCuts();
-      if (!cut) $("cutComparison").textContent = "Comparing cuts requires matching source records and a single material for the garment.";
       const heading = pairedGarden() ? `<h3>${displayedReference ? "Reference" : "Current"} cut · ${esc(flat.pattern.slice(0,12))}</h3>` : "";
       $("foldSummary").innerHTML = heading + `<p><b>${!Array.isArray(r.gating) ? "Drape gates unavailable" : gating.length ? "Gating flags" : "Drape: no gating flag"}</b>`
         + (gating.length ? "<br>" + gating.map(esc).join("<br>") : "")
@@ -2548,23 +2630,24 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (r.membrane_history?.integration && r.membrane_history.integration !== "backward_euler") {
         $("foldSummary").innerHTML += `<br>Maxwell relaxation integration: ${esc(r.membrane_history.integration)}.`;
       }
-      const u = URL.createObjectURL(new Blob([msg.viewer], { type: "text/html" }));
-      const ru = URL.createObjectURL(new Blob([msg.reportText], { type: "application/json" }));
-      foldUrls.push(u, ru);
-      $("foldSummary").innerHTML += `<br><a download="fold_viewer.html" href="${u}">fold_viewer.html</a> · <a download="sim_report.json" href="${ru}">sim_report.json</a>`;
-      if (typeof msg.settingsText === "string") {
-        const settings = URL.createObjectURL(new Blob([msg.settingsText], { type: "application/json" }));
-        foldUrls.push(settings);
-        $("foldSummary").innerHTML += ` · <a download="fold-settings.json" href="${settings}">fold-settings.json</a>`;
+      const links = document.createElement("p");
+      const prefix = displayedReference ? "reference-" : "";
+      if (pairedGarden()) links.append(displayedReference ? "Reference cut · " : "Current cut · ");
+      function download(name, bytes, label = name) {
+        const link = document.createElement("a");
+        link.download = prefix + name;
+        link.textContent = label;
+        link.href = URL.createObjectURL(typeof bytes === "string" ? new Blob([bytes], {type:"application/json"}) : bytes);
+        if (links.childElementCount) links.append(" · ");
+        links.append(link);
+        return link.href;
       }
-      if (typeof msg.bodyFitText === "string") {
-        const source = URL.createObjectURL(new Blob([msg.bodyFitText], { type: "application/json" }));
-        foldUrls.push(source);
-        $("foldSummary").innerHTML += ` · <a download="body_fit.json" href="${source}">Original accepted body fit</a>`;
-      }
-      if (displayedReference) {
-        for (const link of $("foldSummary").querySelectorAll("a[download]")) link.download = "reference-" + link.download;
-      }
+      const viewer = new File([msg.viewer], prefix + "fold_viewer.html", {type:"text/html"});
+      const u = download("fold_viewer.html", viewer);
+      download("sim_report.json", msg.reportText);
+      if (typeof msg.settingsText === "string") download("fold-settings.json", msg.settingsText);
+      if (typeof msg.bodyFitText === "string") download("body_fit.json", msg.bodyFitText, "Original accepted body fit");
+      $("foldSummary").append(links);
       // Keep the downloaded viewer byte-identical to native. A standing
       // reference height cannot locate the waist on a bent form.
       // The fitted landmark can have sub-micron precision. Round only the
@@ -2576,12 +2659,15 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const preset = standing && r.self_contact?.enabled && waist > 0
         && typeof msg.viewer === "string" && msg.viewer.includes('id="section"');
       const frame = $("foldView"), src = preset ? u + "#level-mm=" + waist : u;
+      activeFiles = {cut, links, viewer, src, supportsComparison: msg.viewer.includes('id="referenceFile"')};
+      showCuts();
+      if (!cut) $("cutComparison").textContent = "Comparing cuts requires matching source records and a single material for the garment.";
       if (preset) {
         // The viewer computes this prediction on load. Do not let a second
         // solve revoke its URL or save a partial worksheet while it starts.
         readingSection = true; $("saveMuslin").disabled = true; foldButton();
-        $("foldSummary").innerHTML +=
-          `<p>Open “Measure a cross-section” in the viewer below. The starting height is the model’s waist estimate (${waist} mm). Enter this height again in the downloaded viewer.</p>`;
+        $("foldSummary").insertAdjacentHTML("beforeend",
+          `<p>Open “Measure a cross-section” in the viewer below. The starting height is the model’s waist estimate (${waist} mm). Enter this height again in the downloaded viewer.</p>`);
         frame.onload = () => {
           if (frame.contentDocument?.URL !== src || cut !== (displayedReference ? referenceCut : currentCut)) return;
           frame.onload = null;
@@ -2868,7 +2954,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function startFold(settings, reference = null) {
     foldRequest = ++nextRequest;
     if (reference) referenceCut = null;
-    dropFold(!!reference);
+    dropFold(!!reference, pairedGarden() ? (reference ? currentCut : referenceCut) : null);
     displayedReference = reference;
     folding = true; foldButton();
     $("errorBox").classList.add("hidden");

@@ -413,8 +413,16 @@ For a Garden sundress pair, use **Compare both cuts in workbench** from the fitt
 or open the second ZIP and select the original under **Compare with a saved cut**. After
 loading the local model, choose **Drape reference cut** and **Drape current cut** in either
 order. Both use the same study settings. The original stays separate from the editable
-cut. Save each report and viewer before starting the next run. The reference downloads
-start with `reference-`. For tape fitting, include age when redrafting.
+cut. For tape fitting, include age when redrafting.
+
+The workbench keeps both sets of downloads for the active Garden pair. Save them before
+editing inputs, forgetting a cut or leaving the page. Reference filenames start with
+`reference-`. With matching fold settings and body, choose **Compare cuts in 3D**.
+The viewer opens the current cut at the fitted waist and loads the reference locally.
+Use **Show reference garment in 3D** to switch without moving the camera. The change is
+current minus reference in either solve order. **Return to last drape** reopens the
+individual recording that finished last. Earlier viewers let you switch between
+recordings with a camera reset. They do not overlay the cross-sections.
 
 For standing drapes with a fitted waist height, **Measure a cross-section** in the viewer
 shows the first cloth crossing at centre front and back. Changing the height in the viewer

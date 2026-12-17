@@ -411,7 +411,27 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   // and -269.019 mm. Subtracting the rounded gaps instead gives 43.0.
   assert.match(await table.innerText(), /Waist gap · front at 1013 mm\s+30\.8\s+73\.8\s+\+42\.9\b/);
   assert.match(await table.innerText(), /Waist gap · back at 1013 mm\s+5\.3\s+13\.2\s+\+7\.9\b/);
-  // The viewer now hosts the original, so the direction reverses here.
+  // The original finished last. The integrated view must still agree with
+  // the worksheet and retain both native sets of files.
+  const held = bench.locator("#heldDownloads a");
+  const heldUrls = await held.evaluateAll(links => links.map(a => a.href));
+  assert.equal(heldUrls.length, 3);
+  assert.deepEqual(await read("sim_report.json"), r);
+  assert.deepEqual(await read("fold-settings.json"), settings);
+  const compareDrapes = bench.locator("#compareDrapes");
+  await compareDrapes.click();
+  await view.locator("#comparison").waitFor();
+  assert.deepEqual(await view.locator("#comparison td").allTextContents(),
+    ["73.8","13.2","30.8","5.3","+42.9","+7.9"]);
+  await view.locator("#showReference").check();
+  assert.ok((await view.locator("#verdict").getAttribute("title")).includes(bust));
+  await compareDrapes.click();
+  // Returning restores the last individual viewer. Manual import here
+  // compares the original against the redraft, reversing the direction.
+  await bench.waitForFunction(() => {
+    const frame = document.getElementById("foldView"), doc = frame.contentDocument;
+    return doc?.URL === frame.src && doc.body?.dataset.ready === "1" && !doc.getElementById("section").open;
+  });
   await view.locator("#section summary").click();
   await view.locator("#referenceFile").setInputFiles(redraft);
   await view.locator("#comparison").waitFor();
@@ -438,6 +458,10 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   assert.equal(await front.locator(".response").textContent(), "");
   await bench.locator("#forgetFlat").click();
   assert.ok(await bench.locator("#sundressReference").isHidden());
+  assert.ok(await compareDrapes.isHidden());
+  assert.equal(await held.count(), 0);
+  for (const url of heldUrls) assert.equal(await bench.evaluate(
+    href => fetch(href).then(() => true, () => false), url), false);
   assert.ok(await bench.locator("#foldView").isHidden());
   assert.ok(await bench.locator("#keepCut").isVisible());
   assert.equal(await bench.locator("#bodyArmDeg").inputValue(), "47");
