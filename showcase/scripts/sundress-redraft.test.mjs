@@ -202,6 +202,8 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
   assert.equal((await input("patternFile")).style, "SUNDRESS_REDRAFT");
   assert.ok(await bench.locator("#sundressGo").isVisible());
   assert.ok(await bench.locator("#sundressGo").isDisabled());
+  assert.ok(await bench.locator("#sundressReference").isVisible());
+  assert.ok(await bench.locator("#sundressReference").isDisabled());
   assert.match(await bench.locator("#sundressHint").innerText(), /Include age/);
   const pending = bench.waitForEvent("download");
   await save.click();
@@ -215,6 +217,7 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
   // Distinct export stems are allowed only for this garment. Keep the same
   // body, targets, piece roles and seam requirements as manual comparisons.
   await bench.locator("#forgetFlat").click();
+  assert.ok(await bench.locator("#sundressReference").isHidden());
   const fit = await input("fitFile");
   const saved = bench.locator("#compareSaved");
   const original = JSON.parse(readFileSync(new URL("../public/exhibits/sundress/light-pattern.json",import.meta.url)));
@@ -229,6 +232,7 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
   await rejected.filter({hasText:"Different garment, pieces or seams"}).waitFor();
   await upload({...original,style:"OTHER_DRESS"});
   await rejected.filter({hasText:"Different garment, pieces or seams"}).waitFor();
+  assert.ok(await bench.locator("#sundressReference").isHidden());
   assert.equal((await input("patternFile")).style, "SUNDRESS_REDRAFT");
   await fields.nth(2).fill("108");
   assert.equal(await compare.count(), 0);
@@ -253,8 +257,8 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
 
 test("Garden sundress drapes the checked tape redraft and attaches its own predictions", {
   skip: !process.env.FTX_TEST_ANNY_MODEL && "requires FTX_TEST_ANNY_MODEL",
-  // The opt-in CPU solve alone can take over 16 minutes on a busy host.
-  timeout: 35 * 60_000,
+  // Two independent full CPU solves, with the original often taking longer.
+  timeout: 75 * 60_000,
 }, async t => {
   const page = await browser.newPage({ reducedMotion: "reduce", userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
   t.after(() => page.close());
@@ -332,6 +336,43 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
     assert.ok(Number.isFinite(Number(mm)));
     assert.ok(html.includes(`Waist gap · ${side.toLowerCase()} at ${height} mm · ${Number(mm)} mm`));
   }
+  // Load the other pattern from the checked pair without replacing the
+  // editable redraft or borrowing its (quite different) flat verdict.
+  await bench.locator("#sundressReference").click();
+  await bench.locator('a[download="reference-sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:40 * 60_000});
+  assert.ok(await bench.locator("#errorBox").isHidden(), await bench.locator("#errorText").innerText());
+  const original = await read("reference-sim_report.json");
+  assert.equal(original.style, "GARDEN_SUNDRESS");
+  assert.equal(original.vertices, 2312);
+  assert.equal(original.measurements_sha256, r.measurements_sha256);
+  assert.equal(original.qualification_basis.body_sha256, r.qualification_basis.body_sha256);
+  assert.deepEqual(await read("reference-fold-settings.json"), settings);
+  // Browser studies have no workspace qualification for tightness.
+  const bust = original.tightness_gating.find(flag => flag.includes("bust"));
+  assert.equal(original.tightness_qualified, false);
+  assert.ok(bust && original.flags.includes(bust) && !original.gating.includes(bust));
+  assert.equal(await bench.locator("#patternFile").evaluate(async el => JSON.parse(await el.files[0].text()).style), r.style);
+  await bench.locator("#foldSummary").getByText(/Simulated centreline waist gap/).waitFor();
+  const table = bench.locator("#cutComparison");
+  assert.ok((await table.locator("tr").filter({hasText:"Advisories"}).innerText()).includes(bust));
+  assert.match(await table.innerText(), /Flat check\s+NOT_CONVERGED\s+CONVERGED/);
+  assert.match(await table.innerText(), /Waist gap · front at 1013 mm\s+30\.8\s+73\.8\s+\+43/);
+  const paired = bench.waitForEvent("download");
+  await sheet.click();
+  await page.setContent(readFileSync(await (await paired).path(), "utf8"));
+  const front = page.locator("section").filter({hasText:"Waist gap · centre front"});
+  const gaps = front.locator("textarea");
+  assert.deepEqual(await gaps.evaluateAll(els => els.map(el => el.dataset.mm)), ["30.8","73.8"]);
+  await gaps.first().fill("0\n2");
+  await gaps.last().fill("44,5");
+  assert.match(await front.innerText(), /Observed change \+43\.5 mm\s+· change minus prediction \+0\.5 mm/);
+  await gaps.last().fill("-2");
+  assert.match(await front.innerText(), /Observed change unavailable/);
+  assert.equal(await front.locator(".response").textContent(), "");
+  await bench.locator("#forgetFlat").click();
+  assert.ok(await bench.locator("#sundressReference").isHidden());
+  assert.ok(await bench.locator("#foldView").isHidden());
+  assert.ok(await bench.locator("#keepCut").isVisible());
   assert.equal(await bench.locator("#bodyArmDeg").inputValue(), "47");
   await bench.locator("#bodyFile").setInputFiles([]);
   assert.ok(await bench.locator("#sundressGo").isDisabled());

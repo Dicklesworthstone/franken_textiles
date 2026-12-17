@@ -181,8 +181,16 @@ onmessage = async (ev) => {
       const rows = JSON.parse(ftx.form_fields(JSON.stringify(msg.args), clock().today));
       return postMessage({ type: "fields", request: msg.request, rows, program: msg.args.program });
     }
+    if (msg.type === "forgetReference") {
+      if (docs?.reference?.request === msg.request) delete docs.reference;
+      return;
+    }
     if (msg.type === "openRound" || msg.type === "run") {
       const reference = msg.type === "openRound" && msg.compare;
+      // Claim the slot before reading the ZIP. A late comparison cannot
+      // replace a newer reference or attach to a different current round.
+      const slot = reference && docs && docs.request === msg.round ? { request: msg.request } : null;
+      if (slot) docs.reference = slot;
       let requestText;
       if (msg.type === "openRound") {
         const sources = await savedInputs(msg.files);
@@ -254,7 +262,7 @@ onmessage = async (ev) => {
         }
         result = { type: "result", request: msg.request, res, blobs, foldable,
           bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable };
-        if (!reference && foldable && roundSources && gardenSundress(data, fit)) {
+        if (foldable && roundSources && gardenSundress(data, fit)) {
           result.sundress = { hasAge: Number.isFinite(JSON.parse(measurements).wearer?.age_months) };
         }
         // Validation walks the authored seams in order. Only side B can reverse (spec 01 §8.4).
@@ -272,7 +280,15 @@ onmessage = async (ev) => {
       if (reference) {
         const {title,basis,validation,errors} = result.res;
         if (!result.flatIdentity) throw Error(errors?.[0] || "Reopen this cut separately to check its scale and validation errors.");
-        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation},flatIdentity:result.flatIdentity});
+        // Only the pattern differs. Never hold a second set of wearer data.
+        const saved = result.flatIdentity;
+        if (slot && docs?.reference === slot && result.sundress &&
+            result.roundSources.measurements === docs.measurements && result.roundSources.fit === docs.fit &&
+            Object.keys(saved.basis).every(key => saved.basis[key] === msg.basis[key])) {
+          slot.pattern = result.roundSources.pattern;
+        }
+        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation},
+          flatIdentity:saved, canDrape:!!slot?.pattern});
       }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));
     }
@@ -342,6 +358,11 @@ onmessage = async (ev) => {
     if (msg.type === "fold") {
       if (!body || !docs) throw new Error("load the body model and run a round first");
       if (msg.round !== docs.request || msg.body !== bodyRequest) throw new Error("the garment or body changed: run the current round and load its body first");
+      const reference = msg.referenceRequest;
+      if (reference != null && (!docs.reference?.pattern || reference !== docs.reference.request)) {
+        throw Error("The reference cut changed. Reopen the matching saved cut before draping.");
+      }
+      const pattern = reference == null ? docs.pattern : docs.reference.pattern;
       foldRequest = msg.request;
       if (msg.bodyFit != null && (typeof msg.bodyFit !== "string" || msg.bodyFit.length > 16 * 1024 * 1024)) {
         throw new Error("accepted body-fit report must be JSON text of at most 16 MiB");
@@ -727,17 +748,17 @@ onmessage = async (ev) => {
         throw new Error("Rebuild web/pkg: missing configured pose and settling drape engine.");
       }
       const fold = useNedo
-        ? ftx.fold_up_with_nedo(body, docs.pattern, docs.measurements, docs.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined, nedoWeights)
+        ? ftx.fold_up_with_nedo(body, pattern, docs.measurements, docs.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined, nedoWeights)
         : configured
-        ? ftx.fold_up_configured(body, docs.pattern, docs.measurements, docs.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined)
+        ? ftx.fold_up_configured(body, pattern, docs.measurements, docs.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined)
         : imported
-        ? ftx.fold_up_with_body_fit(body, docs.pattern, docs.measurements, docs.fit, settings.self_contact_mm, !!msg.twoStart, msg.bodyFit, msg.armDeg)
-        : ftx.fold_up(body, docs.pattern, docs.measurements, docs.fit, settings.self_contact_mm, !!msg.twoStart);
+        ? ftx.fold_up_with_body_fit(body, pattern, docs.measurements, docs.fit, settings.self_contact_mm, !!msg.twoStart, msg.bodyFit, msg.armDeg)
+        : ftx.fold_up(body, pattern, docs.measurements, docs.fit, settings.self_contact_mm, !!msg.twoStart);
       try {
         const reportText = fold.report(); // preserve numerical JSON for source-locked thermal replay
         const report = JSON.parse(reportText);
         const viewer = fold.viewer();
-        return postMessage({ type: "folded", request: msg.request, report, reportText, viewer,
+        return postMessage({ type: "folded", request: msg.request, referenceRequest: reference, report, reportText, viewer,
           settingsText: configured ? JSON.stringify(settings) : null,
           bodyFitText: imported ? msg.bodyFit : null });
       } finally { fold.free(); }

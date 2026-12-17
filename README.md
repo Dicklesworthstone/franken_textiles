@@ -409,6 +409,20 @@ the full simulation report for uncertainties. A changed comparison basis withhol
 predictions. Check each drape gate even when the cloth settles. Physical fit still needs a muslin.
 The reference stays in this tab until you choose **Forget reference** or leave the page.
 
+For a Garden sundress pair, use **Compare both cuts in workbench** from the fitting room,
+or open the second ZIP and select the original under **Compare with a saved cut**. After
+loading the local model, choose **Drape reference cut** and **Drape current cut** in either
+order. Both use the same study settings. The original stays separate from the editable
+cut. Save each report and viewer before starting the next run. The reference downloads
+start with `reference-`. For tape fitting, include age when redrafting.
+
+For standing drapes with a fitted waist height, **Measure a cross-section** in the viewer
+shows the first cloth crossing at centre front and back. Changing the height in the viewer
+leaves the worksheet at the fitted waist. On the physical form, record contact as zero and
+leave a gap blank if you cannot measure it without moving a fold. Repeated readings and
+the observed change between cuts are kept separately from flat garment ease. Negative
+simulated gaps indicate penetration and have no physical measurement target.
+
 To reshape a curved seam while keeping its endpoints fixed, move an individual Bézier control in
 millimetres along the drafted piece’s x/y axes. For example, this moves the second cubic control
 on the bolero sleeve’s front cap 2 mm to the right. Quadratic edges have control `0` and cubic edges
