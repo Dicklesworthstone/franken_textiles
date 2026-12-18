@@ -3880,6 +3880,38 @@ function couponTargets(plan, r) {
   });
 }
 
+// Only the final column is editable. Keep missing repeats and unrecorded steps
+// in their original slots, including when two time points have the same reading.
+function couponWorksheet(plan, targets) {
+  const header = plan.steps ? ["cell", "step", "time_s", "repeat", "temperature_C"] : ["repeat", "flux_W_m2"];
+  const rows = targets.flatMap(t => Array.from({ length: plan.repeats }, (_, i) =>
+    plan.steps ? [plan.cell, t.step, t.time_seconds ?? "?", i + 1] : [i + 1]));
+  const csv = [header.join(","), ...rows.map(r => r.join(",") + ",")].join("\r\n") + "\r\n";
+  function parse(raw) {
+    const lines = raw.replace(/^\uFEFF/, "").replace(/(?:\r\n?|\n)$/, "").split(/\r\n?|\n/);
+    const separator = lines[0].includes("\t") ? "\t" : ",";
+    if (lines[0] !== header.join(separator)) throw Error("Keep the worksheet header and units: " + header.join(", "));
+    if (lines.length !== rows.length + 1) throw Error("Expected " + rows.length + " rows after the header. Keep every repeat and use ? for a missing reading.");
+    const values = targets.map(() => []);
+    rows.forEach((expected, i) => {
+      const row = lines[i + 1].split(separator).map(s => s.trim());
+      if (row.length !== header.length) throw Error("Row " + (i + 2) + " needs " + header.length + " columns.");
+      expected.forEach((n, j) => {
+        if (n === "?" ? row[j] !== "?" : couponNumber(row[j], header[j] + " at row " + (i + 2)) !== n) {
+          throw Error("Row " + (i + 2) + " needs " + header[j] + " = " + n + ". Keep the original worksheet order.");
+        }
+      });
+      const reading = row.at(-1);
+      if (!reading) throw Error("Enter a reading or ? at row " + (i + 2) + ".");
+      values[Math.floor(i / plan.repeats)].push(reading);
+    });
+    const candidate = values.map(v => ({ value: v.join(" ") }));
+    compareCoupon(plan, targets, candidate); // same numeric and physical limits as manual entry
+    return candidate;
+  }
+  return { csv, parse };
+}
+
 function compareCoupon(plan, targets, readings) {
   const trials = [], coverage = { planned: plan.repeats * targets.length, compared: 0, within: 0,
     outside: 0, missing: 0, unavailable: 0, covered_by_reading_interval: plan.reading_half_width === null ? null : 0 };
@@ -3959,6 +3991,24 @@ function couponResult(op, section, request, msg) {
     box.append(note);
   }
   const independent = document.createElement("input");
+  const sheet = couponWorksheet(plan, targets);
+  const panel = document.createElement("details"), summary = document.createElement("summary");
+  summary.textContent = "Use a spreadsheet for " + (plan.repeats * targets.length) + " readings";
+  panel.append(summary);
+  link(op, panel, { name: stem + "-readings.csv", text: sheet.csv, mime: "text/csv;charset=utf-8" });
+  const instructions = document.createElement("p");
+  instructions.textContent = "Fill only the last column in " + plan.unit + ". Keep the header and every row in order. " +
+    "Use a decimal point and ? for a missing reading. Confirm the specimen and repeat order before replacing the entries below.";
+  const source = document.createElement("label"), file = document.createElement("input");
+  source.textContent = "Open a filled CSV or TSV file ";
+  file.type = "file"; file.id = prefix + "File"; file.accept = ".csv,.tsv"; source.append(file);
+  const label = document.createElement("label"), paste = document.createElement("textarea");
+  label.textContent = "Or paste the table including its header";
+  paste.id = prefix + "Table"; paste.rows = 4; paste.autocomplete = "off"; label.append(paste);
+  const apply = document.createElement("button"), message = document.createElement("p");
+  apply.id = prefix + "Apply"; apply.type = "button"; apply.textContent = "Replace readings from table";
+  message.role = "status"; message.id = prefix + "ImportStatus";
+  panel.append(instructions, source, label, apply, message); box.append(panel);
   const fields = targets.map((target, i) => {
     const label = document.createElement("label"), input = document.createElement("input");
     label.textContent = target.location + (target.material_id ? " · " + target.material_id : "") + " · " +
@@ -3977,11 +4027,51 @@ function couponResult(op, section, request, msg) {
   kind.append(independent, declaration);
   const compare = document.createElement("button"), scope = document.createElement("p");
   compare.type = "button"; compare.id = prefix + "Compare"; compare.textContent = "Compare readings";
+  let revision = 0;
+  const editTable = () => {
+    ++revision; reset(); independent.checked = false;
+    message.textContent = paste.value ? "Apply the table or clear it to compare the entries below." : "";
+    compare.disabled = !!paste.value;
+    apply.disabled = !paste.value;
+  };
+  paste.addEventListener("input", editTable);
+  apply.disabled = true;
+  file.onchange = async () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    file.value = "";
+    paste.value = ""; // A failed replacement must not leave the previous table ready to apply.
+    editTable();
+    const current = revision;
+    compare.disabled = apply.disabled = true;
+    message.textContent = "Reading table…";
+    try {
+      if (selected.size > 512 * 1024) throw Error("Choose a table of at most 512 KiB.");
+      const bytes = await selected.arrayBuffer();
+      if (section.coupon !== box || current !== revision) return;
+      const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (!raw.trim()) throw Error("The table is empty.");
+      paste.value = raw; editTable();
+    } catch (err) {
+      if (section.coupon !== box || current !== revision) return;
+      editTable(); message.textContent = err.message;
+    }
+  };
+  apply.onclick = () => {
+    if (section.coupon !== box || apply.disabled) return;
+    try {
+      if (new Blob([paste.value]).size > 512 * 1024) throw Error("Paste at most 512 KiB.");
+      const candidate = sheet.parse(paste.value);
+      fields.forEach((input, i) => { input.value = candidate[i].value; });
+      paste.value = ""; editTable();
+      message.textContent = "Table loaded. Review the readings below before comparing.";
+    } catch (err) { message.textContent = err.message + " Previous entries kept."; }
+  };
   scope.className = "note";
   scope.textContent = "Differences are prediction minus reading. Each repeat counts separately. Checks and downloads use unrounded values. No uncertainty of the mean, material qualification or garment validation is inferred.";
   box.append(kind, compare, feedback, results, scope);
   compare.onclick = () => {
-    if (section.coupon !== box) return;
+    if (section.coupon !== box || compare.disabled) return;
     reset();
     try {
       const result = compareCoupon(plan, targets, fields), c = result.coverage;
@@ -3992,14 +4082,30 @@ function couponResult(op, section, request, msg) {
       link(key, results, { name: stem + "-comparison.json", mime: "application/json",
         text: text({ ...prediction, kind: "thermal_comparison", independent_readings_declared: independent.checked,
           numerical_sensitivity, ...result }) });
-      const t = table(results, "Individual readings and differences (" + plan.unit + ")",
-        ["Step", "Repeat", "Reading", "Prediction", "Difference", "Error limit", "In reading interval"]);
-      for (const trial of result.trials) {
-        const target = targets[trial.target - 1];
-        cells(t, [target.step ?? "Steady", trial.repeat, trial.observed === null ? "Missing" : display(trial.observed),
-          target.reason || display(target.prediction), trial.error === null ? "—" : display(trial.error),
-          trial.status, trial.covered === null ? "—" : trial.covered ? "Yes" : "No"]);
-      }
+      const exceptions = result.trials.filter(t => t.status !== "within" || t.covered === false);
+      const listing = document.createElement("div");
+      const show = trials => {
+        listing.replaceChildren();
+        const t = table(listing, "Individual readings and differences (" + plan.unit + ") · showing " + trials.length + " of " + c.planned,
+          ["Step", "Repeat", "Reading", "Prediction", "Difference", "Error limit", "In reading interval"]);
+        for (const trial of trials) {
+          const target = targets[trial.target - 1];
+          cells(t, [target.step ?? "Steady", trial.repeat, trial.observed === null ? "Missing" : display(trial.observed),
+            target.reason || display(target.prediction), trial.error === null ? "—" : display(trial.error),
+            trial.status, trial.covered === null ? "—" : trial.covered ? "Yes" : "No"]);
+        }
+      };
+      if (exceptions.length && exceptions.length < c.planned) {
+        const label = document.createElement("label"), filter = document.createElement("input");
+        filter.type = "checkbox"; filter.id = prefix + "Exceptions"; filter.checked = c.planned > 100;
+        const caption = document.createElement("span");
+        caption.textContent = " Show only missing or unavailable readings and comparisons outside the limit or reading interval (" + exceptions.length + ")";
+        label.append(filter, caption);
+        results.append(label);
+        filter.onchange = () => show(filter.checked ? exceptions : result.trials);
+        filter.onchange();
+      } else show(result.trials);
+      results.append(listing);
     } catch (e) { feedback.textContent = e.message; }
   };
 }

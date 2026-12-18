@@ -69,6 +69,14 @@ new-plan checkbox off, load the prediction and run the history again. Enter thre
 readings per step, using `?` for missing repeats. Leave practice readings undeclared.
 Download `thermal-history-comparison.json` before changing the calculation.
 
+For a series of readings, expand **Use a spreadsheet** and download
+`thermal-history-readings.csv`. Follow the [spreadsheet procedure](steady-conduction.md#load-a-spreadsheet-of-readings).
+The table lists each planned cell, step, elapsed time in seconds and repeat number.
+Enter temperatures in °C in the last column only. Keep missing readings as `?` and
+retain rows even for unrecorded steps. The workbench checks the time and repeat order
+against the original prediction. It does not interpolate or shift measurements to a
+nearby time. A reading at an unavailable step cannot make that comparison pass.
+
 Select **Check sensitivity to time step and cell size** when running or reopening
 the prediction to see the change at the planned sensor for each retained time.
 The comparison file includes these changes under `numerical_sensitivity`. Each

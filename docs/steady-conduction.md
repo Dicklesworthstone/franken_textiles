@@ -74,6 +74,35 @@ Save `thermal-steady-comparison.json` for unrounded results. Changing readings w
 that download. Changing the plan or stack clears the reading fields. Use the separate
 `thermal-steady-replay.json` for native CLI replay. Keep private specimen records local.
 
+### Load a spreadsheet of readings
+
+After saving the prediction, expand **Use a spreadsheet** and download
+`thermal-steady-readings.csv`. The worksheet has one row per planned repeat. Fill only the
+last column with signed flux in W/m². For the three-repeat practice check the table is
+
+```csv
+repeat,flux_W_m2
+1,954
+2,950
+3,?
+```
+
+Open the filled UTF-8 CSV or TSV file (up to 512 KiB), or paste the table including its
+header. Use plain decimal numbers with a decimal point and no grouping marks, quotes or
+formulas. Enter `?` for a missing reading. Keep all rows in order. Verify the specimen,
+conditions and repeat order against the saved prediction. The worksheet does not identify
+the physical sample.
+
+Choose **Replace readings from table**. A rejected table leaves the earlier entries intact.
+Correct it or clear the table before comparing. Review the loaded values and declare
+independence only for actual held-out readings. **Compare readings** uses the same error
+limits and uncertainty intervals as manual entry.
+
+Use **Show only missing or unavailable readings and comparisons outside the limit or
+reading interval** to review exceptions. If a plan has more than 100 readings and a mix
+of results, this filter starts enabled. Clear it to see every row. Totals and downloads
+always include all planned repeats.
+
 ## Run a sourced example
 
 ```sh

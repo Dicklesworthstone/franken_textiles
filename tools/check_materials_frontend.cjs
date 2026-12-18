@@ -926,7 +926,10 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
       const plan=await download('prediction');
       assert.equal(plan.frozen_request_json,out.files.find(f=>f.name.endsWith('-replay.json')).text);
       assert.equal(plan.trials,undefined);
-      return {plan,find,download,report:out.result,files:out.files};
+      const sheet=descendants(e.outputs).find(n=>n.download?.endsWith("-readings.csv"));
+      const worksheet=await p.blobs.get(sheet.href).text();
+      const paste=raw=>{find('Table').value=raw;find('Table').handlers.input();find('Apply').onclick();};
+      return {plan,find,download,worksheet,paste,report:out.result,files:out.files};
     };
     e.steadySource.value='file';
     p.select('steadyRequest',fixture('fsri-steady-conduction'));e.steadyCheckWidth.value='0.5';
@@ -949,8 +952,23 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
     assert.equal(complete.all_within_limit,true);
     assert.equal(complete.coverage.covered_by_reading_interval,2);
     assert.equal(complete.empirical_validation_claim,false);
+    const exceptions=flux.find('Exceptions');
+    assert.equal(exceptions.checked,false);
+    exceptions.checked=true;exceptions.onchange();
+    assert.match(visibleText(e.outputs),/showing 1 of 3/); // within the error limit, outside the reading interval
+    assert.deepEqual(await flux.download('comparison'),complete);
     flux.find('Independent').checked=true;values.handlers.input();
     assert.equal(flux.find('Independent').checked,false);
+    assert.equal(flux.worksheet,"repeat,flux_W_m2\r\n1,\r\n2,\r\n3,\r\n");
+    flux.paste("repeat\tflux_W_m2\n1\t"+(q-1)+"\n2\t"+(q+2)+"\n3\t?");
+    compare.onclick();
+    assert.deepEqual(await flux.download('comparison'),result);
+    flux.find('Independent').checked=true;
+    flux.paste("repeat,temperature_C\n1,21\n2,22\n3,23");
+    assert.match(flux.find('ImportStatus').textContent,/header and units/);
+    assert.equal(flux.find('Independent').checked,false);
+    assert.equal(compare.disabled,true);
+    assert.ok(!descendants(e.outputs).some(n=>n.download?.endsWith('-comparison.json')));
     e.steadyCheckLimit.handlers.input();compare.onclick();assert.equal(p.live.size,0);
     p.select('steadyRequest',JSON.stringify(flux.plan));
     await e.thermalSteady.onclick();assert.match(e.error.textContent,/Uncheck the new comparison plan/);
@@ -978,6 +996,40 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
     assert.equal(check.trials.length,12);assert.equal(check.all_within_limit,false);
     assert.equal(check.coverage.missing,4);assert.equal(check.coverage.unavailable,4);
     assert.equal(check.coverage.compared,4);assert.equal(check.coverage.covered_by_reading_interval,null);
+    const entries=['23','22','?','22','23','?','22','23','?','22','23','?'];
+    const filled=h.worksheet.trimEnd().split('\r\n').map((row,i)=>i?row+entries[i-1]:row).join('\n');
+    assert.equal(filled.split('\n')[0],"cell,step,time_s,repeat,temperature_C");
+    assert.equal(filled.split('\n').at(-1),"8,20,10,3,?");
+    h.find("Values1").value="31 32 33";
+    for(const bad of [filled.replace('8,5,','7,5,'),filled.replace('2.5,1,','2.6,1,'),
+        filled.replace('8,6,3,1','8,5,3,1'),filled.replace('2.5,2,','2.5,1,'),
+        filled.split('\n').slice(0,-1).join('\n'),filled+'\n8,20,10,4,?',
+        filled.slice(0,-1),filled.slice(0,-1)+'-274',filled.slice(0,-1)+'Infinity']){
+      h.paste(bad);
+      assert.equal(h.find("Values1").value,"31 32 33","a refused table cannot partially overwrite previous readings");
+      assert.match(h.find('ImportStatus').textContent,/Previous entries kept/);
+      assert.equal(h.find('Compare').disabled,true);
+    }
+    const file=h.find('File'),waiting=deferred();
+    h.find('Table').value=filled;h.find('Table').handlers.input();
+    for(const invalid of [{size:512*1024+1},new Blob([Uint8Array.of(0xff)]),new Blob([])]){
+      file.files=[invalid];await file.onchange();
+      assert.equal(h.find('Table').value,'');
+      assert.equal(h.find('Apply').disabled,true);
+      assert.equal(h.find("Values1").value,"31 32 33");
+      assert.ok(h.find("ImportStatus").textContent);
+    }
+    file.files=[{size:42,arrayBuffer:()=>waiting.promise}];
+    const pending=file.onchange();
+    h.paste(filled);
+    waiting.resolve(utf8Buffer('obsolete'));await pending;
+    assert.equal(h.find('Table').value,'');
+    h.find('Compare').onclick();
+    assert.deepEqual(await h.download('comparison'),check);
+    file.files=[new Blob(['\uFEFF'+filled.replaceAll('\n','\r\n')])];await file.onchange();
+    assert.equal(h.find('Compare').disabled,true);
+    h.find('Apply').onclick();h.find('Compare').onclick();
+    assert.deepEqual(await h.download('comparison'),check);
     assert.equal(check.numerical_sensitivity.cell,8);
     assert.match(visibleText(e.outputs),/Numerical sensitivity at cell 8/);
     assert.equal(check.numerical_sensitivity.axes.length,2);
@@ -7087,6 +7139,8 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
     return programs;
   };
   e.stature.value='92';e.age.value='30';e.style.value='{}';
+  e.rollPreview.style={setProperty(key,value){this[key]=value;},removeProperty(key){delete this[key];}};
+  const stockModes=[Object.assign(new Element(),{value:'roll',checked:true}),e.useRemnant,e.useRemaining];
   const modes=['chart','tape','file'].map(value=>Object.assign(new Element(),{value,checked:value==='chart'}));
   const messages=[], live=new Map(),windowEvents={},openerMessages=[],popups=[];let worker, next=0;
   const opener={postMessage:(data,origin)=>openerMessages.push({data,origin})};
@@ -7094,12 +7148,16 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   class LocalURL extends URL {}
   LocalURL.createObjectURL=blob=>{const u=`blob:${++next}`;live.set(u,blob);return u;};
   LocalURL.revokeObjectURL=u=>assert.equal(live.delete(u),true);
-  const context=vm.createContext({Worker,URL:LocalURL,Blob,JSON,Date,TextDecoder,crypto:{getRandomValues:a=>a.fill(5)},location:{href:'https://unit.invalid/'+(traceToken?'?traceImport='+traceToken:materialToken?'?materialImport='+materialToken:photoToken?'?photoImport='+photoToken:bodyToken?'?bodyFitImport='+bodyToken:blank?'?blank=1':'')},
+  const context=vm.createContext({Worker,URL:LocalURL,Blob,File:require('node:buffer').File,JSON,Date,TextDecoder,crypto:{getRandomValues:a=>a.fill(5)},location:{href:'https://unit.invalid/'+(traceToken?'?traceImport='+traceToken:materialToken?'?materialImport='+materialToken:photoToken?'?photoImport='+photoToken:bodyToken?'?bodyFitImport='+bodyToken:blank?'?blank=1':'')},
     window:{opener,open:(url,target)=>{const popup={url,target,closed:false,messages:[],postMessage(data,origin){this.messages.push({data,origin});}};popups.push(popup);return popup;},
       addEventListener:(name,fn)=>{const previous=windowEvents[name];windowEvents[name]=(...args)=>{previous?.(...args);return fn(...args);};}},
     localStorage:{getItem:key=>audit&&key==='fab-wb-program'?'"audit"':null,setItem(){}},document:{body:{dataset:{}},getElementById:id=>{assert.ok(e[id],id);return e[id];},
-      querySelector:()=>modes.find(m=>m.checked),querySelectorAll:()=>modes,
-      createElement:tag=>Object.assign(new Element(),{tag})}});
+      querySelector:()=>modes.find(m=>m.checked),querySelectorAll:selector=>
+        selector==='input[name="layoutStock"]'?stockModes:selector==='input[name=bodyMode]'?modes:[],
+      createElement:tag=>Object.assign(new Element(),{tag,
+        querySelectorAll(selector){return this.children.filter(child=>child.tag===selector);},
+        remove(){e.foldSummary.children=e.foldSummary.children.filter(child=>child!==this);}
+      })}});
   vm.runInContext(/<script>([\s\S]*?)<\/script>/.exec(html)[1],context);
   const emit=m=>worker.onmessage({data:m}), last=type=>{
     const m=messages.findLast(m=>m.type===type);
@@ -7921,7 +7979,9 @@ test('primary workshop retains exact accepted-fit sources and invalidates replac
   assert.match(p.e.foldSummary.innerHTML,/without refitting/);assert.match(p.e.foldSummary.innerHTML,/\+0\.0001/);
   assert.ok(p.e.foldSummary.innerHTML.includes('>4.5<'));
   assert.equal(p.e.foldSummary.innerHTML.includes('Residual / fit scale'),false);
-  assert.match(p.e.foldSummary.innerHTML,/Original accepted body fit/);
+  const source=p.e.foldSummary.children.at(-1).querySelectorAll('a').find(link=>link.download==='body_fit.json');
+  assert.equal(source.textContent,'Original accepted body fit');
+  assert.equal(await p.live.get(source.href).text(),raw);
   assert.ok((await Promise.all([...p.live.values()].map(b=>b.text()))).includes(raw));
   assert.equal(p.e.resStatus.textContent,readiness);
   p.e.bodyArmDeg.handlers.input();assert.equal(p.live.size,1); // withdraw report/viewer/source while editing

@@ -1374,6 +1374,36 @@ const server = http.createServer((req, res) => {
       console.log('Strip-only lane; no measured textile, garment fit, benchmark or full workbench claim. Artifacts:',work);
       return;
     }
+    // The largest supported sensor worksheet, including one missing and one out-of-limit reading.
+    const sensorRun={...load('nist-7282-transient.json'),steps:64,record_every:1};
+    const expectedHeat=JSON.parse(invoke('thermal-transient',write('sensor.json',sensorRun)));
+    await page.setViewportSize({width:390,height:844});
+    await input('thermalRequest',sensorRun);
+    await page.click('#historyCheck summary');await page.check('#historyCheckEnabled');
+    for(const [key,value] of Object.entries({Specimen:'Synthetic trial',Method:'Practice',Cell:'8',
+      Steps:Array.from({length:64},(_,i)=>i+1).join(' '),Count:'50',Limit:'0.5'}))await page.fill('#historyCheck'+key,value);
+    assert.equal(await run('thermalHistory'),'');
+    const predicted=JSON.parse(await download('thermal-history-prediction.json'));
+    assert.deepEqual(predicted.targets.map(t=>t.prediction),expectedHeat.trace.slice(1).map(t=>t.temperature_c[7]));
+    const worksheet=(await download('thermal-history-readings.csv')).trim().split(/\r?\n/);
+    assert.equal(worksheet.length,3201);
+    const pasted=worksheet.map((row,i)=>i?row+(i===10?'?':i===3200?55:predicted.targets[Math.floor((i-1)/50)].prediction):row)
+      .join('\n').replaceAll(',','\t');
+    await page.click('#thermalHistoryResult .coupon-check summary');
+    await page.fill('#historyCheckTable',pasted);await page.click('#historyCheckApply');await page.click('#historyCheckCompare');
+    const measured=JSON.parse(await download('thermal-history-comparison.json'));
+    assert.equal(measured.frozen_request_json,predicted.frozen_request_json);
+    assert.deepEqual([measured.coverage.within,measured.coverage.outside,measured.coverage.missing],[3198,1,1]);
+    assert.ok(await page.isChecked('#historyCheckExceptions'));
+    const shown=page.locator('#thermalHistoryResult .coupon-check tr:has(td)');
+    assert.equal(await shown.count(),2);
+    await page.uncheck('#historyCheckExceptions');
+    assert.equal(await shown.count(),3200);
+    assert.deepEqual(JSON.parse(await download('thermal-history-comparison.json')),measured);
+    await page.fill('#historyCheckTable',pasted.replace('8\t1\t0.5','8\t2\t0.5'));await page.click('#historyCheckApply');
+    assert.equal(await page.locator('a[download="thermal-history-comparison.json"]').count(),0);
+    assert.ok(await page.isDisabled('#historyCheckCompare'));
+    await page.uncheck('#historyCheckEnabled');await page.setViewportSize({width:1280,height:900});
     await page.fill('#query','cotton'); assert.equal(await run('search'), '');
     assert.ok(await page.locator('#catalog option').count() > 0);
     await page.fill('#selection', JSON.stringify({id:'fsri/hfm/cotton-sheet/dry/220330-r1',allow_estimates:true}));
