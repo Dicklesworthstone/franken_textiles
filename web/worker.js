@@ -176,8 +176,14 @@ async function openStock(msg) {
       !/^[a-f0-9]{64}$/.test(stock.material.expected_sha256) || typeof stock.id !== "string" || !stock.id.trim() ||
       !Array.isArray(stock.occupied_mm) || !stock.occupied_mm.length || typeof stock.occupied_basis !== "string" ||
       !stock.occupied_basis.trim() || !Array.isArray(stock.defects_mm) || stock.zones ||
-      Object.keys(options ?? {}).join() !== "copies,gap_mm,boundary_margin_mm,step_mm,work_limit,seam_allowance_mm" ||
+      Object.keys(options ?? {}).filter(key => key !== "grain_reversal_materials" && key !== "backtrack_limit").join() !==
+        "copies,gap_mm,boundary_margin_mm,step_mm,work_limit,seam_allowance_mm" ||
       ![options.gap_mm, options.boundary_margin_mm, options.step_mm].every(Number.isFinite)) throw bad();
+  if ("grain_reversal_materials" in options) {
+    const locks = options.grain_reversal_materials;
+    if (!Array.isArray(locks) || locks.length !== 1 || locks[0] !== stock.material.expected_sha256) throw bad();
+  }
+  if ("backtrack_limit" in options && !validRetries(options.backtrack_limit)) throw bad();
   const width = stock.outline_mm?.[1]?.[0], length = stock.outline_mm?.[2]?.[1];
   if (![width,length].every(n => Number.isFinite(n) && n > 0) ||
       JSON.stringify(stock.outline_mm) !== JSON.stringify([[0,0],[width,0],[width,length],[0,length]]) ||
@@ -194,6 +200,18 @@ async function openStock(msg) {
   slot.info = { id: stock.id, width, length, prior: stock.occupied_mm.length, defects: stock.defects_mm.length,
     gap: options.gap_mm, margin: options.boundary_margin_mm, step: options.step_mm };
   postMessage({ type: "stockOpened", request: msg.request, ...slot.info });
+}
+function validRetries(n) {
+  return Number.isSafeInteger(n) && n >= 1 && n <= 100000;
+}
+function remnantSearch(msg, binding) {
+  // A previous cut's nap decision is never permission to reverse the next cut.
+  const hash = binding.pattern.fabric.material.expected_sha256;
+  if (msg.turn === true && !/^[a-f0-9]{64}$/.test(hash)) throw Error("The layout material has no frozen identity.");
+  if (msg.retries != null && !validRetries(msg.retries)) {
+    throw Error("Enter a whole placement limit from 1 to 100000 or leave it blank.");
+  }
+  return { grain_reversal_materials: msg.turn === true ? [hash] : undefined, backtrack_limit: msg.retries ?? undefined };
 }
 function planRemnant(msg, binding, material) {
   const { id, length, margin, step, defects } = msg.remnant;
@@ -214,7 +232,7 @@ function planRemnant(msg, binding, material) {
       grain_mm: [[0, 0], [0, length]], geometry_source: { reference: "local:remnant", accessed_on: clock().today,
         note: "User-entered rectangle and exclusions in mm, grain along length. Layout estimate only." } }],
     options: { copies: msg.copies, gap_mm: msg.gap, boundary_margin_mm: margin, step_mm: step,
-      seam_allowance_mm: rollRound.sa, work_limit: 20000000 }
+      seam_allowance_mm: rollRound.sa, work_limit: 20000000, ...remnantSearch(msg, binding) }
   });
   return stockLayout(msg, binding, options, { id, width: msg.width, length, prior: 0 });
 }
@@ -228,8 +246,11 @@ function stockLayout(msg, binding, options, { id, width, length, prior }) {
     throw Error("The layout does not match this remnant and cut.");
   }
   const marker = plan.markers[0];
+  const turns = marker.placements.filter(p => p.grain_reversed);
   return { type: "rollReady", request: msg.request, round: msg.round, pattern: binding.pattern_json, options,
     plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message, residual: job.residual_json,
+    undone: plan.backtracks_used, turns: msg.turn === true ? turns.length : null,
+    turned: turns.slice(0, 8).map(p => p.instance + (msg.copies > 1 ? " #" + (p.copy + 1) : "")),
     stock: id, prior, width: width / 1000, length: length / 1000, count: marker.placements.length,
     utilization: marker.utilization, remaining: marker.available_area_m2 - marker.external_cut_area_m2 };
 }
@@ -262,8 +283,9 @@ function planRoll(msg) {
   if (binding.geometry_changed !== false) throw Error("The layout binding changed the cut geometry.");
   if (saved) {
     const { raw, split, options, info } = savedStock;
-    const request = options.copies === msg.copies && options.seam_allowance_mm === rollRound.sa ? raw :
-      raw.slice(0, split) + ',"options":' + JSON.stringify({ ...options, copies: msg.copies, seam_allowance_mm: rollRound.sa }) + '}';
+    const next = JSON.stringify({ ...options, copies: msg.copies, seam_allowance_mm: rollRound.sa,
+      ...remnantSearch(msg, binding) });
+    const request = next === JSON.stringify(options) ? raw : raw.slice(0, split) + ',"options":' + next + '}';
     return stockLayout(msg, binding, request, info);
   }
   if (msg.remnant) return planRemnant(msg, binding, material);

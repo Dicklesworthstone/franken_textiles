@@ -381,6 +381,16 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           <p class="mut">If the search finds no layout, another arrangement may still work. A smaller step tests
             closer positions and can use up the search budget sooner.</p>
         </fieldset>
+        <fieldset id="remnantSearch" hidden disabled>
+          <legend>Try other placements on this remnant</legend>
+          <label>Maximum earlier placements to undo
+            <input id="remnantRetries" type="number" min="1" max="100000" placeholder="First choice only"></label>
+          <p class="mut">If a piece won’t fit, try 100 to let the planner move earlier pieces in this layout.
+            Previous cuts stay fixed. The search stops at the first complete layout or its work limit.</p>
+          <label><input id="remnantTurn" type="checkbox" autocomplete="off"> Allow 180° turns for this cut</label>
+          <p class="mut">Keep this off for nap, shading or a one-way print. Turning a piece keeps the same
+            face up and reverses its grain arrow. Check the fabric again for each new cut.</p>
+        </fieldset>
         <p class="mut">The estimate applies only to a layout copy.
           Your pattern and drape keep their fabric settings.</p>
         <button type="submit" id="planRoll" class="primary">Estimate on this roll</button>
@@ -856,10 +866,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     view.scrollTop = (1 - bottom) * view.scrollHeight - view.clientHeight;
   };
   $("rollForm").addEventListener("input", clearRoll);
+  function resetRemnantSearch() {
+    $("remnantTurn").checked = false;
+    $("remnantRetries").value = "";
+  }
+  for (const id of ["remnantId", "rollWidth", "remnantLength"]) {
+    $(id).addEventListener("input", () => { $("remnantTurn").checked = false; });
+  }
   $("remainingFile").onchange = () => {
     const file = $("remainingFile").files[0];
     stockRead = ++nextRequest;
     stockReady = false;
+    resetRemnantSearch();
     clearRoll();
     $("remainingInfo").textContent = file ? "Reading inventory…" : "";
     if (file) worker.postMessage({ type: "openStock", request: stockRead, file });
@@ -870,6 +888,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("rollWidth").disabled = $("rollWidthBox").hidden = saved;
     $("rollGap").disabled = $("rollGapBox").hidden = saved;
     $("remnantSettings").disabled = $("remnantSettings").hidden = !finite;
+    $("remnantSearch").disabled = $("remnantSearch").hidden = !finite && !saved;
+    resetRemnantSearch();
     $("remnantLength").disabled = $("remnantLengthBox").hidden = !finite;
     $("rollSettings").disabled = $("rollSettings").hidden = finite || saved;
     $("planRoll").textContent = saved ? "Plan on remaining stock" : finite ? "Check this remnant" : "Estimate on this roll";
@@ -900,6 +920,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         margin: $("remnantMargin").valueAsNumber, step: $("remnantStep").valueAsNumber,
         defects: Array.from($("defects").children, row => Array.from(row.querySelectorAll("input"), el => el.valueAsNumber))
       } : null,
+      retries: $("remnantRetries").value === "" ? null : $("remnantRetries").valueAsNumber,
+      turn: $("remnantTurn").checked,
       width: $("rollWidth").valueAsNumber, copies: $("rollCopies").valueAsNumber,
       gap: $("rollGap").valueAsNumber, edge: $("rollEdge").valueAsNumber, end: $("rollEnd").valueAsNumber,
       compact: $("rollCompact").checked });
@@ -915,6 +937,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       (msg.prior ? " new pieces · " + msg.prior + " earlier cuts excluded · " : " cut pieces · ") +
       (100 * msg.utilization).toFixed(1) + "% of the " + (msg.stock ? "remnant" : "roll") + " area used by this cut." +
       (msg.stock ? " About " + msg.remaining.toFixed(3) + " m² outside cuts and defects, before gaps and margins. This area may be in separate scraps." : "") +
+      (msg.undone != null ? " Earlier placements undone · " + msg.undone + "." : "") +
+      (msg.turns != null ? " Pieces turned 180° · " + msg.turns +
+        (msg.turns ? " (" + msg.turned.join(", ") + (msg.turns > msg.turned.length ? ", see full cut plan" : "") + ")" : "") + "." : "") +
       (msg.nesting?.budget_exhausted ? " Search budget reached." : "") +
       (msg.preview ? "" : " Preview unavailable. " + (msg.refusal || "See the full plan."));
     const file = (text, name, label) => blobLink(text, name, label, "application/json", rollUrls);
@@ -2359,6 +2384,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   });
   window.addEventListener("pagehide", () => {
     cancelSavedRead();
+    resetRemnantSearch();
     clearRoll();
     if (heldFiles || displayedReference) dropFold();
     referenceFlat = null; showFlat();
@@ -2402,6 +2428,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
     cancelSavedRead();
+    resetRemnantSearch();
     clearRoll();
     homePrint();
     $("rollLayout").hidden = $("rollNeedsMaterials").hidden = true;

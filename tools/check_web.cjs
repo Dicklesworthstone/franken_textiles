@@ -244,7 +244,44 @@ async function directAlterations(browser, origin) {
     await drafted.click("#planRoll");
     await drafted.locator("#rollStatus").filter({hasText:"no checked finite-stock placement"}).waitFor();
     assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
+    // On this sheet the same five pieces fit once the search moves earlier placements.
+    await drafted.fill("#rollWidth","590");
+    await drafted.fill("#remnantLength","705");
+    await drafted.fill("#remnantStep","50");
+    const tryLayout=async()=>{
+      await drafted.click("#planRoll");
+      await drafted.waitForSelector("#planRoll:enabled");
+      return drafted.textContent("#rollStatus");
+    };
+    assert.match(await tryLayout(),/no checked finite-stock placement/);
+    await drafted.fill("#remnantRetries","1");
+    assert.match(await tryLayout(),/backtrack limit/);
+    assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
+    await drafted.fill("#remnantRetries","100");
+    assert.match(await tryLayout(),/placements undone · 59\./);
+    const oneWay=JSON.parse(await rollFile("finite-stock-plan.json"));
+    assert.equal(oneWay.request.options.backtrack_limit,100);
+    assert.equal(oneWay.request.options.grain_reversal_materials,undefined);
+    assert.equal(oneWay.markers[0].placements.length,5);
+    assert.ok(oneWay.markers[0].placements.every(p=>!p.grain_reversed));
+    await drafted.check("#remnantTurn");
+    assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
+    assert.match(await tryLayout(),/placements undone · 9\. Pieces turned 180° · 1 \(front.R\)/);
+    const tight=path.join(work,"tight-pattern.json"),request=path.join(work,"tight-request.json"),turnedSvg=path.join(work,"turned.svg");
+    fs.writeFileSync(tight,await rollFile("remnant-pattern.json"),{flag:"wx"});
+    fs.writeFileSync(request,await rollFile("stock-request.json"),{flag:"wx"});
+    const turned=JSON.parse(await rollFile("finite-stock-plan.json"));
+    assert.deepEqual(turned,nativeStock("stock-plan",request,tight));
+    assert.deepEqual(turned.request.options.grain_reversal_materials,[turned.markers[0].material.sha256]);
+    assert.deepEqual(turned.markers[0].placements.filter(p=>p.grain_reversed).map(p=>p.instance),["front.R"]);
+    assert.deepEqual(JSON.parse(await rollFile("residual-stock-request.json")),nativeStock("stock-residual",request,tight));
+    execFileSync(ftx,["materials","stock-svg",tight,request,"0",turnedSvg]);
+    assert.ok((await rollFile("remnant.svg")).equals(fs.readFileSync(turnedSvg)));
+    assert.ok(await drafted.$eval("#rollLayout",el=>el.scrollWidth<=el.clientWidth+1));
+    await drafted.fill("#remnantId","Another remnant");
+    assert.equal(await drafted.isChecked("#remnantTurn"),false);
     await drafted.check('input[name="layoutStock"][value="roll"]');
+    assert.equal(await drafted.isVisible("#remnantSearch"),false);
     await drafted.fill("#rollWidth","100");
     assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
     await drafted.click("#planRoll");
@@ -298,7 +335,31 @@ async function directAlterations(browser, origin) {
     assert.equal(updated.split(',"options":')[0],savedText.split(',"options":')[0]);
     assert.deepEqual(JSON.parse(updated).options,residual.options);
     assert.deepEqual(JSON.parse(await rollFile("residual-stock-request.json")),remaining2);
+    // Earlier cut paths stay occupied. Choosing a two-way layout for one cut cannot authorize the next.
+    await drafted.fill("#remnantRetries","100");
+    await drafted.check("#remnantTurn");
+    assert.match(await tryLayout(),/placements undone · 0\. Pieces turned 180° · 0/);
+    const savedOptions=(await rollFile("stock-request.json")).toString();
+    assert.equal(savedOptions.split(',"options":')[0],savedText.split(',"options":')[0]);
+    const reusable=(await rollFile("residual-stock-request.json")).toString();
+    const prior=JSON.parse(reusable);
+    assert.deepEqual(prior.options.grain_reversal_materials,[residual.stocks[0].material.expected_sha256]);
+    assert.equal(prior.options.backtrack_limit,100);
+    assert.deepEqual(prior.stocks[0].occupied_mm,remaining2.stocks[0].occupied_mm);
+    await upload(drafted,"remainingFile",reusable);
+    await drafted.waitForSelector("#planRoll:enabled");
+    assert.equal(await drafted.isChecked("#remnantTurn"),false);
+    assert.equal(await drafted.inputValue("#remnantRetries"),"");
+    assert.match(await drafted.textContent("#remainingInfo"),/10 earlier cuts/);
+    await upload(drafted,"remainingFile",savedOptions);
+    await drafted.waitForSelector("#planRoll:enabled");
+    assert.match(await tryLayout(),/5 earlier cuts excluded/);
+    assert.deepEqual(JSON.parse(await rollFile("stock-request.json")).options,residual.options);
+    assert.deepEqual(JSON.parse(await rollFile("residual-stock-request.json")),remaining2);
+    console.log("PASS bounded remnant search, material-specific half-turns and one-way reuse of saved stock");
     for(const wrong of [savedText.replace('workbench-remnant','workbench-roll'),
+        reusable.replace('"backtrack_limit":100','"backtrack_limit":0'),
+        reusable.replace(/"grain_reversal_materials":\["[0-9a-f]{64}"\]/,'"grain_reversal_materials":["wrong"]'),
         savedText.replace('"stocks":[','"stocks":[{},'),savedText.replace('"occupied_mm":','"old_mm":')]) {
       await upload(drafted,"remainingFile",wrong);
       await drafted.locator("#remainingInfo").filter({hasText:"Choose the original"}).waitFor();
