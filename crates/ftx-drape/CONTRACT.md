@@ -505,7 +505,14 @@ configuration. Each line also records that request's `accepted_samples`, includi
 times, peak speeds and solve residuals. Restart ignores those diagnostics and accepts
 older lines without them. The default bend runs linearly for 48 steps over one second. Appending
 `--slow-bend` uses a two-second cubic ramp with zero endpoint slopes over 96 steps.
-Either schedule allows 48 additional settling steps. The example carries forward
+Either schedule normally allows 48 additional settling steps. If this second ends without
+three consecutive quiet samples, a new directory and the last checkpoint allow a diagnostic
+continuation. Request an explicit absolute `LAST_STEP` up to 48 steps beyond that checkpoint.
+For example, after slow step 144 request step 192 with the same `--slow-bend` setting.
+The body stays still and the quiet count carries over. Even if the cloth later quiets,
+`motion_gating` retains the missed one-second deadline. A partial hold cannot skip that
+deadline and a completed quiet run cannot be resumed.
+The example carries forward
 the standing report's air drag and Rayleigh damping, disabled when absent.
 It also reuses recorded hinge bending, compression law and factor, construction
 bands, mesh options, stick-slip friction and Newton tolerance. Nondefault values

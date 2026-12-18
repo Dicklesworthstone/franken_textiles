@@ -3,6 +3,8 @@
 //! Steps 1..=48 bend over one second. By default the cloth then settles for up to
 //! another second. Append --slow-bend for a two-second bend with eased endpoints
 //! (steps 1..=96), followed by the same settling time. Keep this choice on restart.
+//! After the full hold, an explicit later LAST_STEP can continue an unquiet
+//! checkpoint for up to 48 more steps per run. The missed deadline stays gated.
 //! To continue an interrupted run, give a fresh directory,
 //! the desired last step and the old progress.jsonl. Output covers this segment.
 //! Append --split-next to solve the next bend interval in eight smaller steps.
@@ -93,6 +95,13 @@ struct Progress {
 
 impl Progress {
     fn tick(&self, last: usize, schedule: Bend) -> Option<usize> {
+        let deadline = schedule.steps() + STEPS;
+        // A diagnostic continuation must start from the failed hold. Do not let
+        // a longer request skip the original endpoint and its report.
+        if last > deadline && (self.step < deadline || last.saturating_sub(self.step) > STEPS) {
+            return None;
+        }
+        last.checked_mul(PARTS)?;
         if self.step >= last
             || self.eighth >= PARTS
             || (self.step >= schedule.steps() && self.eighth != 0)
@@ -361,8 +370,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(n) => n.to_string_lossy().parse::<usize>()?,
         None => end_step,
     };
-    if !(1..=end_step).contains(&last) {
-        return Err(format!("LAST_STEP must be in 1..={end_step}").into());
+    if last == 0 || (last > end_step && args.get(6).is_none()) {
+        return Err(format!(
+            "LAST_STEP must be in 1..={end_step} without a completed hold checkpoint"
+        )
+        .into());
     }
     let dir = Path::new(&args[1]);
     let out = Path::new(&args[4]);
@@ -482,7 +494,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         start = saved
             .tick(last, schedule)
-            .ok_or("expected an earlier unfinished step with a consistent quiet count")?;
+            .ok_or("expected an earlier unfinished step with a consistent quiet count; extra rest requires a completed hold and at most 48 more steps")?;
         quiet = saved.quiet;
         let fraction = schedule.fraction(start);
         full.vertices = moving_body(&original.vertices, fraction);
@@ -585,6 +597,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         gating.push("partial pose");
     } else if quiet < 3 {
         gating.push("fewer than three quiet substeps after the bend");
+    }
+    if start >= end_step * PARTS {
+        gating.push("the standard one-second hold ended without three quiet substeps");
     }
     let contact = scene.solver.contact.as_ref().ok_or("missing collider")?;
     let mut result = json!({
@@ -837,6 +852,28 @@ mod tests {
         assert_eq!(state.tick(state.step, Bend::Linear), None);
         state.quiet = 3;
         assert_eq!(state.tick(96, Bend::Linear), None);
+    }
+
+    #[test]
+    fn extra_rest_requires_an_unquiet_hold_and_is_bounded_per_restart() {
+        let mut state =
+            latest(b"{\"step\":0,\"x\":[],\"v\":[],\"source\":\"test\"}\n".as_slice()).unwrap();
+        for schedule in [Bend::Linear, Bend::Eased] {
+            let end = schedule.steps() + STEPS;
+            state.quiet = 0;
+            state.step = end - 1;
+            assert_eq!(state.tick(end + 1, schedule), None);
+            state.step = end;
+            assert_eq!(state.tick(end + STEPS, schedule), Some(end * PARTS));
+            assert_eq!(state.tick(end + STEPS + 1, schedule), None);
+            state.step += STEPS;
+            assert_eq!(
+                state.tick(state.step + 1, schedule),
+                Some(state.step * PARTS)
+            );
+            state.quiet = 3;
+            assert_eq!(state.tick(state.step + 1, schedule), None);
+        }
     }
 
     #[test]
