@@ -4857,6 +4857,7 @@ fn admit_motion<'a>(descriptor: &Value, simulation: &'a Value) -> Result<&'a Val
     admit_pose_sampling(request, motion, frames, samples)?;
     admit_air_velocity(descriptor, motion, frames, samples, endpoints)?;
     admit_carry_radius(request, motion)?;
+    admit_cloth_turn(request, motion)?;
     Ok(motion)
 }
 
@@ -4952,6 +4953,29 @@ fn same_opt_leg_joint_pose(a: &Value, b: &Value) -> bool {
             .then_some(angles)
     };
     matches!((parse(a), parse(b)), (Some(pa), Some(pb)) if pa == pb)
+}
+
+fn admit_cloth_turn(request: &Value, motion: &Value) -> Result<(), Refusal> {
+    let field = "max_cloth_turn_deg";
+    match (request.get(field), motion.get(field)) {
+        (None, None) => Ok(()),
+        (Some(declared), Some(retained))
+            if finite(declared).is_some_and(|deg| {
+                // Match the solver's open angular domain and representable normal cone.
+                let slope = ftx_core::det::tan(deg.to_radians());
+                deg > 0.
+                    && deg < 90.
+                    && slope.is_finite()
+                    && slope > 0.
+                    && finite(retained) == Some(deg)
+            }) =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid(
+            "motion comparison requires matching max_cloth_turn_deg strictly between 0 and 90 degrees, omitted from both request and result when unused",
+        )),
+    }
 }
 
 fn admit_carry_radius(request: &Value, motion: &Value) -> Result<(), Refusal> {

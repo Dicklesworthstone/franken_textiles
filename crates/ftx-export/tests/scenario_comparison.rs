@@ -1308,6 +1308,61 @@ fn carried_motion_requires_the_exact_radius_and_preserves_independent_readings()
 }
 
 #[test]
+fn motion_comparison_requires_the_requested_cloth_turn_limit() {
+    let pattern = Pattern::from_json(PATTERN).unwrap();
+    let policy = motion_request();
+    for (requested, reported, accepted) in [
+        (None, None, true),
+        (Some(json!(30)), Some(json!(30.0)), true),
+        (Some(json!(30)), Some(json!(15)), false),
+        (Some(json!(30)), None, false),
+        (None, Some(json!(30)), false),
+        (None, Some(Value::Null), false),
+        (Some(Value::Null), Some(Value::Null), false),
+        (Some(json!(0)), Some(json!(0)), false),
+        (Some(json!(90)), Some(json!(90)), false),
+        (Some(json!("30")), Some(json!("30")), false),
+    ] {
+        let mut descriptor = motion_descriptor();
+        if let Some(deg) = &requested {
+            descriptor["scenario"]["motion"]["max_cloth_turn_deg"] = deg.clone();
+        }
+        let report = policy
+            .evaluate_with(&pattern, &descriptor, |_, pattern| {
+                let mut result = synthetic_motion(pattern, 5.);
+                if let Some(deg) = &reported {
+                    result["motion"]["result"]["max_cloth_turn_deg"] = deg.clone();
+                }
+                Ok(result)
+            })
+            .unwrap();
+        let report = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            report["comparison"]["frontier"],
+            if accepted {
+                json!(["a", "b"])
+            } else {
+                json!([])
+            },
+            "requested {requested:?}, reported {reported:?}"
+        );
+        if !accepted {
+            assert!(
+                report["comparison"]["alternatives"][0]["exclusions"]
+                    .to_string()
+                    .contains("max_cloth_turn_deg")
+            );
+        }
+    }
+    let static_only = run_motion(&request(), |_, pattern| {
+        let mut result = synthetic_motion(pattern, 5.);
+        result["motion"]["result"]["max_cloth_turn_deg"] = json!(30);
+        Ok(result)
+    });
+    assert_eq!(static_only["comparison"]["frontier"], json!(["a", "b"]));
+}
+
+#[test]
 fn carried_motion_requires_bounded_input_and_strict_omission_for_legacy_paths() {
     let motion_policy = motion_request();
     let pattern = Pattern::from_json(PATTERN).unwrap();

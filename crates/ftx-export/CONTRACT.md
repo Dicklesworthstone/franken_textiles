@@ -914,7 +914,9 @@ strain require matching pattern/body/scenario identities, geometric settledness 
 required heat consumers retain their own validity domains. Callback serialization occurs only when
 needed, one alternative at a time. Full scenario context qualifies the top-level comparison.
 Explicit motion consumers/objectives additionally require the requested complete converged trajectory,
-its path/initial/end geometry links and physical duration. Independent-sheet and body-coverage
+its path/initial/end geometry links and physical duration. If either request or result specifies
+`max_cloth_turn_deg`, both must retain the same valid limit. The comparison checks policy
+consistency. The solver owns the continuous rotation check. Independent-sheet and body-coverage
 transient objectives separately admit complete policy/time/geometry-linked histories for signed
 incoming/net boundary energy and separately initial-inclusive sampled or final cloth-cell temperature
 extrema. `motion_required` exposes whether the comparison policy requires movement. Heat-capacity protocols participate only
