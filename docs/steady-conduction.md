@@ -263,6 +263,33 @@ retained in `sim_report.json`. It does not require heat capacity or fabricate a 
 A characterized drape records `steady_thermal_surface.available` separately from the existing
 storage-bearing `thermal_surface.available`. Incomplete conductivity/resistance still refuses.
 
+### Reopen a drape in the Material Workbench
+
+Under **Thermal exchange on a drape**, choose **Open a saved drape report** and select the
+original `sim_report.json`. This works on a blank page. The saved pose and material records
+remain independent of the current pattern, outfit and viewer. Changing the report clears all
+three exchange results. Keep the report private because it can contain wearer geometry.
+
+To try this locally, use the synthetic files in [tests/fixtures/materials](../tests/fixtures/materials).
+
+1. Open `synthetic-steady-surface-report.json`. Choose `steady-surface-conditions.json` for
+   sheet heat. The two half-square-metre pieces contribute 21.42857 W and 13.63636 W.
+   Positive power flows outwards. Mean flux divides signed power by current cloth area.
+   Overlapping sheets each count in full.
+2. For body coverage, supply `steady-coverage-map.json` and `steady-coverage-conditions.json`.
+   The reference body has 1 m² covered and 0 m² bare. Each body patch counts once. Any
+   unassigned cloth is reported at reference size, separately from bare body area.
+3. Save the result and its adjacent input downloads together. Heat retains the original
+   drape and conditions, coverage also retains the map and optional bridges, and vapor
+   includes a frozen replay request. Reformatting JSON can invalidate receipt hashes.
+
+Vapor requires its own retained surface with sourced evaporative resistance. This example
+only carries conduction data and will refuse vapor. Review the original settling and gating
+flags even when a calculation succeeds. These are prescribed conditions on one frame and
+cannot establish fit, comfort or measured performance.
+
+### Evaluate the same report from the command line
+
 ```bash
 ftx-materials thermal-steady-surface sim_report.json conditions.json
 ftx materials thermal-steady-surface sim_report.json conditions.json --json

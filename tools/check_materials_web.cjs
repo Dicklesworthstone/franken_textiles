@@ -1625,6 +1625,44 @@ const server = http.createServer((req, res) => {
     await page.setInputFiles('#patternFile',{name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{')});
     await page.waitForFunction(() => !document.getElementById('error').hidden);
     assert.equal(await page.locator('a[download="pattern.json"]').count(),0); assert.equal(await page.isDisabled('#bind'),true);
+    // A saved surface is sufficient on a blank page, including when only half the body is covered.
+    await page.goto(origin+'/materials.html?blank=1');
+    await page.waitForFunction(()=>document.getElementById('status').textContent.startsWith('Ready'));
+    while (await closedFolds.count()) await closedFolds.first().click();
+    await page.selectOption('#exchangeSource','file');
+    await page.setInputFiles('#exchangeReport',fixture('synthetic-steady-surface-report.json'));
+    await page.setInputFiles('#heatConditions',fixture('steady-surface-conditions.json'));
+    assert.equal(await page.isDisabled('#fold'),true);
+    assert.equal(await run('heat'),'');
+    assert.deepEqual(JSON.parse(await download('thermal-surface.json')),heat.result);
+    assert.equal(await download('heat-source-drape.json'),report);
+    assert.equal(await download('heat-surface-conditions.json'),conditions);
+    const shiftedMap = load('steady-coverage-map.json');
+    for (const point of shiftedMap.body_positions_m) point[0] += 0.5;
+    await input('map',shiftedMap);
+    await page.setInputFiles('#coverageConditions',fixture('steady-coverage-conditions.json'));
+    assert.equal(await run('coverage'),'');
+    assert.equal(await download('coverage-source-drape.json'),report);
+    assert.deepEqual(JSON.parse(await download('coverage-map.json')),shiftedMap);
+    assert.equal(await download('coverage-conditions.json'),fs.readFileSync(fixture('steady-coverage-conditions.json'),'utf8'));
+    const partial = JSON.parse(await download('thermal-coverage.json')).steady;
+    assert.equal(partial.covered_area_m2,0.5);
+    assert.ok(Math.abs(partial.bare_power_w - 50) < 1e-9);
+    await page.setViewportSize({width:390,height:844});
+    assert.match(await page.locator('.covered-power').innerText(),/Bare body power\s+50\s+W/);
+    for (const [selector,expected] of [['.sheet-power',/21\.42857/],['.covered-power',/Bare area\s+0\.5/]]) {
+      const table = page.locator(selector);
+      assert.match(await table.innerText(),expected);
+      assert.ok(await table.evaluate(t=>t.getBoundingClientRect().width <= t.parentElement.clientWidth+1));
+      await table.screenshot({path:path.join(work,selector.slice(1)+'.png')});
+    }
+    await page.setViewportSize({width:1280,height:900});
+    await page.setInputFiles('#exchangeReport',{name:'changed.json',mimeType:'application/json',
+      buffer:Buffer.from(report.replace('29daad30','09daad30'))});
+    for (const source of ['heat','coverage'])
+      assert.equal(await page.locator(`a[download="${source}-source-drape.json"]`).count(),0);
+    assert.ok(await run('heat'));
+    assert.equal(await page.locator('a[download="thermal-surface.json"]').count(),0);
     assert.deepEqual(errors,[]); assert.deepEqual(external,[]); assert.ok(methods.every(m => m==='GET'));
     console.log('PASS: real browser nonlinear/proportional/directional calibration with fixed and identified times, estimate admission, catalog, frozen binding, permanent membrane law selection, material substitution, cutting/SVG, sewing, cost, source-locked thermal worker/native equality, automatic asymmetric optical faces, invalidation and model refusal.');
     console.log('No successful model-backed browser drape or real textile validation asserted. Artifacts:',work);

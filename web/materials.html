@@ -79,19 +79,26 @@ small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{wid
 .links a{display:inline-block;margin:8px 16px 8px 0}iframe{width:100%;height:520px;border:1px solid var(--line)}img{max-width:100%;max-height:440px}
 .comparison{overflow-x:auto}.comparison table{margin:16px 0}.comparison caption{text-align:left;font-weight:600;margin:8px 0}.comparison td{vertical-align:top;min-width:110px;overflow-wrap:anywhere}.comparison details{margin:8px 0}
 .exchange-source{border-left:3px solid var(--action);background:var(--inset);padding:10px 12px;overflow-wrap:anywhere}
-.comparison :is(.sheet-power,.covered-power) td{min-width:0;font-variant-numeric:tabular-nums}
+.comparison :is(.sheet-power,.covered-power,.vapor-pieces,.vapor-totals) td{min-width:0;font-variant-numeric:tabular-nums}
 .sheet-power tr:last-child{background:var(--inset);font-weight:600}
-#heatResult .comparison{container-type:inline-size}
+:is(#heatResult,#vaporSurfaceResult) .comparison{container-type:inline-size}
 @container(max-width:500px){
-  :is(.sheet-power,.sheet-power caption,.sheet-power tbody){display:block}
-  .sheet-power tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-  .sheet-power tr:has(td){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(86px,100%),1fr));gap:4px;border-top:1px solid var(--edge);padding:8px 0}
-  .sheet-power td{padding:0;border:0}
-  .sheet-power td:first-child{grid-column:1/-1;font-weight:600}
-  .sheet-power td::before{display:block;font-size:.82em;color:var(--secondary);font-weight:400}
-  .sheet-power td:nth-child(2)::before{content:"Area · m²"}
+  :is(.sheet-power,.vapor-pieces){
+    &,caption,tbody{display:block}
+    tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+    tr:has(td){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(86px,100%),1fr));gap:4px;border-top:1px solid var(--edge);padding:8px 0}
+    td{padding:0;border:0}
+    td:first-child{grid-column:1/-1;font-weight:600}
+    td::before{display:block;font-size:.82em;color:var(--secondary);font-weight:400}
+    td:nth-child(2)::before{content:"Area · m²"}
+  }
   .sheet-power td:nth-child(3)::before{content:"Flux · W/m²"}
   .sheet-power td:nth-child(4)::before{content:"Power · W"}
+  .vapor-pieces tr:has(td){grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr))}
+  .vapor-pieces td:nth-child(2){grid-column:1/-1}
+  .vapor-pieces td:nth-child(3)::before{content:"Potential heat · W"}
+  .vapor-pieces td:nth-child(4)::before{content:"Potential water · kg/s"}
+  .comparison .vapor-totals td:nth-child(2){min-width:9em}
 }
 @media(max-width:960px){
   .coupon-check :is(table,caption){display:block}

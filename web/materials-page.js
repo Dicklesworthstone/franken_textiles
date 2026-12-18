@@ -1156,7 +1156,7 @@ function bodyCheckResult(parent, report) {
   return { body_source: imported ? "Accepted shape, no refit" : "Tape-fitted MODEL_FIT shape",
     model_mass_kg: body.mass_kg, fit_iterations: body.fit?.iterations, cloth_simulated: report.cloth_simulated };
 }
-const vaporMetric = (result, name) => metric(result?.[name]) +
+const vaporMetric = (result, name, format = metric) => format(result?.[name]) +
   (result?.reported_bounds?.[name] ? `; reported range [${result.reported_bounds[name].map(metric).join(", ")}]` : "");
 function vaporBoundsNote(parent, result, label = "Vapor source bounds") {
   if (!result || !Object.hasOwn(result, "reported_bounds")) return;
@@ -2396,12 +2396,14 @@ function exchangeSourceNote(parent, source) {
   const note = document.createElement("p");
   note.className = "exchange-source";
   note.textContent = [source.label, source.settled, source.gates,
-    ...(Array.isArray(source.flags) && source.flags.length ? [source.flags.length + " source warnings"] : [])].join(" · ");
+    ...(Array.isArray(source.flags) && source.flags.length ?
+      [source.flags.length === 1 ? "1 source warning" : source.flags.length + " source warnings"] : [])].join(" · ");
   parent.append(note);
   if (source.gating?.length || source.flags?.length || source.scope) {
     detail(parent, "Source drape gates, warnings and simulation scope", source);
   }
 }
+const exchangeValue = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unknown";
 function sheetPower(parent, result) {
   const { steady, triangle_instance: owners, instances } = result;
   if (!steady?.patches || !owners || !instances) return;
@@ -2416,8 +2418,8 @@ function sheetPower(parent, result) {
   }
   const t = table(parent, "Independent sheets · current cloth area", ["Piece", "Area (m²)", "Mean flux (W/m²)", "Power (W)"]);
   t.className = "sheet-power";
-  const show = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unknown";
-  const row = (name, area, power) => cells(t, [name, show(area), area > 0 ? show(power / area) : "Unknown", show(power)]);
+  const row = (name, area, power) => cells(t, [name, exchangeValue(area),
+    area > 0 ? exchangeValue(power / area) : "Unknown", exchangeValue(power)]);
   for (const piece of pieces) if (piece.area > 0) row(piece.name, piece.area, piece.power);
   row("All sheets", steady.area_m2, steady.power_w);
   const note = document.createElement("p");
@@ -2434,7 +2436,7 @@ function coveredPower(parent, steady) {
     ["Bare area", steady.body_area_m2 - steady.covered_area_m2, "m²"],
     ["Unassigned cloth at reference size", steady.unassigned_cloth_reference_area_m2, "m²"],
     ["Bare body power", steady.bare_power_w, "W"], ["Body power including bare areas, before bridges", steady.power_w, "W"]
-  ]) cells(t, [label, metric(value), unit]);
+  ]) cells(t, [label, exchangeValue(value), unit]);
 }
 function coverageResult(parent, result) {
   sheetPower(parent, result);
@@ -4635,15 +4637,17 @@ function vaporSurfaceResult(parent, r) {
     "actual wearer evaporation or latent cooling of the dry-heat model.";
   parent.append(note);
   const totals = table(parent, "Potential transfer on current cloth geometry", ["Quantity", "Value", "Unit"]);
+  totals.className = "vapor-totals";
   for (const [label, name, unit] of [
     ["Current cloth area", "area_m2", "m²"],
     ["Potential latent heat flow", "potential_heat_flow_w", "W"],
     ["Potential water mass flow", "potential_mass_flow_kg_s", "kg/s"]
-  ]) cells(totals, [label, vaporMetric(r, name), unit]);
+  ]) cells(totals, [label, vaporMetric(r, name, exchangeValue), unit]);
   vaporBoundsNote(parent, r);
   const pieces = table(parent, "Independent piece potentials", ["Piece", "Area (m²)", "Potential heat (W)", "Potential water (kg/s)"]);
-  for (const row of r.pieces) cells(pieces, [row.instance, metric(row.area_m2),
-    vaporMetric(row, "potential_heat_flow_w"), vaporMetric(row, "potential_mass_flow_kg_s")]);
+  pieces.className = "vapor-pieces";
+  for (const row of r.pieces) cells(pieces, [row.instance, exchangeValue(row.area_m2),
+    vaporMetric(row, "potential_heat_flow_w", exchangeValue), vaporMetric(row, "potential_mass_flow_kg_s", exchangeValue)]);
   detail(parent, "Original resistance observations, boundaries and source protocols", r.columns);
   return { schema: r.schema, model_sha256: r.model_sha256, request_sha256: r.request_sha256,
     scope: r.scope, physical_validation_claim: r.physical_validation_claim,
