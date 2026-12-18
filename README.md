@@ -775,6 +775,9 @@ Assign the ingested shell to its pieces. Choose **Stage this calibrated contact 
 **Freeze selections & bind**. Staging checks both hashes. Keep the observations, both frozen
 selections and `bench-interface.json` together. Use `staged-interfaces.json` for the complete
 table in a material comparison. Changing either sheet revision prevents a match.
+After binding, check the displayed friction matrix. Each diagonal entry describes the same
+sheet sliding against itself. Read across a row to see its contact with the other sheets.
+If contact is unavailable, the workbench shows the reason from the drape engine.
 
 Reopen a saved draft and reattach the same inspected lining to prepare the pair again. The
 guided recorder handles one partner. Files with several partners or no saved partner hash retain

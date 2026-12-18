@@ -1307,6 +1307,25 @@ function benchIngestResult(parent, report) {
     real_specimen_qualified: report.real_specimen_qualified, empirical_validation_claim: report.empirical_validation_claim,
     fit_claim: report.fit_claim, material_sha256: report.material_sha256 };
 }
+function boundContacts(parent, binding) {
+  if (!binding.pattern?.fabric?.interfaces?.length) return;
+  const check = binding.drape_materials_with_self_contact;
+  if (check?.ready === false) {
+    const reason = document.createElement("p");
+    reason.textContent = "Contact inputs unavailable. " + check.refusal.message;
+    parent.append(reason);
+    return;
+  }
+  // Follow the native material order. A stored interface can involve an
+  // unsimulated piece, so enumerating the pattern's table would overstate use.
+  const {contact_material_order:order, self_friction_matrix:mu, records} = check?.value ?? {};
+  if (!order?.length || !mu) return;
+  const names = order.map(hash => `${records[hash].record.normalized.id} · ${hash.slice(0,8)}`);
+  const box = document.createElement("div"); box.className = "comparison"; parent.append(box);
+  const t = table(box, "Friction coefficients for self-contact · diagonal entries use each sheet against itself",
+    ["Sheet and revision", ...names]);
+  for (const [i,name] of names.entries()) cells(t, [name, ...mu[i].map(metric)]);
+}
 function detail(parent, title, value) {
   const d = document.createElement("details"), s = document.createElement("summary"), pre = document.createElement("pre");
   s.textContent = title; d.append(s, pre); parent.append(d);
@@ -6823,7 +6842,9 @@ function show(op, msg, request) {
     const pre = document.createElement("pre"); pre.textContent = text({ pattern_sha256: r.pattern_sha256, geometry_changed: r.geometry_changed,
       pieces: r.pieces, elastic_casings: r.frozen_elastic_casings,
       material_resolution: { without_self_contact: r.drape_materials_without_self_contact, with_self_contact: r.drape_materials_with_self_contact } });
-    $("boundSummary").replaceChildren(pre);
+    $("boundSummary").replaceChildren();
+    boundContacts($("boundSummary"), r);
+    $("boundSummary").append(pre);
     for (const f of msg.files) link(op, $("bindFiles"), f);
   } else if (op === "elasticTargets") {
     const selected = new Set(Array.from($("elasticInstances").selectedOptions, option => option.value));

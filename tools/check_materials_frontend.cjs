@@ -850,19 +850,19 @@ test('compiled WASM bench partner uses exact sheet revisions, independent consen
     assert.equal(e.benchPractice.checked,true);assert.equal(e.benchPractice.disabled,true);
     assert.equal(e.benchPairFields.hidden,false);assert.equal(e.benchAdmitPair.checked,false);
     const fill=(key,value)=>{e[key].value=value;e[key].handlers.input();};
-    fill('benchPairSurface','face to lining, warp');fill('benchPairFit','20 21 22');
+    fill('benchPairSurface','face to lining, warp');fill('benchPairFit','14 15 16');
     assert.equal(e.benchDetachPartner.disabled,true);assert.equal(e.benchPairFields.hidden,false);
     e.benchSaveObservations.onclick();
     const partial=JSON.parse(await p.blobs.get(e.benchObservationFiles.children[0].href).text());
     assert.equal(partial.unlike_friction[0].series.instrument_sigma,null);
     await openBenchRecord(p,partial);
-    assert.equal(e.benchPairFit.value,'20, 21, 22');assert.equal(e.benchAdmitPair.disabled,true);
+    assert.equal(e.benchPairFit.value,'14, 15, 16');assert.equal(e.benchAdmitPair.disabled,true);
     partner.conditioning.lot_id='OTHER';
     const changed=freeze(partner);
     await inspect(changed);e.benchAttachPartner.onclick();assert.match(e.error.textContent,/different partner revision/);
-    assert.equal(e.benchAdmitPair.disabled,true);assert.equal(e.benchPairFit.value,'20, 21, 22');
+    assert.equal(e.benchAdmitPair.disabled,true);assert.equal(e.benchPairFit.value,'14, 15, 16');
     await inspect(lining);e.benchAttachPartner.onclick();
-    fill('benchPairSigma','0.5');fill('benchPairLimit','0.03');fill('benchPairCheck','21');
+    fill('benchPairSigma','0.5');fill('benchPairLimit','0.03');fill('benchPairCheck','15');
     const pattern=fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-sewing-pattern.json'),'utf8');
     p.select('patternFile',pattern);await e.patternFile.onchange();
     e.target.value='back';e.assign.onclick();
@@ -877,7 +877,7 @@ test('compiled WASM bench partner uses exact sheet revisions, independent consen
       assert.equal(pair.friction.conditions.synthetic_lab_only,'true');
       assert.ok(pair.sources.bench.reference.endsWith(r.report.input_sha256));
       assert.deepEqual(pair.materials,[r.report.material_sha256,JSON.parse(lining).expected_sha256].sort());
-      assert.ok(Math.abs(pair.friction.value-[20,21,22].reduce((n,x)=>n+Math.tan(x*Math.PI/180),0)/3)<1e-14);
+      assert.ok(Math.abs(pair.friction.value-[14,15,16].reduce((n,x)=>n+Math.tan(x*Math.PI/180),0)/3)<1e-14);
       assert.equal(pair.friction.value,r.report.diagnostics.unlike_friction[0].mu_mean);
       assert.equal(response.files.find(f=>f.name==='bench-partner-selection.json').text,
         JSON.parse(ftx.material_inspect(lining)).selection_json);
@@ -904,6 +904,16 @@ test('compiled WASM bench partner uses exact sheet revisions, independent consen
       const bound=await run('bind');
       assert.equal(bound.result.geometry_changed,false);assert.deepEqual(plain(bound.result.pattern.fabric.interfaces),[pair]);
       assert.equal(bound.result.drape_materials_with_self_contact.ready,admit);
+      const summary=visibleText(e.boundSummary),check=bound.result.drape_materials_with_self_contact;
+      if(admit){
+        const matrix=check.value.self_friction_matrix;
+        assert.equal(matrix[0][1],pair.friction.value);assert.equal(matrix[1][0],pair.friction.value);
+        assert.notEqual(matrix[0][0],pair.friction.value);
+        assert.match(summary,/Friction coefficients for self-contact/);
+        assert.ok(summary.includes('synthetic/lining · '+JSON.parse(lining).expected_sha256.slice(0,8)));
+      }else{
+        assert.ok(summary.includes(check.refusal.message));assert.doesNotMatch(summary,/Friction coefficients for self-contact/);
+      }
     }
     e.calibrationMode.handlers.change();assert.equal(e.stageInterface.disabled,false);
     await e.stageInterface.onclick();const old=p.current();
