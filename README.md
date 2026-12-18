@@ -750,6 +750,13 @@ under **Fit, exports and mechanical drape**, with a download link; choosing a fi
 Pattern-only adoption keeps your manual fit-file choice. Import-source edits withdraw a contract
 still owned by that import. Selection does not establish measurement readiness or physical fit.
 
+To inspect the seams before choosing materials, select **Check panels in Pattern Workbench**
+after reviewing the conversion. A separate tab opens with the converted panels and stitches.
+Check **Also select the supplied fit specification** before opening the tab to include that contract.
+Choose body evidence there and run **Draft and check** to walk seams, preview alterations or
+print the cut. The materials study stays in place. The new tab keeps its own copy of the panels,
+so open a fresh tab after changing the source. The import remains `REVIEW_REQUIRED`.
+
 Without an annotations file, the workbench can create the circular-arc policy from the opt-in checkbox
 and two positive millimetre limits. With a file selected, that file alone supplies the policy and the
 controls are disabled. The review compares each admitted distance and length bound with the requested

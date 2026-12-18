@@ -4134,13 +4134,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const source=window.opener;
     program="audit";$("traceImportNote").hidden=false;
     if(materialImport) $("clearTraceImport").textContent="Clear material handoff";
-    $("traceImportText").textContent=materialImport ? "Waiting for the current local material-bound pattern…" : "Waiting for the current local tracing review…";
+    $("traceImportText").textContent=materialImport ? "Waiting for the pattern from the Materials workbench…" : "Waiting for the current local tracing review…";
     window.addEventListener("message",async event=>{
       const m=event.data;
       if(!traceToken || (materialImport && !ready) || dead || event.origin!==traceOrigin || event.source!==source || m?.token!==traceToken) return;
       if(m.type===`${patternMessage}-cancelled`) {
         traceToken=null;window.opener=null;$("traceImportText").textContent=materialImport ?
-          "Material binding changed before transfer. Bind the current sources again or choose a pattern.json file." :
+          "The source changed before transfer. Reopen the current pattern from Materials or choose a pattern.json file." :
           "Tracing review changed before transfer. Choose a pattern.json file or export the current review again.";return;
       }
       if(m.type!==patternMessage) return;
@@ -4149,12 +4149,35 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if(!(m.pattern instanceof Blob) || m.pattern.size>64*1024*1024 || !/^[0-9a-f]{64}$/.test(m.source_sha256)) {
         $("traceImportText").textContent=`${materialImport ? "Material" : "Tracing"} handoff refused. Choose a pattern.json file.`;return;
       }
-      if(materialImport && m.evaluatedInputs !== undefined) {
+      const imported=m.garmentcode!==undefined;
+      if(materialImport && (imported || m.evaluatedInputs !== undefined)) {
         const revision=++materialImportRead, context=m.evaluatedInputs;
         materialImportBusy=true;materialImportProblem=null;invalidateRound();$("go").disabled=true;$("bodyFitConsent").checked=false;
         const needsNedo=context?.drapeSettings?.newton_strategy?.kind==="nedo";
         if(needsNedo) clearNedoWeights();
         try {
+          if(imported) {
+            const review=m.garmentcode;
+            if(context!==undefined || !review || (review.fit!==null && !(review.fit instanceof Blob)))
+              throw Error("Expected reviewed panels with an optional fit specification only.");
+            const [raw,fit]=await Promise.all([readJson({files:[m.pattern]},"pattern.json"),
+              review.fit===null ? null : readJson({files:[review.fit]},"fit_spec.json")]);
+            if(revision!==materialImportRead || dead)return;
+            const pattern=JSON.parse(raw), source=pattern?.meta?.import;
+            if(pattern?.schema!=="fabric-pattern/1" || source?.schema!=="ftx-garmentcode-import/1" ||
+                source.status!=="REVIEW_REQUIRED" || source.source_sha256!==m.source_sha256 ||
+                source.annotations_sha256!==review.annotations_sha256)
+              throw Error("GarmentCode review and panel sources disagree.");
+            if(fit!==null && (!source.annotations_sha256 || JSON.parse(fit)?.schema!=="fabric-fit/1"))
+              throw Error("Expected a fit specification from the reviewed annotations.");
+            // Use the original Rust texts for the round, including signed zero and precise numbers.
+            tracedPattern=m.pattern;receivedMaterialFit=fit;$("fitFile").value="";
+            materialImportBusy=false;showMaterialInputs();renderPrograms();onProgram();
+            $("traceImportText").textContent="GarmentCode · REVIEW_REQUIRED · source "+m.source_sha256+
+              ". Review missing construction details in Materials. Choose body evidence and run Draft and check. "+
+              "No material binding or fit verdict was transferred.";
+            return;
+          }
           if(!context || typeof context!=="object" || Array.isArray(context))throw Error("Checked garment inputs are incomplete.");
           const [fit,measurements]=await Promise.all([readJson({files:[context.fit]},"fit_spec.json"),
             readJson({files:[context.measurements]},"measurements.json")]);
@@ -4232,7 +4255,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         } catch(error) {
           if(revision!==materialImportRead || dead)return;
           materialImportBusy=false;materialImportProblem=String(error.message||error);
-          $("traceImportText").textContent="Checked garment handoff refused: "+materialImportProblem+". Clear the handoff before selecting replacement sources.";
+          $("traceImportText").textContent=(imported ? "GarmentCode" : "Checked garment")+" handoff refused: "+materialImportProblem+". Clear the handoff before selecting replacement sources.";
           $("go").disabled=!ready;showError(materialImportProblem);
         }
         return;

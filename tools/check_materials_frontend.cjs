@@ -3231,6 +3231,63 @@ test('GarmentCode review preserves the current pattern until explicit use resets
   assert.equal(binding.pattern,r.pattern_json);assert.equal(binding.outfit,undefined);
   assert.deepEqual(JSON.parse(binding.changes),{schema:'ftx-material-bindings/1',default:null,pieces:{}});
 });
+async function checkImportedPanels(p,r,useFit) {
+  const origin='https://unit.invalid', old=p.e.patternName.textContent;
+  assert.equal(p.e.checkGarmentcode.disabled,false);
+  p.e.useGarmentcodeFit.checked=useFit;
+  p.e.checkGarmentcode.onclick();
+  const popup=p.popups.at(-1),token=new URL(popup.url).searchParams.get('materialImport');
+  const q=draftingPage({materialToken:token});
+  await p.windowEvents.message({origin,source:popup.target,data:q.openerMessages[0].data});
+  const {data}=popup.messages[0];
+  assert.equal(await data.pattern.text(),r.pattern_json);
+  assert.equal(data.evaluatedInputs,undefined);
+  assert.equal(data.garmentcode.fit===null,!useFit);
+  await q.windowEvents.message({origin,source:q.opener,data});
+  assert.equal(q.hasOpener(),false);assert.equal(q.last('run'),undefined);
+  assert.match(q.e.traceImportText.textContent,/REVIEW_REQUIRED/);
+  await q.e.go.handlers.click();
+  const raw=q.messages.findLast(m=>m.type==='run').req;
+  assert.ok(raw.includes('"pattern":'+r.pattern_json));
+  if(useFit)assert.ok(raw.includes('"fit_spec":'+r.fit_spec_json));
+  else assert.equal(q.last('run').req.fit_spec,undefined);
+  assert.equal(p.e.patternName.textContent,old);assert.equal(p.e.useGarmentcode.disabled,false);
+  return q;
+}
+test('GarmentCode panels reach flat checks without disturbing the bound study or inheriting its wearer',async()=>{
+  const p=await pageModule(),r=garmentcodeImport();
+  assert.equal(p.e.checkGarmentcode.disabled,true);
+  await p.load();await p.bind();p.select('fit');p.select('measurements');
+  await reviewGarmentcode(p,r);
+  const q=await checkImportedPanels(p,r,true);
+  assert.equal(q.last('run').req.body.mode,'chart');assert.equal(p.e.openPatternWorkbench.disabled,false);
+  q.result();q.e.fitFile.files=[new Blob(['{"garment":"manual"}'])];q.dispatch('fitFile','change');
+  await q.e.go.handlers.click();assert.equal(q.last('run').req.fit_spec.garment,'manual');
+  assert.equal(q.last('run').req.pattern.meta.import.status,'REVIEW_REQUIRED');
+});
+test('GarmentCode pending tab withdraws both inputs on review edits, changed fit choice or cancellation',async()=>{
+  for(const change of ['garmentcodeSource','garmentcodeAnnotations','useGarmentcodeFit','cancel']){
+    const p=await pageModule();await reviewGarmentcode(p);
+    p.e.useGarmentcodeFit.checked=true;p.e.checkGarmentcode.onclick();
+    const {target,url,messages}=p.popups[0],token=new URL(url).searchParams.get('materialImport');
+    if(change==='cancel')p.e.cancel.onclick();
+    else {p.e[change].checked=false;p.e[change].handlers.change();}
+    await p.windowEvents.message({origin:'https://unit.invalid',source:target,data:{type:'ftx-material-pattern-ready',token}});
+    assert.deepEqual(plain(messages[0].data),{type:'ftx-material-pattern-cancelled',token});
+  }
+});
+test('GarmentCode transfer refuses unrelated sources, invalid fit and mixed checked inputs',async()=>{
+  const r=garmentcodeImport(),token='f'.repeat(32),origin='https://unit.invalid';
+  const data={type:'ftx-material-pattern',token,pattern:new Blob([r.pattern_json]),source_sha256:r.report.source_sha256,
+    garmentcode:{annotations_sha256:r.report.annotations_sha256,fit:new Blob([r.fit_spec_json])}};
+  for(const bad of [{source_sha256:'ab'.repeat(32)},{evaluatedInputs:{}},{garmentcode:{fit:null}},
+    {garmentcode:{...data.garmentcode,fit:new Blob(['{}'])}}]){
+    const q=draftingPage({materialToken:token});
+    await q.windowEvents.message({origin,source:q.opener,data:{...data,...bad}});
+    assert.match(q.e.traceImportText.textContent,/GarmentCode handoff refused/);
+    await q.e.go.handlers.click();assert.equal(q.last('run'),undefined);
+  }
+});
 test('GarmentCode fit adoption reaches ordinary exports losslessly and manual replacement wins',async()=>{
   const p=await pageModule(),r=garmentcodeImport();await p.load();
   p.select('fit','{"schema":"fabric-fit/1","garment":"previous choice"}');
@@ -3403,6 +3460,7 @@ test('compiled WASM GarmentCode sleeve conversion reaches review and exact expli
       if(annotated){assert.equal(response.result.report.annotations_sha256,hash(notes));assert.equal(JSON.parse(response.result.fit_spec_json).schema,'fabric-fit/1');}
       else {assert.equal(response.result.fit_spec_json,null);assert.ok(response.result.report.missing_semantics.includes('fit_spec'));}
       assert.equal(p.e.bind.disabled,true);assert.equal(p.e.fit.files.length,0);
+      await checkImportedPanels(p,native,adoptFit);
       assert.equal(p.e.useGarmentcodeFit.disabled,!annotated);p.e.useGarmentcodeFit.checked=adoptFit;p.e.useGarmentcode.onclick();
       assert.equal(p.e.fit.files.length,0);assert.match(p.e.patternName.textContent,/REVIEW_REQUIRED/);
       p.e.selection.value='{"id":"zagreb/polym17152013/M1"}';p.e.selection.handlers.input();await p.e.inspect.onclick();

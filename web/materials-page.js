@@ -697,6 +697,7 @@ function controls() {
   $("useTreatment").disabled = !ready || !!pending || !preparedTreatment;
   $("garmentcode").disabled ||= !has("garmentcodeSource");
   $("useGarmentcode").disabled = !!pending || !preparedImport;
+  $("checkGarmentcode").disabled = !ready || !!pending || !preparedImport;
   $("useGarmentcodeFit").disabled = !!pending || typeof preparedImport?.fit_spec_json !== "string";
   $("clearGarmentcodeAnnotations").disabled = !has("garmentcodeAnnotations");
   $("garmentcodeArcs").disabled = has("garmentcodeAnnotations");
@@ -833,7 +834,7 @@ function clear(keys) {
     if (sections.has(key)) {
       const s = sections.get(key); s.checkedGarment = null;
       if (s.coupon) { clear([key + "Readings"]); s.coupon = null; }
-      if (patternTransfer?.evaluatedOp === key) { patternTransfer.pattern = null; patternTransfer.evaluatedInputs = null; }
+      if (patternTransfer?.op === key) patternTransfer.payload = null;
       s.section.hidden = true; s.links.replaceChildren();
       s.comparison.replaceChildren(); s.summary.textContent = ""; s.study = null; s.adoptions = [];
     }
@@ -851,7 +852,7 @@ function clear(keys) {
       $("sewRunDetail").replaceChildren(); $("sewOperationSheet").hidden = true;
     }
     if (key === "bind") {
-      if (patternTransfer) { patternTransfer.pattern = null; patternTransfer.evaluatedInputs = null; }
+      if (patternTransfer) patternTransfer.payload = null;
       bound = null; $("boundSummary").textContent = "No current bound pattern."; $("bindFiles").replaceChildren();
     }
     if (key === "treatment") preparedTreatment = null;
@@ -6649,7 +6650,8 @@ function show(op, msg, request) {
   } else if (op === "inspect") {
     preparedBy = null; inspectResult(r);
   } else if (op === "garmentcode") {
-    preparedImport = { pattern_json: r.pattern_json, fit_spec_json: r.fit_spec_json };
+    preparedImport = { pattern_json: r.pattern_json, fit_spec_json: r.fit_spec_json,
+      source_sha256: r.report.source_sha256, annotations_sha256: r.report.annotations_sha256 };
     $("useGarmentcodeFit").checked = false;
     const report = r.report, s = sections.get(op); s.section.hidden = false;
     s.summary.textContent = text({ status: report.status, scope: report.scope,
@@ -6659,7 +6661,7 @@ function show(op, msg, request) {
       missing_semantics: report.missing_semantics, limitations: report.limitations });
     const note = document.createElement("p");
     note.textContent = "REVIEW_REQUIRED: conversion preserves supported evaluated geometry; it does not establish garment completeness or fit. " +
-      "Review the missing construction information, then choose Use imported pattern to replace the current workbench pattern. " +
+      "Review the missing construction information. Check panels opens a separate flat check. Use imported pattern replaces the current workbench pattern. " +
       (r.fit_spec_json ? "You can also select the supplied fit specification when adopting this pattern, or keep your own choice." : "No fit specification was supplied.");
     s.comparison.append(note);
     const panels = table(s.comparison, "Original panels and native physical pieces", ["Source panel", "Native piece", "Winding reversed"]);
@@ -10376,7 +10378,7 @@ $("sewPreviewCell").addEventListener("change", () => {
 $("sewPreviewOperation").addEventListener("change", () => {
   invalidate(["sewPreview"], true); describeSewingPreviewSelection(); controls();
 });
-$("cancel").onclick = () => { cancelPhotoReturn(); if (patternTransfer) { patternTransfer.pattern = null; patternTransfer.evaluatedInputs = null; }
+$("cancel").onclick = () => { cancelPhotoReturn(); if (patternTransfer) patternTransfer.payload = null;
   clear(["sewPreview"]); start(); $("status").textContent = "Cancelled; reloading local engine."; };
 $("catalog").onchange = () => {
   if (!$("catalog").value) return;
@@ -10996,6 +10998,18 @@ $("useTreatment").onclick = () => {
     controls();
   } catch (e) { error(String(e.message || e)); controls(); }
 };
+$("useGarmentcodeFit").addEventListener("change", () => {
+  if (patternTransfer?.op === "garmentcode") patternTransfer.payload = null;
+});
+$("checkGarmentcode").onclick = () => {
+  if (!ready || pending || !preparedImport) return;
+  const {pattern_json, fit_spec_json, source_sha256, annotations_sha256} = preparedImport;
+  const useFit = $("useGarmentcodeFit").checked;
+  if (useFit && typeof fit_spec_json !== "string") { error("This import has no supplied fit specification."); return; }
+  openPatternWorkbench(pattern_json, source_sha256, {
+    annotations_sha256, fit: useFit ? new Blob([fit_spec_json], {type:"application/json"}) : null
+  }, "garmentcode");
+};
 $("useGarmentcode").onclick = () => {
   if (!preparedImport || pending) return;
   const { pattern_json: raw, fit_spec_json: fit } = preparedImport;
@@ -11462,7 +11476,7 @@ function offerCheckedGarment(op, msg, request) {
     " Review and check again in Pattern Workbench; no verdict or wearer consent is transferred.";
   section.adoptions.push(button); section.links.append(button); section.comparison.append(note);
 }
-function openPatternWorkbench(pattern, sourceSha, evaluatedInputs = null, evaluatedOp = null) {
+function openPatternWorkbench(pattern, sourceSha, inputs = null, op = null) {
   if (patternTransfer && !patternTransfer.target.closed) {
     $("status").textContent = "A Pattern Workbench handoff is still opening. Finish or close that tab before opening another."; return;
   }
@@ -11470,9 +11484,13 @@ function openPatternWorkbench(pattern, sourceSha, evaluatedInputs = null, evalua
   const url = new URL("index.html", import.meta.url); url.searchParams.set("materialImport", token);
   const target = window.open(url.href, "_blank");
   if (!target) { $("status").textContent = "Pattern Workbench popup blocked. Download the source files and select them there instead."; return; }
-  patternTransfer = { target, token, pattern: new Blob([pattern], { type: "application/json" }),
-    source_sha256: sourceSha, evaluatedInputs, evaluatedOp };
-  $("status").textContent = evaluatedInputs ?
+  // The import is independent of the current binding. Never attach its wearer or material inputs.
+  const payload = { pattern: new Blob([pattern], { type: "application/json" }), source_sha256: sourceSha };
+  if (op === "garmentcode") payload.garmentcode = inputs;
+  else if (inputs) payload.evaluatedInputs = inputs;
+  patternTransfer = { target, token, op, payload };
+  $("status").textContent = op === "garmentcode" ?
+    "Opened the reviewed panels in Pattern Workbench. Choose body evidence there and run Draft and check. The materials study is unchanged." : inputs ?
     "Pattern Workbench opened with the checked garment's frozen inputs. Review its measurement evidence and confirm any accepted body for this wearer, then explicitly check again." :
     "Pattern Workbench opened. Select wearer and fit evidence there, then explicitly check before altering the pattern.";
 }
@@ -11484,9 +11502,7 @@ window.addEventListener("message", event => {
   const transfer = patternTransfer, m = event.data;
   if (!transfer || event.origin !== roundOrigin || event.source !== transfer.target ||
       m?.type !== "ftx-material-pattern-ready" || m.token !== transfer.token) return;
-  transfer.target.postMessage(transfer.pattern ? { type: "ftx-material-pattern", token: transfer.token,
-    pattern: transfer.pattern, source_sha256: transfer.source_sha256,
-    ...(transfer.evaluatedInputs ? { evaluatedInputs: transfer.evaluatedInputs } : {}) } :
+  transfer.target.postMessage(transfer.payload ? { type: "ftx-material-pattern", token: transfer.token, ...transfer.payload } :
     { type: "ftx-material-pattern-cancelled", token: transfer.token }, roundOrigin);
   patternTransfer = null;
 });

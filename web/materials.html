@@ -747,7 +747,11 @@ later stitch spacing, drape meshing and allowance offsets have their own discret
 </fieldset>
 <button id="garmentcode" data-command="garmentcode" disabled>Convert &amp; review imported pattern</button>
 <label><input id="useGarmentcodeFit" type="checkbox" disabled> Also select the supplied fit specification when using this pattern</label>
+<button id="checkGarmentcode" type="button" disabled>Check panels in Pattern Workbench</button>
 <button id="useGarmentcode" type="button" disabled>Use imported pattern</button>
+<p class="note">Check panels opens a separate tab for seam checks, alterations and print files. It sends the reviewed
+geometry and, if selected above, its supplied fit specification. Choose body evidence there.
+Your current materials study stays in place.</p>
 <p class="note">Supply UTF-8 JSON; each input is limited to 4 MiB. This imports already evaluated panels and stitches, not a design program or a garment mesh.
 Review the missing construction information, source mapping and limitations below before choosing Use imported pattern.
 Every imported panel remains one physical piece. Conversion stays <code>REVIEW_REQUIRED</code>; it does not establish fit,
