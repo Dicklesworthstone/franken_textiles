@@ -1610,6 +1610,14 @@ cargo run -p ftx-cli --bin ftx-materials -- sew-stitches \
   examples/sewing-routed-retained-options.json
 ```
 
+In Materials, load the same pattern, freeze its selections, and evaluate those sewing options.
+Choose `cell-a` and `join` in the operation sheet. Copy 0 reserves the jig at 0 ms.
+The garment travels to `cell-b` for `reinforce`, while the jig stays at `cell-a`.
+Select `finish` on `cell-a` to see the return and release at 18,800 ms. Copy 1 can then
+acquire the jig. Each sheet shows only visits to the selected station and operation.
+These timestamps come from the selected synthetic schedule. Continuous feed time alone
+excludes loading, setup, transfers and unloading.
+
 The declared search scope is `coupled_cell_retained_fixture_append_dispatch/1`. An undispatched
 release has no invented time: the search conservatively reserves its open tail and considers
 already-placed future reservations. Dispatching the actual release shortens that interval. This

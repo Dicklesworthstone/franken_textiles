@@ -5569,9 +5569,11 @@ function sewingAccess(parent, plan, label = "Selected sewing plan") {
 // Choices reference retained producer plans; preview geometry is always rendered by Rust.
 function sewingPreviewCells(plan) {
   const routing = plan.production?.routing, parallel = plan.production?.parallel;
-  if (routing) return (routing.cell_plans || []).map(source => ({ cell: source.cell, plan: source.plan,
-    copies: [...new Set((routing.selected?.operations || []).filter(row => row.cell === source.cell).map(row => row.copy))],
-    routedOperations: (routing.selected?.operations || []).filter(row => row.cell === source.cell) }));
+  if (routing) return (routing.cell_plans || []).map(source => {
+    const visits = (routing.selected?.operations || []).filter(row => row.cell === source.cell);
+    return { cell: source.cell, plan: source.plan, routing, visits, copies: [...new Set(visits.map(row => row.copy))],
+      singleTransfer: routing.transfer_pool ? null : plan.options?.production?.routing?.transfer?.id };
+  });
   if (parallel) {
     const configured = !!parallel.cell_plans?.length;
     return (parallel.selected?.cells || []).map(cell => ({ cell: cell.cell, copies: cell.copies,
@@ -5588,7 +5590,43 @@ function currentSewingPreviewOperation() {
   return currentSewingPreviewCell()?.plan?.seams?.find(row =>
     (row.pass.id ?? row.pass.seam) === $("sewPreviewOperation").value) || null;
 }
-function sewingRunSheet(cell, operation, copies) {
+function sewingVisitTimes(parent, {routing, singleTransfer}, visits) {
+  if (!visits?.length) return;
+  const times = table(parent, "Selected route · milliseconds from schedule start", ["Copy", "Station and handoffs"]);
+  times.className = "visit-times";
+  const labor = routing.attending_labor?.selected;
+  const span = (start, end) => `${metric(start)}–${metric(end)}`;
+  for (const visit of visits) {
+    const {cell, copy, operation_id: op} = visit;
+    // Transfers use local operation names. Worker steps and jig holds use copy-qualified IDs.
+    const moves = (routing.selected.transfers || []).filter(move => move.copy === copy);
+    const handoff = move => {
+      const carry = labor?.transfers?.find(row => row.copy === copy && row.from_operation === `${copy}/${move.from_operation}` &&
+        row.to_operation === `${copy}/${move.to_operation}` && row.source_cell === move.from && row.destination_cell === move.to);
+      const via = [move.resource ?? carry?.resource ?? singleTransfer, carry?.worker].filter(Boolean);
+      return span(move.start_milliseconds,move.finish_milliseconds) + (via.length ? " via " + via.join(" · ") : "");
+    };
+    const lines = [];
+    for (const move of moves) if (move.to === cell && move.to_operation === op)
+      lines.push(`From ${move.from} after ${move.from_operation} · ${handoff(move)}`);
+    const worker = visit.attending_worker ?? labor?.steps?.find(row =>
+      row.operation === visit.id && row.cell === cell && row.copy === copy)?.worker;
+    if (worker) lines.push("Attending worker · " + worker);
+    lines.push(`Load ${metric(visit.loading_start_milliseconds)} · Setup ${metric(visit.setup_start_milliseconds)}`,
+      `Feed ${span(visit.feed_start_milliseconds,visit.feed_finish_milliseconds)} · Unloaded ${metric(visit.finish_milliseconds)}`);
+    for (const move of moves) if (move.from === cell && move.from_operation === op)
+      lines.push(`To ${move.to} for ${move.to_operation} · ${handoff(move)}`);
+    for (const hold of routing.workholding?.selected?.holds || []) {
+      if (hold.cell !== cell || hold.copy !== copy || (hold.operation !== visit.id && hold.release_operation !== visit.id)) continue;
+      const release = hold.release_operation ?? hold.operation;
+      const action = release === hold.operation ? "Hold" : release === visit.id ? "Release" : "Acquire";
+      const resource = hold.resource + (hold.pool ? " from " + hold.pool : "");
+      lines.push(`${action} ${metric(hold.units)} × ${resource} · reserved ${span(hold.acquired_at_milliseconds,hold.released_at_milliseconds)} at ${cell}`);
+    }
+    cells(times,[metric(copy),lines.join("\n")]);
+  }
+}
+function sewingRunSheet(cell, operation, copies, visits) {
   const parent = $("sewRunDetail"), { pass, sides, source_span: span } = operation, plan = cell.plan;
   const line = (tag, value, style) => {
     const node = document.createElement(tag); node.textContent = value;
@@ -5644,6 +5682,7 @@ function sewingRunSheet(cell, operation, copies) {
     }
   }
   line("p", `${metric(operation.stitch_intervals)} intervals · ${metric(operation.feed_seconds)} s continuous feed per copy`, "run-totals");
+  sewingVisitTimes(parent, cell, visits);
   line("p", "Station numbers start at 0 on both sources. Feed excludes setup and handling. Preview is not to scale. " +
     "For review only. Seam quality is unverified. No hardware execution is authorized.", "run-scope");
   if (plan.pattern_sha256) line("p", "Pattern SHA-256 " + plan.pattern_sha256, "run-scope");
@@ -5661,8 +5700,9 @@ function describeSewingPreviewSelection() {
     return;
   }
   const id = operation.pass.id ?? operation.pass.seam;
-  const copies = cell.routedOperations ? [...new Set(cell.routedOperations.filter(row => row.operation_id === id).map(row => row.copy))] : cell.copies;
-  sewingRunSheet(cell, operation, copies);
+  const visits = cell.visits?.filter(row => row.operation_id === id);
+  const copies = visits ? [...new Set(visits.map(row => row.copy))] : cell.copies;
+  sewingRunSheet(cell, operation, copies, visits);
   $("sewPreviewSummary").textContent = `${id} on source seam ${operation.pass.seam}. ` +
     (copies ? (copies.length ? `Selected garment copy IDs: [${copies.join(", ")}]. ` : "No selected garment copies use this cell and operation; its retained source geometry is available for inspection. ") : "Reference geometry for this operation. ") +
     (sewingPreviewSource.selected ? "The preview uses the exact selected recipe options." : "The preview uses the exact evaluated sewing options.");

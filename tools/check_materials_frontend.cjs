@@ -4128,6 +4128,7 @@ test('sewing preview page uses exact selected options and actual configured or r
       p.e.sewPreviewOperation.value='unused-a';p.e.sewPreviewOperation.handlers.change();
       assert.match(p.e.sewPreviewSummary.textContent,/No selected garment copies/);assert.equal(p.e.sewPreview.disabled,false);
       assert.match(visibleText(p.e.sewRunDetail),/Reference only · no assigned copies/);
+      assert.doesNotMatch(visibleText(p.e.sewRunDetail),/Selected route/);
     }
     p.e.sewPreviewCell.value='cell-b';p.e.sewPreviewCell.handlers.change();
     assert.equal(p.e.sewPreviewOperation.value,'');assert.equal(p.e.sewPreview.disabled,true);
@@ -4685,6 +4686,19 @@ test('routed specialist cells show actual operations, serialized garment transfe
     assert.equal(descendants(s).some(n=>'innerHTML' in n),false);
     const retainedDownload=descendants(s).find(n=>n.download==='retained-routed-report.json');
     assert.equal(await p.blobs.get(retainedDownload.href).text(),retainedRaw);
+    if(op==='sew') {
+      p.e.sewPreviewCell.value='straight';p.e.sewPreviewCell.handlers.change();
+      p.e.sewPreviewOperation.value='join';p.e.sewPreviewOperation.handlers.change();
+      const times=descendants(p.e.sewRunDetail).find(n=>n.className==='visit-times');
+      assert.deepEqual(plain(times.children.slice(2).map(row=>row.children[0].textContent)),['0','1']);
+      const first=visibleText(times.children[2]),second=visibleText(times.children[3]);
+      assert.match(first,/Load 0 · Setup 100/);assert.match(first,/Feed 1100–5100 · Unloaded 5300/);
+      assert.match(first,/To finish for reinforce · 5300–6000 via one-mover/);
+      assert.match(first,/Acquire 1 × fixture from <shared jig> · reserved 0–18800 at straight/);
+      assert.doesNotMatch(second,/18800|5300–6000/);
+      assert.match(second,/Hold 1 × fixture from <shared jig> · reserved 5300–9600 at straight/);
+      assert.equal(descendants(times).some(n=>'innerHTML' in n),false);
+    }
     const previous = new Map();
     const laborSteps = selected.operations.map(operation => {
       const departure = previous.get(operation.cell) || 0;
@@ -4740,6 +4754,14 @@ test('routed specialist cells show actual operations, serialized garment transfe
       policy:{source:{note:'<qualified attending workers>'},workers:[{id:worker,cells:['straight','finish'],
         available_at_milliseconds:0,available_until_milliseconds:17000}]},baseline:ownedTimeline,selected:ownedTimeline};
     await p.e[op].onclick();p.emit(ownedReport);
+    if(op==='sew') {
+      p.e.sewPreviewCell.value='finish';p.e.sewPreviewCell.handlers.change();
+      p.e.sewPreviewOperation.value='reinforce';p.e.sewPreviewOperation.handlers.change();
+      const text=visibleText(p.e.sewRunDetail);
+      assert.match(text,/Attending worker · <carrying worker>/);
+      assert.match(text,/From straight after join · 13350–14050 via one-mover · <carrying worker>/);
+      assert.doesNotMatch(text,/To finish|18800/);
+    }
     assert.deepEqual(plain(table('routed attending labor').children[3].children.map(n=>n.textContent)),
       ['Selected','0.25','0','14.7','1.4']);
     assert.deepEqual(plain(table('selected worker-owned garment transfers').children.at(-1).children.map(n=>n.textContent)),
