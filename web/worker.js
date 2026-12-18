@@ -489,6 +489,14 @@ onmessage = async (ev) => {
         if (roundSources && ["CONVERGED", "NOT_CONVERGED"].includes(res.basis?.flat)) {
           const evidence = res.validation_body ? text(round.file("validation_body.json")) : null;
           if (!res.validation_body || evidence) identity = flatIdentity(data, roundSources, evidence);
+          // The native master supplies the outlines. Named corners let the reader align
+          // two templates even when the first corner itself moved.
+          if (res.exports?.pass && res.preview_svg && data.pieces.every(p => p.edges?.length)) {
+            result.paperCorners = data.pieces.map(p => ({
+              id:p.id, vertices:p.edges.map(e => [e.from,p.vertices[e.from]]), first:p.edges[0].from,
+              unfolded:p.edges.find(e => e.id === p.cut?.on_fold)?.to
+            }));
+          }
         }
       } finally { round.free(); }
       // Digest availability only controls comparison. The ordinary checked exports remain usable.
@@ -503,7 +511,8 @@ onmessage = async (ev) => {
             Object.keys(saved.basis).every(key => saved.basis[key] === msg.basis[key])) {
           slot.pattern = result.roundSources.pattern;
         }
-        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation,garmentcodeReview},
+        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation,garmentcodeReview,
+          preview_svg:result.paperCorners ? result.res.preview_svg : null}, paperCorners:result.paperCorners,
           flatIdentity:saved, canDrape:!!slot?.pattern});
       }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));

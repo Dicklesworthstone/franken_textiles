@@ -45,6 +45,10 @@ label { display: block; }
 #printMap text { font: 600 22px sans-serif; fill: #736f67; stroke: #f8f6eb; stroke-width: 6; paint-order: stroke; }
 #printMap text.active { fill: #0c4336; }
 #printMap g { pointer-events: none; }
+#paperCompare { margin: 1em 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+#paperCompare .row > label { min-width: 0; }
+#paperCompare select { width: 100%; }
+#paperCompare button { margin-bottom: 8px; }
 #rollForm .row { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); }
 #rollForm label { min-width: 0; }
 #rollForm fieldset { margin: 0 0 12px; }
@@ -1310,12 +1314,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     return ranges.join(", ");
   }
-  let printPlacement;
+  let printPlacement, selectPrintPieces;
   function homePrint(files, master) {
     const panel = $("homePrint"), map = $("printMap"), choices = $("printPieces"), paper = $("printPaper");
     const link = $("printDownload"), selection = $("printSelection");
     panel.ontoggle = paper.onchange = null;
-    printPlacement = null;
+    printPlacement = selectPrintPieces = null;
     panel.hidden = !files;
     link.removeAttribute("href");
     selection.textContent = "";
@@ -1324,18 +1328,25 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!files) return;
 
     const pieces = [];
-    printPlacement = placements => {
+    selectPrintPieces = sources => {
       panel.open = true;
       showMap();
       // The master has one template per source piece, even for a mirrored pair (spec 03).
-      const templates = placements.map(p => pieces.find(item => item.source === p.piece));
-      if (templates.some(t => !t) || panel.hidden) {
+      const templates = sources.map(id => pieces.find(item => item.source === id));
+      if (!templates.length || templates.some(t => !t) || panel.hidden) return null;
+      for (const item of pieces) item.check.checked = templates.includes(item);
+      templates[0].check.onchange();
+      if (panel.hidden) return null;
+      templates[0].check.focus({preventScroll:true});
+      return templates;
+    };
+    printPlacement = placements => {
+      const templates = selectPrintPieces(placements.map(p => p.piece));
+      if (!templates) {
         $("placementMarks").append(" No matching print template is available.");
         $("findPaper").hidden = true;
         return;
       }
-      for (const item of pieces) item.check.checked = templates.includes(item);
-      templates[0].check.onchange();
       const note = $("placementPaper");
       note.textContent = placements.map((p, i) => {
         const template = templates[i];
@@ -1345,7 +1356,6 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           (p.grain_reversed ? " Rotate the template 180° as shown in the layout." : "");
       }).join(" ");
       note.hidden = false;
-      templates[0].check.focus({preventScroll:true});
       note.scrollIntoView({block:"center"});
     };
     // Only copy path coordinates from the generated master. Never insert imported markup into the page.
@@ -2149,6 +2159,157 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     return rows;
   }
+  // Spec 03 §§6–7. The master translates each template and flips y, without
+  // rotating it. Retain only native path data and the named points on its seam.
+  function paperTemplates({res,paperCorners}) {
+    if (!paperCorners?.length || !res.preview_svg) return null;
+    const doc = new DOMParser().parseFromString(res.preview_svg, "image/svg+xml");
+    const groups = doc.querySelectorAll("svg > g[data-instance]");
+    if (groups.length !== paperCorners.length) return null;
+    const templates = new Map();
+    for (const [i, g] of groups.entries()) {
+      const {id, first, unfolded, vertices} = paperCorners[i];
+      const {piece, instance, foldMode, mirror} = g.dataset;
+      if (piece !== id || !instance || templates.has(piece)) return null;
+      const cut = g.querySelector(".cut path")?.getAttribute("d");
+      const sew = g.querySelector(".sew path")?.getAttribute("d");
+      const marks = Array.from(g.querySelectorAll(".notches path"), p => p.getAttribute("d"));
+      const paths = [cut,sew,...marks];
+      if (paths.some(d => !d || /[^MLZ0-9., -]/.test(d))) return null;
+      const coords = paths.map(d => Float64Array.from(d.match(/-?\d+(?:\.\d+)?/g) || [],Number));
+      if (coords.some(v => v.length < 4 || v.length % 2 || !v.every(Number.isFinite))) return null;
+      // An unfolded loop starts immediately after the fold edge. The primary
+      // copy preserves the original drafted half, including both fold endpoints.
+      const corners = new Map(vertices);
+      const origin = corners.get(foldMode === "unfolded" ? unfolded : first);
+      if (!origin || vertices.some(([,p]) => !Array.isArray(p) || !p.every(Number.isFinite) || p.length !== 2)) return null;
+      const pin = name => [coords[1][0] + (corners.get(name)[0] - origin[0]),
+        coords[1][1] - (corners.get(name)[1] - origin[1])];
+      templates.set(piece,{piece,instance,foldMode,mirror,paths,coords,corners,pin});
+    }
+    return templates;
+  }
+  function paperPairs(before,after) {
+    if (!before || !after || before.size !== after.size) return null;
+    const pairs = [];
+    for (const [id,b] of after) {
+      const a = before.get(id);
+      if (!a || a.instance !== b.instance || a.foldMode !== b.foldMode || a.mirror !== b.mirror) return null;
+      const pins = Array.from(b.corners.keys()).filter(k => a.corners.has(k));
+      if (!pins.length) return null;
+      // Each master coordinate is rounded to 0.001 mm. Subtracting two offsets
+      // relative to their seam starts accumulates up to 0.002 mm of rounding.
+      const same = (v,i) => {
+        const w = b.coords[i];
+        return w?.length === v.length && v.every((n,j) =>
+          Math.abs((n-a.coords[1][j%2]) - (w[j]-b.coords[1][j%2])) <= 0.00200001);
+      };
+      const changes = [];
+      if (!same(a.coords[0],0)) changes.push("cut");
+      if (!same(a.coords[1],1)) changes.push("sew");
+      if (a.paths.length !== b.paths.length || !a.coords.every((v,i) => i < 2 || same(v,i))) changes.push("notches");
+      pairs.push({a,b,pins,changes});
+    }
+    return pairs;
+  }
+  function paperFigure({a,b,pins,changes}, name, sewing) {
+    const line = sewing ? 1 : 0;
+    const draw = (t,reference) => {
+      const [x,y] = t.pin(name);
+      const box = [Infinity,Infinity,-Infinity,-Infinity];
+      let paths = "", outline;
+      t.coords.forEach((v,i) => {
+        if (i !== line && (i < 2 || sewing)) return;
+        for (let j=0; j<v.length; ++j) {
+          const axis = j%2, n = v[j] - (axis ? y : x);
+          box[axis] = Math.min(box[axis],n);
+          box[axis+2] = Math.max(box[axis+2],n);
+        }
+        if (i === line) outline = box.slice(); // notch marks affect framing only
+        paths += `<path d="${t.paths[i]}" vector-effect="non-scaling-stroke" stroke-width="${i<2 ? 2 : 3}"
+          ${reference && i<2 ? 'stroke-dasharray="7 4"' : ""}/>`;
+      });
+      return {box, outline, svg:`<g transform="translate(${-x} ${-y})" stroke="${reference ? "#a23f18" : "#00645c"}">${paths}</g>`};
+    };
+    const old = draw(a,true), now = draw(b,false);
+    const [x,y,r,s] = old.box.map((n,i) => (i<2 ? Math.min : Math.max)(n,now.box[i]));
+    const w = r-x, h = s-y, pad = Math.max(w,h)*.06;
+    const delta = n => Math.abs(n) < .005 ? "0" : (n>0 ? "+" : "") + Number(n.toFixed(2));
+    const size = i => delta((now.outline[i+2]-now.outline[i]) - (old.outline[i+2]-old.outline[i]));
+    // Use draft coordinates for corner changes, independent of rounded output
+    // and of the seam allowance. Only a translation is applied at the pin.
+    let move = null;
+    for (const k of pins) {
+      const offset = (t,i) => t.corners.get(k)[i] - t.corners.get(name)[i];
+      const dx = offset(b,0)-offset(a,0), dy = offset(b,1)-offset(a,1);
+      const distance = Math.hypot(dx,dy);
+      if (distance > (move?.distance ?? .005)) move = {k,dx,dy,distance,x:offset(b,0),y:-offset(b,1)};
+    }
+    const square = pad*.38;
+    const mark = move ? `<rect x="${move.x-square/2}" y="${move.y-square/2}" width="${square}" height="${square}"
+      fill="#00645c" stroke="white" stroke-width="${pad*.06}"/>` : "";
+    const shift = move ? `<br>Largest corner shift · <b>${esc(move.k)}</b> (square) ·
+      x ${delta(move.dx)} mm · y ${delta(move.dy)} mm (up is positive)` : "";
+    const kind = sewing ? "Sewing line" : "Cut line and notches";
+    const copy = b.foldMode === "half" ? " · on fold" : b.foldMode === "unfolded" ? " · unfolded" :
+      b.mirror === "true" ? " · mirrored pair" : "";
+    return `<figure class="paperFigure" style="break-inside:avoid;margin:10px 0;padding:12px;background:#faf7ef;color:#253d38;border:1px solid #c8c5b6;border-radius:8px">
+      <figcaption><b>${esc(b.instance)}${copy} · ${kind}</b><br>Both pinned at <b>${esc(name)}</b> ·
+        ${changes.length ? "Changed paths · " + changes.join(", ") : "Matching paths"}</figcaption>
+      <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Reference and current paper outlines at the same scale"
+        style="display:block;width:100%;height:clamp(210px,42vh,380px);max-height:86mm"
+        viewBox="${x-pad} ${y-pad} ${w+2*pad} ${h+2*pad}" fill="none" stroke-linejoin="round">
+        ${now.svg}${old.svg}${mark}<circle cx="0" cy="0" r="${pad*.25}" fill="#152c45" stroke="white" stroke-width="${pad*.06}"/>
+      </svg>
+      <p style="margin:0"><b style="color:#a23f18">– – Reference</b> &nbsp; <b style="color:#00645c">━━ Current</b><br>
+        Current minus reference · outline width ${size(0)} mm · height ${size(1)} mm${shift}<br>
+        <span style="font-size:.9em">Both outlines use the same scale. Use the original PDF for cutting.</span></p></figure>`;
+  }
+  function showPaper(a,b,out) {
+    const pairs = paperPairs(a.paper,b.paper);
+    const panel = document.createElement("details");
+    panel.id = "paperCompare";
+    out.insertBefore(panel,out.querySelector(".scroll"));
+    if (!pairs) {
+      panel.innerHTML = "<summary>Paper comparison unavailable</summary>Use matching fold settings and named corners, with passed exports for both cuts.";
+      return;
+    }
+    const changed = pairs.filter(p => p.changes.length);
+    panel.open = changed.length > 0;
+    panel.innerHTML = `<summary>Compare paper patterns · ${changed.length} of ${pairs.length} templates changed</summary>
+      <div class="row"><label>Template<select id="paperPiece"></select></label>
+        <label>Align at<select id="paperPin"></select></label>
+        <label>Show<select id="paperLine"><option value="cut">Cut line and notches</option><option value="sew">Sewing line</option></select></label></div>
+      <div id="paperView"></div>
+      <button type="button" id="paperPages">Show print pages for changed templates</button>
+      <small class="mut">Compares exported cut, sewing and notch paths within 0.002 mm at their sewing starts.
+        Recheck grain, internal marks, labels and mating seams before reusing any paper.</small>`;
+    const piece = $("paperPiece"), pin = $("paperPin"), line = $("paperLine"), pages = $("paperPages");
+    pairs.forEach(({b,changes},i) => piece.add(new Option(b.instance + (changes.length ? " · changed" : ""),i)));
+    piece.selectedIndex = changed.length ? pairs.indexOf(changed[0]) : 0;
+    const paint = () => {
+      $("paperView").innerHTML = paperFigure(pairs[piece.selectedIndex],pin.value,line.value === "sew");
+    };
+    piece.onchange = () => {
+      const {a,b,pins,changes} = pairs[piece.selectedIndex];
+      pin.replaceChildren(...pins.map(name => new Option(name,name)));
+      const movement = k => Math.hypot(...a.corners.get(k).map((n,i) => n-b.corners.get(k)[i]));
+      pin.value = pins.reduce((best,k) => movement(k) < movement(best) ? k : best);
+      line.value = changes.length === 1 && changes[0] === "sew" ? "sew" : "cut";
+      paint();
+    };
+    pin.onchange = line.onchange = paint;
+    piece.onchange();
+    pages.hidden = !changed.length || !selectPrintPieces;
+    pages.onclick = () => {
+      if (a !== referenceFlat || b !== currentFlat || !selectPrintPieces?.(changed.map(p => p.b.piece))) {
+        pages.disabled = true;
+        pages.textContent = "Current paper map unavailable";
+        return;
+      }
+      $("printSelection").scrollIntoView({block:"center"});
+    };
+  }
   function flatSnapshot(msg) {
     if (!msg.flatIdentity) return null;
     const {title,basis,validation} = msg.res;
@@ -2169,7 +2330,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     // The held cut needs the predictions only. Labels and measurement directions come from the matching current fit.
     const points = (validation.points || []).map(({finished_mm, body_mm, ease_mm, status, residual_mm, message}) =>
       ({finished_mm, body_mm, ease_mm, status, residual_mm, message}));
-    return { title, ...msg.flatIdentity, checks, rows, points, seams: validation.seams, truing: validation.truing };
+    return { title, ...msg.flatIdentity, checks, rows, points, seams: validation.seams, truing: validation.truing,
+      paper:paperTemplates(msg) };
   }
   function changedBasis(a, b) {
     return Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
@@ -2190,6 +2352,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     compareCuts(a, b, out, "Flat cut comparison",
       `Reference ${a.pattern.slice(0, 12)} → current ${b.pattern.slice(0, 12)}. Changes are current minus reference in mm. Notch rows compare residuals in walk order. A positive residual means extra length on A after allowing for the ratio. Physical fit still needs a muslin.`);
+    if (!changedBasis(a,b).length) showPaper(a,b,out);
   }
   $("keepFlat").onclick = () => { cancelSavedRead(); referenceFlat = currentFlat; showFlat(); };
   $("forgetFlat").onclick = () => {
