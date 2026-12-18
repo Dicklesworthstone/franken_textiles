@@ -1674,9 +1674,10 @@ async function offlineViewer(browser, file) {
       check(!saved.includes("private-filename.html") && !await page.evaluate(() => window.openedOther) &&
         (await page.textContent("#referenceFlags div")).includes(note),
         "saved warnings remain inert text and the local filename stays private");
+      // A saved numeric height can round-trip as "519" after starting as "519.0".
       check(await page.isChecked("#plain") && await page.isChecked("#showReference") &&
         !await page.isChecked("#showPlane") && await page.inputValue("#finish") === "#704434" &&
-        await level.inputValue() === initial && await page.textContent("#play") === "Play",
+        await level.evaluate(el => el.valueAsNumber) === Number(initial) && await page.textContent("#play") === "Play",
         "the private copy opens paused on the selected garment, height and finishes");
       require("node:assert/strict").deepEqual(await pair.locator("td").allTextContents(), values);
       await slider.press("Home");
