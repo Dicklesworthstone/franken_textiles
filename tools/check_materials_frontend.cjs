@@ -6979,11 +6979,12 @@ test('material changes withdraw drape and thermal outputs while environment edit
 });
 
 test('original drafting worker also retains replayable drape JSON and frees its fold handle', async () => {
-  const sent=[], raw='{"coordinate":-0.0,"coefficient":1.0}', freed=[],requests=[];
+  const sent=[], raw='{"coordinate":-0.0,"coefficient":1.0,"hem_heights_mm":{"back/hem":-250}}', freed=[],requests=[];
+  let viewer='<html/>';
   const values={default:async()=>{},program_info:()=> '{}',calibration_dictionaries:()=> '["DICT_4X4_50"]',
     run:input=>{requests.push(input);return {page:()=>'{"status":"CONVERGED"}',file:n=>new TextEncoder().encode(n==='pattern.json'?'{"pieces":[{"placement":{"part":"torso"}}]}':'{}'),free(){}};},
-    WebBody:class{},fold_up:()=>({report:()=>raw,viewer:()=>'<html/>',free:()=>freed.push('fold')})};
-  const context=vm.createContext({JSON,Date,TextDecoder,Uint8Array,WebAssembly,Error,self:{},onmessage:null,postMessage:m=>sent.push(m)});
+    WebBody:class{},fold_up:()=>({report:()=>raw,viewer:()=>viewer,free:()=>freed.push('fold')})};
+  const context=vm.createContext({JSON,Date,TextDecoder,Uint8Array,atob,WebAssembly,Error,self:{},onmessage:null,postMessage:m=>sent.push(m)});
   const imports=new vm.SyntheticModule(Object.keys(values),function(){for(const[n,v]of Object.entries(values))this.setExport(n,v);},{context});
   await imports.link(()=>{});await imports.evaluate();
   const module=new vm.SourceTextModule(read('worker.js'),{context,importModuleDynamically:()=>imports});
@@ -6993,6 +6994,14 @@ test('original drafting worker also retains replayable drape JSON and frees its 
     if(msg.type==='init') assert.equal(sent.at(-1).type,'ready');
   }
   assert.equal(sent.at(-1).type,'folded');assert.equal(sent.at(-1).reportText,raw);assert.deepEqual(freed,['fold']);
+  assert.equal(sent.at(-1).floorMm,null);
+  const coords=Buffer.alloc(24);coords.writeFloatLE(-2,0);coords.writeFloatLE(-0.5,20);
+  for(const [vertices,floor] of [[coords.toString('base64'),-500],['AAAA',null],['?',null]]){
+    viewer='\nconst D = '+JSON.stringify({body:{vertices},schema:'fabric-fold-viewer/1'})+';\nconst $ = ';
+    await context.onmessage({data:{type:'fold',selfContactMm:2}});
+    assert.equal(sent.at(-1).floorMm,floor);
+    assert.equal(sent.at(-1).viewer,viewer);assert.equal(sent.at(-1).reportText,raw);
+  }
   assert.ok(read('index.html').includes('new Blob([msg.reportText]'));
   assert.equal(requests[0],'{}','Legacy object requests still work');
   const request=' {"pattern":{"meta":{"probe":[-0.0,1.0,9007199254740993]}}}\r\n';
@@ -7736,6 +7745,19 @@ test(`workbench ${kind} handoff uses ordinary pattern checks and rejects foreign
   const cancelled=draftingPage(options);cancelled.windowEvents.message({origin:'https://unit.invalid',source:cancelled.opener,
     data:{type:`ftx-${kind}-pattern-cancelled`,token}});
   await cancelled.e.go.handlers.click();assert.equal(cancelled.last('run'),undefined);assert.equal(cancelled.hasOpener(),false);
+});
+
+test('standing hem observations require a display reference and exclude bent poses and below-base targets',async()=>{
+  const p=draftingPage();await p.e.go.handlers.click();p.result();await p.body();
+  for(const [body,floorMm,expected] of [[{},-500,'250.0 mm'],[{},-250,'0.0 mm'],[{},-200,'below base'],
+    [{},null,'unavailable'],[{legs:'seated'},-500,'unavailable'],[{leg_fraction:0.5},-500,'unavailable'],
+    [{hip_abduction_deg:20},-500,'unavailable']]){
+    p.e.foldGo.handlers.click();
+    p.emit({type:'folded',request:p.last('fold').request,reportText:'{}',viewer:'<html/>',floorMm,
+      report:{body,hem_heights_mm:{'back/<hem>':-250},hem_rise_mm:{'back/<hem>':-12}}});
+    assert.ok(p.e.foldSummary.innerHTML.includes('standing base · back/&lt;hem&gt; · '+expected));
+    assert.ok(p.e.foldSummary.innerHTML.includes('initial wrap · back/&lt;hem&gt; · -12 mm'));
+  }
 });
 
 test('cut comparison never mixes wearer, material, pose, scope or target evidence',async()=>{

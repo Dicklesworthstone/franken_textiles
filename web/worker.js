@@ -281,6 +281,28 @@ function planRoll(msg) {
     width: roll.width_m, length: roll.length_m, count: roll.placements.length,
     utilization: roll.utilization, nesting: roll.nesting };
 }
+// The report's hem coordinates use the pose origin. Use the same displayed skin
+// as the viewer's cross-section ruler, without decoding the entire frame cache.
+function displayFloorMm(viewer) {
+  const prefix = '\nconst D = {"body":';
+  const start = viewer.indexOf(prefix);
+  if (start < 0) return null;
+  const end = viewer.indexOf("}", start + prefix.length);
+  if (end < 0 || !viewer.includes('"schema":"fabric-fold-viewer/1"', end)) return null;
+  try {
+    const body = JSON.parse(viewer.slice(start + prefix.length, end + 1));
+    if (!body.vertices) return null;
+    const bytes = Uint8Array.from(atob(body.vertices), c => c.charCodeAt(0));
+    if (!bytes.length || bytes.length % 12) return null;
+    const view = new DataView(bytes.buffer);
+    let low = Infinity;
+    for (let i = 8; i < bytes.length; i += 12) low = Math.min(low, view.getFloat32(i, true));
+    return Number.isFinite(low) ? low * 1000 : null;
+  } catch {
+    return null; // An unavailable display reference must never imply a zero origin.
+  }
+}
+
 let dead = false; // set when the module traps: its memory and handles can no longer be trusted
 
 onmessage = async (ev) => {
@@ -905,6 +927,7 @@ onmessage = async (ev) => {
         const report = JSON.parse(reportText);
         const viewer = fold.viewer();
         return postMessage({ type: "folded", request: msg.request, referenceRequest: reference, report, reportText, viewer,
+          floorMm: report.hem_heights_mm ? displayFloorMm(viewer) : null,
           settingsText: configured ? JSON.stringify(settings) : null,
           bodyFitText: imported ? msg.bodyFit : null });
       } finally { fold.free(); }

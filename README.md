@@ -442,6 +442,18 @@ the full simulation report for uncertainties. A changed comparison basis withhol
 predictions. Check each drape gate even when the cloth settles. Physical fit still needs a muslin.
 The reference stays in this tab until you choose **Forget reference** or leave the page.
 
+For a standing fold, **Mean hem height above standing base** measures the final edge relative to
+the lowest point on the displayed body. The report's raw `hem_heights_mm` uses the pose origin,
+which can be above the hem. **Hem rise** measures movement from the initial wrap. A positive
+change in height means the new hem hangs higher.
+
+In **Check the hanging hem**, keep the form on a level base in the same pose. Take vertical
+readings at several evenly spaced marks along each named finished edge, including both ends.
+Enter one mean per dressing in millimetres. The marks approximate the solver's average over
+mesh vertices. Record zero for contact with the base and leave hidden edges blank. A bent pose,
+missing body reference or below-base prediction supplies no measurement target. Treat gated or
+unsettled predictions as provisional.
+
 For a Garden sundress pair, use **Compare both cuts in workbench** from the fitting room,
 or open the second ZIP and select the original under **Compare with a saved cut**. After
 loading the local model, choose **Drape reference cut** and **Drape current cut** in either

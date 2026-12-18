@@ -1390,7 +1390,9 @@ async function offlineViewer(browser, file) {
     finally { await browser.close(); srv.kill(); }
     return;
   }
-  const page = await browser.newPage({ userAgent });
+  // The saved worksheet and material handoff open a second tab in the same context.
+  const context = await browser.newContext({ userAgent });
+  const page = await context.newPage();
   if (evidenceReplay || bodyCheckReplay) await page.route("**/worker.js",async route=>{
     const response=await route.fetch();
     // Freeze the caller's date, not numerical results, to the native page fixture's clock.
@@ -1615,6 +1617,15 @@ async function offlineViewer(browser, file) {
         const native = fs.readFileSync(path.join(dir, "native/fold_viewer.html"));
         const nativeReport = JSON.parse(fs.readFileSync(path.join(dir, "native/sim_report.json")));
         const nativeBody = nativeReport.body;
+        // The OBJ is in the pose frame, not grounded. The displayed surface stores f32 metres.
+        let floor = Infinity;
+        for (const line of fs.readFileSync(path.join(dir,"native/body.obj"),"utf8").split("\n")) {
+          if (line.startsWith("v ")) floor = Math.min(floor, Math.fround(Number(line.split(/\s+/)[3])) * 1000);
+        }
+        const heights = Object.entries(nativeReport.hem_heights_mm);
+        check(heights.length > 0 && heights.every(([id,z]) => report.hem_heights_mm[id] === z &&
+          summary.includes("Mean hem height above standing base · "+id+" · "+(z-floor).toFixed(1)+" mm")),
+          program+" standing hem heights agree with the independent native mesh and report");
         check(Array.isArray(report.gating) && JSON.stringify(report.gating) === JSON.stringify(nativeReport.gating)
           && JSON.stringify(report.flags) === JSON.stringify(nativeReport.flags), `${program} browser/native gating and advisory flags agree`);
         check(tape.every(([name, r]) => r.target_mm === nativeBody.fit.tape[name].target_mm
@@ -1623,7 +1634,7 @@ async function offlineViewer(browser, file) {
         check(sha(viewer) === sha(native), `${program} fold-up equals ftx drape's, byte for byte (${sha(native).slice(0, 12)})`);
         const originalStyle = await page.inputValue("#style");
         if (program === "zouave_bolero") {
-          const foldSheet=async label=>{
+          const foldSheet=async (label,second)=>{
             const waiting=page.waitForEvent("download");
             await page.click("#saveMuslin");
             const file=path.join(dir,label+".html");
@@ -1639,6 +1650,29 @@ async function offlineViewer(browser, file) {
                 const measure=name.replace(/_/g," ").replace(/^./,c=>c.toUpperCase());
                 return summary.includes(measure+" "+(r.residual_mm>0?"+":"")+r.residual_mm.toFixed(1));
               }), label+" retains model residuals against the supplied targets");
+              const fields=sheet.locator("#hemReadings textarea");
+              check(await fields.count()===heights.length*(second?2:1), label+" retains only matching hem targets");
+              if(second){
+                const edge=sheet.locator("#hemReadings section").first();
+                const id=(await edge.locator("h2").innerText()).split(" · ")[1];
+                const a=fields.nth(0),b=fields.nth(1),change=edge.locator(".change");
+                check(Number(await a.getAttribute("data-mm"))===report.hem_heights_mm[id]-floor &&
+                  Number(await b.getAttribute("data-mm"))===second.hem_heights_mm[id]-floor,
+                  "both predictions use the same standing reference");
+                await a.fill("100\n104");await b.fill("111");
+                check((await change.innerText()).includes("+9 mm") && (await edge.locator(".response").innerText()).includes(
+                  String(Number((9-(second.hem_heights_mm[id]-report.hem_heights_mm[id])).toFixed(1)))+" mm"),
+                  "repeated observed hem change is compared with the prediction");
+                await b.fill("-1");
+                check(await b.getAttribute("aria-invalid")==="true" && (await change.innerText()).includes("unavailable"),
+                  "invalid height withdraws the comparison");
+                await b.fill("0");
+                const saving=sheet.waitForEvent("download");await sheet.click("#saveCopy");
+                const copy=path.join(dir,"hem-copy.html");await (await saving).saveAs(copy);
+                await sheet.goto(pathToFileURL(copy).href);
+                check(await a.inputValue()==="100\n104" && await b.inputValue()==="0" &&
+                  (await change.innerText()).includes("-102 mm"), "saved worksheet retains a zero reading at the base");
+              }
               return await sheet.locator("#predictedFold article").allTextContents();
             } finally {await sheet.close();}
           };
@@ -1692,7 +1726,7 @@ async function offlineViewer(browser, file) {
             && row("Drape gates")[2] === longer.gating.join(" · ")
             && row("Body offset")[2] === (longer.numerical.drape.thickness * 1000).toFixed(3) + " / 1.5 mm"
             && row("Front − back")[3] === "+4.2", "settled but gated sleeve preserves achieved offset and signed hem change");
-          const predictions=await foldSheet("muslin-pair");
+          const predictions=await foldSheet("muslin-pair",longer);
           check(predictions.length===2 && [report,longer].every((run,i)=>
             predictions[i].includes("Drape gates · "+(run.gating.join(" · ")||"none")) &&
             predictions[i].includes("Material basis · "+run.material.basis) &&

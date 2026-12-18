@@ -1747,13 +1747,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         const out = item.querySelector("output");
         const lines = field.value.split("\n").map(line => line.trim()).filter(Boolean);
         const readings = lines.map(line => Number(line.replace(",", ".")));
-        const gap = field.hasAttribute("data-gap");
+        const gap = field.hasAttribute("data-gap"), height = field.hasAttribute("data-height");
         const invalid = lines.some((line, i) => !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(line)
-          || !Number.isFinite(readings[i]) || (!gap && readings[i] === 0));
+          || !Number.isFinite(readings[i]) || (!gap && !height && readings[i] === 0));
         field.setAttribute("aria-invalid", String(invalid));
         out.className = lines.length ? "" : "blank";
         if (invalid || !lines.length) {
-          out.textContent = !invalid ? "No reading" : gap ? "Invalid reading. Enter a gap of zero or more mm per line."
+          out.textContent = !invalid ? "No reading" : height ? "Invalid reading. Enter one mean height of zero or more mm per line."
+            : gap ? "Invalid reading. Enter a gap of zero or more mm per line."
             : "Invalid reading. Enter one positive length per line in mm.";
           return null;
         }
@@ -1832,6 +1833,26 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       would move a fold. Redress for each repeat and enter one gap per line. Positive differences mean more clearance.
       Changes use the unrounded predictions. Check circumference and physical fit separately.</p>${sections}</aside>`;
   }
+  function hemObservations(hems, names) {
+    const edges = new Set(hems.flatMap(map => map ? [...map.keys()] : []));
+    if (!edges.size) return "";
+    const sections = [...edges].map(id => {
+      const values = hems.map(map => map?.get(id));
+      const cells = values.map((mm,i) => {
+        if (!Number.isFinite(mm) || mm < 0) return `<article>${names[i]} · No comparable height</article>`;
+        return `<article><b>${names[i]} · predicted mean ${mm.toFixed(1)} mm</b>
+          <label>Observed mean height (mm)<textarea aria-label="${names[i]} ${esc(id)} mean height in mm" data-height data-mm="${mm}"
+          maxlength="1024" rows="2" autocomplete="off" spellcheck="false"></textarea></label><output aria-live="polite"></output></article>`;
+      }).join("");
+      return `<section><h2>Hem height · ${esc(id)}</h2><div>${cells}</div>${worksheetChange(values)}</section>`;
+    }).join("");
+    return `<aside id="hemReadings"><h2>Check the hanging hem</h2>
+      <p>Use the same level base and standing pose for each cut. Mark several evenly spaced points along each named
+      finished edge, including both ends. Measure vertically from the base without lifting the cloth. Average the
+      heights along that edge and enter one mean per dressing. Leave blank if the edge is hidden.</p>
+      <p>The prediction averages the simulated edge vertices above the lowest body point. Your marks approximate that
+      sampling. Positive differences mean a higher hem. Check the drape warnings above. The solver has no floor contact.</p>${sections}</aside>`;
+  }
   function worksheetFolds(cuts, names) {
     const folds = cuts.length === 2 ? [referenceCut, currentCut] : [currentCut];
     if (!folds.some(Boolean)) return "";
@@ -1862,6 +1883,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       Waist gaps run from the model to the first cloth surface on the centreline at the stated height above the lowest body point.
       Check the hang separately on the wearer and record observations below.</p><div>${panels}</div>${tape}
       <p>Targets may include chart priors. Keep the full simulation report for uncertainty and unrounded values.</p></aside>`
+      + hemObservations(folds.map((fold,i) => matches[i] ? fold.hems : null), names)
       + waistObservations(folds.map((fold,i) => matches[i] ? fold.waist : null), names);
   }
   $("saveMuslin").onclick = () => {
@@ -1950,7 +1972,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     return { quiet: quiet + quietWindow, drift, offset, contact, bustStrain };
   }
   // Keep only comparison values and source identities. Never retain a previous viewer, mesh or body report.
-  function cutSnapshot(msg, evidence, advisory, flat) {
+  function cutSnapshot(msg, evidence, advisory, flat, hems) {
     const r = msg.report, q = r.qualification_basis, scope = r.simulation_scope;
     // A set of sheet hashes cannot prove which material was assigned to each piece.
     if (!cutRound?.fit || !q?.material_sha256 || !q.body_sha256 || !r.measurements_sha256
@@ -1984,6 +2006,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const rows = dimensionRows(msg.referenceRequest != null
       ? cutRound.points.map((p,i) => ({...p, ...flat.points[i]})) : cutRound.points);
     for (const [id, mm] of Object.entries(r.hem_rise_mm || {})) rows.set("Hem rise · " + id, [mm]);
+    for (const [id, mm] of hems) rows.set("Hem height · " + id, [mm]);
     if (Number.isFinite(r.hem_balance_mm)) rows.set("Front − back hem rise", [r.hem_balance_mm]);
     for (const [id, band] of Object.entries(r.bands || {})) rows.set("Band shift · " + id, [band.shift_mm]);
     const residuals = Object.entries(bodyTape(r.body) || {}).map(([name, row]) => {
@@ -1992,7 +2015,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     });
     for (const name of r.body.tape_evaluation?.unavailable_fields || []) residuals.push(human(name) + " unavailable");
     return { title: flat?.title ?? cutRound.title, basis, checks, rows, residuals: residuals.join(" · ") || "No tape residuals available.",
-      flatPattern: flat?.pattern, flatBasis: flat?.basis, referenceRequest:msg.referenceRequest };
+      flatPattern: flat?.pattern, flatBasis: flat?.basis, referenceRequest:msg.referenceRequest, hems };
   }
   function showCuts() {
     const a = referenceCut, b = currentCut, out = $("cutComparison");
@@ -2015,7 +2038,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       "Same targets, body, material and fold settings. All lengths in mm. Positive hem rise and band shift mean upward movement from the wrapped start. Gated or unsettled results are provisional. Check physical fit with a muslin.");
   }
   function cutValue(key, mm, delta = false) {
-    if (key.startsWith("Waist gap · ")) return mm.toFixed(1);
+    if (key.startsWith("Waist gap · ") || key.startsWith("Hem height · ")) return mm.toFixed(1);
     return delta ? Number(mm.toFixed(3)) : mm;
   }
   function compareCuts(a, b, out, heading, note) {
@@ -2691,7 +2714,16 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         : '<br><span class="mut">One sewing path: path sensitivity was not checked.</span>';
       const evidence = foldEvidence(r);
       const flat = displayedReference || currentFlat;
-      const cut = cutSnapshot(msg, evidence, advisory, flat);
+      const standing = (r.body?.legs ?? "standing") === "standing" && (r.body?.leg_fraction ?? 1) === 1
+        && (r.body?.hip_abduction_deg ?? 0) === 0;
+      const hems = new Map();
+      const heights = Object.entries(r.hem_heights_mm || {}).map(([id,z]) => {
+        const mm = standing && Number.isFinite(msg.floorMm) && Number.isFinite(z) ? z - msg.floorMm : NaN;
+        if (Number.isFinite(mm) && mm >= 0) hems.set(id, mm);
+        const value = hems.has(id) ? mm.toFixed(1) + " mm" : mm < 0 ? "below base, no physical target" : "unavailable";
+        return `<br>Mean hem height above standing base · ${esc(id)} · ${value}`;
+      }).join("");
+      const cut = cutSnapshot(msg, evidence, advisory, flat, hems);
       if (displayedReference) referenceCut = cut;
       else currentCut = cut;
       const heading = pairedGarden() ? `<h3>${displayedReference ? "Reference" : "Current"} cut · ${esc(flat.pattern.slice(0,12))}</h3>` : "";
@@ -2701,6 +2733,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         + (evidence.bustStrain ? `<br>Simulated bust strain · ${esc(evidence.bustStrain)}` : "")
         + Object.entries(r.hem_rise_mm || {}).filter(([, mm]) => Number.isFinite(mm))
           .map(([id, mm]) => `<br>Hem rise from initial wrap · ${esc(id)} · ${mm} mm`).join("")
+        + heights
         + `<br>Numerical settling: ${esc(evidence.quiet)}. Window drift check: ${esc(evidence.drift)}.`
         + `<br>Body offset achieved / target: ${esc(evidence.offset)}. Self-contact: ${esc(evidence.contact)}.`
         + `<br>Material: ${esc(r.material?.basis || "unavailable")}. ${esc(r.material?.note)}`
@@ -2885,8 +2918,6 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       // section plane to the viewer's step, leaving the report untouched.
       const fittedHeight = bodyTape(r.body)?.waist_height?.body_mm;
       const waist = Number.isFinite(fittedHeight) ? Number(fittedHeight.toFixed(1)) : null;
-      const standing = (r.body?.legs ?? "standing") === "standing" && (r.body?.leg_fraction ?? 1) === 1
-        && (r.body?.hip_abduction_deg ?? 0) === 0;
       const preset = standing && r.self_contact?.enabled && waist > 0
         && typeof msg.viewer === "string" && msg.viewer.includes('id="section"');
       const frame = $("foldView"), src = preset ? u + "#level-mm=" + waist : u;
