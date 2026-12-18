@@ -194,10 +194,37 @@ async function directAlterations(browser, origin) {
     assert.equal(plan.rolls[0].placements.length,5); // unfolded back and two pairs
     assert.equal(plan.options.seam_allowance_mm,null);
     assert.deepEqual(plan,JSON.parse(execFileSync(ftx,["materials","cut-plan",...replay,"--json"])).result);
+    const pickPlacement=async(marker,instance,copy=0)=>{
+      const index=marker.placements.findIndex(p=>p.instance===instance && p.copy===copy);
+      assert.ok(index>=0);
+      const p=marker.placements[index];
+      await drafted.selectOption("#placement",String(index));
+      const marks=await drafted.textContent("#placementMarks");
+      assert.ok(marks.startsWith(instance+" / copy "+copy));
+      for(const mm of [...p.bounds_mm,...p.grain_mm.flat()]) assert.ok(marks.includes(mm.toFixed(1)),marks);
+      assert.equal(marks.includes("Turned 180°"),!!p.grain_reversed);
+      assert.equal(await drafted.$eval("#rollPreview",async img=>{
+        await img.decode();
+        return new URL(img.src).hash;
+      }),"#piece-"+index);
+    };
+    await drafted.click("#homePrint summary");
+    await pickPlacement(plan.rolls[0],"sleeve.L");
+    await drafted.click("#findPaper");
+    assert.match(await drafted.textContent("#placementPaper"),/sleeve.L .*paper sleeve.R.*Flip the paper/);
+    assert.equal(await drafted.locator("#printPieces input:checked").count(),1);
+    await drafted.selectOption("#printPaper","A4");
+    assert.equal(await range(),"2-3, 5-6");
+    await pickPlacement(plan.rolls[0],"back");
+    await drafted.click("#findPaper");
+    assert.match(await drafted.textContent("#placementPaper"),/Trace both halves/);
+    await drafted.uncheck('#printPieces input[value="back"]');
+    assert.equal(await drafted.isVisible("#placementPaper"),false);
     const svg=path.join(work,"marker.svg");
     execFileSync(ftx,["materials","cut-svg",...replay,"0",svg]);
     assert.ok((await rollFile("roll.svg")).equals(fs.readFileSync(svg)));
     await drafted.check("#useRemnant");
+    assert.equal(await drafted.locator("#placement option").count(),0);
     assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
     await drafted.fill("#remnantId","Blue & 1");
     await drafted.fill("#remnantLength","1000");
@@ -274,14 +301,44 @@ async function directAlterations(browser, origin) {
     assert.deepEqual(turned,nativeStock("stock-plan",request,tight));
     assert.deepEqual(turned.request.options.grain_reversal_materials,[turned.markers[0].material.sha256]);
     assert.deepEqual(turned.markers[0].placements.filter(p=>p.grain_reversed).map(p=>p.instance),["front.R"]);
+    await pickPlacement(turned.markers[0],"front.R");
+    assert.deepEqual(await drafted.locator("#placementMarks td").allTextContents(),
+      ["295.0","604.8","295.0","454.8","255.0–420.5","355.0–624.8"]);
+    await drafted.locator("#rollSheet").screenshot({path:path.join(work,"turned-piece.png")});
+    const highlight=()=>drafted.$eval("#rollPreview",async img=>{
+      await img.decode();
+      const c=document.createElement("canvas");
+      c.width=590; c.height=705;
+      const ctx=c.getContext("2d");
+      ctx.drawImage(img,0,0,590,705);
+      // Inside front.R, clear of the dashed grain arrow at x = 295 mm.
+      const [r,g,b]=ctx.getImageData(330,150,1,1).data;
+      return r>230 && g>160 && b<110;
+    });
+    assert.ok(await highlight(),"the chosen front is highlighted in the preview");
+    await drafted.selectOption("#placement","");
+    assert.equal(await highlight(),false);
+    await drafted.selectOption("#rollZoom","4");
+    await pickPlacement(turned.markers[0],"front.R");
+    assert.ok(await drafted.$eval("#rollViewport",v=>v.scrollLeft>0 && v.scrollTop<v.scrollHeight/2));
+    await drafted.click("#findPaper");
+    assert.match(await drafted.textContent("#placementPaper"),/Rotate the template 180°/);
     assert.deepEqual(JSON.parse(await rollFile("residual-stock-request.json")),nativeStock("stock-residual",request,tight));
     execFileSync(ftx,["materials","stock-svg",tight,request,"0",turnedSvg]);
     assert.ok((await rollFile("remnant.svg")).equals(fs.readFileSync(turnedSvg)));
     assert.ok(await drafted.$eval("#rollLayout",el=>el.scrollWidth<=el.clientWidth+1));
     await drafted.fill("#remnantId","Another remnant");
+    assert.equal(await drafted.isVisible("#placementPaper"),false);
     assert.equal(await drafted.isChecked("#remnantTurn"),false);
     await drafted.check('input[name="layoutStock"][value="roll"]');
     assert.equal(await drafted.isVisible("#remnantSearch"),false);
+    await drafted.fill("#rollWidth","1500");
+    await drafted.fill("#rollCopies","2");
+    await tryLayout();
+    const pairPlan=JSON.parse(await rollFile("cut-plan.json"));
+    await pickPlacement(pairPlan.rolls[0],"front.R",1);
+    assert.equal(await drafted.locator("#placement option").count(),11);
+    await drafted.fill("#rollCopies","1");
     await drafted.fill("#rollWidth","100");
     assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
     await drafted.click("#planRoll");
@@ -320,6 +377,7 @@ async function directAlterations(browser, origin) {
     assert.deepEqual(remaining2,nativeStock("stock-residual",remaining,cut2));
     assert.equal(remaining2.stocks[0].occupied_mm.length,10);
     assert.deepEqual(remaining2.stocks[0].occupied_mm.slice(0,5),residual.stocks[0].occupied_mm);
+    await pickPlacement(JSON.parse(await rollFile("finite-stock-plan.json")).markers[0],"sleeve.R");
     assert.ok(remaining2.stocks[0].occupied_basis.startsWith(residual.stocks[0].occupied_basis+" -> "));
     execFileSync(ftx,["materials","stock-svg",cut2,remaining,"0",svg2]);
     assert.ok((await rollFile("remnant.svg")).equals(fs.readFileSync(svg2)));

@@ -409,6 +409,16 @@ The new cut supplies its own seam allowances. Grey regions mark earlier cuts and
 defects. Save the new **Remaining stock** file for the next job. For mixed inventories,
 nonrectangular stock or other material selections, use **Choose materials**.
 
+Use **Find a cut piece** above the roll or remnant layout to highlight a placement in gold.
+Copy 0 is the first garment. Measure right and up from the bottom left of the face-up fabric
+to locate both ends of the grain arrow. Check the full cut outline, margins and any defects
+before cutting. The displayed limits include allowances and outward tabs and round to 0.1 mm.
+The downloaded cut plan retains the original coordinates.
+
+**Show print pages for this piece** selects the matching paper template in the page finder.
+The layout uses one layer of fabric. Trace both halves of a half-pattern across the fold line.
+For a mirrored left piece, flip the paper. A 180° turn rotates the template on the same face.
+
 Open **Seam walk and truing** to find the two edges to join and the direction to walk side B.
 The panel opens automatically for a warning or failure. Follow the seam lines from the start of
 side A. Check each notch in order. A positive residual means extra length on A after accounting

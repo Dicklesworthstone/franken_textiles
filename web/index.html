@@ -53,7 +53,14 @@ label { display: block; }
 #rollLayout { overflow-wrap: anywhere; }
 #rollStatus:not(:empty) { margin: 12px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 #rollSheet { margin: 10px 0; }
-#rollSheet select { width: auto; margin: 0 0 8px 4px; }
+#rollSheet select { width: auto; max-width: 100%; margin: 0 0 8px; }
+#rollSheet label { min-width: 0; margin: 4px 0; }
+#rollSheet .row { gap: 4px; }
+#placementInfo { font-size: 14px; margin-bottom: 12px; }
+#placementInfo p { margin: 4px 0; }
+#placementInfo table { max-width: 34rem; }
+#placementInfo :is(th, td) { padding: 4px 2px; }
+#placementInfo :is(td, thead th:not(:first-child)) { text-align: right; }
 #rollViewport { overflow: auto; max-height: 65vh; }
 #rollPreview { max-width: calc(100% * var(--zoom, 1)); max-height: calc(65vh * var(--zoom, 1)); }
 input[type=number], input[type=text], select, textarea {
@@ -314,6 +321,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <fieldset><legend>Choose pieces or tap the map. Clear all for the full pattern.</legend>
         <div id="printPieces"></div>
       </fieldset>
+      <p id="placementPaper" hidden></p>
       <p id="printSelection" role="status"></p>
       <div class="scroll" tabindex="0" role="region" aria-label="Pattern tile map">
         <svg id="printMap" aria-label="Cut outlines and PDF page numbers"></svg>
@@ -397,12 +405,23 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       </form>
       <p id="rollStatus" role="status"></p>
       <div id="rollSheet" class="sheet" hidden>
-        <label>Preview zoom
-          <select id="rollZoom" aria-controls="rollViewport">
-            <option value="1">Fit layout</option><option value="2">2×</option>
-            <option value="4">4×</option><option value="8">8×</option>
-          </select>
-        </label>
+        <div class="row">
+          <label>Find a cut piece
+            <select id="placement" aria-controls="placementInfo rollViewport"></select>
+          </label>
+          <label>Preview zoom
+            <select id="rollZoom" aria-controls="rollViewport">
+              <option value="1">Fit layout</option><option value="2">2×</option>
+              <option value="4">4×</option><option value="8">8×</option>
+            </select>
+          </label>
+        </div>
+        <div id="placementInfo" hidden>
+          <div id="placementMarks" role="status"></div>
+          <p class="mut">Measure from the bottom left corner. Check the full outline and grain arrow.
+            Rounded to 0.1 mm. Copy numbers start at 0.</p>
+          <button id="findPaper" type="button">Show print pages for this piece</button>
+        </div>
         <div id="rollViewport" tabindex="0" role="region" aria-label="Cutting layout">
           <img id="rollPreview" alt="Single-ply layout along the roll">
         </div>
@@ -851,17 +870,25 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("rollFiles").replaceChildren();
     $("remnantNote").hidden = true;
     $("rollSheet").hidden = true;
+    $("placement").onchange = null;
+    centerPlacement = null;
+    $("placement").replaceChildren();
+    $("placementInfo").hidden = $("placementPaper").hidden = true;
+    $("placementMarks").textContent = $("placementPaper").textContent = "";
+    $("findPaper").onclick = null;
     $("rollZoom").value = "1";
     $("rollPreview").style.removeProperty("--zoom");
     $("rollPreview").removeAttribute("src");
     for (const url of rollUrls.splice(0)) URL.revokeObjectURL(url);
   }
+  let centerPlacement;
   $("rollZoom").onchange = () => {
     const view = $("rollViewport");
     // Begin at the lower left where the stock coordinates start. Keep that point in view on further zooms.
     const left = view.scrollLeft / view.scrollWidth;
     const bottom = (view.scrollHeight - view.clientHeight - view.scrollTop) / view.scrollHeight;
     $("rollPreview").style.setProperty("--zoom", $("rollZoom").value);
+    if (centerPlacement) return centerPlacement();
     view.scrollLeft = left * view.scrollWidth;
     view.scrollTop = (1 - bottom) * view.scrollHeight - view.clientHeight;
   };
@@ -926,6 +953,42 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       gap: $("rollGap").valueAsNumber, edge: $("rollEdge").valueAsNumber, end: $("rollEnd").valueAsNumber,
       compact: $("rollCompact").checked });
   });
+  function showPlacements(placements, url, width, length) {
+    const pick = $("placement"), img = $("rollPreview"), view = $("rollViewport");
+    const name = p => p.instance + " / copy " + p.copy;
+    pick.replaceChildren(new Option("Whole layout", ""));
+    placements.forEach((p, i) => pick.add(new Option(name(p) + (p.grain_reversed ? " · 180°" : ""), i)));
+    pick.onchange = () => {
+      const p = placements[pick.selectedIndex - 1];
+      $("placementInfo").hidden = !p;
+      $("placementPaper").hidden = true;
+      img.src = p ? url + "#piece-" + pick.value : url;
+      if (!p) {
+        centerPlacement = null;
+        $("placementMarks").replaceChildren();
+        return;
+      }
+      const [[x, start], [xEnd, end]] = p.grain_mm;
+      const [left, bottom, right, top] = p.bounds_mm.map(v => v.toFixed(1));
+      $("placementMarks").innerHTML = `<b>${esc(name(p))} · ${p.grain_reversed ? "Turned 180° ↓" : "Grain up ↑"}</b>
+        <table><thead><tr><th>Mark</th><th>Right (mm)</th><th>Up (mm)</th></tr></thead><tbody>
+        <tr><th scope="row">Grain start</th><td>${x.toFixed(1)}</td><td>${start.toFixed(1)}</td></tr>
+        <tr><th scope="row">Grain tip</th><td>${xEnd.toFixed(1)}</td><td>${end.toFixed(1)}</td></tr>
+        <tr><th scope="row">Cut limits</th><td>${left}–${right}</td><td>${bottom}–${top}</td></tr></tbody></table>`;
+      $("findPaper").hidden = $("homePrint").hidden;
+      centerPlacement = () => {
+        const [x0, y0, x1, y1] = p.bounds_mm;
+        // Plan coordinates start at bottom left in mm. The viewport starts at top left.
+        view.scrollLeft = (x0 + x1) / (2000 * width) * img.clientWidth - view.clientWidth / 2;
+        view.scrollTop = (1 - (y0 + y1) / (2000 * length)) * img.clientHeight - view.clientHeight / 2;
+      };
+      centerPlacement();
+    };
+    $("findPaper").onclick = () => {
+      const p = placements[pick.selectedIndex - 1];
+      if (p && printPlacement) printPlacement(p);
+    };
+  }
   function showRoll(msg) {
     $("planRoll").disabled = false;
     if (($("useRemnant").checked || $("useRemaining").checked) !== !!msg.stock || $("useRemaining").checked !== !!msg.prior) {
@@ -955,6 +1018,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const unit = Math.min(msg.width, msg.length) * 1000;
       const style = "<style>#stock,#stock-boundary{fill:#fffdf6}#stock-defects{fill:#ea9f88;stroke:#a5321d}.cut-exterior{fill:#e2eee9;stroke:#235d55}" +
         "#stock-occupied{fill:#bfc2c7;stroke:#545b62}g[data-instance]:nth-child(even) .cut-exterior{fill:#ebdfca;stroke:#745331}" +
+        "g[data-instance]:target .cut-exterior{fill:#ffc144;stroke:#713408}" +
         "g[data-instance] :is(path,circle){vector-effect:non-scaling-stroke;stroke-width:1.25px}" +
         ".grain{stroke:#983b16;stroke-dasharray:5 3;marker-end:url(#screen-arrow)}" +
         "#labels{font-size:" + unit * .03 + "px;transform:translateY(" + unit * .028 +
@@ -966,6 +1030,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       rollUrls.push(url);
       $("rollPreview").alt = msg.stock ? "Remnant layout with earlier cuts in grey and defects in red" : "Single-ply layout along the roll";
       $("rollPreview").src = url;
+      showPlacements(msg.placements, url, msg.width, msg.length);
       $("rollSheet").hidden = false;
     }
   }
@@ -1016,10 +1081,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     return ranges.join(", ");
   }
+  let printPlacement;
   function homePrint(files, master) {
     const panel = $("homePrint"), map = $("printMap"), choices = $("printPieces"), paper = $("printPaper");
     const link = $("printDownload"), selection = $("printSelection");
     panel.ontoggle = paper.onchange = null;
+    printPlacement = null;
     panel.hidden = !files;
     link.removeAttribute("href");
     selection.textContent = "";
@@ -1027,11 +1094,32 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     map.replaceChildren();
     if (!files) return;
 
+    const pieces = [];
+    printPlacement = p => {
+      panel.open = true;
+      showMap();
+      // The master has one template per source piece, even for a mirrored pair (spec 03).
+      const template = pieces.find(item => item.source === p.piece);
+      if (!template || panel.hidden) {
+        $("placementMarks").append(" No matching print template is available.");
+        $("findPaper").hidden = true;
+        return;
+      }
+      for (const item of pieces) item.check.checked = item === template;
+      template.check.onchange();
+      const note = $("placementPaper");
+      note.textContent = p.instance + " / copy " + p.copy + " uses paper " + template.check.value + "." +
+        (template.half ? " Trace both halves across the fold line to make the full single-layer template." : "") +
+        (template.mirror && p.instance.endsWith(".L") ? " Flip the paper for the left piece." : "") +
+        (p.grain_reversed ? " Rotate the template 180° as shown in the layout." : "");
+      note.hidden = false;
+      template.check.focus({preventScroll:true});
+      note.scrollIntoView({block:"center"});
+    };
     // Only copy path coordinates from the generated master. Never insert imported markup into the page.
     function showMap() {
       if (!panel.open || map.childElementCount) return;
       const doc = new DOMParser().parseFromString(master, "image/svg+xml");
-      const pieces = [];
       const groups = doc.querySelectorAll("svg > g[data-instance]");
       for (const group of groups) {
         const d = group.querySelector(".cut path")?.getAttribute("d");
@@ -1046,9 +1134,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         label.append(check, " " + attr("name") + " · " + check.value + " · cut " + attr("qty") +
           (attr("mirror") === "true" ? " mirrored" : "") + (attr("fold-mode") === "half" ? " on fold" : ""));
         choices.append(label);
-        check.onchange = update;
+        check.onchange = () => { $("placementPaper").hidden = true; update(); };
         path.onclick = () => check.click();
-        pieces.push({ check, path });
+        pieces.push({ check, path, source: attr("piece"), half: attr("fold-mode") === "half", mirror: attr("mirror") === "true" });
       }
       // The panel must be open when the browser measures the SVG in master millimetres.
       for (const piece of pieces) piece.box = piece.path.getBBox();

@@ -206,7 +206,7 @@ function validRetries(n) {
 }
 function remnantSearch(msg, binding) {
   // A previous cut's nap decision is never permission to reverse the next cut.
-  const hash = binding.pattern.fabric.material.expected_sha256;
+  const hash = binding.pattern?.fabric?.material?.expected_sha256;
   if (msg.turn === true && !/^[a-f0-9]{64}$/.test(hash)) throw Error("The layout material has no frozen identity.");
   if (msg.retries != null && !validRetries(msg.retries)) {
     throw Error("Enter a whole placement limit from 1 to 100000 or leave it blank.");
@@ -236,6 +236,11 @@ function planRemnant(msg, binding, material) {
   });
   return stockLayout(msg, binding, options, { id, width: msg.width, length, prior: 0 });
 }
+// The preview groups are numbered in native placement order. Keep path geometry in the downloads.
+function placementGuide(placements) {
+  return placements.map(({ piece, instance, copy, grain_mm, bounds_mm, grain_reversed }) =>
+    ({ piece, instance, copy, grain_mm, bounds_mm, grain_reversed }));
+}
 function stockLayout(msg, binding, options, { id, width, length, prior }) {
   // This one search owns all three outputs, including occupied regions for the next job.
   const job = JSON.parse(ftx.stock_job(binding.pattern_json, options));
@@ -251,6 +256,7 @@ function stockLayout(msg, binding, options, { id, width, length, prior }) {
     plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message, residual: job.residual_json,
     undone: plan.backtracks_used, turns: msg.turn === true ? turns.length : null,
     turned: turns.slice(0, 8).map(p => p.instance + (msg.copies > 1 ? " / copy " + p.copy : "")),
+    placements: placementGuide(marker.placements),
     stock: id, prior, width: width / 1000, length: length / 1000, count: marker.placements.length,
     utilization: marker.utilization, remaining: marker.available_area_m2 - marker.external_cut_area_m2 };
 }
@@ -301,6 +307,7 @@ function planRoll(msg) {
   return { type: "rollReady", request: msg.request, round: msg.round, pattern: binding.pattern_json, options,
     plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message,
     width: roll.width_m, length: roll.length_m, count: roll.placements.length,
+    placements: placementGuide(roll.placements),
     utilization: roll.utilization, nesting: roll.nesting };
 }
 // The report's hem coordinates use the pose origin. Use the same displayed skin
