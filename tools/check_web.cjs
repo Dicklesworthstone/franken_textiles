@@ -1584,6 +1584,12 @@ async function offlineViewer(browser, file) {
       });
       require("node:assert/strict").deepEqual(distances,
         [[30,-10],[15,-10],[null,-10],[0,0],[null,null],[],[]]);
+      const sampled = await page.evaluate(() => window.__fold.heightReadings(12,13,h =>
+        h === 1.2 ? [[{mm:0},{mm:-2}],[null,{mm:1}]] : [[],[{mm:5},null]]));
+      require("node:assert/strict").deepEqual(JSON.parse(JSON.stringify(sampled)),[
+        {height:1.2,sides:[{current:0},{current:-2,reference:1,change:-3}]},
+        {height:1.3,sides:[{reference:5},{}]}
+      ]);
       if (!await page.locator("#section").evaluate(el => el.open)) await page.click("#section summary");
       if (await page.isVisible("#forget")) await page.click("#forget");
       await page.locator("#rulers strong").first().waitFor();
@@ -1602,6 +1608,30 @@ async function offlineViewer(browser, file) {
       const values = await pair.locator("td").allTextContents();
       check(values.slice(0,2).every((v,i) => v === values[i+2] && values[i+4] === (v === "—" ? "—" : "0.0")),
         "the same recording gives zero change wherever both surfaces cross the plane");
+      const scan = page.locator("#scan"), choice = page.locator("#heightChoice");
+      if (await scan.getAttribute("aria-expanded") !== "true") await scan.click();
+      async function gapRows() {
+        const pending = page.waitForEvent("download");
+        await page.click("#saveHeights");
+        const csv = fs.readFileSync(await (await pending).path(),"utf8").trimEnd();
+        return csv.split("\r\n").map(line => line.split(","));
+      }
+      const [header,...rows] = await gapRows();
+      check(header.length === 7 && rows.length === 41 && rows.every(([h,f,b,rf,rb,df,db],i) =>
+        (!i || Number(rows[i-1][0])<Number(h)) && f===rf && b===rb && df===(f ? "0" : "") && db===(b ? "0" : "")),
+        "the common survey exports increasing planes and keeps unavailable pairs distinct from zero change");
+      const prediction = await page.evaluate(() => window.__fold.initialSection);
+      await slider.press("Home");
+      await choice.focus();
+      await choice.press("End");
+      check(await level.inputValue() === rows[0][0] && /Draped/.test(await page.textContent("#phase")),
+        "keyboard survey navigation returns to the final physical frame at the chosen height");
+      const plot = page.locator("#heightPlot"), bounds = await plot.boundingBox();
+      await plot.click({position:{x:bounds.width/2,y:bounds.height*134/264}});
+      check(await level.inputValue() === rows[20][0] && await choice.inputValue() === rows[20][0],
+        "picking a height synchronizes the survey and the original ruler");
+      require("node:assert/strict").deepEqual(await page.evaluate(() => window.__fold.initialSection),prediction);
+      await page.click("#resetLevel");
       // A reference is data even after a round trip through a new HTML file.
       const data = text => text.split("\nconst D = ")[1].split(";\nconst $ = ")[0];
       const record = JSON.parse(data(html));
@@ -1627,6 +1657,8 @@ async function offlineViewer(browser, file) {
         "saving retains only the final physical frame of the reference");
       await page.goto(pathToFileURL(copy).href);
       await pair.waitFor({timeout:15000});
+      check(await choice.isVisible(), "the saved comparison recomputes the open height profile from its two final meshes");
+      require("node:assert/strict").deepEqual(await gapRows(),[header,...rows]);
       check(!saved.includes("private-filename.html") && !await page.evaluate(() => window.openedOther) &&
         (await page.textContent("#referenceFlags div")).includes(note),
         "saved warnings remain inert text and the local filename stays private");
@@ -1644,6 +1676,9 @@ async function offlineViewer(browser, file) {
       await page.click("#resetLevel");
       await page.check("#showReference");
       await page.click("#forget");
+      const [single,...current] = await gapRows();
+      check(single.length === 3 && current.every((row,i) => row.length === 3 && row.join() === rows[i].slice(0,3).join()),
+        "removing a reference clears both reference and difference columns");
       check(!await pair.isVisible() && await page.isVisible("#rulers strong:first-child"),
         "removing the local reference restores the single recording");
       check(!await page.isChecked("#showReference") && /Draped/.test(await page.textContent("#phase")),

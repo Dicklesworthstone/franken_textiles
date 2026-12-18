@@ -43,7 +43,17 @@ label { white-space: nowrap; }
 #section summary, #referenceFlags summary { color: var(--accent); cursor: pointer; font-weight: 600; }
 #section input[type=number] { width: 6em; padding: 4px; font: inherit; }
 #section input[type=range] { flex-basis: 120px; }
-#section svg { display: block; margin: auto; width: 100%; height: 216px; }
+#profile { display: block; margin: auto; width: 100%; height: 216px; }
+#section:has(#scan[aria-expanded=true]) #profile { height: 138px; }
+#pair[hidden] ~ #pairHelp { display: none; }
+#heightScan { border-top: 1px solid var(--line); padding-top: 8px; font-variant-numeric: tabular-nums; }
+#heightPlot { display: block; width: 100%; cursor: crosshair; color: var(--fg); }
+#heightScan .controls { gap: 6px; }
+#heightScan .controls[hidden] { display: none; }
+#heightScan button { font-size: 14px; }
+#heightLegend { font-size: 14px; }
+#heightLegend::before { content: "● "; color: #2688d8; }
+#heightLegend span::before { content: " ◯ "; color: #c25598; }
 #rulers { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; font-variant-numeric: tabular-nums; }
 #rulers strong { white-space: nowrap; }
 #comparison { width: 100%; max-width: 32rem; margin: 6px auto; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
@@ -59,9 +69,9 @@ label { white-space: nowrap; }
 #referenceFlags div { white-space: pre-line; }
 #referenceFlags { margin-bottom: 12px; }
 @media (min-width: 960px) {
-  main:has(#section[open]) { max-width: 1360px; display: grid; grid-template-columns: 1.2fr 1fr; column-gap: 16px; }
+  main:has(#section[open]) { max-width: 1360px; display: grid; grid-template-columns: 1.2fr 1fr; grid-template-rows: auto auto max-content max-content 1fr; column-gap: 16px; }
   main:has(#section[open]) > * { grid-column: 1 / -1; }
-  main:has(#section[open]) > :is(#stage,.controls) { grid-column: 1; }
+  main:has(#section[open]) > :is(#stage,.controls) { grid-column: 1; align-self: start; }
   main:has(#section[open]) > #section { grid-column: 2; grid-row: 3 / 6; margin: 0 0 12px; }
 }
 </style>
@@ -127,6 +137,22 @@ label { white-space: nowrap; }
           <tr><th scope="row">Change</th><td></td><td></td></tr>
         </tbody>
       </table>
+    </div>
+    <div class="controls">
+      <button type="button" id="scan" aria-expanded="false" aria-controls="heightScan">Compare heights</button>
+      <button type="button" id="saveHeights" hidden>Download gaps CSV</button>
+    </div>
+    <div id="heightScan" hidden>
+      <p id="heightLegend">Current<span hidden>Reference</span> · Final gaps in mm</p>
+      <svg id="heightPlot" viewBox="0 0 464 264" role="img" aria-label="Front and back gaps by height above the lowest body point"></svg>
+      <div class="controls">
+        <label for="heightChoice">Inspect height</label>
+        <select id="heightChoice"></select>
+      </div>
+      <p id="heightSummary" class="mut"></p>
+      <div class="controls" id="heightJumps"></div>
+    </div>
+    <div id="pairHelp">
       <p class="mut">Change is current minus reference, rounded after subtraction. A dash means no clear crossing.
         The pink line traces the reference. Playback returns to the current garment. Fabric and solver settings may differ.</p>
       <button type="button" id="savePair" class="primary">Save comparison</button>
@@ -233,6 +259,9 @@ function surface(xyz,faces) {
 function sliceAt(xyz, faces, z) {
   const segments = [];
   for (let i = 0; i < faces.length; i += 3) {
+    // Avoid allocating a hit list for each untouched triangle on every plane.
+    const below = xyz[3*faces[i]+2] < z;
+    if (below === (xyz[3*faces[i+1]+2] < z) && below === (xyz[3*faces[i+2]+2] < z)) continue;
     const hits = [];
     for (let j = 0; j < 3; ++j) {
       let a = 3 * faces[i+j], b = 3 * faces[i+(j+1)%3];
@@ -302,6 +331,76 @@ function sectionRulers(bodyLines, clothLines) {
     return Number.isFinite(skin+fabric) ? { x, from: y+sign*skin, to: y+sign*fabric, mm: fabric-skin } : null;
   });
 }
+
+// Use the ruler's 0.1 mm planes. A gap can be absent on just one side or cut.
+function heightReadings(low, high, measure) {
+  const rows = [], intervals = Math.min(40, high-low);
+  for (let i=0; i<=intervals; ++i) {
+    const height = (low + Math.round((high-low)*i / (intervals || 1))) / 10;
+    const [current, other] = measure(height);
+    const sides = [0,1].map(side => {
+      const a = current[side]?.mm, b = other?.[side]?.mm;
+      return {current:a, reference:b, change:a == null || b == null ? undefined : a-b};
+    });
+    rows.push({height,sides});
+  }
+  return rows;
+}
+
+function drawHeights(rows, paired, select) {
+  const plot = $("heightPlot");
+  plot.replaceChildren();
+  plot.onclick = null;
+  if (!rows.length) return;
+  function mark(name, attrs, label) {
+    const node = document.createElementNS(plot.namespaceURI,name);
+    for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+    if (label != null) node.textContent = label;
+    plot.append(node);
+    return node;
+  }
+  const text = (x,y,label,anchor="middle") => mark("text",{x,y,fill:"currentColor","font-size":13,"text-anchor":anchor},label);
+  const line = (x,y,x2,y2,stroke) => mark("line",{x1:x,y1:y,x2,y2,stroke});
+  const first = rows[0].height, last = rows.at(-1).height;
+  const y = h => first === last ? 134 : 236 - (h-first)*204/(last-first);
+  const values = rows.flatMap(r => r.sides.flatMap(s => [s.current,s.reference])).filter(Number.isFinite);
+  const min = Math.floor(Math.min(0,...values)), max = Math.ceil(Math.max(0,...values));
+  text(53,16,"Height","end");
+  for (const row of new Set([rows[0],rows[Math.floor(rows.length/2)],rows.at(-1)])) {
+    text(53,y(row.height)+4,row.height.toFixed(1),"end");
+    line(60,y(row.height),454,y(row.height),"var(--line)");
+  }
+  const cursor = line(60,0,454,0,"#d47722");
+  cursor.setAttribute("stroke-width",2);
+  for (const [side,name] of ["Front","Back"].entries()) {
+    const left = 72+202*side;
+    const x = gap => left + 166*(gap-min)/(max-min || 1);
+    text(left+83,16,name);
+    line(x(0),26,x(0),240,"var(--mut)");
+    text(x(min),257,min);
+    if (max>min) text(x(max),257,max);
+    if (x(0)>left+25 && x(0)<left+141) text(x(0),257,0);
+    for (const {height,sides} of rows) {
+      const {current:a, reference:b} = sides[side], cy = y(height);
+      if (paired && b != null) {
+        if (a != null) line(x(a),cy,x(b),cy,"var(--mut)");
+        mark("circle",{cx:x(b),cy,r:3,fill:"var(--panel)",stroke:"#c25598","stroke-width":1.5});
+      }
+      if (a != null) mark("circle",{cx:x(a),cy,r:2.2,fill:"#2688d8"});
+    }
+  }
+  plot.onclick = event => {
+    const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(plot.getScreenCTM().inverse());
+    if (point.y<24 || point.y>244) return;
+    const distance = row => Math.abs(y(row.height)-point.y);
+    select(rows.reduce((a,b) => distance(a)<=distance(b) ? a : b).height);
+  };
+  return height => {
+    cursor.setAttribute("visibility", height>=first && height<=last ? "visible" : "hidden");
+    if (Number.isFinite(height)) cursor.setAttribute("transform","translate(0 "+y(height)+")");
+  };
+}
+
 function verdict(element, r) {
   const {gating = [], advisory = [], settled, numerically_settled, arm_pose} = r;
   const gate = document.createElement("span"), numerical = document.createElement("span");
@@ -412,9 +511,81 @@ try {
       const currentColour = new THREE.Color(0x1182d9), referenceColour = new THREE.Color(0xc25598);
       const fileInput = $("referenceFile"), status = $("referenceStatus"), flags = $("referenceFlags");
       const cells = $("comparison").querySelectorAll("td");
+      const scan = $("scan"), heights = $("heightScan"), choice = $("heightChoice"), saveHeights = $("saveHeights");
+      let rows, highlight;
+      function inspectHeight(height) {
+        pause();
+        setFrame(F-1);
+        level.value = height;
+        redrawSection();
+      }
+      function refreshHeights() {
+        const paired = !!reference;
+        const [otherLow,otherHigh] = paired ? range(reference.final) : [hem,neck];
+        const low = Math.ceil(10000*(Math.max(floor,Math.min(hem,otherLow))-floor));
+        const high = Math.floor(10000*(Math.min(top,Math.max(neck,otherHigh))-floor));
+        rows = heightReadings(low,high,mm => {
+          const {z,skin,gaps} = atHeight(mm);
+          return [gaps,paired ? sectionRulers(skin,sliceAt(reference.final,reference.faces,z)) : null];
+        });
+        highlight = drawHeights(rows,paired,inspectHeight);
+        $("heightLegend").querySelector("span").hidden = !paired;
+        $("heightPlot").style.display = rows.length ? "" : "none";
+        saveHeights.hidden = choice.parentElement.hidden = !rows.length;
+        choice.replaceChildren(new Option("Select a row…",""));
+        choice.options[0].disabled = true;
+        const fmt = v => v == null ? "—" : v.toFixed(1);
+        for (const {height} of rows.slice().reverse()) {
+          choice.add(new Option(height.toFixed(1)+" mm",height));
+        }
+        const jumps = $("heightJumps");
+        jumps.replaceChildren();
+        const field = paired ? "change" : "current";
+        const score = v => paired ? Math.abs(v) : -v;
+        for (const [side,name] of ["Front","Back"].entries()) {
+          let best, value;
+          for (const row of rows) {
+            const gap = row.sides[side][field];
+            if (gap != null && (!best || score(gap)>score(value))) { best = row; value = gap; }
+          }
+          if (!best) continue;
+          const jump = document.createElement("button");
+          jump.type = "button";
+          jump.textContent = `${name} ${paired && value>0 ? "+" : ""}${fmt(value)} mm at ${best.height.toFixed(1)} mm`;
+          jump.onclick = () => inspectHeight(best.height);
+          jumps.append(jump);
+        }
+        const counts = [0,1].map(i => rows.filter(r => r.sides[i][field] != null).length);
+        const summary = $("heightSummary");
+        summary.textContent = rows.length
+          ? `${rows.length} heights sampled. ${counts[0]} front and ${counts[1]} back ${paired ? "pairs" : "readings"}. `
+          : "No common height at 0.1 mm precision.";
+        if (jumps.children.length) summary.append(paired
+          ? "Largest changes by magnitude, current minus reference." : "Smallest gaps on this grid.");
+      }
+      function showHeights(open) {
+        heights.hidden = !open;
+        scan.setAttribute("aria-expanded",String(open));
+        scan.textContent = open ? "Hide height comparison" : "Compare heights";
+        saveHeights.hidden = !open || !rows?.length;
+      }
+      scan.onclick = () => { showHeights(heights.hidden); redrawSection(); };
+      choice.onchange = () => { if (choice.value) inspectHeight(Number(choice.value)); };
+      saveHeights.onclick = () => {
+        if (heights.hidden || !rows?.length) return;
+        const fields = reference ? ["current","reference","change"] : ["current"];
+        const csv = [["height_mm", ...fields.flatMap(k => [k+"_front_mm",k+"_back_mm"])],
+          ...rows.map(r => [r.height,...fields.flatMap(k => r.sides.map(s => s[k]))])];
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([csv.map(r => r.join(",")).join("\r\n")+"\r\n"],{type:"text/csv"}));
+        link.download = "simulated-centreline-gaps.csv";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href),30000);
+      };
       function clearReference(loading = false) {
         reference?.geometry.dispose();
         reference = null;
+        rows = null;
         if (!loading) fileInput.value = "";
         $("forget").hidden = !loading;
         if (showReference.checked) { showReference.checked = false; setFrame(frame); }
@@ -433,6 +604,7 @@ try {
       };
       function displayReference(mesh, name) {
         reference = mesh;
+        rows = null;
         const {gating,advisory} = reference.report;
         const summary = flags.querySelector("summary");
         verdict(summary,reference.report);
@@ -466,6 +638,7 @@ try {
           paint:document.querySelector("input[name=colour]:checked").value,
           colour:swatch.value, finish:finish.value, shading:$("shading").value,
           body:$("showBody").checked, wire:wire.visible, plane:$("showPlane").checked,
+          heights:!heights.hidden,
           target:controls.target.toArray(), eye:camera.position.toArray(), fit:fitDistance,
         };
         const slot = blank.querySelector("#savedPair");
@@ -493,6 +666,7 @@ try {
         $("showPlane").checked = state.plane;
         (state.paint === "plain" ? plain : state.paint === "strain_rgb" ? strainChoice : seamChoice).checked = true;
         showReference.checked = state.other;
+        showHeights(state.heights === true);
         section.open = true;
         resize();
         displayReference(mesh, "saved final drape");
@@ -532,6 +706,12 @@ try {
         $("pair").hidden = true;
         for (const cell of cells) cell.textContent = "";
         if (!section.open) return;
+        if (!heights.hidden) {
+          if (!rows) refreshHeights();
+          const h = level.validity.valid ? level.valueAsNumber : NaN;
+          highlight?.(h);
+          choice.value = rows.some(r => r.height===h) ? String(h) : "";
+        }
         if (!level.validity.valid) {
           rulers.textContent = "Enter a height from 0 to " + level.max + " mm to one decimal place.";
           return;
@@ -841,7 +1021,7 @@ try {
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
-  window.__fold = { frames: F, setFrame, pause, initialSection, sectionRulers };
+  window.__fold = { frames: F, setFrame, pause, initialSection, sectionRulers, heightReadings };
   document.body.dataset.ready = "1";
 } catch (e) {
   $("error").textContent = "Could not show the fold-up: " + e.message;
