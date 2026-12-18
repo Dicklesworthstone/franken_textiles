@@ -82,6 +82,9 @@ async function directAlterations(browser, origin) {
         if (window.__holdAlter && e.data.type === "altered") {
           e.stopImmediatePropagation();window.__holdAlter=false;window.__heldAlter={worker:this,data:e.data};
         }
+        if (window.__holdTrial && e.data.type === "seamTrials") {
+          e.stopImmediatePropagation();window.__holdTrial=false;window.__heldTrial={worker:this,data:e.data};
+        }
       });}
       postMessage(message,...rest) {
         if (message.type === "run") window.__lastRoundRequest = typeof message.req === "string" ? JSON.parse(message.req) : message.req;
@@ -754,6 +757,7 @@ async function directAlterations(browser, origin) {
     assert.equal(await manual.isVisible("#resSeams"),true);
     assert.match(await walk(manual).textContent(),/A sleeve\.R\/cap_f ↔ B front\.R\/armhole \(reverse\)/);
     assert.match(await walk(manual).textContent(),/FAIL .*residual 0 mm.*ease is not where the notches say it is/);
+    assert.equal(await walk(manual).locator(".trySeam").count(),0,"truing cannot correct misplaced notches");
     const intervals=["start → notch 1 -26.6 mm","notch 1 → end +26.6 mm"];
     assert.deepEqual(await walk(manual).locator(".intervals span").allTextContents(),intervals);
     await walk(manual).locator("summary").click();
@@ -886,6 +890,43 @@ async function directAlterations(browser, origin) {
     assert.equal(await page.evaluate(() => Object.values(localStorage).some(text=>text.includes("source_sequence"))),false);
     await page.close();
     manual=await auditTab();
+    // Spec 01 M1. Both endpoints close the side seam. Only the hem preserves the armholes.
+    await manual.setViewportSize({width:390,height:844});
+    const longer=pattern.replace('"side_hem":[5,-10]','"side_hem":[5,-20]');
+    assert.notEqual(longer,pattern);
+    await round(manual,longer);
+    const unaltered=await savedZip(manual);
+    const trial=id=>manual.locator("#resSeams article").filter({has:manual.getByRole("button",{name:"Compare repairs for "+id,exact:true})});
+    const right=trial("side_R"),left=trial("side_L");
+    await left.locator(".trySeam").click();
+    await left.locator(".seamTrials").waitFor();
+    assert.match(await left.innerText(),/mirrored copy follows/);
+    assert.equal(await left.locator(".seamTrials button").count(),0);
+    await right.locator(".trySeam").click();
+    const proposed=right.locator(".seamTrials > div");
+    await proposed.first().waitFor();
+    assert.match(await proposed.first().innerText(),/walk ends here[\s\S]*back:side_hem \+10\.0 mm[\s\S]*Flat CONVERGED/);
+    assert.match(await proposed.last().innerText(),/walk starts here[\s\S]*Flat NOT_CONVERGED/);
+    assert.equal(await proposed.last().locator("li.FAIL").filter({hasText:/armhole_b_[RL] FAIL · 7\.2 mm/}).count(),2);
+    assert.ok(await manual.$eval("#resSeams",el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(unaltered.equals(await savedZip(manual)));
+    assert.equal(await manual.isVisible("#alterDownload"),false);
+    await proposed.first().locator("button").click();await settled(manual);
+    const m1=path.join(work,"m1.json"),repaired=path.join(work,"m1-repaired.json");
+    fs.writeFileSync(m1,longer,{flag:"wx"});
+    execFileSync(ftx,["alter","true-seam",m1,"--seam","side_R","--end","start","--out",repaired,"--json"]);
+    assert.ok((await bytes(manual,"#alterDownload")).equals(fs.readFileSync(repaired)));
+    assert.equal(await manual.locator(".trySeam").count(),0);
+    rechecks.push({op:"seam repair",source:fs.readFileSync(repaired,"utf8"),zip:await savedZip(manual)});
+    await manual.click("#undoAlter");await settled(manual);
+    assert.ok(unaltered.equals(await savedZip(manual)));
+    await manual.evaluate(()=>{window.__holdTrial=true;});
+    await right.locator(".trySeam").click();
+    await manual.waitForFunction(()=>!!window.__heldTrial);
+    await round(manual,pattern);
+    await manual.evaluate(()=>{const h=window.__heldTrial;h.worker.dispatchEvent(new MessageEvent("message",{data:h.data}));});
+    assert.equal(await manual.locator(".seamTrials, .trySeam").count(),0);
+    console.log("PASS endpoint previews preserve the cut, report neighboring failures, refuse mirrors and ignore superseded results");
     for(const {op,source,zip} of rechecks){
       await round(manual,source);
       assert.ok(zip.equals(await savedZip(manual)),op+": complete rechecked ZIP equals ordinary manual upload");

@@ -332,6 +332,20 @@ function displayFloorMm(viewer) {
   }
 }
 
+// Ordinary rounds and trial alterations must use the same measurement and body checks.
+function checkedRound(requestText, selection) {
+  const { today, created } = clock();
+  if (selection.draftOnBody !== true) return ftx.run(requestText, today, created);
+  if (!body || selection.body !== bodyRequest) throw Error("Load the current body model before using it for pattern dimensions or flat checks.");
+  const fit = selection.bodyFit;
+  if (fit != null && (typeof fit !== "string" || !fit.length || fit.length > 16 * 1024 * 1024)) {
+    throw Error("An accepted body-fit report must be nonempty JSON text of at most 16 MiB.");
+  }
+  if (fit != null && selection.bodyFitConsent !== true) throw Error("Associate the accepted fit with this wearer before using it.");
+  if (typeof ftx.run_on_selected_body !== "function") throw Error("Rebuild web/pkg via ./tools/build_web.sh to draft or check patterns on a fitted body.");
+  return ftx.run_on_selected_body(body, requestText, today, created, fit ?? undefined);
+}
+
 let dead = false; // set when the module traps: its memory and handles can no longer be trusted
 
 onmessage = async (ev) => {
@@ -390,19 +404,8 @@ onmessage = async (ev) => {
         rollRound = null;
         requestText = typeof msg.req === "string" ? msg.req : JSON.stringify(msg.req);
       }
-      const { today, created } = clock();
-      let round, result, identity;
-      if (msg.draftOnBody === true) {
-        if (!body || msg.body !== bodyRequest) throw Error("Load the current body model before using it for pattern dimensions or flat checks.");
-        if (msg.bodyFit != null && (typeof msg.bodyFit !== "string" || !msg.bodyFit.length || msg.bodyFit.length > 16 * 1024 * 1024)) {
-          throw Error("An accepted body-fit report must be nonempty JSON text of at most 16 MiB.");
-        }
-        if (msg.bodyFit != null && msg.bodyFitConsent !== true) throw Error("Associate the accepted fit with this wearer before using it.");
-        if (typeof ftx.run_on_selected_body !== "function") throw Error("Rebuild web/pkg via ./tools/build_web.sh to draft or check patterns on a fitted body.");
-        round = ftx.run_on_selected_body(body, requestText, today, created, msg.bodyFit ?? undefined);
-      } else {
-        round = ftx.run(requestText, today, created);
-      }
+      let result, identity;
+      const round = checkedRound(requestText, msg);
       try {
         const res = JSON.parse(round.page());
         const blobs = {};
@@ -502,6 +505,32 @@ onmessage = async (ev) => {
     }
     if (msg.type === "openStock") return await openStock(msg);
     if (msg.type === "planRoll") return postMessage(planRoll(msg));
+    if (msg.type === "trySeam") {
+      const current = alterationRound;
+      if (!current || current.request !== msg.round) throw Error("The seam source changed. Check the pattern again.");
+      if (typeof msg.seam !== "string" || current.targets.seams.filter(s => s.id === msg.seam).length !== 1) {
+        throw Error("Choose a uniquely named seam.");
+      }
+      // Evaluate both endpoints from the unchanged source. Keep no trial handles,
+      // exports or edits in the live round, even when only one endpoint succeeds.
+      const trials = ["start", "end"].map(end => {
+        try {
+          const op = JSON.stringify({op:"true-seam", seam:msg.seam, end});
+          const edit = JSON.parse(ftx.alter_pattern(current.pattern, op));
+          const request = `{"body":${msg.bodyText},"pattern":${edit.pattern_json},"fit_spec":${current.fit}${msg.options}}`;
+          const trial = checkedRound(request, msg);
+          try {
+            const {validation, basis, exports, errors} = JSON.parse(trial.page());
+            if (errors?.length || !validation) throw Error(errors?.join("\n") || "No flat checks returned.");
+            return {end, why:edit.why, validation, basis, exports};
+          } finally { trial.free(); }
+        } catch (e) {
+          if (e instanceof WebAssembly.RuntimeError) throw e;
+          return {end, refusal:String(e.message || e)};
+        }
+      });
+      return postMessage({type:"seamTrials", request:msg.request, trials});
+    }
     if (msg.type === "flatPreview") {
       if (!alterationRound || msg.round !== alterationRound.request) throw Error("The pattern changed; run a current round first.");
       if (typeof ftx.flat_preview_png !== "function") throw Error("Rebuild web/pkg via ./tools/build_web.sh to render labelled PNG previews.");

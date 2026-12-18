@@ -94,6 +94,11 @@ th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line
 .walk article { padding: .6rem 0; border-bottom: 1px solid var(--line); }
 .walk p { margin: .2rem 0; }
 .walk .ERROR { color: var(--bad); }
+.trySeam { margin-top: 6px; }
+.seamTrials { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap: 10px; }
+.seamTrials > div { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.seamTrials ul { font-size: 14px; padding-left: 1.1rem; margin: .4rem 0; }
+.seamTrials .FAIL { font-weight: 600; }
 </style>
 <style id="sewingStyle">
 .sewing { margin: .6rem auto; max-width: 34rem; font-size: 14px; }
@@ -756,6 +761,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let editedPattern = null, editedFit = null, editedBodyProgram = null, previousAlteration = null, editedUrl = null;
   const usesSelectedBody = () => $("draftFromBody").checked;
   let alterationBase = null, alterationRequest = 0, alterationBusy = false;
+  let trialInputs = null, pendingTrial = null;
   let alterationSource = null, alterationSourceTargets = null, alterationSourceRequest = 0, alterationSourceBusy = false;
   let flatPreviewRequest = 0, flatPreviewBusy = false, flatPreviewUrl = null;
   let rollRequest = 0;
@@ -849,7 +855,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     return Object.keys(o).length ? ',"export":' + JSON.stringify(o) : "";
   }
-  async function buildRequest() {
+  async function buildBodyText() {
     if(materialImportBusy || materialImportProblem) throw Error(materialImportProblem || "Wait for the checked garment sources to finish loading.");
     const m = bodyMode();
     const body = { mode: m };
@@ -893,17 +899,19 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
     }
     // Only page-authored fields are serialized. Original JSON sources retain their number semantics.
-    const bodyText = JSON.stringify(body).slice(0, -1) + (measurements === null ? "" : ',"measurements":' + measurements) + "}";
+    return JSON.stringify(body).slice(0, -1) + (measurements === null ? "" : ',"measurements":' + measurements) + "}";
+  }
+  async function buildRequest(bodyText, options) {
     if (program === "audit") {
       const pattern = editedPattern ?? await readJson(tracedPattern ? {files:[tracedPattern]} : $("patternFile"), "pattern.json");
       const fitText = editedFit ?? receivedMaterialFit ?? ($("fitFile").files.length ? await readJson($("fitFile"), "fit_spec.json") : null);
       const fit = fitText === null ? "" : ',"fit_spec":' + fitText;
-      return '{"body":' + bodyText + ',"pattern":' + pattern + fit + exportOptions() + '}';
+      return '{"body":' + bodyText + ',"pattern":' + pattern + fit + options + '}';
     }
     const style = $("style").value || "{}";
     try { JSON.parse(style); } catch (e) { throw new Error("style: not valid JSON (" + e.message + ")"); }
     store.set("style-" + program, $("style").value);
-    return '{"body":' + bodyText + ',"program":' + JSON.stringify(program) + ',"style":' + style + exportOptions() + '}';
+    return '{"body":' + bodyText + ',"program":' + JSON.stringify(program) + ',"style":' + style + options + '}';
   }
   function blobLink(bytes, name, label, mime, pool = urls) {
     const u = URL.createObjectURL(new Blob([bytes], { type: mime })); pool.push(u);
@@ -2913,6 +2921,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("rollLayout").hidden = $("rollNeedsMaterials").hidden = true;
     currentFlat = null; showFlat();
     cutRound = null;
+    trialInputs = pendingTrial = null;
     $("resSeams").replaceChildren();
     alterationRequest = ++nextRequest; alterationBusy = false;
     if (keepAlteration !== true) {
@@ -3005,6 +3014,91 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!alterationBase) return;
     invalidateRound(true, true);
     $("alterStatus").textContent = "Pending alteration: prior checks, exports and drape withdrawn. Apply it, or Draft and check to keep the working pattern.";
+  }
+  function seamTrialCard(trial, validation, i, round) {
+    const card = document.createElement("div");
+    const add = (tag, text, parent = card) => {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      parent.append(node);
+      return node;
+    };
+    const s = validation.seams[i], label = "B " + trial.end;
+    const walkStart = (trial.end === "start") !== cutRound.reverseB[i];
+    add("strong", "Move " + label + (walkStart ? " · walk starts here" : " · walk ends here"));
+    if (trial.refusal) { add("p", trial.refusal); return card; }
+    add("p", trial.why);
+    const v = trial.validation, after = v.seams?.[i];
+    if (after?.seam !== s.seam || after.a !== s.a || after.b !== s.b) {
+      add("p", "The checked seam could not be matched."); return card;
+    }
+    add("p", `Residual ${s.residual_mm} → ${after.residual_mm ?? "—"} mm · ${after.status}`);
+    if (after.message) add("p", after.message);
+    const flatOK = trial.basis.flat === "CONVERGED";
+    add("b", "Flat " + trial.basis.flat).className = flatOK ? "PASS" : "FAIL";
+    add("p", "Exports " + (trial.exports?.checks ?? "not run"));
+    for (const issue of trial.exports?.failures || []) add("p", issue);
+    const list = add("ul", "");
+    function compare(key, describe, pass = "PASS") {
+      const old = validation[key] || [], next = v[key] || [];
+      for (let j = 0; j < Math.max(old.length, next.length); ++j) {
+        const before = old[j] ? describe(old[j]) : "—", now = next[j] ? describe(next[j]) : "—";
+        if (before === now) continue;
+        const li = add("li", before + " → " + now, list);
+        if (next[j]?.status !== pass) li.className = "FAIL";
+      }
+    }
+    compare("seams", r => `${r.seam} ${r.status} · ${r.residual_mm ?? "—"} mm` +
+      (r.notch_segments_mm ? " · intervals " + r.notch_segments_mm.join(", ") : ""));
+    compare("truing", r => `${r.seam} ${r.end} · ${r.angle_sum_deg}° ${r.status}`);
+    compare("points", r => `${r.label || r.id} · ${r.finished_mm ?? "—"} mm · ease ${r.ease_mm ?? "—"} mm ${r.status}`, "IN_BAND");
+    if (v.status !== "BLOCKED" && after.status === "PASS" && trial.exports?.pass) {
+      const apply = add("button", "Apply " + label + (flatOK ? " and recheck" : " with issues and recheck"));
+      apply.type = "button";
+      apply.onclick = () => {
+        if (alterationBase?.request !== round || !trialInputs || dead) return;
+        $("alterOperation").value = "true-seam";
+        $("alterSeam").value = s.seam;
+        $("alterEnd").value = trial.end;
+        alterationControls();
+        $("alterApply").click();
+      };
+    }
+    return card;
+  }
+  function offerSeamTrials(validation) {
+    if (!trialInputs || !alterationBase || !validation?.seams) return;
+    const articles = $("resSeams").querySelectorAll("article");
+    const counts = new Map();
+    for (const {id} of alterationBase.targets.seams) counts.set(id, (counts.get(id) || 0) + 1);
+    validation.seams.forEach((s, i) => {
+      // Truing changes length, not notch spacing. The selector takes an unambiguous native id.
+      if (s.status !== "FAIL" || !Number.isFinite(s.residual_mm) || !s.residual_mm ||
+          !s.seam || counts.get(s.seam) !== 1) return;
+      const button = document.createElement("button"), panel = document.createElement("div");
+      button.type = "button"; button.className = "trySeam";
+      button.textContent = "Compare repairs for " + s.seam;
+      panel.setAttribute("aria-live", "polite");
+      articles[i].append(button, panel);
+      button.onclick = () => {
+        if (dead || pendingTrial || !trialInputs) return;
+        const request = ++nextRequest, round = alterationBase.request;
+        const buttons = $("resSeams").querySelectorAll(".trySeam");
+        for (const b of buttons) b.disabled = true;
+        panel.textContent = "Checking both ends of B against this cut…";
+        pendingTrial = { request, finish(msg) {
+          for (const b of buttons) b.disabled = false;
+          if (msg.type === "error") { panel.textContent = msg.message; return; }
+          const cards = document.createElement("div");
+          cards.className = "seamTrials";
+          panel.textContent = "Preview only. Moving a drafted vertex also moves its other edges and copies. " +
+            "B start and end follow its own edge order. A ratio band targets its midpoint.";
+          panel.append(cards);
+          for (const trial of msg.trials) cards.append(seamTrialCard(trial, validation, i, round));
+        }};
+        worker.postMessage({type:"trySeam", request, round, seam:s.seam, ...trialInputs});
+      };
+    });
   }
   function alterationOperation() {
     const op = $("alterOperation").value, piece = $("alterPiece").value;
@@ -3163,6 +3257,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   worker.onmessage = (ev) => {
     const msg = ev.data;
     if (dead) return;
+    if (msg.type === "seamTrials" || (msg.type === "error" && msg.op === "trySeam" && !msg.fatal)) {
+      if (pendingTrial?.request === msg.request) {
+        pendingTrial.finish(msg);
+        pendingTrial = null;
+      }
+      return;
+    }
     if (msg.type === "stockOpened" || (msg.type === "error" && msg.op === "openStock" && !msg.fatal)) {
       if (msg.request !== stockRead) return;
       stockReady = msg.type === "stockOpened";
@@ -3270,6 +3371,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         : "Using the export seam allowance of " + msg.rollAllowance + " mm.";
       $("rollNominal").textContent = msg.rollNominal == null ? "" : "The pattern lists a width of " + msg.rollNominal + " mm.";
       offerAlterations(msg.alterationSources, msg.request);
+      offerSeamTrials(msg.res.validation);
       // a new round's pattern: the last fold-up (its links revoked above) belongs to another one
       dropFold();
       // a validated, to-scale garment with fold-up placements can be draped once the body model is loaded
@@ -3765,7 +3867,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("results").classList.add("hidden"); $("errorBox").classList.add("hidden");
     status("Reading the inputs…");
     try {
-      const req = await buildRequest();
+      const bodyText = await buildBodyText(), options = exportOptions();
+      const req = await buildRequest(bodyText, options);
       if (request !== roundRequest || dead) return;
       const draftOnBody = usesSelectedBody();
       if (draftOnBody && (!bodyLoaded || !bodyFitReady)) {
@@ -3776,9 +3879,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
       status("Drafting, checking and exporting…");
       const sa = $("exSa").value === "" ? null : Number($("exSa").value);
-      worker.postMessage({ type: "run", request, req, sa, ...(draftOnBody ? {
+      const selection = draftOnBody ? {
         draftOnBody: true, body: bodyRequest, bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked
-      } : {}) });
+      } : {};
+      trialInputs = {bodyText, options, ...selection};
+      worker.postMessage({ type: "run", request, req, sa, ...selection });
     } catch (e) {
       if (request !== roundRequest || dead) return;
       $("go").disabled = false; showError(e.message); finished();

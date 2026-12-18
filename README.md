@@ -439,6 +439,15 @@ checked GarmentCode export. Use the printed notches for alignment. The drawings 
 pattern orientation without allowances, each scaled to its box. A seam omitted from the
 export (for example, a piece with `sim: false`) still has its written walk.
 
+When a named seam fails its length check, choose **Compare repairs** to try moving
+either end of side B. Start and end follow B’s own edge order, so on a reversed
+seam the walk starts at B’s end. Each trial checks the changed pattern against the
+same body and export settings. Look for new failures on adjacent seams, their mirrored
+copies and corners. A change at the underarm can fix the side seam and spoil the sleeve.
+The comparison leaves the current cut and its downloads intact. Choose **Apply** on
+one result to recheck that cut, or leave both alone. For a mirrored copy, true the
+drafted side. Check misplaced notches separately.
+
 To compare cuts **without a body model or a fold**, open the Pattern Workbench on localhost or
 HTTPS. After a scaled round, select **Keep this flat pattern to compare cuts** under **Finished
 measurements**. Alter the pattern or change a style dimension and check again. The table shows
