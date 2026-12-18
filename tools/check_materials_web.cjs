@@ -281,11 +281,40 @@ const server = http.createServer((req, res) => {
         assert.deepEqual(heat.result.initial_condition.instance_temperature_c,range);assert.equal(heat.result.model.columns.length,1);
       }
       assert.equal(await page.getByText('baseline: resolved initial dry sheet temperatures',{exact:true}).isVisible(),true);
+      assert.equal(Object.hasOwn(mapped.scenario.motion,'max_cloth_turn_deg'),false);
+      await page.fill('#guidedMotionTurn','0.05');
+      assert.equal(await page.locator('a[download="scenario-request.json"]').count(),0);
+      const fine=await verify('browser-turn');
+      assert.equal(fine.scenario.motion.max_cloth_turn_deg,0.05);
+      for(const row of fine.report.simulations) {
+        const result=row.evaluation.result.motion.result;
+        const control=mapped.report.simulations.find(other=>other.key===row.key).evaluation.result.motion.result;
+        assert.equal(result.max_cloth_turn_deg,0.05);
+        assert.notEqual(result.path_sha256,control.path_sha256);
+        assert.ok(result.samples.length>control.samples.length && result.trials>result.samples.length);
+        assert.equal(result.samples.at(-1).time_s,control.samples.at(-1).time_s);
+      }
+      assert.ok(await page.getByText(/baseline used a cloth turn limit of 0.05°/).isVisible());
+      const inspector=page.locator('details').filter({has:page.getByText('baseline: inspect retained motion samples',{exact:true})}).last();
+      await inspector.locator('summary').first().click();
+      await inspector.getByRole('button',{name:'Find largest cloth turn'}).click();
+      assert.match(await inspector.innerText(),/largest turn between recorded states was .*°.*orange triangle/);
+      assert.ok(Number(await inspector.locator('input[type=range]').inputValue())>0);
+      await page.fill('#guidedMotionTurn','0.01');
+      const limited=await verify('browser-turn-budget');
+      for(const row of limited.report.simulations) {
+        const motion=row.evaluation.result.motion;
+        assert.equal(motion.status,'refused');assert.equal(motion.refusal.code,'budget_exceeded');
+        assert.ok(motion.result==null);
+      }
+      await page.fill('#guidedMotionTurn','');
       await page.setViewportSize({width:390,height:844});await page.selectOption('#scenarioMode','guided_matrix');
       for(const [name,temperature] of [['cold shell',5],['warmer shell',10]]) {
+        await page.fill('#guidedMotionTurn',temperature===5?'30':'');
         await override('band',temperature);await page.fill('#guidedScenarioCaseName',name);await page.click('#addScenarioCase');
       }
       const named=await verify('browser-named',true);
+      assert.deepEqual(named.scenario.cases.map(item=>item.scenario.motion.max_cloth_turn_deg),[30,undefined]);
       assert.deepEqual(named.scenario.cases.map(item=>item.scenario.motion.transient_surface.initial_instance_temperatures_c),[{band:5,upper:30},{band:10,upper:30}]);
       for(const [index,item] of named.report.cases.entries())for(const row of item.simulations)
         assert.deepEqual(row.evaluation.result.motion.result.transient_surface.result.initial_condition.instance_temperature_c,[index===0?5:10,30]);
@@ -304,7 +333,7 @@ const server = http.createServer((req, res) => {
       }
       assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.ok(methods.every(method=>method==='GET'));
       assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
-      console.log('PASS: dry instance temperatures match five complete native/browser reports, exact sources, shared-material ownership, explicit/unused fallback, immutable mobile named cases and independent motion after unknown-owner/domain refusals. Synthetic numerical evidence only. Artifacts:',work);
+      console.log('PASS: seven complete native/browser reports cover dry instance temperatures, cloth turn refinement, recorded turns, trial refusal and frozen mobile cases. Synthetic numerical evidence only. Artifacts:',work);
       return;
     }
     if (guidedScenarioProof) {

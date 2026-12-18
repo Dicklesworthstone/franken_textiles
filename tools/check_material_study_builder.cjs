@@ -1015,6 +1015,27 @@ test('guided fractional-Zener lowering builds exact requests with optional repla
   ]) assert.throws(()=>build(bad));
 });
 
+test('cloth turn belongs to a whole motion and original request tokens survive named cases', async () => {
+  const {buildMaterialMotionRequest:motion,buildMaterialScenarioRequest:single,buildMaterialScenarioMatrixRequest:matrix}=await modulePromise;
+  const state=motionState(),scenario={...scenarioState(),maxVertexFrames:32000000,maxMotionTrials:128};
+  assert.equal(Object.hasOwn(JSON.parse(motion(state)),'max_cloth_turn_deg'),false);
+  for(const max_cloth_turn_deg of [undefined,null,false,0,-1,Number.MIN_VALUE,90,91,Infinity,NaN,'30',[],{}]) {
+    const input={...state,max_cloth_turn_deg};
+    assert.throws(()=>motion(input),/max_cloth_turn_deg/);
+    if(max_cloth_turn_deg!==undefined)
+      assert.throws(()=>single({...scenario,motion:JSON.stringify({schema:'ftx-drape-motion/1',...input})}),/max_cloth_turn_deg/);
+  }
+  assert.throws(()=>motion({...state,keyframes:[{...state.keyframes[0],max_cloth_turn_deg:20}]}));
+  const source=motion({...state,max_cloth_turn_deg:30,carry_radius_m:0.02})
+    .replace('"max_cloth_turn_deg":30','"max_cloth_turn_deg":3.000e1');
+  assert.ok(source.includes('3.000e1'));
+  const saved=single({...scenario,motion:source});
+  const other=single({...scenario,motion:{...state,max_cloth_turn_deg:15}});
+  const cases=matrix({maxEvaluations:2,cases:[{key:'file',scenario:saved},{key:'form',scenario:other}]});
+  assert.ok(cases.includes(source));
+  assert.deepEqual(JSON.parse(cases).cases.map(c=>c.scenario.motion.max_cloth_turn_deg),[30,15]);
+});
+
 test('motion carry retains the whole-trajectory policy with wind sampling and independently frozen cases', async () => {
   const {buildMaterialMotionRequest:motion,buildMaterialScenarioRequest:single,buildMaterialScenarioMatrixRequest:matrix}=await modulePromise;
   const ordinary=motionState(),legacy=motion(ordinary);

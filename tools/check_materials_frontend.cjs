@@ -15032,9 +15032,33 @@ test('motion inspector selects exact adaptive states at one physical scale, incl
     const last = plain(canvases.map(c => c.paint[0]));
     assert.deepEqual(last, includeInitial ? [['move',303,256.5],['move',210,256.5]] : [['move',272,272],['move',210,272]]);
     assert.equal(canvases[0].paint[1][1] - canvases[0].paint[0][1], includeInitial ? 93 : 124);
+    descendants(inspector).find(n => n.textContent === 'Find largest cloth turn').onclick();
+    assert.match(visibleText(inspector), /No cloth triangle turned/);
     inspector.handlers.toggle(); assert.equal(descendants(inspector).filter(n => n.tag === 'canvas').length, 2);
     p.e.scenarioRequest.handlers.change(); assert.equal(s.hidden, true);
     assert.equal(descendants(s).filter(n => n.tag === 'canvas').length, 0);
+  }
+});
+
+test('motion inspection jumps to a recorded turn and declines incomplete normals', async () => {
+  for (const degenerate of [false,true]) {
+    const p=await pageModule();await p.load();scenarioInputs(p);await p.e.scenario.onclick();
+    const report=scenarioReport();report.scenario.scenario={motion:{}};
+    const sample=(time_s,tip)=>({time_s,body_positions_m:[[0,0,0],[1,0,0],[0,1,0]],
+      positions_m:[[0,0,0],[1,0,0],[0,1,0],tip]});
+    const motion={keyframes:[],triangles:[[0,1,2],[0,1,3]],body_triangles:[[0,1,2]],
+      samples:[sample(0.001,[0,1,0]),sample(0.003,degenerate?[0,0,0]:[0,0,1]),sample(0.004,[0,1,1])]};
+    report.simulations.find(r=>r.key==='A').evaluation.result.motion=outcome(motion);p.emit(report);
+    const view=descendants(section(p,'Fresh drape and heat alternatives')).find(n=>n.tag==='details'&&n.children[0].textContent.includes('inspect retained motion samples'));
+    view.open=true;view.handlers.toggle();
+    descendants(view).find(n=>n.textContent==='Find largest cloth turn').onclick();
+    const slider=descendants(view).find(n=>n.tag==='input');
+    assert.equal(slider.value,degenerate?'0':'1');
+    if(degenerate)assert.match(visibleText(view),/no usable normal/);
+    else {
+      assert.match(visibleText(view),/90° from 0.001 to 0.003 s.*index 1/);
+      assert.match(visibleText(view),/Accepted step 2 of 3/);
+    }
   }
 });
 
@@ -25338,6 +25362,22 @@ test('guided root rotation named cases keep independent snapshots after later po
   assert.equal(worker.dead,false);
   p.emit(scenarioReport());await p.e.scenario.onclick();
   assert.equal(p.current().messages.at(-1).scenarioRequest,sent.scenarioRequest);
+});
+
+test('guided turn bounds reject malformed input, withdraw stale motion and reset on load',async()=>{
+  const {p}=await guidedScenarioSetup();guidedMotionControls(p);await addGuidedMotion(p,0.002,35);
+  const turn=p.e.guidedMotionTurn,before=p.current().messages.length;
+  for(const angle of ['0','90','-1','Infinity']) {
+    turn.value=angle;turn.handlers.input();await p.e.scenario.onclick();
+    assert.equal(p.current().messages.length,before);assert.match(p.e.error.textContent,/turn/i);
+  }
+  turn.value='30';turn.handlers.input();await p.e.scenario.onclick();
+  const worker=p.current(),sent=worker.messages.at(-1);
+  assert.equal(JSON.parse(sent.scenarioRequest).motion.max_cloth_turn_deg,30);
+  turn.value='';turn.handlers.input();assert.equal(worker.dead,true);p.ready();
+  await p.e.scenario.onclick();
+  assert.equal(Object.hasOwn(JSON.parse(p.current().messages.at(-1).scenarioRequest).motion,'max_cloth_turn_deg'),false);
+  p.emit(scenarioReport());turn.value='15';await p.load();assert.equal(turn.value,'');
 });
 
 test('guided carry starts convert explicit millimetres and display only the retained native policy',async()=>{

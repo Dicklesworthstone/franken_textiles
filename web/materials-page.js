@@ -2139,6 +2139,31 @@ function transientHeatComparison(parent, key, result, dependency, policy) {
     "Geometry uses accepted motion samples; smaller thermal substeps do not refine the body motion. Small energy residuals are not empirical accuracy.";
   parent.append(note);
 }
+// Compare recorded endpoints only. The solver separately checks the continuous
+// normal along each chord, which can turn farther than its endpoint suggests.
+function largestRecordedTurn(samples, triangles) {
+  let best = null;
+  for (const [face, [a, b, c]] of triangles.entries()) {
+    let previous;
+    for (const [index, sample] of samples.entries()) {
+      const points = sample.positions_m, p = points[a], q = points[b], r = points[c];
+      const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2];
+      const vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+      const length = Math.hypot(x, y, z);
+      if (!Number.isFinite(length) || length === 0) return null;
+      const normal = [x / length, y / length, z / length];
+      if (previous) {
+        const [x0, y0, z0] = previous, [x1, y1, z1] = normal;
+        const sine = Math.hypot(y0 * z1 - z0 * y1, z0 * x1 - x0 * z1, x0 * y1 - y0 * x1);
+        const angle = Math.atan2(sine, x0 * x1 + y0 * y1 + z0 * z1);
+        if (!best || angle > best.angle) best = { angle, face, index };
+      }
+      previous = normal;
+    }
+  }
+  return best;
+}
 function motionSamples(parent, key, motion) {
   const d = document.createElement("details"), title = document.createElement("summary");
   title.textContent = `${key}: inspect retained motion samples`; d.append(title); parent.append(d);
@@ -2187,6 +2212,7 @@ function motionSamples(parent, key, motion) {
       label.textContent = "Retained sample"; slider.type = "range"; slider.min = "0"; slider.max = String(samples.length - 1);
       slider.step = "1"; slider.value = "0"; slider.ariaLabel = `${key}: retained motion sample`; label.append(slider);
       const views = document.createElement("div"); views.className = "motion-views";
+      let peak;
       const contexts = ["Front · X / Z", "Side · Y / Z"].map(name => {
         const figure = document.createElement("figure"), caption = document.createElement("figcaption"), canvas = document.createElement("canvas");
         caption.textContent = name; canvas.width = 420; canvas.height = 420;
@@ -2207,21 +2233,45 @@ function motionSamples(parent, key, motion) {
         }
         for (const [axis, ctx] of contexts.entries()) {
           ctx.clearRect(0, 0, 420, 420);
-          for (const [i, track] of tracks.entries()) {
-            ctx.strokeStyle = i === 0 ? "#a0adb2" : "#145b68"; ctx.lineWidth = i === 0 ? 0.5 : 1;
+          function draw(points, triangles, color, width) {
+            ctx.strokeStyle = color; ctx.lineWidth = width;
             ctx.beginPath();
-            for (const triangle of topology[i]) {
+            for (const triangle of triangles) {
               for (const [j, vertex] of triangle.entries()) {
-                const p = sample[track][vertex], x = 210 + (p[axis] - center[axis]) * scale, y = 210 - (p[2] - center[2]) * scale;
+                const p = points[vertex], x = 210 + (p[axis] - center[axis]) * scale, y = 210 - (p[2] - center[2]) * scale;
                 if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
               }
               ctx.closePath();
             }
             ctx.stroke();
           }
+          draw(sample.body_positions_m, topology[0], "#a0adb2", 0.5);
+          draw(sample.positions_m, topology[1], "#145b68", 1);
+          if (peak?.angle > 0) draw(sample.positions_m, [topology[1][peak.face]], "#c34818", 3);
         }
       }
-      slider.addEventListener("input", render); d.append(note, label, stamp, views); render();
+      d.append(note);
+      if (samples.length > 1) {
+        const find = document.createElement("button"), summary = document.createElement("p");
+        find.type = "button"; find.textContent = "Find largest cloth turn";
+        summary.role = "status";
+        find.onclick = () => {
+          peak ??= largestRecordedTurn(samples, topology[1]);
+          if (!peak || !peak.angle) {
+            summary.textContent = peak ? "No cloth triangle turned between recorded states." :
+              "Cannot compare turns because a cloth triangle has no usable normal.";
+            find.disabled = true;
+            return;
+          }
+          const start = samples[peak.index - 1].time_s, end = samples[peak.index].time_s;
+          summary.textContent = `The largest turn between recorded states was ${Number((peak.angle * 180 / Math.PI).toPrecision(5))}° ` +
+            `from ${start} to ${end} s. The orange triangle has index ${peak.face} in the report (counting from zero). ` +
+            "The cloth may turn farther within a step.";
+          slider.value = String(peak.index); render();
+        };
+        d.append(find, summary);
+      }
+      slider.addEventListener("input", render); d.append(label, stamp, views); render();
     } catch (e) {
       const message = document.createElement("p"); message.textContent = e.message; d.append(message);
     }
@@ -2591,6 +2641,12 @@ function motionComparison(op, parent, rows, simulations, requested, filePrefix =
     transientHeatComparison(parent, row.key, result, initial?.motion || evaluation, requested);
     motionVaporComparison(op, parent, row.key, index, result, initial?.motion || evaluation, requested, filePrefix);
     if (!result) continue;
+    if (Object.hasOwn(result, "max_cloth_turn_deg")) {
+      const info = document.createElement("p");
+      info.textContent = `${row.key} used a cloth turn limit of ${metric(result.max_cloth_turn_deg)}° per accepted substep. ` +
+        "The limit applies to each triangle throughout the step.";
+      parent.append(info);
+    }
     if (Object.hasOwn(result, "carry_radius_m")) {
       const info = document.createElement("p");
       info.textContent = `${row.key}: carried Newton start within ${metric(typeof result.carry_radius_m === "number" ? result.carry_radius_m * 1000 : null)} mm of the body. ` +
@@ -2701,6 +2757,7 @@ function motionComparison(op, parent, rows, simulations, requested, filePrefix =
       retained_vertex_samples: result.retained_vertex_samples, pairs_tested: result.pairs_tested,
       membrane_history: result.membrane_history, bending_history: result.bending_history,
       membrane_plasticity_history: result.membrane_plasticity_history,
+      ...(Object.hasOwn(result, "max_cloth_turn_deg") ? { max_cloth_turn_deg: result.max_cloth_turn_deg } : {}),
       ...(Object.hasOwn(result, "carry_radius_m") ? { carry_radius_m: result.carry_radius_m } : {}),
       ...(Array.isArray(result.air_velocity_schedule_m_s) ? { air_velocity_schedule_m_s: result.air_velocity_schedule_m_s } : {}),
       endpoints: result.keyframes.map(e => ({ time_s: e.time_s, positions_sha256: e.positions_sha256,
@@ -8726,6 +8783,11 @@ function guidedMotionInput(keyframes = guidedMotionKeyframes, includeHeat = true
     max_pairs: number("guidedMotionPairs", "collision candidate allowance"),
     max_sample_vertices: number("guidedMotionVertices", "retained motion vertex allowance"),
   };
+  const turn = $("guidedMotionTurn");
+  // A number input can report empty text for an incomplete exponent.
+  if (turn.validity?.badInput || turn.value.trim()) {
+    motion.max_cloth_turn_deg = number("guidedMotionTurn", "cloth turn limit in degrees");
+  }
   if ($("guidedMotionCarry").checked) {
     motion.carry_radius_m = number("guidedMotionCarryRadiusMm", "carry radius in millimetres") * 1e-3;
   }
@@ -9315,6 +9377,7 @@ function showGuidedScenarioDrafts() {
       (value.options.start_self_repulsion ? `start self-repulsion (${value.options.start_self_repulsion.min_separation_m * 1e3} mm${value.options.start_self_repulsion.max_candidate_checks !== undefined ? `, max ${value.options.start_self_repulsion.max_candidate_checks} checks` : ""}); ` : "") +
       `${value.max_vertex_frames} vertex-frames; ${value.surface ? "retained sheet heat" : "no sheet heat"}; ` +
       (value.motion ? `${value.motion.keyframes.length} motion endpoints, ${value.max_motion_trials} motion attempts; ` : "static pose; ") +
+      (value.motion?.max_cloth_turn_deg != null ? `cloth turn limit ${value.motion.max_cloth_turn_deg}° per substep · ` : "") +
       (value.motion?.carry_radius_m != null ? `carried Newton start within ${value.motion.carry_radius_m * 1000} mm; ` : "") +
       (value.motion?.source_pose_sampling ? `source body poses at most ${value.motion.source_pose_sampling.max_step_s} s apart, ` +
         `${value.motion.source_pose_sampling.max_segments} source segments allowed; ` : "") +
@@ -10153,7 +10216,7 @@ for (const domain of ["Heat", "Coverage"]) {
     if (suffix && !guidedMotionHeating.some(([id]) => id === suffix)) $(prefix + suffix).addEventListener("input", changed);
   }
 }
-for (const id of ["guidedMotionStep", "guidedMotionTrials", "guidedMotionPairs", "guidedMotionVertices", "guidedScenarioMotionTrials"]) {
+for (const id of ["guidedMotionStep", "guidedMotionTurn", "guidedMotionTrials", "guidedMotionPairs", "guidedMotionVertices", "guidedScenarioMotionTrials"]) {
   const changed = () => {
     if (guidedMotionMode() === "form" || (guidedMotionMode() === "file" && id === "guidedScenarioMotionTrials")) changedGuidedMotionDraft();
     else controls();
@@ -10752,6 +10815,7 @@ function resetGuidedScenarios() {
   guidedScenarioDrafts.length = 0; guidedScenarioDraftSource = {};
   $("guidedScenarioCaseName").value = ""; showGuidedScenarioDrafts();
   guidedMotionKeyframes.length = 0; $("guidedScenarioMotion").checked = false; $("guidedMotionSource").value = "form";
+  $("guidedMotionTurn").value = "";
   $("guidedMotionCarry").checked = false; $("guidedMotionCarryRadiusMm").value = "";
   $("guidedMotionPoseSampling").checked = false;
   $("guidedMotionWind").checked = false;

@@ -303,6 +303,28 @@ workbench saves these vectors with Add or Replace and retains them in frozen nam
 See [changing wind during motion](motion-wind.md) for complete JSON, boundary receipts and
 rollback semantics. Thermal convection remains independently qualified.
 
+### Resolving fast folds
+
+In guided motion, **Maximum cloth turn per substep** limits how far a cloth
+triangle's normal may turn from its starting direction during one accepted
+step. Leave it blank to omit the limit. In an original `ftx-drape-motion/1`
+file, put `"max_cloth_turn_deg": 30` alongside `max_step_s`, for example.
+The angle must be greater than 0° and less than 90°.
+
+The solver checks the entire linear path within a step. If it cannot establish
+the bound, it retries a shorter step on the same body path. Retries consume
+the existing trial budget and extra samples consume the retention budget.
+Compare accepted and attempted steps in the motion results. Each saved case
+keeps its own limit. A comparison that depends on motion excludes a result with
+a missing, altered or unrequested limit. Independent static comparisons remain
+available. A smaller angle alone cannot establish convergence or fit.
+
+Open **Inspect retained motion samples** and choose **Find largest cloth turn**
+to jump to the end of the interval with the greatest change in a triangle's
+normal. Scrub back one sample to compare the two positions. The viewer tracks
+that triangle in orange. This comparison only uses adjacent recorded states.
+It cannot bound the motion between them or recover an absent initial state.
+
 ### Starting nearby cloth with a moving body
 
 Optional `motion.carry_radius_m` lets ordinary native and browser studies use the same

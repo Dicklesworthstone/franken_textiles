@@ -2494,10 +2494,14 @@ Times must increase by at least 0.000000001 s and end within 60 s. An unchanged 
 Disabling motion keeps this draft for return. Saving a named case freezes its own movement and work limits.</p>
 <div class="study-fields">
 <label>Maximum accepted substep (s) <input id="guidedMotionStep" type="number" min="0.000000001" max="1" step="any" value="0.041666666666666664"></label>
+<label>Maximum cloth turn per substep (°) <input id="guidedMotionTurn" type="number" min="0" max="90" step="any" placeholder="Optional" aria-describedby="guidedMotionTurnHint"></label>
 <label>Attempted substeps per trajectory <input id="guidedMotionTrials" type="number" min="1" max="512" step="1" value="128"></label>
 <label>Collision candidate pairs per query <input id="guidedMotionPairs" type="number" min="1" max="1000000" step="1" value="100000"></label>
 <label>Retained body/cloth vertex allowance <input id="guidedMotionVertices" type="number" min="1" max="2000000" step="1" value="500000"></label>
 </div>
+<p id="guidedMotionTurnHint" class="note">For fast folds, enter an angle greater than 0° and less than 90°.
+The solver retries a shorter step if a cloth triangle could turn farther. Retries count toward the attempt limit.
+Leave blank to use the usual time and contact checks.</p>
 <fieldset><legend>Starting guess for moving cloth</legend>
 <label><input id="guidedMotionCarry" type="checkbox"> Start each motion solve with nearby cloth carried along by the body</label>
 <div id="guidedMotionCarryControls" class="study-fields" hidden>
