@@ -476,6 +476,12 @@ copies count separately. Extra settling can give the two runs different end time
 case the page withholds the position comparison. Check each run's drape gates separately.
 This tests sensitivity to one solver setting. It cannot establish static equilibrium or fit.
 
+When a shift is detected and the viewer has a body height reference, choose **Inspect both
+folds in 3D**. The section opens at the height of the most displaced vertex in the tighter
+fold, rounded to 0.1 mm. The pink line traces the original. Switch between garments from
+the same camera or save the pair to inspect offline. The section shows the whole slice.
+The maximum displacement can include movement along the surface and across the slice.
+
 To compare drapes, fold a single-material garment and select
 **Keep this fold to compare cuts**. Change the cut, run the checks and fold again. Keep the same
 fit contract, simulated pieces and seams, measurements, body, pose, material and fold settings.

@@ -601,6 +601,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <button type="button" id="tightenFold">Recheck with 10× tighter Newton tolerance</button>
         <p id="quietStatus" role="status"></p>
         <p id="quietFiles"></p>
+        <details id="quietPair" hidden>
+          <summary></summary>
+          <p id="quietHint" role="status"></p>
+          <iframe id="quietView" title="Tighter drape and original at the same height"
+            style="width:100%;height:560px;border:1px solid var(--line);border-radius:8px"></iframe>
+        </details>
       </details>
       <div id="heldDownloads"></div>
       <p id="pairView" hidden>
@@ -2324,11 +2330,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   let foldInput, firstWindow, rechecking = false;
   const quietUrls = [];
+  function unloadQuietPair() {
+    $("quietView").onload = null;
+    $("quietView").removeAttribute("src");
+    $("quietHint").textContent = "";
+  }
   function clearQuietCheck() {
     foldInput = firstWindow = null;
     rechecking = false;
     $("quietCheck").hidden = true;
     $("quietCheck").open = false;
+    $("quietPair").hidden = true;
+    $("quietPair").open = false;
+    $("quietPair").ontoggle = null;
+    unloadQuietPair();
     for (const id of ["quietNumbers", "quietFiles", "quietStatus"]) $(id).replaceChildren();
     for (const url of quietUrls.splice(0)) URL.revokeObjectURL(url);
   }
@@ -2385,14 +2400,32 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!a || !b || a.body.vertices !== b.body.vertices || a.body.triangles !== b.body.triangles ||
         a.triangles !== b.triangles || a.points.byteLength !== b.points.byteLength) return null;
     const diff = i => 1000 * (b.points.getFloat32(i,true) - a.points.getFloat32(i,true));
-    let max = 0, sum = 0;
+    let max = 0, sum = 0, z;
     for (let i = 0; i < a.points.byteLength; i += 12) {
       const mm = Math.hypot(diff(i), diff(i+4), diff(i+8));
       if (!Number.isFinite(mm)) return null;
-      max = Math.max(max, mm);
+      if (mm > max) {
+        max = mm;
+        z = b.points.getFloat32(i+8,true);
+      }
       sum += mm*mm;
     }
-    return `Final cloth displacement between runs · maximum ${max.toPrecision(4)} mm · RMS ${Math.sqrt(sum/(a.points.byteLength/12)).toPrecision(4)} mm across recorded vertices, including seam copies.`;
+    return { z, text: `Final cloth displacement between runs · maximum ${max.toPrecision(4)} mm · RMS ${Math.sqrt(sum/(a.points.byteLength/12)).toPrecision(4)} mm across recorded vertices, including seam copies.` };
+  }
+  function offerQuietPair(z, floorMm) {
+    if (!activeFiles.supportsComparison || !Number.isFinite(z) || !Number.isFinite(floorMm)) return;
+    const level = (1000 * z - floorMm).toFixed(1);
+    if (!(Number(level) > 0)) return;
+    const pair = $("quietPair"), hint = $("quietHint");
+    const src = $("quietFiles").querySelector('a[download$="fold_viewer.html"]').href + "#level-mm=" + level;
+    pair.hidden = false;
+    pair.querySelector("summary").textContent = "Inspect both folds in 3D near the largest shift · " + level + " mm above the body base";
+    pair.ontoggle = () => {
+      if (!pair.open) return unloadQuietPair();
+      hint.textContent = "Opening the tighter fold…";
+      openSectionPair($("quietView"), src, activeFiles.viewer, hint,
+        "Current is the tighter run. Pink traces the original. Switch garments to keep the camera fixed or save the comparison offline.", Number(level));
+    };
   }
   $("tightenFold").onclick = () => {
     if (!firstWindow || !foldInput || $("tightenFold").disabled || $("tightenFold").hidden) return;
@@ -2426,7 +2459,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       showWindows(firstWindow, next);
       label.textContent = !sameTime
         ? "The runs stopped at different gravity times. Final positions are not compared."
-        : change || "No matching physical body and cloth recording for a position comparison.";
+        : change?.text || "No matching physical body and cloth recording for a position comparison.";
       label.append(" This checks sensitivity to one setting. It cannot establish equilibrium or fit.");
       const prefix = (displayedReference ? "reference-" : "") + "tighter-";
       $("quietFiles").innerHTML = [
@@ -2434,6 +2467,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         blobLink(msg.settingsText, prefix + "fold-settings.json", "Settings", "application/json", quietUrls),
         blobLink(msg.viewer, prefix + "fold_viewer.html", "Tighter viewer", "text/html", quietUrls)
       ].join(" · ");
+      if (change) offerQuietPair(change.z, msg.floorMm);
       $("tightenFold").hidden = true;
     } catch (error) {
       if (request === foldRequest) label.textContent = "Could not compare the folds. " + error.message;
@@ -2590,26 +2624,31 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       return;
     }
     hint.textContent = "Opening the current cut…";
+    openSectionPair(frame, src, reference.viewer, hint,
+      "Current minus reference. Switch garments in the viewer to keep the same camera.");
+  };
+  function openSectionPair(frame, src, file, hint, explanation, level) {
     frame.onload = () => {
       const doc = frame.contentDocument;
-      if (!comparisonUrl || doc?.URL !== src) return;
+      if (frame.src !== src || doc?.URL !== src) return;
       frame.onload = null;
       const input = doc.getElementById("referenceFile"), section = doc.getElementById("section");
-      if (!input || !section || section.hidden || !doc.defaultView.__fold) {
+      if (!input || !section || section.hidden || !doc.defaultView.__fold ||
+          (level !== undefined && doc.defaultView.__fold.initialSection?.height !== level)) {
         hint.textContent = "No comparable physical cross-section. Check the individual recordings.";
         return;
       }
       // Use exactly the viewer's local file reader, including body/pose,
       // geometry and size checks. Never execute a reference as a document.
       const transfer = new DataTransfer();
-      transfer.items.add(reference.viewer);
+      transfer.items.add(file);
       input.files = transfer.files;
       section.open = true;
       input.dispatchEvent(new Event("change"));
-      hint.textContent = "Current minus reference. Switch garments in the viewer to keep the same camera.";
+      hint.textContent = explanation;
     };
     frame.src = src;
-  };
+  }
   function forgetFoldReference() {
     referenceCut = null;
     if (displayedReference) {

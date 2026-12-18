@@ -1868,6 +1868,18 @@ async function offlineViewer(browser, file) {
           const result = await page.textContent("#quietStatus");
           check(a.length === b.length && result.includes(`maximum ${Math.max(...mm).toPrecision(4)} mm · RMS ${rms.toPrecision(4)} mm`),
             "final cloth comparison agrees with both independent native meshes");
+          const level = (1000 * b[mm.indexOf(Math.max(...mm))][2] - floor).toFixed(1);
+          const slice = page.frameLocator("#quietView");
+          check(await page.getAttribute("#quietView", "src") === null, "the second 3D view loads only on demand");
+          await page.click("#quietPair summary");
+          await slice.locator("#comparison").waitFor({timeout:60000});
+          check(await slice.locator("#level").inputValue() === level && await slice.locator("#savePair").isEnabled(),
+            "the paired section opens at the height of the most displaced vertex in the tighter native mesh");
+          await slice.locator("#showReference").check();
+          check(/Reference/.test(await slice.locator("#phase").textContent()), "the original can be inspected at the same plane");
+          await page.click("#quietPair summary");
+          await page.waitForFunction(() => !document.getElementById("quietView").hasAttribute("src"));
+          check(await page.getAttribute("#foldView","src") === firstSrc, "closing the section keeps the original viewer");
           const quietRows = await page.locator("#quietNumbers tr").evaluateAll(rows =>
             Object.fromEntries(rows.map(row => [row.cells[0].textContent, [...row.cells].slice(1).map(c => c.textContent)])));
           const fmt = x => String(Number(x.toPrecision(5)));
@@ -1925,7 +1937,8 @@ async function offlineViewer(browser, file) {
           await page.click("#keepCut");
           check(await page.isVisible("#cutReference"), "the reference stays local while the cut is edited");
           await page.locator("#twoStart").check();
-          check(await page.isHidden("#quietCheck") && await page.locator("#quietFiles a").count() === 0,
+          check(await page.isHidden("#quietCheck") && await page.locator("#quietFiles a").count() === 0
+            && await page.getAttribute("#quietView","src") === null,
             "editing the sewing policy withdraws the tighter comparison and files");
           check((await page.textContent("#foldSummary")) === "" && (await page.locator("#foldSummary a").count()) === 0,
             "two-path policy edits withdraw the prior single-path evidence");
