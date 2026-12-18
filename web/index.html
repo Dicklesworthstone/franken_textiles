@@ -105,15 +105,16 @@ details > summary { cursor: pointer; color: var(--accent); margin: 4px 0; }
 #status { min-height: 1.5em; }
 #traceImportNote, #flatReference, #flatComparison, #cutComparison, #compareSavedStatus, #openRoundStatus, #resPoints { overflow-wrap: anywhere; }
 @media (max-width: 680px) {
-  :is(.cut-diff,#resPoints), :is(.cut-diff,#resPoints) tbody { display: block; }
-  :is(.cut-diff,#resPoints) tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .cut-diff tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.cut-diff,#resPoints,#quietNumbers table), :is(.cut-diff,#resPoints,#quietNumbers table) tbody { display: block; }
+  :is(.cut-diff,#resPoints,#quietNumbers) tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.cut-diff,#quietNumbers) tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #resPoints tr { display: grid; grid-template-columns: 1fr 1.2fr 1fr 1.6fr; }
   #resPoints td:last-child { grid-column: 1 / -1; font-weight: 600; }
-  #resPoints td[data-column]::before { content: attr(data-column); }
-  :is(.cut-diff,#resPoints) th[scope=row] { grid-column: 1 / -1; background: var(--bg); margin-top: .65em; }
-  :is(.cut-diff,#resPoints) td { font-size: .875rem; }
-  :is(.cut-diff,#resPoints) td::before { color: var(--mut); font-weight: 500; display: block; font-size: .8rem; }
+  #quietNumbers td:only-of-type { grid-column: 1 / -1; }
+  :is(#resPoints,#quietNumbers) td[data-column]::before { content: attr(data-column); }
+  :is(.cut-diff,#resPoints,#quietNumbers) th[scope=row] { grid-column: 1 / -1; background: var(--bg); margin-top: .65em; }
+  :is(.cut-diff,#resPoints,#quietNumbers) td { font-size: .875rem; }
+  :is(.cut-diff,#resPoints,#quietNumbers) td::before { color: var(--mut); font-weight: 500; display: block; font-size: .8rem; }
   .cut-diff td:nth-of-type(1)::before { content: "Reference"; }
   .cut-diff td:nth-of-type(2)::before { content: "Current"; }
   .cut-diff td:last-child { grid-column: 1 / -1; font-weight: 600; }
@@ -588,6 +589,19 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <div id="cutComparison" aria-live="polite"></div>
       <button id="keepCut" type="button" hidden>Keep this fold to compare cuts</button>
       <div id="foldSummary"></div>
+      <details id="quietCheck" hidden>
+        <summary>Check how the cloth settled</summary>
+        <p>The quiet test checks peak speed in each of the last gravity steps. Newton uses a
+          separate correction limit. A small correction can leave a force residual even when
+          the cloth appears still.</p>
+        <div id="quietNumbers" class="scroll"></div>
+        <p class="mut">Speeds include all accepted substeps. The last solve gives the largest
+          correction component divided by its step duration and the largest remaining force
+          component on a free coordinate.</p>
+        <button type="button" id="tightenFold">Recheck with 10× tighter Newton tolerance</button>
+        <p id="quietStatus" role="status"></p>
+        <p id="quietFiles"></p>
+      </details>
       <div id="heldDownloads"></div>
       <p id="pairView" hidden>
         <button id="compareDrapes" type="button">Compare cuts in 3D</button>
@@ -1378,6 +1392,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     for (const id of ["drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) $(id).disabled = !$("drapeStartRepulsion").checked;
     const available = !dead && !folding && !readingSection && !bodyChecking && bodyLoaded && bodyFitReady
       && (bodyFitText === null || $("bodyFitConsent").checked);
+    $("tightenFold").disabled = !available;
     $("compareDrapes").disabled = readingSection || folding;
     $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
     const sundress = foldable && cutRound?.sundress;
@@ -2305,7 +2320,129 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const bust = r.landmarks?.bust;
     const bustStrain = Number.isFinite(bust?.ring_strain_mean_pct) && Number.isFinite(bust.ring_strain_p90_pct)
       ? `mean ${bust.ring_strain_mean_pct}%, 90th percentile ${bust.ring_strain_p90_pct}%` : null;
-    return { quiet: quiet + quietWindow, drift, offset, contact, bustStrain };
+    return { quiet: n?.gravity_simulated === false ? "no gravity steps" : quiet + quietWindow, drift, offset, contact, bustStrain };
+  }
+  let foldInput, firstWindow, rechecking = false;
+  const quietUrls = [];
+  function clearQuietCheck() {
+    foldInput = firstWindow = null;
+    rechecking = false;
+    $("quietCheck").hidden = true;
+    $("quietCheck").open = false;
+    for (const id of ["quietNumbers", "quietFiles", "quietStatus"]) $(id).replaceChildren();
+    for (const url of quietUrls.splice(0)) URL.revokeObjectURL(url);
+  }
+  // PhaseStep carries the peak over the whole interval but only the final substep's solve.
+  function gravityWindow(r) {
+    const n = r.numerical, steps = n?.drape?.samples, count = n?.required_quiet_steps;
+    if (!n?.gravity_simulated || !steps?.length || !Number.isSafeInteger(count) || count <= 0) return null;
+    const end = steps.at(-1), solve = end.solve;
+    const dt = end.time_subdivision ? end.time_subdivision.accepted?.at(-1)?.step_s : n.time_step_s;
+    const fixed = n.nedo?.fixed_budget_steps > 0;
+    const fmt = x => Number.isFinite(x) ? String(Number(x.toPrecision(5))) : "—";
+    const tolerance = n.newton_correction_speed_tolerance_m_s;
+    const duration = steps.length * n.time_step_s;
+    const speed = steps.slice(-count).map(s => fmt(s.max_speed_m_s * 1000)).join(" → ");
+    const evidence = foldEvidence(r);
+    return { tolerance, duration, fixed, hems: r.hem_rise_mm, rows: {
+      "Newton limit (mm/s)": fixed ? "Fixed budget" : fmt(tolerance * 1000),
+      "Gravity duration (s)": fmt(duration),
+      "Peak speeds, oldest first (mm/s)": speed,
+      "Quiet test": fixed ? "Uncertified" : evidence.quiet,
+      "Last correction / time (mm/s)": !fixed && dt > 0 ? fmt(1000 * solve.last_step / dt) : "—",
+      "Force residual (N)": fmt(solve.residual),
+      "Window drift": evidence.drift,
+      "Drape gates": Array.isArray(r.gating) ? r.gating.join(" · ") || "None" : "Unavailable",
+    }};
+  }
+  function showWindows(a, b) {
+    const columns = b ? [["Original", a], ["Tighter", b]] : [["Original", a]];
+    $("quietNumbers").innerHTML = "<table><tr><th>Check</th>" +
+      columns.map(([label]) => `<th scope="col">${label}</th>`).join("") + "</tr>" +
+      Object.keys(a.rows).map(key => `<tr><th scope="row">${esc(key)}</th>` +
+        columns.map(([label, run]) => `<td data-column="${label}">${esc(run.rows[key])}</td>`).join("") + "</tr>").join("") +
+      "</table>";
+  }
+  // Read only the generated viewer's data. Each physical xyz triple is 16 base64 characters.
+  function finalCloth(html) {
+    const prefix = "\nconst D = ", start = html.indexOf(prefix);
+    const end = html.indexOf(";\nconst $ = ", start + prefix.length);
+    if (start < 0 || end < 0) return null;
+    const d = JSON.parse(html.slice(start + prefix.length, end));
+    const replay = d.contact_replay, n = d.vertices;
+    if (d.schema !== "fabric-fold-viewer/1" || !replay || !Number.isSafeInteger(n) || n < 3 ||
+        !d.triangles || !d.body?.vertices || !d.body.triangles || !(d.frames > replay.first_physical) ||
+        replay.positions_f32?.length !== (d.frames - replay.first_physical) * n * 16) return null;
+    const bytes = Uint8Array.from(atob(replay.positions_f32.slice(-n*16)), c => c.charCodeAt(0));
+    return { body:d.body, triangles:d.triangles, points:new DataView(bytes.buffer) };
+  }
+  function clothChange(original, tighter) {
+    let a, b;
+    try {
+      a = finalCloth(original);
+      b = finalCloth(tighter);
+    } catch { return null; } // Keep both reports even if the recording cannot be decoded.
+    if (!a || !b || a.body.vertices !== b.body.vertices || a.body.triangles !== b.body.triangles ||
+        a.triangles !== b.triangles || a.points.byteLength !== b.points.byteLength) return null;
+    const diff = i => 1000 * (b.points.getFloat32(i,true) - a.points.getFloat32(i,true));
+    let max = 0, sum = 0;
+    for (let i = 0; i < a.points.byteLength; i += 12) {
+      const mm = Math.hypot(diff(i), diff(i+4), diff(i+8));
+      if (!Number.isFinite(mm)) return null;
+      max = Math.max(max, mm);
+      sum += mm*mm;
+    }
+    return `Final cloth displacement between runs · maximum ${max.toPrecision(4)} mm · RMS ${Math.sqrt(sum/(a.points.byteLength/12)).toPrecision(4)} mm across recorded vertices, including seam copies.`;
+  }
+  $("tightenFold").onclick = () => {
+    if (!firstWindow || !foldInput || $("tightenFold").disabled || $("tightenFold").hidden) return;
+    rechecking = folding = true;
+    foldButton();
+    foldRequest = ++nextRequest;
+    $("quietStatus").textContent = "Running a second full fold from the same inputs…";
+    worker.postMessage({ ...foldInput, request:foldRequest,
+      schedule:{...foldInput.schedule, newton_tol_m_s:firstWindow.tolerance / 10} });
+  };
+  async function finishRecheck(msg) {
+    const request = foldRequest;
+    const label = $("quietStatus");
+    try {
+      const next = gravityWindow(msg.report);
+      if (!next || next.fixed || next.tolerance !== firstWindow.tolerance / 10 ||
+          msg.referenceRequest !== foldInput.referenceRequest || !msg.reportText || !msg.settingsText)
+        throw Error("The returned fold does not confirm the requested tolerance and cut.");
+      const sameTime = firstWindow.duration === next.duration;
+      const original = sameTime && await activeFiles.viewer.text();
+      if (request !== foldRequest || !firstWindow) return;
+      const change = sameTime && clothChange(original, msg.viewer);
+      if (change) {
+        for (const [id, mm] of Object.entries(firstWindow.hems || {})) {
+          if (!Number.isFinite(mm) || !Number.isFinite(next.hems?.[id])) continue;
+          const key = "Hem rise from wrap (mm) · " + id;
+          firstWindow.rows[key] = mm;
+          next.rows[key] = next.hems[id];
+        }
+      }
+      showWindows(firstWindow, next);
+      label.textContent = !sameTime
+        ? "The runs stopped at different gravity times. Final positions are not compared."
+        : change || "No matching physical body and cloth recording for a position comparison.";
+      label.append(" This checks sensitivity to one setting. It cannot establish equilibrium or fit.");
+      const prefix = (displayedReference ? "reference-" : "") + "tighter-";
+      $("quietFiles").innerHTML = [
+        blobLink(msg.reportText, prefix + "sim_report.json", "Tighter report", "application/json", quietUrls),
+        blobLink(msg.settingsText, prefix + "fold-settings.json", "Settings", "application/json", quietUrls),
+        blobLink(msg.viewer, prefix + "fold_viewer.html", "Tighter viewer", "text/html", quietUrls)
+      ].join(" · ");
+      $("tightenFold").hidden = true;
+    } catch (error) {
+      if (request === foldRequest) label.textContent = "Could not compare the folds. " + error.message;
+    } finally {
+      if (request === foldRequest) {
+        rechecking = folding = false;
+        status(""); foldButton(); finished();
+      }
+    }
   }
   // Keep only comparison values and source identities. Never retain a previous viewer, mesh or body report.
   function cutSnapshot(msg, evidence, advisory, flat, hems) {
@@ -2578,6 +2715,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("bodyCheckSummary").textContent = ""; $("bodyCheckFiles").textContent = "";
   }
   function dropFold(keepCurrent = false, retain = null) {
+    clearQuietCheck();
     singleView();
     for (const files of [activeFiles, heldFiles]) {
       if (files && (!retain || files.cut !== retain)) releaseFiles(files);
@@ -3038,8 +3176,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
       finished();
     } else if (msg.type === "foldProgress") {
+      if (rechecking) {
+        $("quietStatus").textContent = "Tighter fold · " + msg.text;
+        return;
+      }
       $("foldLog").textContent += msg.text + "\n"; $("foldLog").scrollTop = $("foldLog").scrollHeight;
     } else if (msg.type === "folded") {
+      if (rechecking) return finishRecheck(msg);
       folding = false; foldButton(); status("Folded.");
       if (msg.referenceRequest !== displayedReference?.referenceRequest) {
         status(""); showError("The drape belongs to a different cut. Reload the workbench and run it again."); finished(); return;
@@ -3262,6 +3405,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         && typeof msg.viewer === "string" && msg.viewer.includes('id="section"');
       const frame = $("foldView"), src = preset ? u + "#level-mm=" + waist : u;
       activeFiles = {cut, links, viewer, src, supportsComparison: msg.viewer.includes('id="referenceFile"')};
+      firstWindow = gravityWindow(r);
+      if (firstWindow) {
+        $("quietCheck").hidden = false;
+        showWindows(firstWindow);
+        $("tightenFold").hidden = firstWindow.fixed || !(firstWindow.tolerance / 10 > 0);
+        $("quietStatus").textContent = firstWindow.fixed ? "A fixed-budget rollout cannot certify Newton convergence."
+          : "This repeats the full fold. Only the Newton limit changes. The original viewer and cut comparison stay in place.";
+      }
       showCuts();
       if (!cut) $("cutComparison").textContent = "Comparing cuts requires matching source records and a single material for the garment.";
       if (preset) {
@@ -3295,6 +3446,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       frame.classList.remove("hidden");
       finished();
     } else if (msg.type === "error") {
+      if (msg.op === "fold" && rechecking && !msg.fatal) {
+        rechecking = folding = false;
+        $("quietStatus").textContent = "Tighter fold refused. " + msg.message + " The original fold is unchanged.";
+        status(""); foldButton(); finished(); return;
+      }
       if (!folding || msg.op === "fold") status("");     // a stray field error keeps the fold's status
       if (msg.fatal) {                                  // the module trapped: nothing in it can be trusted now
         dead = true; ready = false;
@@ -3563,9 +3719,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("errorBox").classList.add("hidden");
     status((reference ? "Reference cut · " : "") +
       (bodyFitText === null ? "Fitting the body, sewing and draping…" : "Checking the accepted shape, sewing and draping…"));
-    worker.postMessage({ type: "fold", request: foldRequest, round: roundRequest, body: bodyRequest,
+    foldInput = { type: "fold", request: foldRequest, round: roundRequest, body: bodyRequest,
       referenceRequest: reference?.referenceRequest,
-      bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked, ...settings });
+      bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked, ...settings };
+    worker.postMessage(foldInput);
   }
   $("sundressBody").addEventListener("click", () => $("bodyFile").click());
   $("sundressGo").addEventListener("click", () => drapeGarden(false));

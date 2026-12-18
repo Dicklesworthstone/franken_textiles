@@ -465,6 +465,17 @@ Choose **Save editable copy** to keep the readings and notes in a new, self-cont
 Reopen that file to continue. Keep both the blank and filled worksheets private. Nothing is
 saved automatically. Use **Print or save as PDF** for a paper record.
 
+After a gravity fold, open **Check how the cloth settled**. Read the last peak speeds
+alongside the quiet limit, Newton correction, force residual and drift check. A solver can
+accept a small correction before the cloth moves, so zero speed alone can be misleading.
+Choose **Recheck with 10× tighter Newton tolerance** to repeat the full fold locally.
+The original viewer, report and cut reference stay in place. The second run has its own
+report, settings and viewer. For matching bodies and meshes at the same gravity time, compare
+hem rise and the maximum and root mean square differences in final vertex positions. Seam
+copies count separately. Extra settling can give the two runs different end times, in which
+case the page withholds the position comparison. Check each run's drape gates separately.
+This tests sensitivity to one solver setting. It cannot establish static equilibrium or fit.
+
 To compare drapes, fold a single-material garment and select
 **Keep this fold to compare cuts**. Change the cut, run the checks and fold again. Keep the same
 fit contract, simulated pieces and seams, measurements, body, pose, material and fold settings.

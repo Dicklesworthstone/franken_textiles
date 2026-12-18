@@ -1843,6 +1843,42 @@ async function offlineViewer(browser, file) {
         check(sha(viewer) === sha(native), `${program} fold-up equals ftx drape's, byte for byte (${sha(native).slice(0, 12)})`);
         const originalStyle = await page.inputValue("#style");
         if (program === "zouave_bolero") {
+          const firstReport = await bytes("a[download='sim_report.json']");
+          const firstSrc = await page.getAttribute("#foldView", "src");
+          await page.click("#quietCheck summary");
+          await page.waitForSelector("#tightenFold:enabled", { timeout: 120000 });
+          check(!await settle("#tightenFold", 900000), "tighter fold completes");
+          const tighter = JSON.parse(await bytes("a[download='tighter-sim_report.json']"));
+          const settings = JSON.parse(await bytes("a[download='tighter-fold-settings.json']"));
+          const tolerance = report.numerical.newton_correction_speed_tolerance_m_s / 10;
+          check(settings.newton_tol_m_s === tolerance && tighter.numerical.newton_correction_speed_tolerance_m_s === tolerance
+            && tighter.measurements_sha256 === report.measurements_sha256 && tighter.body.model_sha256 === report.body.model_sha256,
+            "tighter rerun preserves the wearer and records the requested tolerance");
+          execFileSync(ftx, ["drape", "pattern.json", "--measurements", "measurements.json", "--fit", "fit_spec.json",
+            "--self-contact-mm", "2", "--model", model, "--newton-tol-m-s", String(tolerance), "--out", "tighter"], { cwd: dir });
+          check((await bytes("a[download='tighter-fold_viewer.html']")).equals(fs.readFileSync(path.join(dir,"tighter/fold_viewer.html")))
+            && firstReport.equals(await bytes("a[download='sim_report.json']")) && viewer.equals(await bytes("a[download='fold_viewer.html']"))
+            && firstSrc === await page.getAttribute("#foldView", "src"), "tighter viewer matches native and retains the original fold");
+          // Independent native OBJ vertices, rounded to the replay's single-precision metres.
+          const points = name => fs.readFileSync(path.join(dir, name, "garment.obj"), "utf8").split("\n")
+            .filter(s => s.startsWith("v ")).map(s => s.split(/\s+/).slice(1, 4).map(Math.fround));
+          const a = points("native"), b = points("tighter");
+          const mm = a.map((v, i) => Math.hypot(...v.map((x, j) => 1000 * (x - b[i][j]))));
+          const rms = Math.sqrt(mm.reduce((sum, x) => sum + x*x, 0) / mm.length);
+          const result = await page.textContent("#quietStatus");
+          check(a.length === b.length && result.includes(`maximum ${Math.max(...mm).toPrecision(4)} mm · RMS ${rms.toPrecision(4)} mm`),
+            "final cloth comparison agrees with both independent native meshes");
+          const quietRows = await page.locator("#quietNumbers tr").evaluateAll(rows =>
+            Object.fromEntries(rows.map(row => [row.cells[0].textContent, [...row.cells].slice(1).map(c => c.textContent)])));
+          const fmt = x => String(Number(x.toPrecision(5)));
+          check([report, tighter].every((r, i) => {
+            const n = r.numerical, samples = n.drape.samples, final = samples.at(-1).solve;
+            return quietRows["Force residual (N)"][i] === fmt(final.residual)
+              && quietRows["Last correction / time (mm/s)"][i] === fmt(1000 * final.last_step / n.time_step_s)
+              && quietRows["Peak speeds, oldest first (mm/s)"][i] === samples.slice(-n.required_quiet_steps).map(s => fmt(s.max_speed_m_s * 1000)).join(" → ")
+              && Object.entries(r.hem_rise_mm).every(([id, rise]) => quietRows["Hem rise from wrap (mm) · " + id][i] === String(rise));
+          }), "both gravity windows, force residuals, corrections and hem rises match the reports");
+          await page.click("#quietCheck summary");
           const foldSheet=async (label,second)=>{
             const waiting=page.waitForEvent("download");
             await page.click("#saveMuslin");
@@ -1889,6 +1925,8 @@ async function offlineViewer(browser, file) {
           await page.click("#keepCut");
           check(await page.isVisible("#cutReference"), "the reference stays local while the cut is edited");
           await page.locator("#twoStart").check();
+          check(await page.isHidden("#quietCheck") && await page.locator("#quietFiles a").count() === 0,
+            "editing the sewing policy withdraws the tighter comparison and files");
           check((await page.textContent("#foldSummary")) === "" && (await page.locator("#foldSummary a").count()) === 0,
             "two-path policy edits withdraw the prior single-path evidence");
           const pairErr = await settle("#foldGo", 900000);
