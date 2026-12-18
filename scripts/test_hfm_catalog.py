@@ -34,6 +34,14 @@ class HfmSourceTests(unittest.TestCase):
         self.assertAlmostEqual(wet["thermal_response"]["conductivity"]["points"][1]["mean"],
                                (0.03076 + 0.03081 + 0.03078) / 3, places=15)
         self.assertEqual([m["properties"]["thickness"]["value"] for m in catalog["materials"]], [.30, .43])
+        dry_run, wet_run = receipt["runs"]
+        self.assertEqual(dry_run["corner_thickness_mm"],
+                         dict(rear_left=.38, rear_right=.23, front_left=.38, front_right=.23))
+        self.assertEqual(wet_run["corner_thickness_mm"],
+                         dict(rear_left=.38, rear_right=.25, front_left=.61, front_right=.48))
+        self.assertEqual([dry_run["corner_span_mm"], wet_run["corner_span_mm"]], [.15, .36])
+        self.assertNotIn("matched_capacity", dry_run)
+        self.assertNotIn("matched_capacity", wet_run)
         self.assertEqual(sum(len(r["rows"]) for r in receipt["runs"]), 12)
         self.assertTrue(all(g["reading_count"] == 3 and g["run_count"] == 1
                             for r in receipt["runs"] for g in r["groups"]))

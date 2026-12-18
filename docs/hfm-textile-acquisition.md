@@ -98,6 +98,11 @@ solver and carry no physical qualification.
   excluded from that SD. The full stack is one thermal layer, even with several plies.
 * For this example 0.006 kg / 0.04 m² gives 0.15 kg/m². At 0.30 mm the density
   is 500 kg/m³. At 30 °C, 600000 J/(m³ K) gives 1200 J/(kg K) and 180 J/(m² K).
+  In `acquisition.json`, each run’s `matched_capacity.areal_heat_capacity_j_m2_k`
+  gives the volumetric mean and sample SD multiplied by the full plate thickness
+  in metres. This quantity is independent of the mass conversion. Its SD excludes
+  gauge uncertainty and stays null for a single reading. The series retains all
+  capacity temperatures, including those outside the overlap with conductivity.
   The common temperature interval is 15–50 °C. The two series must overlap over
   a nonzero interval. Rust checks every evaluation and transient step.
 
@@ -162,6 +167,15 @@ re-importing carries the corrected qualification into a new selection.
 The conductivity slot refuses a heat-capacity table. Only the matched path above
 converts volumetric observations to the specific heat used by the transient model.
 
+When a run reports corner gauges, the acquisition receipt keeps all four positions
+under `corner_thickness_mm` and their maximum minus minimum under `corner_span_mm`.
+Inspect conductivity and `matched_capacity` separately. Each export must give
+one positive value in mm per position or omit all four. Check the plate seating
+and loading protocol when the readings differ. The span describes variation across
+the plate. It supplies neither uncertainty bounds nor unloaded loft. The printed
+`Thickness` remains authoritative, including when rounding the four readings would
+give a different value.
+
 ## Bundled, individually identified source runs
 
 `fsri-manifest.json` replays two **factual header/results transcriptions**, not complete
@@ -180,6 +194,9 @@ records, not a controlled before/after moisture experiment.
 | --- | --- | --- |
 | `fsri/hfm/cotton-sheet/dry/220330-r1` | 0.30 mm | 0.022633333333333335 / 0.026846666666666668 |
 | `fsri/hfm/cotton-sheet/wet/220318-r1` | 0.43 mm | 0.02562666666666667 / 0.030783333333333333 |
+
+The dry run's corner gauges range from 0.23 to 0.38 mm (span 0.15 mm).
+The as-received run's gauges range from 0.25 to 0.61 mm (span 0.36 mm).
 
 Each mean retains three readings from **one run**, with within-run sample SD. All twelve
 original printed rows and actual temperatures survive in the acquisition receipt. The

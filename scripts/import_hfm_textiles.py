@@ -122,6 +122,38 @@ class HfmRun:
     instrument_serial: str
     # The last column is the reported conductivity or volumetric heat capacity.
     rows: tuple[tuple[float, ...], ...]
+    corners_mm: tuple[tuple[str, Decimal], ...] = ()
+
+
+def plate_corners(lines: list[str]) -> tuple[tuple[str, Decimal], ...]:
+    """Read the optional four gauges, including Wintherm's two labels per line."""
+    label = r"(Rear|Front)\s+(Left|Right)\b"
+    reading = re.compile(rf"{label}\s*:\s*({NUMBER})\s*mm(?:\s+|$)", re.I)
+    corners = {}
+    for line in lines:
+        if not re.match(rf"^\s*{label}", line, re.I):
+            continue
+        rest = line.strip()
+        while rest:
+            match = reading.match(rest)
+            if not match:
+                fail("each HFM corner must give one labelled thickness in mm")
+            key = f"{match[1]}_{match[2]}".lower()
+            gauge = decimal(match[3], "corner thickness")
+            if key in corners or gauge <= 0:
+                fail("HFM corner thicknesses must be unique by position and positive")
+            corners[key] = gauge
+            rest = rest[match.end():]
+    if corners and len(corners) != 4:
+        fail("HFM needs all four corner thicknesses when reported")
+    return tuple(sorted(corners.items()))
+
+
+def retain_corners(receipt: dict, run: HfmRun) -> None:
+    if run.corners_mm:
+        values = [Fraction(value) for _, value in run.corners_mm]
+        receipt["corner_thickness_mm"] = {key: float(value) for key, value in run.corners_mm}
+        receipt["corner_span_mm"] = float(max(values) - min(values))
 
 
 def parse_run(raw: bytes, *, capacity: bool) -> HfmRun:
@@ -188,7 +220,7 @@ def parse_run(raw: bytes, *, capacity: bool) -> HfmRun:
         if abs(average - (upper + lower) / 2) > allowed:
             fail("Average Cond conflicts with the printed upper/lower conductivity")
         rows.append(tuple(float(x) for x in values))
-    return HfmRun(sample, mm, method, instrument, serial, tuple(rows))
+    return HfmRun(sample, mm, method, instrument, serial, tuple(rows), plate_corners(before))
 
 
 def parse_conductivity(raw: bytes) -> HfmRun:
@@ -295,18 +327,22 @@ def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes,
     else:
         areal = finite(geometry["mass_kg"] / geometry["area_m2"], "areal density", positive=True)
         method = "Conditioned specimen mass divided by actual footprint area of the complete stack"
-    density = finite(areal / (float(run.thickness_mm) * 0.001), "bulk density", positive=True)
+    thickness_m = float(run.thickness_mm) * 0.001
+    density = finite(areal / thickness_m, "bulk density", positive=True)
     groups = grouped(capacity, entry["temperature_grouping"]["maximum_deviation_c"])
     low = max(receipt["groups"][0]["temperature_c"], groups[0]["temperature_c"])
     high = min(receipt["groups"][-1]["temperature_c"], groups[-1]["temperature_c"])
     if low >= high:
         fail("thermal observations have no common nonzero temperature range")
-    points = []
+    points, storage = [], []
     for g in groups:
         sd = g["standard_deviation"]
         points.append({"temperature_c": g["temperature_c"],
                        "mean": finite(g["mean"] / density, "specific heat", positive=True),
                        "standard_deviation": None if sd is None else finite(sd / density, "specific heat SD")})
+        # Volumetric capacity already describes the complete stack under the plates.
+        storage.append({"temperature_c": g["temperature_c"], "mean": g["mean"] * thickness_m,
+                        "standard_deviation": None if sd is None else sd * thickness_m})
 
     common = {key: str(geometry[key]) for key in ("specimen", "conditioning", "lot", "replicate",
               "ply_count", "pressure_pa", "direction", *mass_fields, "thickness_mm")}
@@ -342,7 +378,9 @@ def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes,
         "source_sha256": capacity_hash, "source_bytes": len(capacity_raw), "sample_name": capacity.sample_name,
         "instrument": capacity.instrument, "instrument_serial": capacity.instrument_serial,
         "thickness_mm": float(capacity.thickness_mm), "areal_density_kg_m2": areal,
-        "bulk_density_kg_m3": density, "specific_heat_j_kg_k": points, "common_temperature_c": [low, high]}
+        "bulk_density_kg_m3": density, "specific_heat_j_kg_k": points,
+        "areal_heat_capacity_j_m2_k": storage, "common_temperature_c": [low, high]}
+    retain_corners(receipt["matched_capacity"], capacity)
 
 
 def convert(entry: dict, raw: bytes, *, capacity_raw: bytes | None = None,
@@ -415,6 +453,7 @@ def convert(entry: dict, raw: bytes, *, capacity_raw: bytes | None = None,
                "rows": run.rows, "groups": observations, "manifest_entry": entry,
                "transient_ready": False, "mechanics_ready": False,
                "physical_validation_claimed": False}
+    retain_corners(receipt, run)
     if capacity_raw is not None:
         add_storage(material, receipt, run, capacity_raw, geometry_raw)
     return material, receipt

@@ -83,6 +83,14 @@ class MatchedHfmTests(unittest.TestCase):
             self.assertIsNone(cp["points"][0]["standard_deviation"])
             self.assertAlmostEqual(cp["points"][-1]["standard_deviation"], math.sqrt(20000))
             self.assertAlmostEqual(mass["value"] * cp["points"][1]["mean"], 180)
+            self.assertNotIn("corner_thickness_mm", receipt)
+            self.assertNotIn("corner_thickness_mm", paired)
+            storage = paired["areal_heat_capacity_j_m2_k"]
+            self.assertEqual([p["temperature_c"] for p in storage], [10, 30, 50])
+            for point, expected in zip(storage, (144, 180, 225), strict=True):
+                self.assertAlmostEqual(point["mean"], expected)
+            self.assertIsNone(storage[1]["standard_deviation"])
+            self.assertAlmostEqual(storage[2]["standard_deviation"], 30 / math.sqrt(2))
             for prop in (mass, cp, material["properties"]["thickness"], material["thermal_response"]["conductivity"]):
                 self.assertEqual(prop["evidence"], "estimate")
                 conditions = prop["conditions"]
@@ -107,6 +115,26 @@ class MatchedHfmTests(unittest.TestCase):
     def with_geometry(self, raw):
         self.spec["geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
         return convert(self.run, self.k, capacity_raw=self.cap, geometry_raw=raw)
+
+    def test_preserve_each_runs_own_plate_readings(self):
+        gauges = b"Rear Left: 0.20mm  Rear Right: 0.4 mm\nFront Right: .3 mm\nFront Left: .3 mm\n"
+        self.k = self.k.replace(b"Thickness:", gauges + b"Thickness:")
+        self.cap = self.cap.replace(b"Thickness:", gauges.replace(b"0.20", b"0.25").replace(
+            b"0.4", b"0.35") + b"Thickness:")
+        self.run["sha256"] = hashlib.sha256(self.k).hexdigest()
+        self.spec["sha256"] = hashlib.sha256(self.cap).hexdigest()
+        geometry = {**load_json(self.geometry), "conductivity_sha256": self.run["sha256"],
+                    "capacity_sha256": self.spec["sha256"]}
+        material, receipt = self.with_geometry(json.dumps(geometry).encode())
+        self.assertEqual(receipt["corner_span_mm"], .2)
+        self.assertEqual(receipt["matched_capacity"]["corner_span_mm"], .1)
+        self.assertEqual(material["properties"]["thickness"]["value"], .3)
+        self.assertIsNone(material["properties"]["thickness"]["bounds"])
+        geometry["mass_kg"] *= 2
+        _, heavier = self.with_geometry(json.dumps(geometry).encode())
+        self.assertEqual(heavier["matched_capacity"]["areal_heat_capacity_j_m2_k"],
+                         receipt["matched_capacity"]["areal_heat_capacity_j_m2_k"])
+        self.assertAlmostEqual(heavier["matched_capacity"]["specific_heat_j_kg_k"][1]["mean"], 600)
 
     def test_geometry_can_never_promote_estimated_instrument_observations(self):
         for run, geometry in (("estimate", "measured"), ("measured", "estimate"), ("measured", "measured")):
@@ -189,6 +217,14 @@ class MatchedHfmTests(unittest.TestCase):
 
 
 class HfmImportTests(unittest.TestCase):
+    def test_malformed_optional_plate_readings_refuse(self):
+        corners = "Rear Left: .2 mm  Rear Right: .4 mm\nFront Right: .3 mm  Front Left: .3 mm\n"
+        for bad in ("", "Rear Left: 0.3 mm", "Front Left: 3 cm", "Front Left: 0 mm",
+                    "Front Left: NaN mm", "Front Left: 0.3 mm extra", "Front Left .3 mm"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "corner"):
+                raw = SOURCE.replace("Thickness:", corners.replace("Front Left: .3 mm", bad) + "Thickness:")
+                parse_conductivity(raw.encode("utf-16"))
+
     def test_utf16_endianness_bom_and_utf8(self):
         expected = parse_conductivity(SOURCE.encode())
         for raw in (SOURCE.encode("utf-16"), b"\xfe\xff" + SOURCE.encode("utf-16-be"),
