@@ -178,7 +178,7 @@ async function directAlterations(browser, origin) {
     assert.deepEqual(inventory.stocks[0].grain_mm,[[0,0],[0,1000]]);
     assert.equal(inventory.options.seam_allowance_mm,null);
     assert.equal(inventory.options.boundary_margin_mm,5);
-    const nativeStock=(command,input)=>JSON.parse(execFileSync(ftx,["materials",command,cut,input,"--json"],{maxBuffer:64*1024*1024})).result;
+    const nativeStock=(command,input,pattern=cut)=>JSON.parse(execFileSync(ftx,["materials",command,pattern,input,"--json"],{maxBuffer:64*1024*1024})).result;
     assert.deepEqual(JSON.parse(await rollFile("finite-stock-plan.json")),nativeStock("stock-plan",stock));
     assert.deepEqual(residual,nativeStock("stock-residual",stock));
     assert.deepEqual(residual.stocks[0].defects_mm,inventory.stocks[0].defects_mm);
@@ -218,6 +218,55 @@ async function directAlterations(browser, origin) {
     await drafted.click("#go");await settled(drafted);
     const flatRows=tab=>tab.locator("#flatComparison tr").evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.textContent)));
     const rows=await flatRows(drafted),longZip=await savedZip(drafted);
+    if (!await drafted.isVisible("#useRemaining")) await drafted.click("#rollLayout summary");
+    await drafted.check("#useRemaining");
+    assert.ok(await drafted.isDisabled("#planRoll"));
+    await drafted.setInputFiles("#remainingFile",remaining);
+    await drafted.waitForSelector("#planRoll:enabled");
+    assert.match(await drafted.textContent("#remainingInfo"),/Blue & 1 · 1500 × 1000 mm · 5 earlier cuts/);
+    await drafted.click("#planRoll");
+    await drafted.waitForSelector("#planRoll:enabled");
+    assert.match(await drafted.textContent("#rollStatus"),/5 new pieces · 5 earlier cuts excluded/);
+    assert.ok((await rollFile("stock-request.json")).equals(fs.readFileSync(remaining)));
+    const cut2=path.join(work,"long-cut.json"),svg2=path.join(work,"second.svg");
+    fs.writeFileSync(cut2,await rollFile("remnant-pattern.json"),{flag:"wx"});
+    const second=JSON.parse(fs.readFileSync(cut2)),remaining2=JSON.parse(await rollFile("residual-stock-request.json"));
+    assert.deepEqual(second.pieces,JSON.parse(await drafted.evaluate(()=>window.__lastAlterationSource)).pieces);
+    assert.notDeepEqual(second.pieces,layout.pieces);
+    assert.deepEqual(remaining2,nativeStock("stock-residual",remaining,cut2));
+    assert.equal(remaining2.stocks[0].occupied_mm.length,10);
+    assert.deepEqual(remaining2.stocks[0].occupied_mm.slice(0,5),residual.stocks[0].occupied_mm);
+    assert.ok(remaining2.stocks[0].occupied_basis.startsWith(residual.stocks[0].occupied_basis+" -> "));
+    execFileSync(ftx,["materials","stock-svg",cut2,remaining,"0",svg2]);
+    assert.ok((await rollFile("remnant.svg")).equals(fs.readFileSync(svg2)));
+    assert.ok(await drafted.$eval("#rollLayout",el=>el.scrollWidth<=el.clientWidth+1));
+    const savedText=fs.readFileSync(remaining,"utf8");
+    // The old job's quantities and seam override must never silently change this new cut.
+    const priorOptions=savedText.replace('"copies":1','"copies":2').replace('"seam_allowance_mm":null','"seam_allowance_mm":8.0');
+    assert.equal(JSON.parse(priorOptions).options.seam_allowance_mm,8);
+    await upload(drafted,"remainingFile",priorOptions);
+    await drafted.click("#planRoll");
+    await drafted.waitForSelector("#rollPreview[src]");
+    const updated=(await rollFile("stock-request.json")).toString();
+    assert.equal(updated.split(',"options":')[0],savedText.split(',"options":')[0]);
+    assert.deepEqual(JSON.parse(updated).options,residual.options);
+    assert.deepEqual(JSON.parse(await rollFile("residual-stock-request.json")),remaining2);
+    for(const wrong of [savedText.replace('workbench-remnant','workbench-roll'),
+        savedText.replace('"stocks":[','"stocks":[{},'),savedText.replace('"occupied_mm":','"old_mm":')]) {
+      await upload(drafted,"remainingFile",wrong);
+      await drafted.locator("#remainingInfo").filter({hasText:"Choose the original"}).waitFor();
+      assert.ok(await drafted.isDisabled("#planRoll"));
+    }
+    await upload(drafted,"remainingFile",savedText.replace(residual.stocks[0].material.expected_sha256,"0".repeat(64)));
+    assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
+    await drafted.click("#planRoll");
+    await drafted.waitForSelector("#planRoll:enabled");
+    assert.match(await drafted.textContent("#rollStatus"),/digest|sha256|hash|lock/i);
+    await drafted.setInputFiles("#remainingFile",stock);
+    await drafted.locator("#remainingInfo").filter({hasText:"Choose the original"}).waitFor();
+    assert.ok(await drafted.isDisabled("#planRoll"));
+    assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
+    assert.ok(longZip.equals(await savedZip(drafted)));
     assert.deepEqual(rows.find(r=>r[0].startsWith("Finished · Sleeve length"))?.slice(1),
       ["335 IN_BAND","385 HIGH (30 mm above limit)","+50"]);
     assert.deepEqual(rows.find(r=>r[0].startsWith("Flat ease · Sleeve length"))?.slice(1),["15","65","+50"]);

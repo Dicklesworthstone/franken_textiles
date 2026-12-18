@@ -297,12 +297,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <div class="seg" role="group" aria-label="Fabric to plan">
           <label><input type="radio" name="layoutStock" value="roll" checked> Estimate roll length</label>
           <label><input type="radio" name="layoutStock" value="remnant" id="useRemnant"> Check a remnant</label>
+          <label><input type="radio" name="layoutStock" value="saved" id="useRemaining"> Use remaining stock</label>
         </div>
+        <fieldset id="remainingSettings" hidden disabled>
+          <legend>Continue a previous layout</legend>
+          <label>Remaining stock file <input id="remainingFile" type="file" accept=".json,application/json" required></label>
+          <p id="remainingInfo" role="status"></p>
+          <p class="mut">Use the latest file only if the cuts were made as planned. Check the stock ID and keep the
+            same orientation. Earlier cuts appear in grey and defects in red. The number of garments below is for this new cut.</p>
+        </fieldset>
         <div class="row">
-          <label>Full width (mm)<input id="rollWidth" type="number" required min="0" step="any"></label>
+          <label id="rollWidthBox">Full width (mm)<input id="rollWidth" type="number" required min="0" step="any"></label>
           <label id="remnantLengthBox" hidden>Length (mm)<input id="remnantLength" type="number" required disabled min="0" step="any"></label>
           <label>Garments<input id="rollCopies" type="number" required min="1" max="4096" value="1"></label>
-          <label>Piece gap (mm)<input id="rollGap" type="number" required min="0" step="any" value="2"></label>
+          <label id="rollGapBox">Piece gap (mm)<input id="rollGap" type="number" required min="0" step="any" value="2"></label>
         </div>
         <fieldset id="rollSettings">
           <legend>Roll margins</legend>
@@ -641,6 +649,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let alterationSource = null, alterationSourceTargets = null, alterationSourceRequest = 0, alterationSourceBusy = false;
   let flatPreviewRequest = 0, flatPreviewBusy = false, flatPreviewUrl = null;
   let rollRequest = 0;
+  let stockRead = 0, stockReady = false;
   const rollUrls = [];
   let photoEvidence = null, photoImportProblem = null, photoToken = new URL(location.href).searchParams.get("photoImport");
   function clearPhotoImport() {if(photoToken)window.opener=null;photoEvidence=photoToken=photoImportProblem=null;$("photoImportNote").hidden=true;}
@@ -792,7 +801,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   function clearRoll() {
     rollRequest = ++nextRequest;
-    $("planRoll").disabled = dead;
+    $("planRoll").disabled = dead || ($("useRemaining").checked && !stockReady);
     $("rollStatus").textContent = "";
     $("rollFiles").replaceChildren();
     $("remnantNote").hidden = true;
@@ -812,12 +821,23 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     view.scrollTop = (1 - bottom) * view.scrollHeight - view.clientHeight;
   };
   $("rollForm").addEventListener("input", clearRoll);
+  $("remainingFile").onchange = () => {
+    const file = $("remainingFile").files[0];
+    stockRead = ++nextRequest;
+    stockReady = false;
+    clearRoll();
+    $("remainingInfo").textContent = file ? "Reading inventory…" : "";
+    if (file) worker.postMessage({ type: "openStock", request: stockRead, file });
+  };
   function chooseStock() {
-    const finite = $("useRemnant").checked;
+    const finite = $("useRemnant").checked, saved = $("useRemaining").checked;
+    $("remainingSettings").disabled = $("remainingSettings").hidden = !saved;
+    $("rollWidth").disabled = $("rollWidthBox").hidden = saved;
+    $("rollGap").disabled = $("rollGapBox").hidden = saved;
     $("remnantSettings").disabled = $("remnantSettings").hidden = !finite;
     $("remnantLength").disabled = $("remnantLengthBox").hidden = !finite;
-    $("rollSettings").disabled = $("rollSettings").hidden = finite;
-    $("planRoll").textContent = finite ? "Check this remnant" : "Estimate on this roll";
+    $("rollSettings").disabled = $("rollSettings").hidden = finite || saved;
+    $("planRoll").textContent = saved ? "Plan on remaining stock" : finite ? "Check this remnant" : "Estimate on this roll";
     clearRoll();
   }
   for (const mode of document.querySelectorAll('input[name="layoutStock"]')) mode.onchange = chooseStock;
@@ -840,7 +860,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("planRoll").disabled = true;
     $("rollStatus").textContent = "Laying out cut pieces…";
     worker.postMessage({ type: "planRoll", request: rollRequest, round: roundRequest,
-      remnant: $("useRemnant").checked ? {
+      remnant: $("useRemaining").checked ? { saved: stockRead } : $("useRemnant").checked ? {
         id: $("remnantId").value.trim(), length: $("remnantLength").valueAsNumber,
         margin: $("remnantMargin").valueAsNumber, step: $("remnantStep").valueAsNumber,
         defects: Array.from($("defects").children, row => Array.from(row.querySelectorAll("input"), el => el.valueAsNumber))
@@ -851,13 +871,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   });
   function showRoll(msg) {
     $("planRoll").disabled = false;
-    if ($("useRemnant").checked !== !!msg.stock) {
+    if (($("useRemnant").checked || $("useRemaining").checked) !== !!msg.stock || $("useRemaining").checked !== !!msg.prior) {
       $("rollStatus").textContent = "The planner returned a different stock type. Reload the workbench and try again.";
       return;
     }
     const stock = msg.stock ? "Layout found on " + msg.stock : (Math.ceil(msg.length * 1000) / 1000).toFixed(3) + " m including end margins";
     $("rollStatus").textContent = stock + " · " + msg.count +
-      " cut pieces · " + (100 * msg.utilization).toFixed(1) + "% of the " + (msg.stock ? "remnant" : "roll") + " area used." +
+      (msg.prior ? " new pieces · " + msg.prior + " earlier cuts excluded · " : " cut pieces · ") +
+      (100 * msg.utilization).toFixed(1) + "% of the " + (msg.stock ? "remnant" : "roll") + " area used by this cut." +
       (msg.stock ? " About " + msg.remaining.toFixed(3) + " m² outside cuts and defects, before gaps and margins. This area may be in separate scraps." : "") +
       (msg.nesting?.budget_exhausted ? " Search budget reached." : "") +
       (msg.preview ? "" : " Preview unavailable. " + (msg.refusal || "See the full plan."));
@@ -867,13 +888,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("rollFiles").innerHTML = (msg.preview ? blobLink(msg.preview, kind + ".svg", "Layout SVG", "image/svg+xml", rollUrls) : "") +
       file(msg.plan, msg.stock ? "finite-stock-plan.json" : "cut-plan.json", "Cut plan") +
       file(msg.pattern, kind + "-pattern.json", "Layout-only pattern") +
-      (msg.stock ? file(msg.options, "stock-request.json", "Original inventory") +
+      (msg.stock ? file(msg.options, "stock-request.json", msg.prior ? "Inventory for this cut" : "Original inventory") +
         file(msg.residual, "residual-stock-request.json", "Remaining stock") : file(msg.options, "roll-options.json", "Layout settings"));
     if (msg.preview) {
       // Native hairlines are fractions of a millimetre. Style only the image at screen scale.
       const unit = Math.min(msg.width, msg.length) * 1000;
       const style = "<style>#stock,#stock-boundary{fill:#fffdf6}#stock-defects{fill:#ea9f88;stroke:#a5321d}.cut-exterior{fill:#e2eee9;stroke:#235d55}" +
-        "g[data-instance]:nth-child(even) .cut-exterior{fill:#ebdfca;stroke:#745331}" +
+        "#stock-occupied{fill:#bfc2c7;stroke:#545b62}g[data-instance]:nth-child(even) .cut-exterior{fill:#ebdfca;stroke:#745331}" +
         "g[data-instance] :is(path,circle){vector-effect:non-scaling-stroke;stroke-width:1.25px}" +
         ".grain{stroke:#983b16;stroke-dasharray:5 3;marker-end:url(#screen-arrow)}" +
         "#labels{font-size:" + unit * .03 + "px;transform:translateY(" + unit * .028 +
@@ -883,7 +904,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const image = new Blob([msg.preview.replace("</svg>", style + "</svg>")], { type: "image/svg+xml" });
       const url = URL.createObjectURL(image);
       rollUrls.push(url);
-      $("rollPreview").alt = msg.stock ? "Remnant layout with any excluded rectangles in red" : "Single-ply layout along the roll";
+      $("rollPreview").alt = msg.stock ? "Remnant layout with earlier cuts in grey and defects in red" : "Single-ply layout along the roll";
       $("rollPreview").src = url;
       $("rollSheet").hidden = false;
     }
@@ -2480,6 +2501,16 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   worker.onmessage = (ev) => {
     const msg = ev.data;
     if (dead) return;
+    if (msg.type === "stockOpened" || (msg.type === "error" && msg.op === "openStock" && !msg.fatal)) {
+      if (msg.request !== stockRead) return;
+      stockReady = msg.type === "stockOpened";
+      $("remainingInfo").textContent = stockReady ?
+        msg.id + " · " + msg.width + " × " + msg.length + " mm · " + msg.prior + " earlier cuts · " +
+        msg.defects + " defects · " + msg.gap + " mm piece gap · " + msg.margin + " mm margin · " + msg.step + " mm search step" :
+        msg.message;
+      if ($("useRemaining").checked) clearRoll();
+      return;
+    }
     const expected = { fields: fieldsRequest, result: roundRequest, bodyReady: bodyRequest, nedoWeightsReady: nedoWeightsRequest,
       bodyChecked: bodyCheckRequest, foldProgress: foldRequest, folded: foldRequest, altered: alterationRequest,
       alterSourceReady: alterationSourceRequest, flatPreviewReady: flatPreviewRequest, rollReady: rollRequest };

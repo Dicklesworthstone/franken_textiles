@@ -383,6 +383,14 @@ Save the **Layout-only pattern** and **Original inventory** to replay the layout
 reserves the outlines of all planned cuts. Use it as the next inventory only if you cut exactly
 as shown, with the same frozen material selection. Keep the original inventory until then.
 
+To use that fabric again, check the next cut and choose **Use remaining stock**. Open the
+latest `residual-stock-request.json` downloaded here. Verify the stock ID, dimensions and
+number of earlier cuts before entering the number of **new** garments. The workbench keeps
+the original grain, defects, occupied outlines, material, gap, margin and search step.
+The new cut supplies its own seam allowances. Grey regions mark earlier cuts and red marks
+defects. Save the new **Remaining stock** file for the next job. For mixed inventories,
+nonrectangular stock or other material selections, use **Choose materials**.
+
 Open **Seam walk and truing** to find the two edges to join and the direction to walk side B.
 The panel opens automatically for a warning or failure. Follow the seam lines from the start of
 side A. Check each notch in order. A positive residual means extra length on A after accounting

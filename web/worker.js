@@ -8,6 +8,7 @@ let docs = null; // the last round's pattern, measurements and fit spec (JSON te
 let bodyRound = null; // body checking also works when the garment has no fold-up placement
 let alterationRound = null; // exact successfully checked source; an operation never edits it in place
 let rollRound = null; // layout uses a separate width-only binding, never the drape's fabric
+let savedStock = null;
 let bodyRequest, nedoWeightsRequest, foldRequest;
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -156,6 +157,44 @@ function checkedThumbPose(value) {
   }
   return out;
 }
+async function openStock(msg) {
+  const slot = { request: msg.request };
+  savedStock = slot;
+  const bad = () => Error("Choose the original Remaining stock download from a rectangular Pattern Workbench remnant. Use Choose materials for other inventories.");
+  if (!msg.file || msg.file.size > 64 * 1024 * 1024) throw bad();
+  const raw = new TextDecoder("utf-8", {fatal:true}).decode(await msg.file.arrayBuffer()).trim();
+  if (slot !== savedStock) return;
+  let inventory;
+  try { inventory = JSON.parse(raw); } catch { throw bad(); }
+  const { stocks, options } = inventory ?? {};
+  const stock = stocks?.[0];
+  const widthRecord = stock?.material?.record?.properties?.width;
+  if (inventory?.schema !== "ftx-finite-stock-request/1" || !Array.isArray(stocks) || stocks.length !== 1 ||
+      stock?.geometry_source?.reference !== "local:remnant" || stock.material?.id !== "workbench-remnant" ||
+      stock.material.record?.form !== "woven" || stock.material.allow_estimates !== true ||
+      widthRecord?.unit !== "m" || widthRecord.evidence !== "estimate" ||
+      !/^[a-f0-9]{64}$/.test(stock.material.expected_sha256) || typeof stock.id !== "string" || !stock.id.trim() ||
+      !Array.isArray(stock.occupied_mm) || !stock.occupied_mm.length || typeof stock.occupied_basis !== "string" ||
+      !stock.occupied_basis.trim() || !Array.isArray(stock.defects_mm) || stock.zones ||
+      Object.keys(options ?? {}).join() !== "copies,gap_mm,boundary_margin_mm,step_mm,work_limit,seam_allowance_mm" ||
+      ![options.gap_mm, options.boundary_margin_mm, options.step_mm].every(Number.isFinite)) throw bad();
+  const width = stock.outline_mm?.[1]?.[0], length = stock.outline_mm?.[2]?.[1];
+  if (![width,length].every(n => Number.isFinite(n) && n > 0) ||
+      JSON.stringify(stock.outline_mm) !== JSON.stringify([[0,0],[width,0],[width,length],[0,length]]) ||
+      JSON.stringify(stock.grain_mm) !== JSON.stringify([[0,0],[0,length]]) ||
+      widthRecord.value !== width / 1000) throw bad();
+  // The compact Rust download ends with the job options. Keep every byte of the
+  // inventory, including signed zeros, source locks and previous cut coordinates.
+  const split = raw.lastIndexOf(',"options":');
+  if (split < 0 || raw[split - 1] !== "]" || Object.keys(inventory).join() !== "schema,stocks,options") throw bad();
+  slot.raw = raw;
+  slot.split = split;
+  slot.options = options;
+  slot.material = stock.material;
+  slot.info = { id: stock.id, width, length, prior: stock.occupied_mm.length, defects: stock.defects_mm.length,
+    gap: options.gap_mm, margin: options.boundary_margin_mm, step: options.step_mm };
+  postMessage({ type: "stockOpened", request: msg.request, ...slot.info });
+}
 function planRemnant(msg, binding, material) {
   const { id, length, margin, step, defects } = msg.remnant;
   if (!id.trim() || id.length > 80) throw Error("Give this remnant a short, unique stock ID.");
@@ -177,29 +216,27 @@ function planRemnant(msg, binding, material) {
     options: { copies: msg.copies, gap_mm: msg.gap, boundary_margin_mm: margin, step_mm: step,
       seam_allowance_mm: rollRound.sa, work_limit: 20000000 }
   });
+  return stockLayout(msg, binding, options, { id, width: msg.width, length, prior: 0 });
+}
+function stockLayout(msg, binding, options, { id, width, length, prior }) {
   // This one search owns all three outputs, including occupied regions for the next job.
   const job = JSON.parse(ftx.stock_job(binding.pattern_json, options));
   const plan = JSON.parse(job.plan_json);
   if (job.schema !== "ftx-stock-job/1" || job.stock_index !== 0 || typeof job.residual_json !== "string" ||
       plan.schema !== "ftx-finite-stock-plan/1" || plan.pattern_sha256 !== binding.pattern_sha256 ||
-      plan.markers.length !== 1 || plan.markers[0].id !== id) {
+      plan.markers.length !== 1 || plan.markers[0].id !== id || plan.markers[0].occupied_mm.length !== prior) {
     throw Error("The layout does not match this remnant and cut.");
   }
   const marker = plan.markers[0];
   return { type: "rollReady", request: msg.request, round: msg.round, pattern: binding.pattern_json, options,
     plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message, residual: job.residual_json,
-    stock: id, width: msg.width / 1000, length: length / 1000, count: marker.placements.length,
+    stock: id, prior, width: width / 1000, length: length / 1000, count: marker.placements.length,
     utilization: marker.utilization, remaining: marker.available_area_m2 - marker.external_cut_area_m2 };
 }
-function planRoll(msg) {
-  if (!rollRound || msg.round !== rollRound.request) throw Error("Check the current pattern before planning fabric.");
-  if (typeof ftx.material_bind !== "function" || typeof (msg.remnant ? ftx.stock_job : ftx.roll_job) !== "function") {
-    throw Error("Rebuild web/pkg via ./tools/build_web.sh to plan fabric.");
-  }
+function enteredMaterial(msg) {
   if (!Number.isFinite(msg.width) || msg.width <= 0) throw Error("Enter the full fabric width in millimetres.");
-  if (!Number.isSafeInteger(msg.copies) || !Number.isFinite(msg.gap) ||
-      (!msg.remnant && ![msg.edge, msg.end].every(Number.isFinite))) {
-    throw Error("Enter a whole number of garments and fill in all clearances.");
+  if (!Number.isFinite(msg.gap) || (!msg.remnant && ![msg.edge, msg.end].every(Number.isFinite))) {
+    throw Error("Fill in all clearances.");
   }
   const kind = msg.remnant ? "remnant" : "roll";
   const record = {
@@ -208,11 +245,27 @@ function planRoll(msg) {
       source: "entry", method: msg.remnant ? "Width of the entered remnant" : "Roll width entered for a single-ply layout" } },
     sources: { entry: { reference: "local:" + kind + "-width", accessed_on: clock().today, note: "Estimate for layout only" } }
   };
-  const material = { id: record.id, record, allow_estimates: true };
+  return { id: record.id, record, allow_estimates: true };
+}
+function planRoll(msg) {
+  if (!rollRound || msg.round !== rollRound.request) throw Error("Check the current pattern before planning fabric.");
+  if (typeof ftx.material_bind !== "function" || typeof (msg.remnant ? ftx.stock_job : ftx.roll_job) !== "function") {
+    throw Error("Rebuild web/pkg via ./tools/build_web.sh to plan fabric.");
+  }
+  const saved = msg.remnant?.saved;
+  if (saved && (savedStock?.request !== saved || !savedStock.info)) throw Error("Open the remaining stock file again.");
+  if (!Number.isSafeInteger(msg.copies)) throw Error("Enter a whole number of garments.");
+  const material = saved ? savedStock.material : enteredMaterial(msg);
   const binding = JSON.parse(ftx.material_bind(rollRound.pattern, JSON.stringify({
     schema: "ftx-material-bindings/1", default: material
   })));
   if (binding.geometry_changed !== false) throw Error("The layout binding changed the cut geometry.");
+  if (saved) {
+    const { raw, split, options, info } = savedStock;
+    const request = options.copies === msg.copies && options.seam_allowance_mm === rollRound.sa ? raw :
+      raw.slice(0, split) + ',"options":' + JSON.stringify({ ...options, copies: msg.copies, seam_allowance_mm: rollRound.sa }) + '}';
+    return stockLayout(msg, binding, request, info);
+  }
   if (msg.remnant) return planRemnant(msg, binding, material);
   const options = JSON.stringify({ copies: msg.copies, gap_mm: msg.gap, edge_margin_mm: msg.edge,
     end_margin_mm: msg.end, seam_allowance_mm: rollRound.sa, ...(msg.compact ? { nesting: {} } : {}) });
@@ -383,6 +436,7 @@ onmessage = async (ev) => {
       }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));
     }
+    if (msg.type === "openStock") return await openStock(msg);
     if (msg.type === "planRoll") return postMessage(planRoll(msg));
     if (msg.type === "flatPreview") {
       if (!alterationRound || msg.round !== alterationRound.request) throw Error("The pattern changed; run a current round first.");
