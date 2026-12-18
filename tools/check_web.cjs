@@ -164,6 +164,11 @@ async function directAlterations(browser, origin) {
     await drafted.waitForSelector("#planRoll:enabled");
     assert.match(await drafted.textContent("#rollStatus"),/Layout found on Blue & 1 · 5 cut pieces/);
     assert.ok(await drafted.$eval("#rollPreview",async img=>{await img.decode();return img.naturalWidth>0;}));
+    await drafted.selectOption("#rollZoom","4");
+    assert.ok(await drafted.$eval("#rollViewport",el=>el.scrollWidth>3.9*el.clientWidth &&
+      el.scrollHeight>el.clientHeight && Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<=1));
+    await drafted.locator("#rollViewport").press("ArrowRight");
+    await drafted.waitForFunction(()=>document.getElementById("rollViewport").scrollLeft>0);
     assert.ok(await drafted.$eval("#rollLayout",el=>el.scrollWidth<=el.clientWidth+1),"remnant layout fits a phone");
     const [cut,stock,remaining]=["remnant-pattern.json","stock-request.json","residual-stock-request.json"].map(n=>path.join(work,n));
     for(const file of [cut,stock,remaining]) fs.writeFileSync(file,await rollFile(path.basename(file)),{flag:"wx"});
@@ -185,6 +190,7 @@ async function directAlterations(browser, origin) {
     execFileSync(ftx,["materials","stock-svg",cut,stock,"0",remnantSvg]);
     assert.ok((await rollFile("remnant.svg")).equals(fs.readFileSync(remnantSvg)));
     await defect.first().fill("1490");
+    assert.equal(await drafted.inputValue("#rollZoom"),"1");
     assert.equal(await drafted.locator("#rollFiles a, #rollPreview[src]").count(),0);
     assert.equal(await drafted.isVisible("#remnantNote"),false);
     await drafted.click("#planRoll");
