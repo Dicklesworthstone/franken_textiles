@@ -834,6 +834,7 @@ function clear(keys) {
   for (const key of keys) {
     for (const url of urls.get(key) || []) URL.revokeObjectURL(url);
     urls.delete(key);
+    if (key === "stagedInterfaces") $("stagedInterfaceFiles").replaceChildren();
     if (sections.has(key)) {
       const s = sections.get(key); s.checkedGarment = null;
       if (s.coupon) { clear([key + "Readings"]); s.coupon = null; }
@@ -985,6 +986,8 @@ function benchObservationControls() {
     (!partner && !!benchObservationSource.document.unlike_friction?.length);
   $("benchPairFields").hidden = !partner;
   $("benchDetachPartner").hidden = !partner?.added;
+  $("benchDetachPartner").disabled = !partner?.added || !!pending ||
+    BENCH_FIELDS.some(([key]) => key.startsWith("Pair") && $("bench" + key).value.trim());
   $("benchAdmitPair").disabled = !form || !partner?.selectionJson;
 }
 function benchObservationFields() {
@@ -6842,6 +6845,10 @@ function show(op, msg, request) {
     $("interfacesFile").value = "";
     $("replaceCalibratedInterface").checked = false;
     edits(); clear(["bind", ...boundOperations]);
+    clear(["stagedInterfaces"]);
+    link("stagedInterfaces", $("stagedInterfaceFiles"), {
+      name:"staged-interfaces.json", text:interfaceChange, mime:"application/json"
+    });
     $("interfacesSummary").textContent = `Staged calibrated pair in ${JSON.parse(r.interfaces_json).length} retained contact pair(s). Freeze selections & bind to apply.`;
   } else {
     const pairCalibration = op === "calibrate" && r.binding?.kind === "interface";
@@ -9644,6 +9651,7 @@ async function studyInput(scenarioRead) {
   return `${raw.trim().slice(0, -1)},"combinations":{"groups":[${groups.join(",")}]${interfaces}}}`;
 }
 function resetInterfaces() {
+  clear(["stagedInterfaces"]);
   ++interfaceRead; interfaceChange = null; interfaceReady = true;
   $("interfacesFile").value = "";
   $("interfacesSummary").textContent = "Keep the original pattern's interface evidence.";
@@ -11127,6 +11135,7 @@ $("patternFile").onchange = async () => {
 };
 $("assign").onclick = () => {
   if (!inspected || !source || pending) return;
+  clear(["stagedInterfaces"]);
   const target = $("target").value;
   if (target === "") defaultChange = inspected;
   else if (outfitTargets.has(target)) for (const id of outfitTargets.get(target)) pieceChanges.set(id, inspected);
@@ -11219,6 +11228,7 @@ $("combinationMode").addEventListener("change", () => invalidate(["study", "scen
 $("combinationInterfaces").addEventListener("change", () => invalidate(["study", "scenario"]));
 $("clearInterfaces").onclick = () => { resetInterfaces(); edits(); invalidate(["bind", ...boundOperations]); };
 $("interfacesFile").onchange = async () => {
+  clear(["stagedInterfaces"]);
   const rev = ++interfaceRead; interfaceChange = null; interfaceReady = false;
   edits(); invalidate(["bind", ...boundOperations]);
   $("interfacesSummary").textContent = "Reading replacement interface evidence…";
@@ -11805,5 +11815,5 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
 } else roundToken = null;
 window.addEventListener("pagehide", () => { clearPhotoEvidence(); clearRoundSources(); resetGuidedFit(); ++savedStudyRead;
   ++benchObservationRead;
-  pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave", "rollOptionsDraft"]); });
+  pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave", "rollOptionsDraft", "stagedInterfaces"]); });
 start();

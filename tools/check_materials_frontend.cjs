@@ -851,7 +851,7 @@ test('compiled WASM bench partner uses exact sheet revisions, independent consen
     assert.equal(e.benchPairFields.hidden,false);assert.equal(e.benchAdmitPair.checked,false);
     const fill=(key,value)=>{e[key].value=value;e[key].handlers.input();};
     fill('benchPairSurface','face to lining, warp');fill('benchPairFit','20 21 22');
-    e.benchDetachPartner.onclick();assert.match(e.error.textContent,/empty readings/);assert.equal(e.benchPairFields.hidden,false);
+    assert.equal(e.benchDetachPartner.disabled,true);assert.equal(e.benchPairFields.hidden,false);
     e.benchSaveObservations.onclick();
     const partial=JSON.parse(await p.blobs.get(e.benchObservationFiles.children[0].href).text());
     assert.equal(partial.unlike_friction[0].series.instrument_sigma,null);
@@ -892,7 +892,15 @@ test('compiled WASM bench partner uses exact sheet revisions, independent consen
       assert.equal(e.selection.value,original);assert.equal(e.stageInterface.disabled,false);
       e.target.value='';e.assign.onclick();
       e.replaceCalibratedInterface.checked=admit;
-      await run('stageInterface');
+      const staged=await run('stageInterface');
+      const download=e.stagedInterfaceFiles.children[0];
+      assert.equal(download.download,'staged-interfaces.json');
+      const pool=await p.blobs.get(download.href).text();
+      assert.equal(pool,staged.result.interfaces_json);
+      const withLining=selection=>'{"schema":"ftx-material-bindings/1","default":'+original+',"pieces":{"back":'+selection+'}}';
+      const replay=selection=>JSON.parse(ftx.material_bind_with_interface_pool(pattern,withLining(selection),pool));
+      assert.deepEqual(replay(lining).pattern.fabric.interfaces,[pair]);
+      assert.deepEqual(replay(changed).pattern.fabric.interfaces,[]);
       const bound=await run('bind');
       assert.equal(bound.result.geometry_changed,false);assert.deepEqual(plain(bound.result.pattern.fabric.interfaces),[pair]);
       assert.equal(bound.result.drape_materials_with_self_contact.ready,admit);
@@ -6625,7 +6633,9 @@ test('pair friction preserves inspected materials and stages lossless evidence w
   const combined=`[${retained.trim().slice(1,-1)},${report.interface_json}]`;
   p.emit({interfaces_json:combined,changes_json:`{"interfaces":${combined}}`,geometry_changed:false});
   assert.equal(p.e.replaceCalibratedInterface.checked,false);assert.equal(p.e.cut.disabled,true);
-  assert.equal(p.live.size,files.length);assert.match(p.e.interfacesSummary.textContent,/2 retained contact pair/);
+  assert.equal(p.live.size,files.length+1);assert.match(p.e.interfacesSummary.textContent,/2 retained contact pair/);
+  const pool=p.e.stagedInterfaceFiles.children[0];
+  assert.equal(await p.blobs.get(pool.href).text(),combined);
   assert.equal(p.e.selection.value,selection);assert.equal(p.e.assign.disabled,false);
   await p.e.bind.onclick();sent=p.current().messages.at(-1);
   assert.ok(sent.changes.includes(combined));assert.ok(sent.changes.includes(selection));
@@ -6633,6 +6643,9 @@ test('pair friction preserves inspected materials and stages lossless evidence w
   p.e.calibrationRequest.handlers.change();assert.equal(p.e.stageInterface.disabled,true);
   assert.equal(p.e.selection.value,selection);assert.equal(p.e.assign.disabled,false);
   await p.e.bind.onclick();assert.ok(p.current().messages.at(-1).changes.includes(combined));
+  p.emit({pattern:{},pattern_json:'{}',pieces:[],pattern_sha256:'rebound'});
+  p.select('interfacesFile','[]');await p.e.interfacesFile.onchange();
+  assert.equal(p.live.has(pool.href),false);assert.equal(p.e.stagedInterfaceFiles.children.length,0);
 });
 
 test('pair refusals and stale staging cannot replace the selected material or publish withdrawn interface edits', async () => {

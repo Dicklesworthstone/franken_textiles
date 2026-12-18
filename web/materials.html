@@ -23,6 +23,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 .coupon-check table{font-variant-numeric:tabular-nums}
 .coupon-check td{white-space:nowrap}
 #thermalSources,#steadyReference,#steadyDifference,#benchPartnerStatus,#calibratedInterfaceSummary{overflow-wrap:anywhere}
+#benchPairSurface{width:100%}
 #thermalSources,#steadyDifference{container-type:inline-size}
 #thermalSources table,#steadyDifference table{font-variant-numeric:tabular-nums}
 #thermalSources td,#steadyDifference td{min-width:0}
@@ -841,6 +842,7 @@ Each pair must identify the exact selected material snapshots and retain its sou
 An empty list <code>[]</code> explicitly removes all pairs; omitting a replacement preserves the original evidence.</p>
 <button id="clearInterfaces" type="button" disabled>Keep original interfaces</button>
 <p id="interfacesSummary">Keep the original pattern's interface evidence.</p>
+<div id="stagedInterfaceFiles" class="links"></div>
 <p id="calibratedInterfaceSummary">No current calibrated contact pair.</p>
 <label><input id="replaceCalibratedInterface" type="checkbox"> Replace existing evidence for this exact material pair</label>
 <button id="stageInterface" data-command="stageInterface" disabled>Stage this calibrated contact pair</button>
