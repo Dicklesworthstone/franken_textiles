@@ -10,6 +10,9 @@
 //! Append --split-next to solve the next bend interval in eight smaller steps.
 //! Resuming inside such an interval automatically finishes it in eighths.
 //! --max-cloth-turn-deg D refines rapid folds within the same body chords.
+//! --substeps N caps each advance at 1/(48*N) seconds, including during holds.
+//! --newton-tol-m-s V tightens the standing solve's correction threshold.
+//! Both settings persist on restart. Changing either starts a fresh quiet count.
 //! Keep the standing drape's damping unless explicitly overriding its Rayleigh
 //! times with --rayleigh-membrane-s S and/or --rayleigh-bending-s S.
 //! Use ftx render NEW_DIR to inspect the endpoint seams and strain.
@@ -71,6 +74,31 @@ impl Bend {
     }
 }
 
+// The standing solve still owns the source key. Refine the same initial state
+// without rewriting its report, pose schedule, or material parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Resolution {
+    substeps: usize,
+    newton_tol_m_s: f64,
+}
+
+impl Resolution {
+    fn check(self, source_tol: f64) -> Result<Self, &'static str> {
+        if !(1..=MotionOptions::default().max_trials).contains(&self.substeps) {
+            return Err("expected a positive substep count within the motion trial budget");
+        }
+        if !self.newton_tol_m_s.is_finite()
+            || self.newton_tol_m_s <= 0.
+            || self.newton_tol_m_s > source_tol
+        {
+            return Err(
+                "Newton tolerance must be finite, positive and at most the standing tolerance",
+            );
+        }
+        Ok(self)
+    }
+}
+
 // This example always uses implicit Euler, constant barriers and a history-free
 // material. Each completed line holds a whole accepted step, in welded order.
 #[derive(Serialize, Deserialize)]
@@ -89,11 +117,19 @@ struct Progress {
     #[serde(skip_deserializing)]
     accepted_samples: Vec<Value>,
     // Like --split-next, the substep resolution may change at a checkpoint.
-    #[serde(skip_deserializing)]
     max_cloth_turn_deg: Option<f64>,
+    resolution: Option<Resolution>,
 }
 
 impl Progress {
+    fn quiet_at(&self, previous: Resolution, next: Resolution, turn: Option<f64>) -> usize {
+        if previous == next && self.max_cloth_turn_deg == turn {
+            self.quiet
+        } else {
+            0
+        }
+    }
+
     fn tick(&self, last: usize, schedule: Bend) -> Option<usize> {
         let deadline = schedule.steps() + STEPS;
         // A diagnostic continuation must start from the failed hold. Do not let
@@ -330,6 +366,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut split = false;
     let mut schedule = Bend::Linear;
     let mut max_cloth_turn_deg = None;
+    let mut substeps = None;
+    let mut newton_tol = None;
     let mut membrane = None;
     let mut bending = None;
     let mut flags = flags.iter();
@@ -344,6 +382,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         match flag {
             "--split-next" if !split => split = true,
             "--slow-bend" if schedule == Bend::Linear => schedule = Bend::Eased,
+            "--substeps" if substeps.is_none() => {
+                substeps = Some(
+                    flags
+                        .next()
+                        .and_then(|s| s.to_str()?.parse::<usize>().ok())
+                        .ok_or("expected an integer after --substeps")?,
+                );
+            }
+            "--newton-tol-m-s" if newton_tol.is_none() => newton_tol = Some(number()?),
             "--max-cloth-turn-deg" if max_cloth_turn_deg.is_none() => {
                 let deg = number()?;
                 cloth_turn_slope(deg)?;
@@ -356,15 +403,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--max-cloth-turn-deg D] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--substeps N] [--newton-tol-m-s V] [--max-cloth-turn-deg D] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
                 .into(),
         );
     }
-    let options = MotionOptions {
-        max_step_s: DT,
-        max_cloth_turn_deg,
-        ..MotionOptions::default()
-    };
     let end_step = schedule.steps() + STEPS;
     let last = match args.get(5) {
         Some(n) => n.to_string_lossy().parse::<usize>()?,
@@ -382,6 +424,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     let report: Value = serde_json::from_slice(&read("sim_report.json")?)?;
     let damping = motion_damping(&report, membrane, bending)?;
     let opts = motion_options(&report, damping)?;
+    let checkpoint = args
+        .get(6)
+        .map(|path| latest(BufReader::new(fs::File::open(path)?)))
+        .transpose()?;
+    let previous = checkpoint
+        .as_ref()
+        .and_then(|saved| saved.resolution)
+        .unwrap_or(Resolution {
+            substeps: 1,
+            newton_tol_m_s: opts.tol,
+        })
+        .check(opts.tol)?;
+    let resolution = Resolution {
+        substeps: substeps.unwrap_or(previous.substeps),
+        newton_tol_m_s: newton_tol.unwrap_or(previous.newton_tol_m_s),
+    }
+    .check(opts.tol)?;
+    let options = MotionOptions {
+        max_step_s: DT / resolution.substeps as f64,
+        max_cloth_turn_deg,
+        ..MotionOptions::default()
+    };
     let bytes = fs::read(&args[2])?;
     let arm_deg = report["arm_deg"].as_f64().ok_or("missing arm angle")?;
     if report["measurements_sha256"] != sha256_hex(&bytes)
@@ -482,8 +546,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let source = motion_source(source, &opts)?;
     let mut start = 0;
     let mut quiet = 0;
-    if let Some(path) = args.get(6) {
-        let saved = latest(BufReader::new(fs::File::open(path)?))?;
+    if let Some(saved) = checkpoint {
         if saved.source != source
             || saved.x.len() != scene.solver.x.len()
             || saved.v.len() != scene.solver.v.len()
@@ -495,7 +558,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         start = saved
             .tick(last, schedule)
             .ok_or("expected an earlier unfinished step with a consistent quiet count; extra rest requires a completed hold and at most 48 more steps")?;
-        quiet = saved.quiet;
+        quiet = saved.quiet_at(previous, resolution, max_cloth_turn_deg);
         let fraction = schedule.fraction(start);
         full.vertices = moving_body(&original.vertices, fraction);
         let contact = scene.solver.contact.as_mut().ok_or("missing collider")?;
@@ -510,6 +573,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if split && start >= schedule.steps() * PARTS {
         return Err("--split-next only applies during the bend".into());
     }
+    scene.solver.tol = resolution.newton_tol_m_s;
     let mut samples = Vec::new();
     let mut cloth = vec![scene.positions()];
     ReplayContact::new(&full.vertices, &full.triangles)?.check(&cloth[0], &scene.mesh.faces, 0)?;
@@ -565,6 +629,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             v: state.v,
             accepted_samples: samples[first_sample..].to_vec(),
             max_cloth_turn_deg,
+            resolution: Some(resolution),
         };
         writeln!(progress, "{}", serde_json::to_string(&saved)?)?;
         eprintln!(
@@ -606,6 +671,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "standing_pc2_sha256": pc2_hash, "initial_step": start / PARTS,
         "initial_eighth": start % PARTS, "final_step": tick / PARTS,
         "max_cloth_turn_deg": max_cloth_turn_deg,
+        "source_newton_tol_m_s": opts.tol, "resolution": resolution,
+        "max_step_s": options.max_step_s,
         "source_flags": report["flags"], "source_gating": report["gating"],
         "source_simulation_scope": report["simulation_scope"],
         "source_damping": report["numerical"]["damping"], "motion_damping": damping,
@@ -802,6 +869,10 @@ mod tests {
             v: vec![Vec3::new(0.04, 0., 0.)],
             accepted_samples: vec![json!({"time_s": 0.07}), json!({"time_s": 29. * TICK_S})],
             max_cloth_turn_deg: Some(30.),
+            resolution: Some(Resolution {
+                substeps: 2,
+                newton_tol_m_s: 1e-4,
+            }),
         };
         let line = serde_json::to_string(&state).unwrap();
         let record: Value = serde_json::from_str(&line).unwrap();
@@ -810,12 +881,46 @@ mod tests {
         let file = format!("{line}\n{{");
         let saved = latest(file.as_bytes()).unwrap();
         assert!(saved.accepted_samples.is_empty());
+        assert_eq!(saved.resolution, state.resolution);
         assert_eq!(saved.step, 3);
         assert_eq!(saved.tick(4, Bend::Linear), Some(29));
         assert_eq!(saved.x, state.x);
         assert_eq!(saved.v, state.v);
         assert!(latest(line.as_bytes()).is_err());
         assert!(latest(format!("{line}\n{{}}\n").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn changed_resolution_restarts_the_quiet_window_without_relaxing_the_source() {
+        let state = latest(
+            br#"{"step":97,"quiet":2,"x":[],"v":[],"source":"test"}
+"#
+            .as_slice(),
+        )
+        .unwrap();
+        assert!(state.resolution.is_none());
+        let original = Resolution {
+            substeps: 1,
+            newton_tol_m_s: 1e-3,
+        };
+        let check = |n, tol| {
+            Resolution {
+                substeps: n,
+                newton_tol_m_s: tol,
+            }
+            .check(original.newton_tol_m_s)
+        };
+        assert_eq!(state.quiet_at(original, original, None), 2);
+        assert_eq!(state.quiet_at(original, original, Some(30.)), 0);
+        for finer in [check(2, 1e-3).unwrap(), check(1, 1e-4).unwrap()] {
+            assert_eq!(state.quiet_at(original, finer, None), 0);
+            assert_eq!(state.quiet_at(finer, finer, None), 2);
+        }
+        for tol in [0., -1e-4, 1e-2, f64::INFINITY, f64::NAN] {
+            assert!(check(1, tol).is_err());
+        }
+        assert!(check(0, 1e-3).is_err());
+        assert!(check(MotionOptions::default().max_trials + 1, 1e-3).is_err());
     }
 
     #[test]

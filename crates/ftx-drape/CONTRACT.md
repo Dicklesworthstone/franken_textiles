@@ -512,6 +512,18 @@ For example, after slow step 144 request step 192 with the same `--slow-bend` se
 The body stays still and the quiet count carries over. Even if the cloth later quiets,
 `motion_gating` retains the missed one-second deadline. A partial hold cannot skip that
 deadline and a completed quiet run cannot be resumed.
+
+For matched continuations from one saved state, `--substeps N` caps the duration
+of each accepted step at 1/(48 N) seconds, including during a stationary hold.
+The original body chords and checkpoint times stay fixed. Further subdivision
+can still occur within the motion trial budget. Independently, `--newton-tol-m-s V`
+sets a positive correction tolerance no larger than the original standing value.
+Checkpoints and `motion.json` record the effective `resolution`. Both settings
+carry over on restart unless explicitly supplied. Older checkpoints start with
+N = 1 and the original tolerance. Changing either setting or the face-turn limit
+restarts the quiet count. Compare position and speed at matching physical times.
+Three quiet samples can span different durations and do not certify force balance.
+
 The example carries forward
 the standing report's air drag and Rayleigh damping, disabled when absent.
 It also reuses recorded hinge bending, compression law and factor, construction
