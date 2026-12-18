@@ -747,11 +747,11 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36, tilt=0.0,
 
 
 # --- waist ---------------------------------------------------------------------------------------------------------
-def _waist(fig, centre, width, n=96, *, cloth_only=False):
+def _waist(fig, centre, width, n=96, *, cloth_only=False, cloth_margin=0.):
     """Taut section through the wool. Include sloping triangle edges between vertex rows."""
     rays = direction(angles(n))[:, :2]
     lo, hi = centre-width/2, centre+width/2
-    samples = ([fig.dressed[np.abs(fig.dressed[:, 2]-centre) <= width/2, :2]]
+    samples = ([fig.dressed[np.abs(fig.dressed[:, 2]-centre) <= width/2 + cloth_margin, :2]]
                if cloth_only else [fig.trunk(centre, width/2 + .001)[:, :2]])
     cloth = fig.d.cloth
     edges = fig.d.faces
@@ -774,12 +774,12 @@ def _waist(fig, centre, width, n=96, *, cloth_only=False):
 
 
 def waistband(mesh, fig, pid, material, colour, *, centre, width, lift, thickness=0.003, n=96, under=None,
-              cloth_only=False, opening=None):
+              cloth_only=False, cloth_margin=0., opening=None):
     """A band round the dressed trunk between centre - width/2 and centre + width/2 (above the floor in the solver
     frame), `lift` outside the outermost cloth."""
     # A broad band is a shallow cone, particularly over bloused trousers.
     zs = np.linspace(centre-width/2, centre+width/2, 7)
-    radii = np.array([_waist(fig, z, width/4, n, cloth_only=cloth_only) + lift for z in zs])
+    radii = np.array([_waist(fig, z, width/4, n, cloth_only=cloth_only, cloth_margin=cloth_margin) + lift for z in zs])
     if under is not None:
         heights, turns = under
         for i, z in enumerate(zs):
@@ -1045,7 +1045,10 @@ def parade_belt(mesh, fig, *, silver):
         return
     centre = np.median(corners)
     metal = "#c7c7c4" if silver else "#d3aa56"
-    belt = waistband(mesh, fig, "parade_belt", "bullion", metal, centre=centre, width=width, lift=.002)
+    # The closed tunic carries the belt. Keep the trunk probe's 1 mm vertex margin
+    # without including forearms that approach the waist during a bend.
+    belt = waistband(mesh, fig, "parade_belt", "bullion", metal, centre=centre, width=width,
+                     lift=.002, cloth_only=True, cloth_margin=.001)
     r = belt[3]
     for sign in (-1, 1):
         for k, tone in enumerate(("#24212b", "#b72121") if silver else ("#936d32", "#ffde83")):

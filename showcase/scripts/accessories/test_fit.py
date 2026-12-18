@@ -11,7 +11,7 @@ import numpy as np
 from figure import Figure
 from geometry import Mesh, TAU, angles
 from items import (aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum,
-                   frills, gaiters, general_boards, lacing, medal, pelt,
+                   frills, gaiters, general_boards, lacing, medal, parade_belt, pelt,
                    prussian_facings, sash, shoes, slung_pelisse, waistband, zouave_buttonholes, zouave_waist,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
                    _clip_strip, _egg_band, _map_flat, _piece_to_board)
@@ -804,6 +804,21 @@ class CostumeFit(unittest.TestCase):
             points = np.array(part["positions"]).reshape(-1, 3)
             a, b, c = points[np.array(part["indices"]).reshape(-1, 3)].transpose(1, 0, 2)
             self.assertGreater(np.linalg.norm(np.cross(b-a, c-a), axis=1).min(), 1e-13, part["id"])
+
+    def test_parade_belt_stays_on_the_tunic_when_the_arms_draw_near(self):
+        entry = ENSEMBLES["generals-tunic"]["toddler-2y"]
+        d = Drape(str(SITE/"public")+entry["source"])
+        fig, before, after = Figure(d, .87), Mesh(), Mesh()
+        parade_belt(before, fig, silver=True)
+        band = before.parts["parade_belt"]["v"][0]
+        # The forearms can come within the trunk probe's 30 mm gap during a bend.
+        # Move their samples inwards while keeping the tunic and the waist axis fixed.
+        arms = (np.abs(d.body[:, 2]-np.median(band[:, 2])) < .025) & (np.abs(d.body[:, 0]-fig.axis[0]) > .13)
+        self.assertTrue(arms.any())
+        d.body[arms, 0] -= .025*np.sign(d.body[arms, 0]-fig.axis[0])
+        parade_belt(after, fig, silver=True)
+        for name, part in before.parts.items():
+            np.testing.assert_array_equal(np.vstack(part["v"]), np.vstack(after.parts[name]["v"]), err_msg=name)
 
     def test_general_boards_fit_each_published_shoulder(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
