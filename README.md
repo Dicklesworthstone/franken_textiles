@@ -757,6 +757,29 @@ Enter the actual conditions, uncertainties, readings and independent CHECK
 limits. Mark practice data as synthetic before saving. Review the reported errors and compare the
 recorded counts and dimensions against your plan. Passing ingestion alone cannot establish garment fit.
 
+### Test two fabrics in contact
+
+For a shell and lining, enter the lining material ID under **Second material ID** when planning
+the shell kit. The two U pieces come from the shell. Supply the lining separately. Load your
+pattern, inspect the lining's frozen selection and assign it to the lining pieces. In the shell
+recorder choose **Use inspected sheet as partner** before measuring. An ID alone cannot establish
+which revision you tested.
+
+Record the faces and direction, angle uncertainty and maximum absolute error in the friction
+coefficient. Enter at least three steady-slip FIT angles in degrees and one independent CHECK.
+Exclude breakaway angles. Ingest the observations to see the mean tangent of the FIT angles,
+uncertainty and CHECK errors. The resulting kinetic coefficient is an estimate. Its contact
+permission is independent of both sheet permissions.
+
+Assign the ingested shell to its pieces. Choose **Stage this calibrated contact pair**, then
+**Freeze selections & bind**. Staging checks both hashes. Keep the observations, both frozen
+selections and `bench-interface.json` together. Use `staged-interfaces.json` for the complete
+table in a material comparison. Changing either sheet revision prevents a match.
+
+Reopen a saved draft and reattach the same inspected lining to prepare the pair again. The
+guided recorder handles one partner. Files with several partners or no saved partner hash retain
+their original series for diagnostic checks. Use the complete-file workflow to edit those series.
+
 ### Import an evaluated GarmentCode pattern
 
 `ftx import garmentcode INPUT.json --out NEW_DIR` converts evaluated panels and stitches into
