@@ -69,6 +69,36 @@ test("write_wasm_manifest.mjs writes valid ftx-wasm-manifest/1 and refuses missi
   assert.notEqual(badSize.status, 0, ">25 MiB wasm must refuse");
 });
 
+test("staging checks the compressed solver and the workbench motion binding before publishing a manifest", () => {
+  const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  function stage(flavor, js, compressed) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ftx_wasm_stage_"));
+    fs.writeFileSync(path.join(dir, "ftx_wasm_bg.wasm"), wasm);
+    fs.writeFileSync(path.join(dir, "ftx_wasm_bg.wasm.gz"), compressed);
+    fs.writeFileSync(path.join(dir, "ftx_wasm.js"), js);
+    const result = spawnSync(process.execPath, [path.join(__dirname, "write_wasm_manifest.mjs"), dir, flavor], { encoding: "utf8" });
+    const manifest = path.join(dir, "manifest.json");
+    if (result.status !== 0) assert.equal(fs.existsSync(manifest), false);
+    return { ...result, manifest };
+  }
+  const gzip = gzipSync(wasm);
+  const valid = stage("serial", GOOD_JS, gzip);
+  assert.equal(valid.status, 0, valid.stderr);
+  const m = JSON.parse(fs.readFileSync(valid.manifest));
+  assert.equal(m.wasm_gz_sha256, createHash("sha256").update(gzip).digest("hex"));
+  const stale = stage("simd128", GOOD_JS, gzipSync(Buffer.from("old module")));
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /decompressed bytes differ/);
+  for (const flavor of ["serial", "threads"]) {
+    const old = stage(flavor, GOOD_JS.replace("WebDrapeSession", "OtherSession"), gzip);
+    assert.notEqual(old.status, 0);
+    assert.match(old.stderr, /missing WebDrapeSession\.ensure_motion_self_contact/);
+  }
+  const hidden = stage("serial", GOOD_JS.replace("export function fold_up_configured", "function fold_up_configured"), gzip);
+  assert.notEqual(hidden.status, 0);
+  assert.match(hidden.stderr, /fold_up_configured/);
+});
+
 function startMockSite(opts = {}) {
   const {
     manifestStamp = EXPECTED_STAMP,

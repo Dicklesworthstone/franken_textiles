@@ -5,7 +5,8 @@
 // Optional CHROMIUM_EXECUTABLE chooses an already installed Chromium binary.
 // --strip-proof DIR runs only strip browser checks against retained native reports (manifest.json).
 // --outfit-proof checks public-prior drafted garment composition with synthetic materials, without a model.
-// --compression-proof checks real history controls, heat/work answers and final material binding.
+// --compression-proof checks history controls, heat/work answers and final binding. Add --native FILE
+// to compare the complete stack and thermal reports for the same request bytes.
 // --purchasing-proof checks bounded roll orders, exact finite-stock prices and residual adoption.
 // --area-proof DIR checks six-parameter area fitting against native-input.json/native-report.json.
 // --swatch-area-proof DIR checks joint swatch identification against retained native consent reports.
@@ -1093,8 +1094,13 @@ const server = http.createServer((req, res) => {
         await page.setInputFiles('#compressionRequest',{name:'history.json',mimeType:'application/json',buffer:Buffer.from(raw)});
         return raw;
       };
-      await upload({...stack,gap_m:0.015}); assert.equal(await run('pressure'),'');
+      const stackInput=await upload({...stack,gap_m:0.015}); assert.equal(await run('pressure'),'');
       const preparedStack=JSON.parse(await download('compression-stack-report.json'));
+      if(index>=0) {
+        const file=path.join(work,'stack-request.json');
+        fs.writeFileSync(file,stackInput,{flag:'wx'});
+        assert.deepEqual(preparedStack,JSON.parse(invoke('compression-stack',file)),'native/browser stack');
+      }
       assert.equal(preparedStack.schema,'ftx-compression-stack-report/1');
       assert.ok(Math.abs(preparedStack.pressure_pa-250)<1e-9);
       assert.equal(await download('compression-layer-1-selection.json'),preparedStack.layers[0].conditioned.selection_json);
@@ -1141,8 +1147,11 @@ const server = http.createServer((req, res) => {
         assert.equal(await page.inputValue('#selection'),selected);
         assert.match(await page.textContent('#outputs'),/External mechanical work is separate from sensible heat/);
         const prefix=adaptive?'adaptive-':'';
-        fs.writeFileSync(path.join(work,`${prefix}history-v${version}-request.json`),original,{flag:'wx'});
+        const requestFile=path.join(work,`${prefix}history-v${version}-request.json`);
+        fs.writeFileSync(requestFile,original,{flag:'wx'});
         fs.writeFileSync(path.join(work,`${prefix}history-v${version}-report.json`),raw,{flag:'wx'});
+        if(index>=0) assert.deepEqual(report,JSON.parse(invoke('thermal-compression',requestFile)),
+          `native/browser ${prefix}history v${version}`);
         if(adaptive && version===2) {
           const limited=structuredClone(request); limited.adaptive.max_cell_solves=report.steps[0].integration.cell_solves;
           await upload(limited); assert.notEqual(await run('pressure'),'');

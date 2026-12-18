@@ -557,8 +557,11 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   await files.waitFor({ timeout: 35000 });
   assert.equal(await replay.count(), 0, "a different wearer must not inherit the recording");
   await button("Beyond garment").click();
-  assert.equal(await button("Redraft for this form").isEnabled(), true);
   assert.equal(await files.count(), 0);
+  // The old cut expires immediately. The scene reports both new girths on redraw.
+  await room.locator('[data-fitted="bust"]').filter({ hasText: tapes[0] }).waitFor();
+  assert.deepEqual(await room.locator("[data-fitted]").allTextContents(), tapes);
+  assert.equal(await button("Redraft for this form").isEnabled(), true);
   assert.equal(await canvas.evaluate(el => el.isConnected), true);
   await button("Reset").click();
   await button("Load solved example").click();

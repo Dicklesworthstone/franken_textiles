@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 const CLOUDFLARE_LIMIT = 26_214_400; // 25 MiB
 const REQUIRED_EXPORTS = [
@@ -66,10 +67,16 @@ if (wasmBuf.byteLength > CLOUDFLARE_LIMIT) {
 const jsBuf = readFileSync(jsPath);
 const jsText = jsBuf.toString("utf8");
 for (const sym of REQUIRED_EXPORTS) {
-  if (!new RegExp(`\\b${sym}\\b`).test(jsText)) {
-    console.error(`ERROR: ${jsPath} is missing required symbol '${sym}'`);
+  if (!new RegExp(`^export (?:async )?function ${sym}\\(`, "m").test(jsText)) {
+    console.error(`ERROR: ${jsPath} is missing required export '${sym}'`);
     process.exit(1);
   }
+}
+// Only the two workbench engines resume the posing room's saved sessions.
+const session = jsText.match(/^export class WebDrapeSession \{([\s\S]*?)^\}/m)?.[1] ?? "";
+if (flavorArg !== "simd128" && !/^ +ensure_motion_self_contact\(/m.test(session)) {
+  console.error(`ERROR: ${jsPath} is missing WebDrapeSession.ensure_motion_self_contact`);
+  process.exit(1);
 }
 const exportedSymbols = Array.from(
   new Set(Array.from(jsText.matchAll(/^export\s+(?:async\s+)?(?:function|class|const)\s+([A-Za-z0-9_$]+)/gm), (m) => m[1])),
@@ -99,6 +106,9 @@ const manifest = {
   ...(existsSync(gzPath)
     ? (() => {
         const gzBuf = readFileSync(gzPath);
+        if (!gunzipSync(gzBuf, { maxOutputLength: CLOUDFLARE_LIMIT }).equals(wasmBuf)) {
+          throw Error(`${gzPath}: decompressed bytes differ from raw Wasm`);
+        }
         return {
           wasm_gz_file: "ftx_wasm_bg.wasm.gz",
           wasm_gz_bytes: gzBuf.byteLength,
