@@ -1098,6 +1098,17 @@ A port replaces this file with a portable scene record holding the same content 
 | `body` | {vertices: base64 float32 LE xyz (m, z-up), triangles: base64 uint32}, the true form parts in name order |
 | `report` | {gating, advisory = flags − gating, settled, arm_deg} |
 
+**FrankenTextiles extension for visual fitting.** Optional `panels` links the displayed triangles
+to §9.2's unwelded instance ranges and sampled edges. Each panel carries `instance`, `piece`,
+`start`, `end` (exclusive) and its ordered edges. Each edge has the instance `id`, sampled vertex
+indices `samples`, and the authored `source`, `from` and `to` names. Mirror and on-fold expansion
+can reverse an edge. Use the original drafting endpoints, as in native `inspect-pixel`.
+Frame zero supplies the flat outline in the physical instance frame. A face hit interpolates
+the same three vertices there. As in the still inspector, measure point-to-segment distance
+on the **displayed** panel in 3D, in millimetres, taking the first edge on an exact tie.
+This distance says nothing about the cause of a wrinkle. A visible form occludes cloth.
+Missing or inconsistent correspondence leaves ordinary playback available without editing labels.
+
 - **Frame selection** (`--frames`, default 150): the phase starts are `cumsum([0, fold, zip, sew])` = [0, 70, 88, 133].
   Keep = sorted unique(round(linspace(0, n − 1, min(150, n))) ∪ the phase starts ∪ {n − 1}).
 - **Phase labels:**

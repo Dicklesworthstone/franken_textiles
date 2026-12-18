@@ -7472,6 +7472,35 @@ test('direct alteration worker retains original sources, rejects stale rounds an
   assert.equal(trapped.type,'error');assert.equal(trapped.fatal,true);
   assert.equal((await send({type:'run',request:14,req:'{}'})).fatal,true,'A target catalogue trap invalidates the entire module');
 });
+test('primary alteration uses the picked draft endpoint only on the current fold and waits for an explicit move',async()=>{
+  const p=await currentAlterationPage(); await p.body();
+  p.e.foldGo.handlers.click();
+  p.emit({type:'folded',request:p.last('fold').request,reportText:'{}',viewer:'<html/>',report:{gating:[]}});
+  const frame=p.e.foldView;
+  let choose,focused=false;
+  const viewer={connectDraft:fn=>{choose=fn;}};
+  frame.contentWindow={__fold:viewer};
+  frame.contentDocument={URL:'blob:stale'};
+  p.dispatch('foldView','load');assert.equal(choose,undefined);
+  frame.contentDocument.URL=frame.src;
+  p.dispatch('foldView','load');
+  p.e.alterDx.focus=()=>{focused=true;};
+  p.e.alterDy.value='8';p.e.alterDx.value='-5';
+  assert.equal(choose('front.L','hem','sleeve','hem','ua'),false);
+  assert.equal(choose('sleeve.R','hem','sleeve','hem','unknown'),false);
+  assert.equal(choose('sleeve.R','hem','sleeve','hem','top'),true);
+  assert.deepEqual(['alterOperation','alterPiece','alterVertex','alterDx','alterDy'].map(id=>p.e[id].value),
+    ['move','sleeve','top','0','0']);
+  assert.ok(focused && !p.last('alter') && p.live.size>0);
+  assert.match(p.e.alterStatus.textContent,/all its copies/);
+  frame.contentWindow.__fold={};
+  assert.equal(choose('front.L','hem','front','hem','b'),false);
+  frame.contentWindow.__fold=viewer;
+  p.e.alterDx.value='2';p.dispatch('alterDx','input');
+  assert.equal(choose('front.L','hem','front','hem','b'),false);
+  p.e.alterApply.handlers.click();
+  assert.deepEqual(JSON.parse(p.last('alter').operation),{op:'move',piece:'sleeve',vertex:'top',dx:2,dy:0});
+});
 test('primary direct alterations guide all six native operations and recheck exact accepted pattern and fit text',async()=>{
   for(const [op,inputs,want] of [
     ['slash-spread',{alterAdd:'12',alterAt:'80'},{op:'slash-spread',piece:'front',axis:'x',at:80,add:12}],

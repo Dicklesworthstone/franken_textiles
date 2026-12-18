@@ -540,6 +540,22 @@ current minus reference in either solve order. **Return to last drape** reopens 
 individual recording that finished last. Earlier viewers let you switch between
 recordings with a camera reset. They do not overlay the cross-sections.
 
+**Find a pattern edge.** Tap the cloth in a new fold viewer to pause it, or choose
+an edge by name below the picture. The orange line follows that physical edge on the
+garment and on its flat panel. The dot marks where you tapped. The viewer measures
+the straight-line distance to the nearest sampled edge of that panel in the displayed
+pose. A fold can bring a distant edge close. Turn the garment and check the outline
+before deciding what to change.
+
+On a current fold in Pattern Workbench, choose **Edit** beside an endpoint to
+select that vertex in the original draft. Both movements start at zero. For example,
+`sleeve.L / hem` selects the drafted `sleeve` piece. Moving an endpoint also changes
+the matching right sleeve. Enter the change in the draft's axes, choose **Apply
+alteration and check**, and inspect both sleeves and their adjoining seams.
+Saved viewers and comparison recordings support inspection only. Earlier recordings
+without a panel map still play. To rebuild one from a saved native simulation, use
+`ftx viewer SIMDIR --pattern PATTERN.json --out NEW.html` with the original pattern.
+
 For standing drapes with a fitted waist height, **Measure a cross-section** in the viewer
 shows the first cloth crossing at centre front and back. Changing the height in the viewer
 leaves the worksheet at the fitted waist. On the physical form, record contact as zero and

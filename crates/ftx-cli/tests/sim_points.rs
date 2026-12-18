@@ -219,7 +219,9 @@ fn viewer_rebuilds_fold_viewer_html_from_saved_drape_directory() {
         view["report"]["arm_pose"],
         json!({"left_abduction_deg":20.0,"right_abduction_deg":80.0})
     );
-    assert!(html.contains("left arm ${r.arm_pose.left_abduction_deg}°"));
+    // The offline browser test checks the rendered angles, including after saving a pair.
+    assert_eq!(view["report"]["arm_deg"], json!(35.0));
+    assert!(view.get("panels").is_none());
     println!(
         "viewer fixture: {}",
         dir.join("sim/fold_viewer.html").display()

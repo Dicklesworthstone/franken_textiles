@@ -26,7 +26,16 @@ p { margin: 4px 0 10px; }
          border-radius: 10px; overflow: hidden; touch-action: none; }
 #stage canvas { display: block; width: 100%; height: 100%; }
 #phase { position: absolute; left: 12px; top: 10px; padding: 3px 10px; border-radius: 999px; background: var(--panel);
-         border: 1px solid var(--line); font-size: 13px; }
+         border: 1px solid var(--line); font-size: 13px; pointer-events: none; }
+#recording { min-width: 0; }
+#stage:has(+ #inspect:not([hidden])) canvas { cursor: crosshair; }
+#inspect { padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-top: 8px; }
+#inspect .controls { margin: 0; gap: 6px 12px; }
+#edgeChoice { max-width: 100%; min-width: 0; }
+#picked { display: flex; gap: 16px; align-items: center; font-size: .94rem; overflow-wrap: anywhere; }
+#flatPanel { flex: 0 0 28%; min-width: 0; max-width: 160px; height: 126px; }
+#flatPanel[hidden] { display: none; }
+#edgeName { display: block; color: var(--accent); font-size: 1.06rem; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 10px 0; }
 .controls input[type=range] { flex: 1 1 240px; min-width: 0; accent-color: var(--accent); }
 #swap { padding: 5px 9px; color: var(--accent); border-radius: 8px; border: 1px solid var(--accent); cursor: pointer; }
@@ -72,7 +81,7 @@ main:has(#showReference:checked) #referenceFlags { display: none; }
 @media (min-width: 960px) {
   main:has(#section[open]) { max-width: 1360px; display: grid; grid-template-columns: 1.2fr 1fr; grid-template-rows: auto auto max-content max-content 1fr; column-gap: 16px; }
   main:has(#section[open]) > * { grid-column: 1 / -1; }
-  main:has(#section[open]) > :is(#stage,.controls) { grid-column: 1; align-self: start; }
+  main:has(#section[open]) > :is(#recording,.controls) { grid-column: 1; align-self: start; }
   main:has(#section[open]) > #section { grid-column: 2; grid-row: 3 / 6; margin: 0 0 12px; }
 }
 </style>
@@ -86,7 +95,29 @@ main:has(#showReference:checked) #referenceFlags { display: none; }
 <main>
   <h1 id="title">Fold-up</h1>
   <details id="activeFlags" class="flags"><summary id="verdict"></summary><div></div></details>
-  <div id="stage"><span id="phase"></span></div>
+  <div id="recording">
+    <div id="stage"><span id="phase"></span></div>
+    <div id="inspect" hidden>
+      <div class="controls">
+        <select id="edgeChoice" aria-label="Find an edge on the displayed garment"></select>
+        <span id="pickHint" role="status" class="mut">Tap the cloth or choose an edge. Drag to turn.</span>
+      </div>
+      <div id="picked">
+        <svg id="flatPanel" hidden role="img" aria-label="Flat simulation panel with the chosen edge highlighted">
+          <path id="outline" fill="#e3edfc" stroke="#49617e" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+          <path id="boundary" fill="none" stroke="#e55317" stroke-width="4" vector-effect="non-scaling-stroke"/>
+          <circle id="pin" fill="#142d52" stroke="white" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <div>
+          <div aria-live="polite"><strong id="edgeName"></strong><span id="edgeDetail"></span></div>
+          <div id="editEdge" hidden>
+            <button id="moveFrom" type="button"></button>
+            <button id="moveTo" type="button"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
   <div class="controls">
     <label id="swap" hidden><input id="showReference" type="checkbox"> Show reference garment in 3D</label>
     <button id="play" class="primary" type="button">Pause</button>
@@ -239,10 +270,58 @@ function referenceMesh(data) {
     colours:{seam_rgb:data.colours.seam_rgb,strain_rgb:data.colours.strain_rgb},
     report:{gating,advisory,settled,numerically_settled,arm_deg,arm_pose},
   };
-  return {final,faces,report,seam,strain,geometry:surface(final,faces),snapshot};
+  // The first quantized frame is the flat board, separate from the physical recording.
+  const source = panelSource(data,faces);
+  if (source) {
+    snapshot.panels = source.panels;
+    snapshot.positions = data.positions.slice(0,vertices*8);
+  }
+  return {final,faces,report,seam,strain,geometry:surface(final,faces),snapshot,source};
 }
 
 // Recorded positions use z up. The display uses y up and faces the viewer.
+// A comparison can have a completely different triangulation. Only associate an
+// edge with a hit when the entire boundary and face ownership agree for that cut.
+function panelSource(data,faces) {
+  const {panels,vertices,positions,lo,hi} = data;
+  if (!Array.isArray(panels) || !panels.length || typeof positions !== "string") return null;
+  const board = positions.slice(0,vertices*8);
+  if (board.length !== vertices*8 || /[^A-Za-z0-9+/]/.test(board)) return null;
+  const names = new Set(), owner = new Uint32Array(vertices), list = [];
+  const named = s => typeof s === "string" && s.length > 0;
+  let cursor = 0;
+  for (const panel of panels) {
+    const {instance,piece,start,end,edges} = panel || {};
+    if (!named(instance) || !named(piece) || names.has(instance) || start !== cursor ||
+        !Number.isSafeInteger(end) || end <= start || end > vertices || !Array.isArray(edges)) return null;
+    names.add(instance);
+    const boundary = [], ids = new Set();
+    let next = start;
+    for (const entry of edges) {
+      const {id,source,from,to,samples} = entry || {};
+      if (![id,source,from,to].every(named) || ids.has(id) ||
+          !Array.isArray(samples) || samples.length < 2) return null;
+      ids.add(id);
+      for (let i=0; i<samples.length-1; i++) {
+        if (next >= end || samples[i] !== next++) return null;
+      }
+      if (samples.at(-1) !== (boundary.length+1 === edges.length ? start : next)) return null;
+      boundary.push({id,source,from,to,samples});
+    }
+    if (next-start < 3) return null;
+    owner.fill(list.length,start,end);
+    list.push({instance,piece,start,end,edges:boundary});
+    cursor = end;
+  }
+  if (cursor !== vertices) return null;
+  for (let i=0; i<faces.length; i+=3) {
+    if (owner[faces[i]] !== owner[faces[i+1]] || owner[faces[i]] !== owner[faces[i+2]]) return null;
+  }
+  const q = new Uint16Array(bytes(board).buffer);
+  const flat = i => new THREE.Vector2(q[3*i]*(hi[0]-lo[0]),-q[3*i+2]*(hi[2]-lo[2]));
+  return {panels:list, owner, flat};
+}
+
 function surface(xyz,faces) {
   const positions = new Float32Array(xyz.length);
   for (let i=0; i<xyz.length; i+=3) {
@@ -921,9 +1000,135 @@ try {
   new ResizeObserver(resize).observe(stage);
   resize();
 
+  const original = panelSource(D,geo.index.array);
+  const choice = $("edgeChoice"), hint = $("pickHint"), prompt = hint.textContent;
+  const trace = new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xff711f}));
+  const spot = new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({
+    color:0xffac39, size:9, sizeAttenuation:false
+  }));
+  trace.visible = spot.visible = false;
+  scene.add(trace,spot);
+  let source, options, moveVertex;
+  function clearPick(message=prompt) {
+    $("editEdge").hidden = true;
+    $("moveFrom").onclick = $("moveTo").onclick = null;
+    trace.visible = spot.visible = false;
+    choice.value = "";
+    $("flatPanel").setAttribute("hidden","");
+    $("edgeName").textContent = $("edgeDetail").textContent = "";
+    hint.textContent = message;
+  }
+  function inspectSource(next) {
+    source = next;
+    $("inspect").hidden = !source;
+    options = [];
+    choice.replaceChildren(new Option("Find a pattern edge",""));
+    for (const panel of source?.panels || []) {
+      const group = document.createElement("optgroup");
+      group.label = panel.instance;
+      for (const edge of panel.edges) {
+        group.append(new Option(panel.instance+" / "+edge.id,options.length));
+        options.push({panel,edge});
+      }
+      choice.append(group);
+    }
+    clearPick();
+  }
+  const vertex = i => new THREE.Vector3().fromBufferAttribute(cloth.geometry.attributes.position,i);
+  function markEdge(panel,edge,hit,distance) {
+    pause();
+    const {flat} = source, box = new THREE.Box2();
+    const outline = panel.edges.flatMap(e=>e.samples.slice(0,-1)).map(flat);
+    for (const v of outline) box.expandByPoint(v);
+    const size = box.getSize(new THREE.Vector2()), span = Math.max(size.x,size.y);
+    if (!(span > 0)) return clearPick("The recorded panel has no flat extent.");
+    const pad = span*0.06;
+    $("flatPanel").removeAttribute("hidden");
+    $("flatPanel").setAttribute("viewBox",[box.min.x-pad,box.min.y-pad,size.x+2*pad,size.y+2*pad].join(" "));
+    const path = points => "M"+points.map(v=>v.x+","+v.y).join(" L");
+    $("outline").setAttribute("d",path(outline)+"Z");
+    $("boundary").setAttribute("d",path(edge.samples.map(flat)));
+    $("pin").setAttribute("r",0);
+    trace.geometry.dispose();
+    trace.geometry = new THREE.BufferGeometry().setFromPoints(edge.samples.map(vertex));
+    trace.visible = true;
+    spot.visible = !!hit;
+    if (hit) {
+      const {a,b,c} = hit.face;
+      const weights = THREE.Triangle.getBarycoord(hit.point,vertex(a),vertex(b),vertex(c),new THREE.Vector3());
+      if (!weights) return clearPick("Choose another triangle.");
+      const p = flat(a).multiplyScalar(weights.x).addScaledVector(flat(b),weights.y).addScaledVector(flat(c),weights.z);
+      $("pin").setAttribute("cx",p.x);
+      $("pin").setAttribute("cy",p.y);
+      $("pin").setAttribute("r",span*0.035);
+      spot.geometry.dispose();
+      spot.geometry = new THREE.BufferGeometry().setFromPoints([hit.point]);
+    }
+    hint.textContent = hit ? "Nearest edge on "+panel.instance+" · "+(1000*distance).toFixed(1)+" mm in 3D" :
+      "Selected edge on "+panel.instance;
+    $("edgeName").textContent = "Draft · "+panel.piece+" / "+edge.source+" · "+edge.from+" → "+edge.to;
+    $("edgeDetail").textContent = "Flat simulation panel. A nearby edge may not cause the fold.";
+    // A second recording loaded from disk can never select a vertex on this draft.
+    if (moveVertex && source === original) {
+      $("editEdge").hidden = false;
+      for (const [id,name] of [["moveFrom",edge.from],["moveTo",edge.to]]) {
+        $(id).textContent = "Edit "+name+"…";
+        $(id).onclick = () => {
+          if (source !== original || !moveVertex(panel.instance,edge.id,panel.piece,edge.source,name))
+            clearPick("That draft is no longer available. Reopen the current fold.");
+        };
+      }
+    }
+  }
+  choice.onchange = () => {
+    const selected = options[choice.value];
+    if (selected) markEdge(selected.panel,selected.edge);
+    else clearPick();
+  };
+  function inspectAt(x,y) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera({x,y},camera);
+    const [hit] = ray.intersectObjects(body?.visible ? [body,cloth] : [cloth],false);
+    if (!hit || hit.object !== cloth) return clearPick(hit ? "Dress form · choose visible cloth." : "Background · choose visible cloth.");
+    const panel = source.panels[source.owner[hit.face.a]];
+    // Same ordered, same-panel sampled segments as the native still inspector.
+    const nearest = new THREE.Vector3(), segment = new THREE.Line3();
+    let best = Infinity, selected;
+    for (const edge of panel.edges) {
+      for (let i=1; i<edge.samples.length; ++i) {
+        segment.set(vertex(edge.samples[i-1]),vertex(edge.samples[i]));
+        if (segment.distanceSq() === 0) nearest.copy(segment.start);
+        else segment.closestPointToPoint(hit.point,true,nearest);
+        const d = nearest.distanceToSquared(hit.point);
+        if (d < best) { best = d; selected = edge; }
+      }
+    }
+    if (!selected) return clearPick("No sampled boundary for this panel.");
+    choice.value = options.findIndex(o=>o.edge === selected);
+    markEdge(panel,selected,hit,Math.sqrt(best));
+  }
+  const canvas = renderer.domElement;
+  let press;
+  canvas.addEventListener("pointerdown",e=>{
+    press = source && e.isPrimary && e.button === 0 ? e : null;
+  });
+  canvas.addEventListener("pointercancel",()=>{ press = null; });
+  canvas.addEventListener("pointermove",e=>{
+    if (press && Math.hypot(e.clientX-press.clientX,e.clientY-press.clientY)>4) press=null;
+  });
+  canvas.addEventListener("pointerup",e=>{
+    const tap = press;
+    press = null;
+    if (!source || tap?.pointerId !== e.pointerId || Math.hypot(e.clientX-tap.clientX,e.clientY-tap.clientY)>4) return;
+    const rect = canvas.getBoundingClientRect();
+    inspectAt(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height);
+  });
+
   let frame = 0;
   function setFrame(f) {
-    frame = Math.max(0, Math.min(F - 1, Math.round(f)));
+    const next = Math.max(0, Math.min(F - 1, Math.round(f)));
+    if (frame !== next && source) clearPick();
+    frame = next;
     $("savePair").disabled = frame !== F-1;
     if (sectionLine) sectionLine.visible = $("showPlane").checked && frame === F-1;
     if (frame < F - 1) {
@@ -932,6 +1137,8 @@ try {
     }
     const other = showReference.checked && reference;
     const active = other ? other.geometry : geo;
+    const current = other ? other.source : original;
+    if (source !== current) inspectSource(current);
     if (cloth.geometry !== active) {
       cloth.geometry = wire.geometry = active;
       $("title").textContent = other ? $("referenceStatus").textContent : D.title + " — fold-up";
@@ -1023,7 +1230,9 @@ try {
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
-  window.__fold = { frames: F, setFrame, pause, initialSection, sectionRulers, heightReadings };
+  window.__fold = { frames: F, setFrame, pause, initialSection, sectionRulers, heightReadings,
+    connectDraft(select) { moveVertex = select; }
+  };
   document.body.dataset.ready = "1";
 } catch (e) {
   $("error").textContent = "Could not show the fold-up: " + e.message;

@@ -2538,6 +2538,15 @@ pub fn viewer(
         },
         150,
     );
+    if let Some(board) = run.fold.frames.first()
+        && let Some(panels) = crate::animation::viewer_panels(
+            pattern,
+            &crate::animation::pattern_mesh_map(&run.scene.mesh),
+            board,
+        )
+    {
+        payload["panels"] = panels;
+    }
     // The legacy window means can be stationary even while individual vertices move.
     payload["report"]["numerically_settled"] = json!(run.report["numerical"]["settled"].as_bool());
     if let Some(arms) = body.arm_pose {

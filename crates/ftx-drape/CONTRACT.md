@@ -1306,6 +1306,17 @@ constants fixed in `render.rs`. They come from no material record, are the same 
 say nothing about a fabric's sheen, weight or hand; a still of either kind is a picture of solver
 output and never evidence of fit. The strain views take the extra rays only.
 
+**Offline panel inspection.** `viewer_panels` joins unwelded mesh ranges and ordered boundary
+indices to the physical and source edge names, including reversed mirrors and unfolded halves.
+The board can translate each panel and uses the simulated, scaled shape. Corner positions must
+agree within 0.01 mm for PC2 rounding. Missing correspondence omits the optional panel data.
+Rebuilding with `ftx viewer` needs an explicit pattern or a verified effective snapshot for
+editing labels. An explicit path is a caller assertion about the original draft. Corner checks
+cannot authenticate an archive or detect every change to a curve between unchanged endpoints.
+The viewer raycasts against the displayed form and cloth, compares sampled segments of the
+hit panel and interpolates the hit onto its quantized board triangle. The diagram is neither
+a dimensioned pattern nor a diagnosis. Inspection leaves the solver, cache and flags untouched.
+
 **Offline viewer dependency.** `viewer_html` embeds the existing Three.js 0.160.0 renderer and
 OrbitControls as base64 data-URL imports, with the complete MIT notice in each HTML file. The
 template requires exactly one payload, renderer, controls and license marker. It is shared by
@@ -1319,7 +1330,8 @@ files live in `assets/three-r160/`, pinned to the upstream `mrdoob/three.js` **r
 | `OrbitControls.js` (29,868 bytes) | [controls](https://raw.githubusercontent.com/mrdoob/three.js/r160/examples/jsm/controls/OrbitControls.js) | `5a44a9e86a2a0fb11933eed69bc2cd33c76a496854c1aed6ed776efa87d7b064` |
 | `LICENSE` (1,081 bytes) | [notice](https://raw.githubusercontent.com/mrdoob/three.js/r160/LICENSE) | `852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d` |
 
-Used APIs remain buffer geometry/attributes, meshes, lights, camera, WebGL renderer and orbit
+Used APIs include buffer geometry/attributes, meshes, lines, points, raycasting, triangle
+coordinates, lights, camera, WebGL renderer and orbit
 controls. The module closure is those two files: OrbitControls imports only `three`; the core module
 has no imports. This removes demonstrated offline failure without adding a crate or changing the
 renderer version. `tools/check_web.cjs --viewer HTML` executes offline file rendering, frame changes

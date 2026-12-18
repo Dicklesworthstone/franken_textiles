@@ -1563,7 +1563,19 @@ async function offlineViewer(browser, file) {
     check(/Flat pattern|Shape the panels separately/.test(await page.textContent("#phase"))
       && (await page.textContent("#count")) === `1 / ${frames}`, "Home selects the board frame");
     const board = await canvas.screenshot({ path: path.join(work, "board.png") });
+    const data = text => text.split("\nconst D = ")[1].split(";\nconst $ = ")[0];
+    const record = JSON.parse(data(html)), edges = page.locator("#edgeChoice");
+    if (record.panels) {
+      const panel = record.panels.at(-1), edge = panel.edges.at(-1);
+      await edges.press("End");
+      check((await edges.locator("option:checked").textContent()) === panel.instance+" / "+edge.id &&
+        (await page.textContent("#edgeName")).includes(panel.piece+" / "+edge.source+" · "+edge.from+" → "+edge.to) &&
+        await page.isVisible("#flatPanel") && (await page.getAttribute("#boundary","d")).startsWith("M"),
+        "keyboard selection highlights the physical edge and identifies its original drafting endpoints");
+    }
     await slider.press("End");
+    if (record.panels) check(!await page.isVisible("#flatPanel") && !await edges.inputValue(),
+      "changing frames clears the previous panel and edge");
     check(/Draped/.test(await page.textContent("#phase")), "End selects the draped frame");
     check(await page.textContent("#count") === `${frames} / ${frames}`, "the frame counter reaches the final retained frame");
     const draped = await canvas.screenshot({ path: path.join(work, "draped.png") });
@@ -1639,9 +1651,10 @@ async function offlineViewer(browser, file) {
       require("node:assert/strict").deepEqual(await page.evaluate(() => window.__fold.initialSection),prediction);
       await page.click("#resetLevel");
       // A reference is data even after a round trip through a new HTML file.
-      const data = text => text.split("\nconst D = ")[1].split(";\nconst $ = ")[0];
-      const record = JSON.parse(data(html));
       const note = "</script><script>window.openedOther = true</script>";
+      if (record.panels) record.panels[0].piece = note;
+      record.report.arm_deg = 35;
+      record.report.arm_pose = {left_abduction_deg:20,right_abduction_deg:80};
       record.report.gating.push("test gate");
       record.report.advisory.push(note);
       await reference.setInputFiles({name:"private-filename.html", mimeType:"text/html",
@@ -1649,6 +1662,8 @@ async function offlineViewer(browser, file) {
       await pair.waitFor({timeout:10000});
       await page.check("#showReference");
       check(/Reference/.test(await page.textContent("#phase")), "the reference can be inspected in 3D");
+      const armLabels = "left arm 20°, right arm 80°";
+      check((await verdict.textContent()).includes(armLabels), "both recorded arm angles take precedence over the shared angle");
       await verdict.click();
       check((await verdict.textContent()).startsWith("Reference") && await findings.isVisible() &&
         (await findings.textContent()).includes("Gating · test gate") &&
@@ -1667,6 +1682,8 @@ async function offlineViewer(browser, file) {
       const selected = JSON.parse(saved.split('id="savedPair">')[1].split("</script>")[0]);
       check(selected.cut.frames === 1 && selected.cut.contact_replay.positions_f32.length === selected.cut.vertices*16,
         "saving retains only the final physical frame of the reference");
+      if (record.panels) check(selected.cut.positions === record.positions.slice(0,record.vertices*8),
+        "the flat diagram retains only the other garment's initial board");
       await page.goto(pathToFileURL(copy).href);
       await pair.waitFor({timeout:15000});
       check(await choice.isVisible(), "the saved comparison recomputes the open height profile from its two final meshes");
@@ -1680,7 +1697,15 @@ async function offlineViewer(browser, file) {
         await level.evaluate(el => el.valueAsNumber) === Number(initial) && await page.textContent("#play") === "Play",
         "the private copy opens paused on the selected garment, height and finishes");
       require("node:assert/strict").deepEqual(await pair.locator("td").allTextContents(), values);
+      check((await verdict.textContent()).includes(armLabels), "the paired viewer restores both displayed arm angles");
+      if (record.panels) {
+        await edges.selectOption("0");
+        check((await page.textContent("#edgeName")).includes(note) && !await page.locator("#edgeName script").count(),
+          "the restored reference uses its own inert source names");
+      }
       await slider.press("Home");
+      if (record.panels) check(!await page.textContent("#edgeName") && !await edges.inputValue(),
+        "returning to this cut withdraws the other garment's edge");
       check(!await page.isChecked("#showReference") && await pair.isVisible() && await save.isDisabled(),
         "scrubbing restores the current recording and keeps the final comparison");
       check((await verdict.textContent()).startsWith("Current") && await findings.textContent() === currentFlags,
@@ -1699,6 +1724,15 @@ async function offlineViewer(browser, file) {
       check(!await page.isChecked("#showReference") && /Draped/.test(await page.textContent("#phase")),
         "the reference mesh is detached on removal");
       check(!await save.isVisible(), "removing the reference retires the paired download");
+      if (record.panels) {
+        record.panels[0].edges[0].samples[0] = record.vertices;
+        await reference.setInputFiles({name:"bad-map.html",mimeType:"text/html",
+          buffer:Buffer.from("\nconst D = " + JSON.stringify(record) + ";\nconst $ = ")});
+        await page.check("#showReference");
+        check(!await edges.isVisible() && await pair.isVisible(),
+          "an invalid reference edge disables picking without borrowing the current panel map");
+        await page.click("#forget");
+      }
       await reference.setInputFiles({name:"other.html", mimeType:"text/html",
         buffer:Buffer.from('<script>window.openedOther = true</script>\nconst D = {"schema":"fabric-fold-viewer/1","body":{}};\nconst $ = ')});
       await page.locator("#referenceStatus.bad").waitFor();
@@ -2001,6 +2035,15 @@ async function offlineViewer(browser, file) {
         if (program === "zouave_bolero") {
           const firstReport = await bytes("a[download='sim_report.json']");
           const firstSrc = await page.getAttribute("#foldView", "src");
+          const fold = page.frameLocator("#foldView");
+          await fold.locator("#frame").press("End");
+          await fold.locator("#edgeChoice").selectOption({label:"sleeve.L / hem"});
+          await fold.locator("#moveTo").click();
+          check(await page.inputValue("#alterOperation") === "move" &&
+            await page.inputValue("#alterPiece") === "sleeve" && await page.inputValue("#alterVertex") === "hem_f" &&
+            await page.inputValue("#alterDx") === "0" && await page.inputValue("#alterDy") === "0" &&
+            await page.getAttribute("#foldView","src") === firstSrc,
+            "left cuff hands its source vertex to the editor without changing the checked cut");
           await page.click("#quietCheck summary");
           await page.waitForSelector("#tightenFold:enabled", { timeout: 120000 });
           check(!await settle("#tightenFold", 900000), "tighter fold completes");

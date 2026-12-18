@@ -404,6 +404,79 @@ pub fn pattern_mesh_map(mesh: &GarmentMesh) -> Value {
     })
 }
 
+/// Source names for an offline viewer. The flat board may translate each panel
+/// independently. Old caches without the original outline remain playable.
+#[must_use]
+pub fn viewer_panels(pattern: &ftx_pattern::Pattern, map: &Value, board: &[Vec3]) -> Option<Value> {
+    let index = |v: &Value| usize::try_from(v.as_u64()?).ok();
+    if index(&map["vertices"])? != board.len() || board.is_empty() {
+        return None;
+    }
+    let mut ranges = Vec::new();
+    for (id, range) in map["inst_range"].as_object()? {
+        let [lo, hi] = range.as_array()?.as_slice() else {
+            return None;
+        };
+        ranges.push((index(lo)?, index(hi)?, id));
+    }
+    ranges.sort_unstable();
+    let mut start = 0;
+    let mut panels = Vec::new();
+    for (lo, hi, id) in ranges {
+        if lo != start || hi <= lo || hi > board.len() {
+            return None;
+        }
+        let inst = pattern.instance(id)?;
+        let piece = &pattern.raw()["pieces"][inst.piece_index];
+        let (sx, sy) = match piece["sim_scale"].as_array() {
+            Some(s) => (s.first()?.as_f64()?, s.get(1)?.as_f64()?),
+            None => (1., 1.),
+        };
+        let mut edges = Vec::new();
+        let mut translation = None;
+        // The mesher appends the boundary first in loop order, sharing each corner.
+        let mut next = lo;
+        for edge in &inst.edges {
+            let key = format!("{id}/{}", edge.id);
+            let samples = map["edges"][&key].as_array()?;
+            let corner = |name: &str| index(&map["corners"][format!("{id}:{name}")]);
+            let first = corner(&edge.from)?;
+            if samples.len() < 2
+                || first != next
+                || samples.len() - 1 > hi - next
+                || index(samples.last()?)? != corner(&edge.to)?
+            {
+                return None;
+            }
+            for sample in &samples[..samples.len() - 1] {
+                if index(sample)? != next {
+                    return None;
+                }
+                next += 1;
+            }
+            let p = inst.verts.get(&edge.from)?;
+            let shift = board[first] - Vec3::new(p.x * sx * MM, 0., p.y * sy * MM);
+            // Allow 0.01 mm for the archived float32 PC2 board.
+            if !shift.is_finite() || (shift - *translation.get_or_insert(shift)).norm() > 1e-5 {
+                return None;
+            }
+            let authored = &piece["edges"][edge.source];
+            edges.push(json!({
+                "id":edge.id, "samples":samples, "source":authored["id"].as_str()?,
+                "from":authored["from"].as_str()?, "to":authored["to"].as_str()?,
+            }));
+        }
+        if edges.is_empty() {
+            return None;
+        }
+        panels.push(json!({
+            "instance":id, "piece":inst.piece, "start":lo, "end":hi, "edges":edges,
+        }));
+        start = hi;
+    }
+    (start == board.len()).then_some(Value::Array(panels))
+}
+
 fn b64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -1135,6 +1208,44 @@ mod tests {
                 .zip(&q)
                 .all(|(x, y)| (x - y).abs() < 1e-14)
         );
+    }
+
+    #[test]
+    fn viewer_panels_trace_mirrors_and_folds_and_refuse_stale_maps() {
+        let mut piece = json!({
+            "id":"panel","vertices":{"a":[0,0],"b":[60,0],"c":[60,90],"d":[0,90]},
+            "edges":[{"id":"hem","from":"a","to":"b"},{"id":"side","from":"b","to":"c"},
+                     {"id":"top","from":"c","to":"d"},{"id":"cb","from":"d","to":"a"}],
+            "placement":{"part":"torso"},"cut":{"qty":2},"sim_scale":[0.95,1.1]
+        });
+        for folded in [false, true] {
+            if folded {
+                piece["cut"] = json!({"qty":1,"on_fold":"cb"});
+            }
+            let pattern = ftx_pattern::Pattern::new(json!({
+                "schema":"fabric-pattern/1","units":"mm","pieces":[piece],"seams":[]
+            }));
+            let mesh = crate::build_garment(&pattern, 12.).unwrap();
+            let mut board = board_layout(&mesh);
+            let mut map = pattern_mesh_map(&mesh);
+            let panels = viewer_panels(&pattern, &map, &board).unwrap();
+            let left = panels.as_array().unwrap().last().unwrap();
+            let hem = left["edges"].as_array().unwrap().last().unwrap();
+            assert_eq!(left["instance"], if folded { "panel" } else { "panel.L" });
+            assert_eq!(left["piece"], "panel");
+            assert_eq!(hem["id"], if folded { "hem.L" } else { "hem" });
+            assert_eq!(hem["source"], "hem");
+            assert_eq!(hem["from"], "a");
+            assert_eq!(hem["to"], "b");
+            let key = if folded { "panel/hem.L" } else { "panel.L/hem" };
+            assert_eq!(hem["samples"], map["edges"][key]);
+            let original = board[0];
+            board[0].x += 0.001;
+            assert!(viewer_panels(&pattern, &map, &board).is_none());
+            board[0] = original;
+            map["edges"][key][1] = json!(board.len());
+            assert!(viewer_panels(&pattern, &map, &board).is_none());
+        }
     }
 
     /// The fold of two seamed rectangles: frame 0 is the board, the last fold frame is the wrap, every

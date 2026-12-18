@@ -709,6 +709,13 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
             setup,
         );
     }
+    // A path found by title discovery alone may now point to a different draft.
+    if (args.options.contains_key("pattern") || report.get("effective_pattern_sha256").is_some())
+        && let (Some(doc), Some(board)) = (pat_doc, kept_frames.first())
+        && let Some(panels) = ftx_drape::animation::viewer_panels(&Pattern::new(doc), &map, board)
+    {
+        payload["panels"] = panels;
+    }
     let html = viewer_html(crate::VIEWER_TEMPLATE, &payload).map_err(bad_input)?;
     crate::write_regular_atomic(&out, html.as_bytes())?;
     let text = format!("wrote {}", out.display());
