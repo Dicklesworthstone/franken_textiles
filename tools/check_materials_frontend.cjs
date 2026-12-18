@@ -910,6 +910,7 @@ test('compiled WASM bench partner uses exact sheet revisions, independent consen
         assert.equal(matrix[0][1],pair.friction.value);assert.equal(matrix[1][0],pair.friction.value);
         assert.notEqual(matrix[0][0],pair.friction.value);
         assert.match(summary,/Friction coefficients for self-contact/);
+        assert.ok(summary.includes(String(Number(pair.friction.value.toPrecision(6)))));
         assert.ok(summary.includes('synthetic/lining · '+JSON.parse(lining).expected_sha256.slice(0,8)));
       }else{
         assert.ok(summary.includes(check.refusal.message));assert.doesNotMatch(summary,/Friction coefficients for self-contact/);

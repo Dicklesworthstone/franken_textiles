@@ -1322,9 +1322,9 @@ function boundContacts(parent, binding) {
   if (!order?.length || !mu) return;
   const names = order.map(hash => `${records[hash].record.normalized.id} · ${hash.slice(0,8)}`);
   const box = document.createElement("div"); box.className = "comparison"; parent.append(box);
-  const t = table(box, "Friction coefficients for self-contact · diagonal entries use each sheet against itself",
+  const t = table(box, "Friction coefficients for self-contact · same sheet on the diagonal · 6 significant digits",
     ["Sheet and revision", ...names]);
-  for (const [i,name] of names.entries()) cells(t, [name, ...mu[i].map(metric)]);
+  for (const [i,name] of names.entries()) cells(t, [name, ...mu[i].map(value => String(Number(value.toPrecision(6))))]);
 }
 function detail(parent, title, value) {
   const d = document.createElement("details"), s = document.createElement("summary"), pre = document.createElement("pre");
