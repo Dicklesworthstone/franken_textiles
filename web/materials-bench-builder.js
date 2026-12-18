@@ -108,6 +108,35 @@ function readings(raw, kind, label, complete) {
   }
   return tokens.map(token => number(token, label, true, true));
 }
+// Keep the original instrument strings with the observation file. Both native
+// consumers already take independent arrays in the specimen's areal mass unit.
+const MASS_NOTE = "scale_id_role_width_mm_length_mm_mass_g";
+export function benchScaleReadings(raw, unit, complete = false) {
+  const factor = unit === "g/m2" ? 1e6 : unit === "kg/m2" ? 1e3 : null;
+  if (!factor) throw Error("Use g/m2 or kg/m2 for areal mass.");
+  const ids = new Set(), fit_values = [], check_values = [];
+  const samples = table(raw, [5], "Weighed squares").map(([id, role, w, h, g]) => {
+    identity(id, "a square ID");
+    if (ids.has(id)) throw Error("Each mass square needs a unique ID across FIT and CHECK.");
+    ids.add(id);
+    const part = partition(role);
+    if (/_(FIT|CHECK)$/i.test(id) && !id.toLowerCase().endsWith("_" + part)) {
+      throw Error("Keep the FIT or CHECK assignment printed on each square.");
+    }
+    const width = number(w, id + " width in mm", complete, true);
+    const length = number(h, id + " length in mm", complete, true);
+    const grams = number(g, id + " net mass in grams", complete, true);
+    const value = [width, length, grams].includes(null) ? null : grams * factor / (width * length);
+    if (value !== null && (!Number.isFinite(value) || value <= 0)) throw Error("Check the dimensions and mass of " + id + ".");
+    (part === "fit" ? fit_values : check_values).push(value);
+    return {id, part, value};
+  });
+  if (fit_values.length > 512 || check_values.length > 512 ||
+      (complete && (fit_values.length < 3 || check_values.length < 1))) {
+    throw Error("Weigh 3–512 FIT squares and 1–512 independent CHECK squares.");
+  }
+  return {samples, fit_values, check_values};
+}
 function bending(raw, complete) {
   const ids = new Set();
   const samples = table(raw, [4], "Cantilever table").map(([id, angle, overhang, part]) => {
@@ -185,13 +214,38 @@ export function openBenchObservations(raw, mode = "template") {
     fields[key] = display(value, kind);
   }
   if (blank) document.conditioning.notes = {};
+  fields.MassRows = document.conditioning.notes?.[MASS_NOTE] ?? "";
+  if (Object.hasOwn(document.conditioning.notes ?? {}, MASS_NOTE)) {
+    if (typeof fields.MassRows !== "string" || !fields.MassRows.trim()) throw Error("Missing weighed square readings.");
+    const scale = benchScaleReadings(fields.MassRows, document.mass.unit);
+    for (const key of ["fit_values", "check_values"]) {
+      if (JSON.stringify(document.mass[key]) !== JSON.stringify(scale[key])) {
+        throw Error("Recorded weights and areal mass disagree. Check the source file and units before reopening.");
+      }
+    }
+    fields.MassFit = fields.MassCheck = "";
+  }
   return { raw, document, fields };
 }
 export function buildBenchObservations(source, fields, { complete = true, confirmed = false } = {}) {
   if (!source?.document) throw Error("Load an observation template first.");
   if (complete && !confirmed) throw Error("Confirm that these are recorded observations and that stack thickness was measured unloaded.");
   const doc = clone(source.document);
+  const rawMass = fields.MassRows ?? "", weighed = !!rawMass.trim();
+  if (weighed) {
+    if (fields.MassFit?.trim() || fields.MassCheck?.trim()) throw Error("Use either weighed squares or direct areal readings.");
+    const {fit_values, check_values} = benchScaleReadings(rawMass, doc.mass.unit, complete);
+    doc.mass.fit_values = fit_values;
+    doc.mass.check_values = check_values;
+    doc.conditioning.notes ??= {};
+    object(doc.conditioning.notes, "conditioning notes");
+    doc.conditioning.notes[MASS_NOTE] = rawMass;
+  } else if (source.fields.MassRows) {
+    delete doc.conditioning.notes[MASS_NOTE];
+  }
   for (const [key, path, kind, label, min, max] of BENCH_FIELDS) {
+    const massList = key === "MassFit" || key === "MassCheck";
+    if (weighed && massList) continue;
     const raw = String(fields[key] ?? ""), trimmed = raw.trim(); let value;
     if (kind === "fit" || kind === "check") value = readings(raw, kind, label, complete);
     else if (kind === "bending") value = bending(raw, complete);
@@ -209,7 +263,7 @@ export function buildBenchObservations(source, fields, { complete = true, confir
           (kind === "integer" && !Number.isSafeInteger(value)))) throw Error(`Correct the ${label}; ${kind === "integer" ? "a positive whole number is required" : `use ${min}–${max}`}.`);
     }
     // An unchanged recorded field retains optional values and original nested metadata exactly.
-    if (raw !== source.fields[key]) set(doc, path, value);
+    if (raw !== source.fields[key] || (massList && source.fields.MassRows)) set(doc, path, value);
   }
   const text = JSON.stringify(doc, null, 2) + "\n";
   if (new TextEncoder().encode(text).byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("The observation record exceeds 4 MiB.");
@@ -220,11 +274,12 @@ export function buildBenchObservations(source, fields, { complete = true, confir
 // measurement columns. The normal draft reader handles the remaining blanks.
 export function benchCutDraft(template, mode, samples) {
   const blank = openBenchObservations(template, mode);
-  const bending = [], strips = [];
-  for (const {id, angle, part, strip} of samples) {
-    if (strip) strips.push([id,angle,"","",part,"","",""].join(", "));
+  const mass = [], bending = [], strips = [];
+  for (const {id, angle, part, strip, square} of samples) {
+    if (square) mass.push([id,part,"","",""].join(", "));
+    else if (strip) strips.push([id,angle,"","",part,"","",""].join(", "));
     else bending.push([id,angle,"",part].join(", "));
   }
-  return buildBenchObservations(blank, { ...blank.fields,
+  return buildBenchObservations(blank, { ...blank.fields, MassRows:mass.join("\n"),
     BendingRows:bending.join("\n"), StripRows:strips.join("\n") }, {complete:false});
 }

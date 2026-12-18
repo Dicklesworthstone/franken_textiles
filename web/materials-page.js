@@ -9,7 +9,8 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   buildWorkbenchStudyBundle, parseWorkbenchStudyBundle,
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
-import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations, buildBenchObservations, benchCutDraft } from "./materials-bench-builder.js";
+import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations,
+  buildBenchObservations, benchCutDraft, benchScaleReadings } from "./materials-bench-builder.js";
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
@@ -973,11 +974,28 @@ function benchObservationControls() {
   $("benchOpenSource").disabled = !form || !has("benchObservationSource");
   $("benchSaveObservations").disabled = !form || !benchObservationSource;
   for (const [key] of BENCH_FIELDS) $("bench" + key).disabled = !form || !benchObservationSource;
+  $("benchMassRows").disabled = !form || !benchObservationSource ||
+    !!($("benchMassFit").value.trim() || $("benchMassCheck").value.trim());
+  if ($("benchMassRows").value.trim()) $("benchMassFit").disabled = $("benchMassCheck").disabled = true;
   $("benchObservedConsent").disabled = !form || !benchObservationSource;
   $("benchPractice").disabled = !form || !benchObservationSource || benchObservationSource.document.synthetic_lab_only === true;
 }
 function benchObservationFields() {
-  return Object.fromEntries(BENCH_FIELDS.map(([key]) => [key, $("bench" + key).value]));
+  return {MassRows:$("benchMassRows").value,
+    ...Object.fromEntries(BENCH_FIELDS.map(([key]) => [key, $("bench" + key).value]))};
+}
+function previewBenchScale() {
+  const box = $("benchScalePreview"), raw = $("benchMassRows").value;
+  box.replaceChildren();
+  if (!benchObservationSource || !raw.trim()) return;
+  try {
+    const unit = benchObservationSource.document.mass.unit;
+    const {samples} = benchScaleReadings(raw, unit);
+    const preview = table(box, "Areal mass by square", ["Cut", "Role", unit]);
+    for (const {id, part, value} of samples) {
+      cells(preview, [id, part.toUpperCase(), value === null ? "Incomplete" : String(value)]);
+    }
+  } catch (e) { box.textContent = e.message; }
 }
 function invalidateBenchObservations(resetConsent = true) {
   ++benchObservationRead;
@@ -1012,6 +1030,9 @@ function installBenchObservations(next) {
   // Parse and validate a candidate before replacing a user's partially recorded specimen.
   invalidateBenchObservations(); benchObservationSource = next;
   for (const [key] of BENCH_FIELDS) $("bench" + key).value = next.fields[key];
+  $("benchMassRows").value = next.fields.MassRows;
+  $("benchMassUnit").textContent = "(" + next.document.mass.unit + ")";
+  previewBenchScale();
   $("benchObservationMode").value = "form";
   const d = next.document;
   benchObservationIdentity(d);
@@ -1213,7 +1234,7 @@ function benchKitResult({comparison:parent, links}, kit, files) {
         (saving > 0 ? `Compaction saved ${Number((saving*1000).toFixed(2))} mm over the shelf layout. ` : "") +
         (r.nesting?.budget_exhausted ? "The search reached its work limit. A shorter layout may exist. " : "") +
         (r.stock ? "The remaining stock file reserves every planned cut. Use it only if the cuts match. " : "") +
-        "Reserve CHECK strips before testing. Mark 25 mm grips at both ends of each S strip. " +
+        "Reserve CHECK squares and strips before testing. Mark 25 mm grips at both ends of each S strip. " +
         "Use the cut IDs in the observation recorder. Measure the actual cuts." +
         (r.previewRefusal ? " Map unavailable. " + r.previewRefusal : "");
     }
@@ -11228,6 +11249,10 @@ for (const id of ["benchObservationSource", "benchOpenKind"]) $(id).addEventList
 for (const [key] of BENCH_FIELDS) for (const event of ["input", "change"]) {
   $("bench" + key).addEventListener(event, () => invalidateBenchObservations());
 }
+for (const event of ["input", "change"]) $("benchMassRows").addEventListener(event, () => {
+  invalidateBenchObservations();
+  previewBenchScale();
+});
 $("benchObservedConsent").addEventListener("change", () => invalidateBenchObservations(false));
 $("rollOptionsMode").addEventListener("change", () => { clear(["rollOptionsDraft"]); invalidate(["cut", "price"], true); });
 for (const suffix of rollOptionFields) for (const event of ["input", "change"]) {

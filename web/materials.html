@@ -638,7 +638,7 @@ Align its length with your designated 0° axis, such as the backbone direction. 
 <label>Unused margin on each side and end (mm) <input id="kitRollMargin" type="text" inputmode="decimal" value="10"></label>
 </div>
 <p class="note">Review these planning allowances before cutting. The width estimate stays with this layout.
-The observation draft carries strip IDs, directions and FIT or CHECK roles. Measure actual widths and free lengths separately.</p>
+The observation draft carries square and strip IDs, strip directions and FIT or CHECK roles. Measure the actual cuts separately.</p>
 </details>
 <button id="benchKit" data-command="benchKit" disabled>Generate bench worksheet &amp; SVG checklist</button>
 <a id="benchKitReview" href="#benchKitResult" hidden>View cuts and downloads</a>
@@ -673,11 +673,21 @@ it does not verify them. Opening a valid source explicitly replaces the current 
 <label>Relative operator uncertainty (fraction) <input id="benchOperatorSigma" type="text" inputmode="decimal"></label>
 </div><p class="note">Use material and apparatus identifiers only; do not enter a wearer's name or other personal information.
 Uncertainty and acceptance limits are your explicit acquisition protocol. A fraction of 0.02 means 2%; the recorder supplies no default.</p></fieldset>
-<fieldset><legend>Areal mass</legend><div class="study-fields">
-<label>Instrument uncertainty (source mass unit) <input id="benchMassSigma" type="text" inputmode="decimal"></label>
+<fieldset><legend>Areal mass</legend>
+<p class="note">Use weighed squares or direct areal readings. Clear the current readings to switch.
+Set aside CHECK squares before weighing. Enter the uncertainty in the areal unit shown below, even when using a gram scale.</p>
+<div class="study-fields">
+<label>Instrument uncertainty <span id="benchMassUnit"></span> <input id="benchMassSigma" type="text" inputmode="decimal"></label>
 <label>Maximum relative CHECK residual <input id="benchMassLimit" type="text" inputmode="decimal"></label>
-<label>FIT readings, at least three <textarea id="benchMassFit" rows="2"></textarea></label>
-<label>Independent CHECK readings, at least one <textarea id="benchMassCheck" rows="2"></textarea></label>
+</div>
+<label>Weighed squares · ID, FIT or CHECK, width (mm), length (mm), net mass (g)
+<textarea id="benchMassRows" rows="7" spellcheck="false" aria-describedby="benchScaleHelp" disabled></textarea></label>
+<p class="note" id="benchScaleHelp">One square per line, separated by commas or tabs. Use measured sides and tared weights.
+Weigh at least three FIT squares and one independent CHECK square. The draft keeps the original entries.</p>
+<div id="benchScalePreview" aria-live="polite"></div>
+<div class="study-fields">
+<label>Direct FIT readings, at least three <textarea id="benchMassFit" rows="2"></textarea></label>
+<label>Direct CHECK readings, at least one <textarea id="benchMassCheck" rows="2"></textarea></label>
 </div></fieldset>
 <fieldset><legend>Unloaded stack-caliper thickness</legend><div class="study-fields">
 <label>Number of plies <input id="benchPlies" type="text" inputmode="numeric"></label>

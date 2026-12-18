@@ -191,7 +191,7 @@ function benchMap(placements, pieces, w, h, finite, worksheet) {
     <rect width="${w}" height="${h}" fill="#fff" stroke="#80796c" stroke-width="0.6"/>
     <text y="${h+1.55*em}">M mass · T thickness · F friction · U unlike surface</text>
     <text y="${h+2.95*em}">B bending · S weighted strip · dashed lines mark grips</text>
-    <text y="${h+4.35*em}" font-weight="bold">Reserve CHECK strips · Diagram only</text>
+    <text y="${h+4.35*em}" font-weight="bold">Reserve CHECK samples · Diagram only</text>
     <g transform="translate(0 ${h}) scale(1 -1)" text-anchor="middle" font-weight="bold">`];
   for (const {piece, transform:[u,v]} of placements) {
     // All printed IDs are local codes. Specimen and supplier strings stay in the worksheet.
@@ -224,10 +224,12 @@ function benchLayout(kit, {width, gap, margin, today, stock}, files) {
     const [w,h] = item.dimensions_mm;
     const bend = item.id === "peirce_cantilever_strips";
     const strip = item.id.startsWith("weighted_strip_");
-    const code = bend ? "B" : strip ? "S" : item.id === "mass_squares" ? "M" :
+    const square = item.id === "mass_squares";
+    const code = bend ? "B" : strip ? "S" : square ? "M" :
       item.id === "thickness_unloaded_stack" ? "T" : item.id === "inclined_plane_skin_and_self" ? "F" :
       item.id.startsWith("inclined_plane_unlike_") ? "U" : null;
     if (!code || (bend && item.quantity !== 6) || (strip && item.quantity !== 2) ||
+        (square && item.quantity !== kit.min_repeats + 2) ||
         ![0,45,90].includes(item.orientation_deg ?? 0)) {
       throw Error("Review the new swatch protocol before laying it out.");
     }
@@ -235,9 +237,11 @@ function benchLayout(kit, {width, gap, margin, today, stock}, files) {
       // The Peirce procedure names three directions in a single worksheet
       // row. Assign one FIT coupon and one CHECK coupon per direction.
       const angle = bend ? [0,90,45][Math.floor(i/2)] : item.orientation_deg ?? 0;
-      const part = i % 2 ? "CHECK" : "FIT";
-      const id = bend || strip ? code + angle + "_" + part : code + String(i+1).padStart(2,"0");
-      if (bend || strip) samples.push({id, angle, part, strip});
+      const heldOut = square ? i >= kit.min_repeats : i % 2 === 1;
+      const part = heldOut ? "CHECK" : "FIT";
+      const label = bend || strip ? code + angle : code + String(i+1).padStart(2,"0");
+      const id = bend || strip || square ? label + "_" + part : label;
+      if (bend || strip || square) samples.push({id, angle, part, strip, square});
       const span = Math.min(w,h)*.7;
       const dx = angle === 0 ? 0 : span, dy = angle === 90 ? 0 : span;
       pieces.push({id, name:id, swatch:item.id, sim:false, cut:{qty:1}, sa:0,
