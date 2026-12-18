@@ -462,8 +462,25 @@ choose **Compare with a saved cut** and select the earlier ZIP or its three sour
 workbench rechecks the earlier cut without replacing your editable pattern, undo history or
 downloads. For model-based comparisons use both original ZIPs and the same local body sources.
 
+**Compare paper patterns** overlays two checked master outlines at the same scale. Pick
+a template and a shared corner under **Align at**. The dot pins that corner on both pieces.
+The dashed line is the reference. The solid line is the current cut. Switch between the
+sewing line and the cut line with notches. A square marks the current position of the
+shared corner that moved farthest relative to the pin. Its offsets use the draft axes,
+positive right and up. Try aligning a lengthened sleeve at the cap, then at the cuff.
+The pin changes the apparent movement of each corner. The outline dimensions stay the same.
+
+**Show print pages for changed templates** selects the current paper pieces whose cut,
+sewing or notch paths differ. The comparison ignores placement on the sheet and allows
+0.002 mm for rounding the sampled paths. A different sampling can also flag a change.
+Check grain, labels, internal markings and mating seams separately. A mirrored pair shares
+one template. Use the same fold mode for both exports. A saved cut is re-exported with
+the current settings. To compare different seam allowances, hold the first cut in the tab
+before changing the allowance. Print from the checked PDF at actual size.
+
 For one cut or a matching pair, **Download muslin worksheet** saves a separate HTML file
 with the seam walk and any corners that need truing. Identical walks appear once for both cuts.
+Choose **Include this view** to keep the selected paper comparison in the two-cut worksheet.
 Leave **Show sewing lines** open for any seams you want illustrated. The worksheet keeps
 those drawings for the current cut, including the slider positions. You can move the rings
 offline and print the points you want to check.

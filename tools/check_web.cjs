@@ -420,6 +420,32 @@ async function directAlterations(browser, origin) {
     const rows=await flatRows(drafted),longZip=await savedZip(drafted);
     await printTiles("A4",false);
     assert.equal(await drafted.locator("#printPieces input:checked").count(),0);
+    const figure=tab=>tab.locator(".paperFigure");
+    const pinSleeve=async()=>{
+      assert.match(await drafted.textContent("#paperCompare summary"),/1 of 3/);
+      assert.equal(await drafted.textContent("#paperPiece option:checked"),"sleeve.R · changed");
+      assert.ok(await drafted.$eval("#paperCompare",el=>el.scrollWidth<=el.clientWidth+1));
+      await drafted.selectOption("#paperLine","sew");
+      await drafted.selectOption("#paperPin","hem_b");
+      // Relative to the hem, the solved underarm also moves from -91.777 to -91.727 mm.
+      assert.match(await figure(drafted).innerText(),/ua_[bf] \(square\).*y \+50\.05 mm/);
+      await drafted.selectOption("#paperPin","top");
+      assert.match(await figure(drafted).innerText(),/height \+50 mm/);
+      assert.match(await figure(drafted).innerText(),/hem_[bf] \(square\).*y -50 mm/);
+      await drafted.check("#paperInclude");
+    };
+    await pinSleeve();
+    await drafted.click("#paperPages");
+    for (const stock of ["LETTER","A4"]) {
+      await printTiles(stock,false);
+      assert.equal(await drafted.locator("#printPieces input:checked").count(),1);
+      assert.ok(await drafted.isChecked(sleeveTile));
+      const selected=await range();
+      await drafted.uncheck(sleeveTile);
+      assert.notEqual(await range(),selected);
+      await drafted.check(sleeveTile);
+      assert.equal(await range(),selected);
+    }
     if (!await drafted.isVisible("#useRemaining")) await drafted.click("#rollLayout summary");
     await drafted.check("#useRemaining");
     assert.ok(await drafted.isDisabled("#planRoll"));
@@ -511,6 +537,9 @@ async function directAlterations(browser, origin) {
       return sheet;
     };
     const sheet=await worksheet(drafted,"two-cuts");
+    const diagram=tab=>figure(tab).locator("svg").evaluate(s=>s.outerHTML);
+    assert.equal(await diagram(sheet),await diagram(drafted));
+    assert.match(await figure(sheet).innerText(),/Both pinned at top/);
     const sleeve=sheet.locator("section").filter({hasText:"Sleeve length"}), readings=sleeve.locator("textarea");
     const copy=await sheet.textContent("body");
     assert.ok(copy.includes(baseline)&&copy.includes(await patternHash(drafted)));
@@ -541,6 +570,7 @@ async function directAlterations(browser, origin) {
     const hostile="\n</textarea><img src=x onerror=alert(1)> & <script>throw Error(1)</script>";
     await sheet.fill("#notes",hostile);
     const resumed=await saveSheet(sheet,"resumed");
+    assert.equal(await diagram(resumed),await diagram(sheet));
     const edited=resumed.locator("section").filter({hasText:"Sleeve length"});
     assert.equal(await resumed.locator("img").count(),0);
     assert.equal(await resumed.locator("script").count(),1);
@@ -565,6 +595,7 @@ async function directAlterations(browser, origin) {
     await draft.close();await resumed.close();
     await sheet.fill("#notes","Synthetic <test> & instrument note");
     await sheet.emulateMedia({media:"print"});
+    assert.ok(await figure(sheet).isVisible());
     assert.equal(await sheet.isVisible("#saveCopy"),false);
     assert.equal(await sheet.isVisible("#written"),true);
     assert.equal(await sheet.textContent("#written"),"Synthetic <test> & instrument note");
@@ -578,9 +609,29 @@ async function directAlterations(browser, origin) {
     }
     await sheet.reload();assert.equal(await readings.last().inputValue(),"");await sheet.close();
     console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");
+    // Packing the same pieces on different shelves only changes their translations.
+    await drafted.fill("#style",JSON.stringify(style));
+    assert.equal(await drafted.locator("#paperCompare").count(),0);
+    await drafted.fill("#exLayout","900");
+    await drafted.click("#go");await settled(drafted);
+    assert.match(await drafted.textContent("#paperCompare summary"),/0 of 3/);
+    await drafted.fill("#exSa","15");
+    await drafted.click("#go");await settled(drafted);
+    assert.match(await drafted.textContent("#paperCompare summary"),/3 of 3/);
+    assert.match(await figure(drafted).innerText(),/Changed paths · cut, notches/);
+    await drafted.selectOption("#paperLine","sew");
+    assert.match(await figure(drafted).innerText(),/width 0 mm · height 0 mm/);
+    assert.equal(await drafted.isChecked("#paperInclude"),false);
+    await drafted.check("#exUnfold");await drafted.click("#go");await settled(drafted);
+    assert.equal(await drafted.locator("#paperPages, .paperFigure").count(),0);
+    assert.match(await drafted.textContent("#paperCompare"),/fold settings/);
+    await drafted.uncheck("#exUnfold");await drafted.fill("#exSa","");await drafted.fill("#exLayout","");
+    await drafted.fill("#style",JSON.stringify({...style,sleeve_extra:65}));
+    console.log("PASS sleeve registration, current PDF selection, packing changes, allowances and mismatched folds");
     await drafted.fill("#stature","96");await drafted.click("#go");await settled(drafted);
     const changedMeasurements=await savedZip(drafted);
     assert.match(await drafted.textContent("#flatComparison"),/measurements/);
+    assert.equal(await drafted.locator("#paperCompare").count(),0);
     assert.deepEqual(await flatRows(drafted),[]);
     assert.equal(await drafted.isVisible("#saveMuslin"),false);
     await drafted.click("#forgetFlat");await drafted.fill("#stature","92");
@@ -600,6 +651,7 @@ async function directAlterations(browser, origin) {
     assert.ok(walked && Number(walked[3])>0,"moving the side hem lengthens its walked seam");
     await drafted.click("#undoAlter");await settled(drafted);
     assert.equal((await flatRows(drafted)).find(r=>r[0].includes("side_R · A"))[3],"0");
+    assert.match(await drafted.textContent("#paperCompare summary"),/0 of 3/);
     await drafted.click("#forgetFlat");
     assert.equal(await drafted.isVisible("#flatReference"),false);
     assert.deepEqual(await flatRows(drafted),[]);
@@ -623,6 +675,7 @@ async function directAlterations(browser, origin) {
     await drafted.waitForSelector("#flatComparison tr:nth-child(2)");
     assert.deepEqual(await flatRows(drafted),rows);
     assert.equal(await patternHash(drafted),currentHash);
+    await pinSleeve();
     const again=await worksheet(drafted,"reopened");
     assert.ok(fs.readFileSync(path.join(work,"reopened.html")).equals(fs.readFileSync(path.join(work,"two-cuts.html"))));
     await again.close();
@@ -753,6 +806,8 @@ async function directAlterations(browser, origin) {
     const cap=JSON.parse(pattern).pieces.find(p=>p.id==="sleeve").notches[0];
     await manual.setViewportSize({width:390,height:844});
     await round(manual,pattern.replace(JSON.stringify(cap),JSON.stringify({...cap,s:0.25})));
+    assert.match(await figure(manual).innerText(),/Changed paths · notches/);
+    assert.match(await figure(manual).innerText(),/width 0 mm · height 0 mm/);
     const walk=tab=>tab.locator("article").filter({hasText:"armhole_f_R"}).first();
     assert.equal(await manual.isVisible("#resSeams"),true);
     assert.match(await walk(manual).textContent(),/A sleeve\.R\/cap_f ↔ B front\.R\/armhole \(reverse\)/);
@@ -772,6 +827,7 @@ async function directAlterations(browser, origin) {
     const changes=(await flatRows(manual)).filter(r=>r[0].includes("armhole_f_R")&&r[0].includes("→"));
     assert.deepEqual(changes.map(r=>r.slice(1)),[["0","-26.6","-26.6"],["0","26.6","+26.6"]]);
     const walkedSheet=await worksheet(manual,"notches");
+    assert.equal(await figure(walkedSheet).count(),0,"the paper comparison is opt-in");
     assert.equal(await walkedSheet.locator(".sewing").count(),1,"only the open guide is carried");
     assert.match(await walk(walkedSheet).textContent(),/Current cut · [a-f0-9]{12}/);
     const markers=tab=>walk(tab).locator("circle:last-child").evaluateAll(cs=>

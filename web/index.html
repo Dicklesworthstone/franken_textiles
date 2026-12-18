@@ -2161,14 +2161,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   // Spec 03 §§6–7. The master translates each template and flips y, without
   // rotating it. Retain only native path data and the named points on its seam.
-  function paperTemplates({res,paperCorners}) {
-    if (!paperCorners?.length || !res.preview_svg) return null;
-    const doc = new DOMParser().parseFromString(res.preview_svg, "image/svg+xml");
+  function paperTemplates(paper) {
+    if (!paper) return null;
+    const doc = new DOMParser().parseFromString(paper.master, "image/svg+xml");
     const groups = doc.querySelectorAll("svg > g[data-instance]");
-    if (groups.length !== paperCorners.length) return null;
+    if (groups.length !== paper.corners.length) return null;
     const templates = new Map();
     for (const [i, g] of groups.entries()) {
-      const {id, first, unfolded, vertices} = paperCorners[i];
+      const {id, first, unfolded, vertices} = paper.corners[i];
       const {piece, instance, foldMode, mirror} = g.dataset;
       if (piece !== id || !instance || templates.has(piece)) return null;
       const cut = g.querySelector(".cut path")?.getAttribute("d");
@@ -2266,7 +2266,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <span style="font-size:.9em">Both outlines use the same scale. Use the original PDF for cutting.</span></p></figure>`;
   }
   function showPaper(a,b,out) {
-    const pairs = paperPairs(a.paper,b.paper);
+    const pairs = paperPairs(paperTemplates(a.paper),paperTemplates(b.paper));
     const panel = document.createElement("details");
     panel.id = "paperCompare";
     out.insertBefore(panel,out.querySelector(".scroll"));
@@ -2276,19 +2276,23 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     const changed = pairs.filter(p => p.changes.length);
     panel.open = changed.length > 0;
-    panel.innerHTML = `<summary>Compare paper patterns · ${changed.length} of ${pairs.length} templates changed</summary>
+    panel.innerHTML = `<summary>Compare paper patterns · outline or notch changes on ${changed.length} of ${pairs.length} templates</summary>
       <div class="row"><label>Template<select id="paperPiece"></select></label>
         <label>Align at<select id="paperPin"></select></label>
         <label>Show<select id="paperLine"><option value="cut">Cut line and notches</option><option value="sew">Sewing line</option></select></label></div>
       <div id="paperView"></div>
+      <label><input type="checkbox" id="paperInclude"> Include this view in the two-cut muslin worksheet</label>
       <button type="button" id="paperPages">Show print pages for changed templates</button>
-      <small class="mut">Compares exported cut, sewing and notch paths within 0.002 mm at their sewing starts.
+      <small class="mut" style="display:block">The comparison ignores sheet position and allows 0.002 mm for rounding.
         Recheck grain, internal marks, labels and mating seams before reusing any paper.</small>`;
     const piece = $("paperPiece"), pin = $("paperPin"), line = $("paperLine"), pages = $("paperPages");
     pairs.forEach(({b,changes},i) => piece.add(new Option(b.instance + (changes.length ? " · changed" : ""),i)));
     piece.selectedIndex = changed.length ? pairs.indexOf(changed[0]) : 0;
+    $("paperInclude").parentElement.hidden = $("muslinTools").hidden;
     const paint = () => {
-      $("paperView").innerHTML = paperFigure(pairs[piece.selectedIndex],pin.value,line.value === "sew");
+      if (a !== referenceFlat || b !== currentFlat) return;
+      worksheetFigure = paperFigure(pairs[piece.selectedIndex],pin.value,line.value === "sew");
+      $("paperView").innerHTML = worksheetFigure;
     };
     piece.onchange = () => {
       const {a,b,pins,changes} = pairs[piece.selectedIndex];
@@ -2324,19 +2328,23 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       intervals.forEach((mm, j) => rows.set(
         name + " · " + intervalName(j, intervals.length) + " (" + (j + 1) + "/" + intervals.length + ")", [mm]));
     }
-    if (!rows.size) return null;
+    // Defer parsing the two SVGs until the reader requests a compatible pair.
+    const paper = msg.paperCorners?.length && msg.res.preview_svg
+      ? {master:msg.res.preview_svg,corners:msg.paperCorners} : null;
+    if (!validation || (!rows.size && !paper)) return null;
     const checks = { "Flat check": basis.flat, Measurements: basis.measurements, Exports: basis.exports };
     if (msg.res.garmentcodeReview) checks.GarmentCode = "REVIEW_REQUIRED";
-    // The held cut needs the predictions only. Labels and measurement directions come from the matching current fit.
+    // Labels and measurement directions come from the matching current fit.
     const points = (validation.points || []).map(({finished_mm, body_mm, ease_mm, status, residual_mm, message}) =>
       ({finished_mm, body_mm, ease_mm, status, residual_mm, message}));
-    return { title, ...msg.flatIdentity, checks, rows, points, seams: validation.seams, truing: validation.truing,
-      paper:paperTemplates(msg) };
+    return { title, ...msg.flatIdentity, checks, rows, points, seams: validation.seams, truing: validation.truing, paper };
   }
   function changedBasis(a, b) {
     return Object.keys(a.basis).filter(k => a.basis[k] !== b.basis[k]);
   }
+  let worksheetFigure = "";
   function showFlat() {
+    worksheetFigure = "";
     const a = referenceFlat, b = currentFlat, out = $("flatComparison");
     $("flatReference").hidden = !a;
     $("flatReferenceName").textContent = a ? a.title + " · " + a.pattern.slice(0, 12) : "";
@@ -2597,6 +2605,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       Enter one length per line, repositioning between readings. A positive difference means the garment is longer or wider than predicted.
       Mean ease uses the round’s body value including its scale and offset. Values within 0.05 mm of a limit are flagged because that value is rounded to 0.1 mm.
       The printed status describes the flat pattern. Check measurement uncertainty and fit separately on the wearer.</p>
+      ${cuts.length === 2 && $("paperInclude")?.checked ? worksheetFigure : ""}
       ${groups}${worksheetFolds(cuts, names)}<aside><h2>Construction and wear observations</h2><label>Record the cloth, finish, instrument, uncertainty, missing readings and unexpected fit issues.
       <textarea id="notes" rows="4" autocomplete="off" spellcheck="false"></textarea></label><p id="written"></p></aside>
       <footer>${sources}<br>Fit contract SHA-256 ${currentFlat.basis["fit targets"]}</footer>
