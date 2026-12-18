@@ -250,7 +250,7 @@ function stockLayout(msg, binding, options, { id, width, length, prior }) {
   return { type: "rollReady", request: msg.request, round: msg.round, pattern: binding.pattern_json, options,
     plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message, residual: job.residual_json,
     undone: plan.backtracks_used, turns: msg.turn === true ? turns.length : null,
-    turned: turns.slice(0, 8).map(p => p.instance + (msg.copies > 1 ? " #" + (p.copy + 1) : "")),
+    turned: turns.slice(0, 8).map(p => p.instance + (msg.copies > 1 ? " / copy " + p.copy : "")),
     stock: id, prior, width: width / 1000, length: length / 1000, count: marker.placements.length,
     utilization: marker.utilization, remaining: marker.available_area_m2 - marker.external_cut_area_m2 };
 }

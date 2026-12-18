@@ -386,6 +386,15 @@ left corner, right and then up, and enter its width and height. The margin prote
 and defects. The piece gap separates cuts. A failed search leaves open the possibility that a
 different arrangement will work. Unused area can be scattered across several scraps.
 
+If a piece won’t fit, try entering **100** for **Maximum earlier placements to undo**.
+This lets the planner move pieces from the current layout to make room. Leave the box blank to
+keep its first choices. The planner stops at the first complete layout and reports how many
+placements it undid. Reaching either search limit without a layout leaves the inventory intact.
+
+Keep **Allow 180° turns** off for nap, shading and one-way prints. For cloth that can face either
+direction, allowing a half-turn keeps the fabric face up and reverses the grain arrow. Check the
+listed pieces against the layout. This choice applies only to the current fabric and cut.
+
 Save the **Layout-only pattern** and **Original inventory** to replay the layout with
 `ftx materials stock-plan remnant-pattern.json stock-request.json --json`. **Remaining stock**
 reserves the outlines of all planned cuts. Use it as the next inventory only if you cut exactly
@@ -395,6 +404,7 @@ To use that fabric again, check the next cut and choose **Use remaining stock**.
 latest `residual-stock-request.json` downloaded here. Verify the stock ID, dimensions and
 number of earlier cuts before entering the number of **new** garments. The workbench keeps
 the original grain, defects, occupied outlines, material, gap, margin and search step.
+Choose any placement retries and half-turns again for this job.
 The new cut supplies its own seam allowances. Grey regions mark earlier cuts and red marks
 defects. Save the new **Remaining stock** file for the next job. For mixed inventories,
 nonrectangular stock or other material selections, use **Choose materials**.
