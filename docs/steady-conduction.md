@@ -283,6 +283,15 @@ To try this locally, use the synthetic files in [tests/fixtures/materials](../te
    drape and conditions, coverage also retains the map and optional bridges, and vapor
    includes a frozen replay request. Reformatting JSON can invalidate receipt hashes.
 
+Open **Inspect** in a result to see the retained mesh from the front, back, side or top.
+Select a visible triangle or type its zero-based index to read an obscured layer. The cloth
+maps show signed heat flux or potential latent heat flux per current square metre. Each
+map uses its own symmetric scale. Read the numbers when comparing different runs.
+The body map colors each triangle by its covered fraction. Its power includes the bare
+portion and excludes bridge corrections. A partly covered triangle has one average color
+because the result does not locate the boundary within it. The map shows nominal values.
+Consult the source bounds and the downloaded report for limitations and full precision.
+
 Vapor requires its own retained surface with sourced evaporative resistance. This example
 only carries conduction data and will refuse vapor. Review the original settling and gating
 flags even when a calculation succeeds. These are prescribed conditions on one frame and

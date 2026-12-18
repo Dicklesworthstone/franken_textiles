@@ -1650,6 +1650,26 @@ const server = http.createServer((req, res) => {
     assert.ok(Math.abs(partial.bare_power_w - 50) < 1e-9);
     await page.setViewportSize({width:390,height:844});
     assert.match(await page.locator('.covered-power').innerText(),/Bare body power\s+50\s+W/);
+    for (const op of ['heat','coverage']) {
+      const plot = page.locator('#'+op+'Result .exchange-map');
+      assert.equal(await plot.locator('canvas').count(),0);
+      await plot.locator('summary').click();
+      const canvas = plot.locator('canvas'), output = plot.locator('output'), index = plot.locator('input');
+      await canvas.waitFor({state:'visible'});
+      const width = await canvas.evaluate(c=>c.clientWidth);
+      assert.ok(width > 200 && width < 390);
+      assert.equal(await plot.locator('select').inputValue(),'Top');
+      await canvas.click({position:{x:width/4,y:3*width/4}});
+      assert.equal(await index.inputValue(),'0');
+      assert.match(await output.innerText(),op==='heat' ? /front .*42\.85714 W\/m²/ : /75% covered/);
+      await index.fill('1');
+      assert.match(await output.innerText(),op==='heat' ? /back .*27\.27273 W\/m²/ : /25% covered/);
+      await plot.screenshot({path:path.join(work,op+'-map.png')});
+      await plot.locator('select').selectOption('Side');
+      assert.match(await output.innerText(),/No visible area/);
+      await plot.locator('select').selectOption('Top');
+      assert.match(await output.innerText(),/Triangle 1/);
+    }
     for (const [selector,expected] of [['.sheet-power',/21\.42857/],['.covered-power',/Bare area\s+0\.5/]]) {
       const table = page.locator(selector);
       assert.match(await table.innerText(),expected);
@@ -1657,8 +1677,17 @@ const server = http.createServer((req, res) => {
       await table.screenshot({path:path.join(work,selector.slice(1)+'.png')});
     }
     await page.setViewportSize({width:1280,height:900});
+    const reverse = JSON.parse(conditions);
+    reverse.boundaries[0].inside_c = -10;
+    await input('heatConditions',reverse);
+    assert.equal(await page.locator('#heatResult canvas').count(),0);
+    assert.equal(await run('heat'),'');
+    await page.locator('#heatResult .exchange-map summary').click();
+    await page.locator('#heatResult .exchange-map input').fill('0');
+    assert.match(await page.locator('#heatResult .exchange-map output').innerText(),/-14\.28571 W\/m²/);
     await page.setInputFiles('#exchangeReport',{name:'changed.json',mimeType:'application/json',
       buffer:Buffer.from(report.replace('29daad30','09daad30'))});
+    assert.equal(await page.locator('.exchange-map').count(),0);
     for (const source of ['heat','coverage'])
       assert.equal(await page.locator(`a[download="${source}-source-drape.json"]`).count(),0);
     assert.ok(await run('heat'));

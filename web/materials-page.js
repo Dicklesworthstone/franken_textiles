@@ -2404,6 +2404,123 @@ function exchangeSourceNote(parent, source) {
   }
 }
 const exchangeValue = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unknown";
+function exchangeMap(parent, op, result) {
+  const body = op === "coverage", vapor = op === "vaporSurface", map = result.request?.map;
+  const points = body ? map?.body_positions_m : result.positions_m;
+  const faces = body ? map?.body_triangles : result.patch_topology;
+  const rows = body ? result.steady?.body : vapor ? result.patches : result.steady?.patches;
+  if (!points?.length || !faces?.length || faces.length !== rows?.length) return;
+  const box = document.createElement("details"), title = document.createElement("summary");
+  box.className = "exchange-map";
+  title.textContent = body ? "Inspect body coverage by triangle" :
+    vapor ? "Inspect potential vapor heat flux by piece" : "Inspect sheet heat flux by piece";
+  box.append(title); parent.append(box);
+  box.addEventListener("toggle", () => {
+    if (!box.open || box.children.length > 1) return;
+    const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+    const status = document.createElement("output"), view = document.createElement("select"), pick = document.createElement("input");
+    const controls = document.createElement("div"), legend = document.createElement("div"), note = document.createElement("p");
+    const size = 420;
+    canvas.width = canvas.height = size; canvas.ariaLabel = title.textContent;
+    for (const name of ["Front", "Back", "Side", "Top"]) view.add(new Option(name, name));
+    pick.type = "number"; pick.step = "1"; pick.min = "0"; pick.max = String(rows.length - 1);
+    for (const [text, input] of [["View", view], ["Triangle (0–" + pick.max + ")", pick]]) {
+      const label = document.createElement("label"); label.textContent = text; label.append(input); controls.append(label);
+    }
+    note.className = "note";
+    note.textContent = "Select a visible triangle or enter its zero-based index to inspect hidden layers. " +
+      (body ? "Color shows the fraction covered within each body triangle. Its exact boundary is unresolved. Power includes bare area, before bridges." :
+        "Positive flux points outwards. Each sheet counts independently, including hidden layers." +
+        (vapor ? " Vapor transfer is a potential only." : ""));
+    box.append(controls, canvas, legend, status, note);
+    const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+    for (const p of points) for (let i = 0; i < 3; i++) {
+      low[i] = Math.min(low[i], p[i]); high[i] = Math.max(high[i], p[i]);
+    }
+    const span = high.map((v, i) => v - low[i]), middle = low.map((v, i) => v + span[i] / 2);
+    if (span[2] < Math.min(span[0], span[1])) view.value = "Top";
+    else if (span[0] < span[1]) view.value = "Side";
+    const power = r => vapor ? r.potential_heat_flow_w : r.power_w;
+    const values = rows.map(r => (body ? r.covered_area_m2 : power(r)) / r.area_m2);
+    const limit = body ? 1 : values.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    if (!ctx || !Number.isFinite(limit) || !values.every(Number.isFinite)) {
+      canvas.hidden = controls.hidden = true;
+      status.textContent = "Map unavailable. Review the downloaded report."; return;
+    }
+    legend.className = body ? "area-scale" : "flux-scale";
+    for (const text of body ? ["Bare", "100% covered"] : limit ?
+      [exchangeValue(-limit), "0 W/m²", exchangeValue(limit)] : ["Uniform 0 W/m²"]) {
+      const label = document.createElement("span"); label.textContent = text; legend.append(label);
+    }
+    const pixels = ctx.createImageData(size, size), ids = new Int32Array(size * size), depth = new Float64Array(size * size);
+    function inspect(hit = -1) {
+      ctx.putImageData(pixels, 0, 0);
+      const i = pick.valueAsNumber;
+      if (!Number.isInteger(i) || !rows[i]) {
+        status.textContent = pick.value ? "Choose a triangle in the stated range." : "Select a triangle to read its values."; return;
+      }
+      const r = rows[i], value = values[i], first = ids.indexOf(i);
+      const name = body ? "Body" : result.instances[result.triangle_instance[i]];
+      status.textContent = [name, "Triangle " + i, exchangeValue(r.area_m2) + " m²",
+        body ? exchangeValue(value * 100) + "% covered" : exchangeValue(value) + " W/m²",
+        exchangeValue(power(r)) + (vapor ? " W potential" : " W"), ...(first < 0 ? ["Outside this view"] : [])].join(" · ");
+      if (first < 0) return;
+      // Keep pointer selections under the cursor. For keyboard entry mark a visible interior pixel.
+      let at = hit;
+      if (ids[hit] !== i) {
+        let x = 0, y = 0, count = 0;
+        for (let k = first; k >= 0; k = ids.indexOf(i, k + 1)) {
+          x += k % size; y += Math.floor(k / size); count++;
+        }
+        at = Math.round(y / count) * size + Math.round(x / count);
+        if (ids[at] !== i) at = first;
+      }
+      ctx.beginPath(); ctx.arc(at % size, Math.floor(at / size), 5, 0, 2 * Math.PI);
+      ctx.lineWidth = 4; ctx.strokeStyle = "#fff"; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = "#172c36"; ctx.stroke();
+    }
+    function draw() {
+      // Screen right, screen up and depth towards the observer in the z-up solver frame.
+      const [x, y, z, sign] = { Front:[0,2,1,1], Back:[0,2,1,-1], Side:[1,2,0,1], Top:[0,1,2,1] }[view.value];
+      const scale = (size - 24) / Math.max(span[x], span[y], Number.EPSILON);
+      const projected = points.map(p => [size / 2 + sign * scale * (p[x] - middle[x]),
+        size / 2 - scale * (p[y] - middle[y]), z === 1 ? -sign * p[z] : p[z]]);
+      ids.fill(-1); depth.fill(-Infinity); pixels.data.fill(0);
+      // Bound work even for many overlapping full-view triangles. Never display a partial mesh.
+      let budget = 24_000_000;
+      for (const [i, face] of faces.entries()) {
+        const [a, b, c] = (body ? face : face.vertices).map(v => projected[v]);
+        const bx = b[0]-a[0], by = b[1]-a[1], cx = c[0]-a[0], cy = c[1]-a[1], det = bx*cy - by*cx;
+        if (!det) continue;
+        const left = Math.ceil(Math.min(a[0],b[0],c[0])), right = Math.max(a[0],b[0],c[0]);
+        const top = Math.ceil(Math.min(a[1],b[1],c[1])), bottom = Math.max(a[1],b[1],c[1]);
+        budget -= (right-left+1)*(bottom-top+1);
+        if (budget < 0) break;
+        const t = limit ? values[i] / limit : 0;
+        const end = body ? [14,102,94] : t < 0 ? [33,87,154] : [174,56,18];
+        const color = [247,232,201].map((v,j) => v + Math.abs(t) * (end[j] - v));
+        for (let v = top; v <= bottom; v++) for (let u = left; u <= right; u++) {
+          const s = ((u-a[0])*cy - (v-a[1])*cx)/det, r = ((v-a[1])*bx - (u-a[0])*by)/det;
+          if (s < 0 || r < 0 || s+r > 1) continue;
+          const k = v*size+u, d = a[2] + s*(b[2]-a[2]) + r*(c[2]-a[2]);
+          if (d <= depth[k]) continue;
+          depth[k] = d; ids[k] = i; pixels.data.set(color, 4*k); pixels.data[4*k+3] = 255;
+        }
+      }
+      canvas.hidden = legend.hidden = budget < 0 || ids.every(i => i < 0);
+      if (canvas.hidden) {
+        ids.fill(-1); status.textContent = budget < 0 ? "Projection too dense. Try another view." : "No visible area. Try another view.";
+      } else inspect();
+    }
+    canvas.addEventListener("click", e => {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.floor((e.clientX - rect.left) * size / rect.width), y = Math.floor((e.clientY - rect.top) * size / rect.height);
+      const hit = y * size + x, i = ids[hit];
+      pick.value = i >= 0 ? String(i) : ""; inspect(hit);
+    });
+    pick.addEventListener("input", () => inspect()); view.addEventListener("change", draw); draw();
+  });
+}
 function sheetPower(parent, result) {
   const { steady, triangle_instance: owners, instances } = result;
   if (!steady?.patches || !owners || !instances) return;
@@ -6570,6 +6687,7 @@ function show(op, msg, request) {
     }
     const s = sections.get(op); s.section.hidden = false;
     if (request.exchange) exchangeSourceNote(s.comparison, request.exchange);
+    if (exchangeOps.includes(op)) exchangeMap(s.comparison, op, r);
     if (op === "cut" || op === "stock") {
       knifeProgramResult(s.comparison, r.program, op === "stock" ? "Finite-stock plan" : "Cutting plan", r.program_refusal);
     }
