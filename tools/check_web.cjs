@@ -216,6 +216,11 @@ async function directAlterations(browser, origin) {
     await drafted.click("#homePrint summary");
     await pickPlacement(plan.rolls[0],"sleeve.L");
     assert.match(await matchSeam("underarm_L"),/Both edges are on sleeve.L \/ copy 0.*under_f.*under_b/);
+    assert.deepEqual(await drafted.locator("#joinWalk figure b").allTextContents(),["A · sleeve.L/under_f","B · sleeve.L/under_b"]);
+    const under=await drafted.locator("#joinWalk svg").evaluateAll(s=>s.map(v=>
+      [v.querySelector("path").getAttribute("d"),v.querySelector("g path").getAttribute("d")]));
+    assert.equal(under[0][0],under[1][0]);
+    assert.notEqual(under[0][1],under[1][1]);
     assert.equal(await drafted.isVisible("#joinOther"),false);
     await drafted.click("#findPaper");
     assert.match(await drafted.textContent("#placementPaper"),/sleeve.L .*paper sleeve.R.*Flip the paper/);
@@ -338,6 +343,21 @@ async function directAlterations(browser, origin) {
     assert.match(joinWalk,/Gold · front.R \/ copy 0.*Blue · sleeve.R \/ copy 0/);
     assert.match(joinWalk,/sleeve.R\/cap_f.*front.R\/armhole \(reverse\).*start → notch 1.*notch 1 → end/);
     assert.match(joinWalk,/Match the start of A to the end of B\. Side A is about 5\.7 mm longer/);
+    // The 92 cm chart's sleeve cap starts at the underarm and ends at the shoulder.
+    // The front armhole is walked backwards, including its cubic controls.
+    const guide=drafted.locator("#joinWalk .sewing");
+    const rings=()=>guide.locator("circle:last-child").evaluateAll(cs=>cs.map(c=>
+      [Number(c.getAttribute("cx")),Number(c.getAttribute("cy"))].map(n=>+n.toFixed(4))));
+    assert.deepEqual(await rings(),[[10.34,9.1777],[0,-9.34]]);
+    assert.equal(await guide.locator("g path").count(),4);
+    assert.match(await guide.locator("g path").nth(2).getAttribute("d"),/^M0,-9\.34C1\.12679/);
+    await guide.locator("input").fill("318");
+    for (const [i,[x,y]] of (await rings()).entries()) {
+      const [u,v]=[[7.3745,6.3177],[2.3317,-12.4092]][i];
+      assert.ok(Math.hypot(x-u,y-v)<0.02,"interpolation stays on paired sections");
+    }
+    await guide.locator("input").press("End");
+    assert.deepEqual(await rings(),[[1.2832,0],[2.4228,-20.9638]]);
     assert.ok(await highlight());
     const sleevePlacement=turned.markers[0].placements.find(p=>p.instance==="sleeve.R");
     assert.ok(await drafted.$eval("#rollPreview",async(img,grain)=>{
@@ -736,11 +756,35 @@ async function directAlterations(browser, origin) {
     assert.match(await walk(manual).textContent(),/FAIL .*residual 0 mm.*ease is not where the notches say it is/);
     const intervals=["start → notch 1 -26.6 mm","notch 1 → end +26.6 mm"];
     assert.deepEqual(await walk(manual).locator(".intervals span").allTextContents(),intervals);
+    await walk(manual).locator("summary").click();
+    await walk(manual).locator("input").fill("500");
+    assert.deepEqual(await walk(manual).locator(".intervals span").allTextContents(),intervals);
+    const side=manual.locator("#resSeams article").first();
+    await side.locator("summary").click();
+    const finishB=await side.locator("svg rect").last().evaluate(r=>
+      [r.x.baseVal.value+r.width.baseVal.value/2,r.y.baseVal.value+r.height.baseVal.value/2]);
+    await side.locator("summary").click();
     assert.ok(await manual.$eval("#resSeams",el=>el.scrollWidth<=el.clientWidth+1));
     const changes=(await flatRows(manual)).filter(r=>r[0].includes("armhole_f_R")&&r[0].includes("→"));
     assert.deepEqual(changes.map(r=>r.slice(1)),[["0","-26.6","-26.6"],["0","26.6","+26.6"]]);
     const walkedSheet=await worksheet(manual,"notches");
+    assert.equal(await walkedSheet.locator(".sewing").count(),1,"only the open guide is carried");
+    assert.match(await walk(walkedSheet).textContent(),/Current cut · [a-f0-9]{12}/);
+    const markers=tab=>walk(tab).locator("circle:last-child").evaluateAll(cs=>
+      cs.map(c=>[c.getAttribute("cx"),c.getAttribute("cy")]));
+    const halfWay=await markers(manual);
+    assert.equal(halfWay.length,2);
+    assert.deepEqual(await markers(walkedSheet),halfWay);
+    await walk(walkedSheet).locator("input").fill("750");
+    const moved=await markers(walkedSheet);
+    assert.notDeepEqual(moved,halfWay);
+    const savedWalk=await saveSheet(walkedSheet,"sewing-lines");
+    assert.equal(await walk(savedWalk).locator("input").inputValue(),"750");
+    assert.deepEqual(await markers(savedWalk),moved);
+    await savedWalk.close();
     await walkedSheet.emulateMedia({media:"print"});
+    assert.equal(await walk(walkedSheet).locator("input").isVisible(),false);
+    assert.ok(await walk(walkedSheet).locator("svg").first().isVisible());
     assert.match(await walk(walkedSheet).innerText(),/Reference · PASS[\s\S]*Current · FAIL/);
     assert.deepEqual(await walk(walkedSheet).locator(".intervals").last().locator("span").allTextContents(),intervals);
     await walkedSheet.close();
@@ -756,10 +800,31 @@ async function directAlterations(browser, origin) {
     const changed=pattern.replace(seam,JSON.stringify({...input.pattern.seams[0],reverse:false}));
     await round(manual,changed);
     assert.match(await manual.textContent("#resSeams"),/B back\/side\.R \(forward\)/);
+    await manual.locator("#walkDetails").evaluate(d=>d.open=true);
+    await side.locator("summary").click();
+    const startB=await side.locator("svg circle").last().evaluate(c=>[c.cx.baseVal.value,c.cy.baseVal.value]);
+    assert.ok(Math.hypot(startB[0]-finishB[0],startB[1]-finishB[1])<1e-4);
     assert.match(await manual.textContent("#flatComparison"),/pieces or seams/);
     assert.equal(await manual.isVisible("#saveMuslin"),false);
     await manual.click("#forgetFlat");
+    // Wrap around the front loop and cross a split in a different place on the back.
+    const wrapped={...input.pattern.seams[0],a:"front.R/side+hem",b:"back/hem.R+side.R"};
+    await round(manual,pattern.replace(seam,JSON.stringify(wrapped)));
+    assert.match(await side.textContent(),/FAIL.*residual/);
+    await side.locator("summary").click();
+    await side.locator("input").fill("600");
+    assert.deepEqual(await side.locator("svg").evaluateAll(s=>s.map(v=>v.querySelectorAll("g path").length)),[3,3]);
+    const simulatedSleeve=JSON.stringify(input.pattern.pieces.find(p=>p.id==="sleeve"));
+    await round(manual,pattern.replace(simulatedSleeve,'{"sim":false,'+simulatedSleeve.slice(1)));
+    await manual.locator("#walkDetails").evaluate(d=>d.open=true);
+    await walk(manual).locator("summary").click();
+    await walk(manual).getByText(/No complete stitch pair/).waitFor();
+    assert.equal(await walk(manual).locator("svg").count(),0);
+    await side.locator("summary").click();
+    await side.locator("input").waitFor();
     await round(manual,pattern.replace('"meta":{','"meta":{"scale_status":"UNSCALED",'));
+    assert.equal(await manual.locator("#resSeams details, .sewing").count(),0);
+    console.log("PASS checked sewing lines follow matched curves, reverse, same-piece, forward and excluded panels");
     assert.equal(await manual.isVisible("#homePrint"),false);
     assert.equal(await manual.isVisible("#keepFlat"),false);
     assert.equal(await manual.isVisible("#saveMuslin"),false);

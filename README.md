@@ -432,6 +432,13 @@ side A. Check each notch in order. A positive residual means extra length on A a
 for the ratio. Opposite errors between notches can cancel even when the total residual is zero.
 If the notch counts differ, check the marks on both pieces before distributing the ease.
 
+Choose **Show sewing lines** under a seam or select that seam on the cloth layout. The
+two dots meet at the start and the two squares meet at the finish. Drag **Walk both sides**
+to follow the curves together. The rings interpolate within each pair of edges from the
+checked GarmentCode export. Use the printed notches for alignment. The drawings show the
+pattern orientation without allowances, each scaled to its box. A seam omitted from the
+export (for example, a piece with `sim: false`) still has its written walk.
+
 To compare cuts **without a body model or a fold**, open the Pattern Workbench on localhost or
 HTTPS. After a scaled round, select **Keep this flat pattern to compare cuts** under **Finished
 measurements**. Alter the pattern or change a style dimension and check again. The table shows
@@ -448,6 +455,9 @@ downloads. For model-based comparisons use both original ZIPs and the same local
 
 For one cut or a matching pair, **Download muslin worksheet** saves a separate HTML file
 with the seam walk and any corners that need truing. Identical walks appear once for both cuts.
+Leave **Show sewing lines** open for any seams you want illustrated. The worksheet keeps
+those drawings for the current cut, including the slider positions. You can move the rings
+offline and print the points you want to check.
 Keep it with each round ZIP and labelled piece map. Open it offline to print a blank sheet or
 enter repeated finished-garment readings in millimetres, one per line. The worksheet shows the
 finished range implied by the ease targets, the mean and spread of your readings, and how far

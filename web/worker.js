@@ -446,7 +446,9 @@ onmessage = async (ev) => {
           if (master && res.preview_svg && res.exports?.pass) {
             const manifest = text(round.file(master.name.replace(/_master_mm\.svg$/, "_export_manifest.json")));
             if (manifest) {
-              const { pdf_a4, pdf_letter } = JSON.parse(manifest).files;
+              const { pdf_a4, pdf_letter, garmentcode } = JSON.parse(manifest).files;
+              // Only the native export from this checked round can locate the seam walk.
+              if (garmentcode?.stitches) result.sewing = JSON.parse(text(round.file(garmentcode.file)));
               if (pdf_a4 && pdf_letter && blobs[pdf_a4.file] && blobs[pdf_letter.file]) {
                 result.homePrint = { A4: pdf_a4, LETTER: pdf_letter };
               }
