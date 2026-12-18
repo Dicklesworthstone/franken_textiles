@@ -286,6 +286,38 @@ function benchLayout(kit, {width, gap, margin, today, stock}, files) {
     stock:stock?.id, nesting:marker.nesting, previewRefusal:job.preview_refusal?.message};
 }
 
+// The native bench reducer owns tan(theta), uncertainty and held-out checks.
+// Unlike a sliding-force calibration, this estimate describes one inclined sled.
+function benchContact(msg, report) {
+  const input = json(msg.benchRequest), other = json(ftx.material_inspect(msg.benchPartner));
+  const partner = other.selection, hash = other.snapshot.sha256, cond = input.conditioning;
+  const test = input.unlike_friction?.[0], channel = report.diagnostics.unlike_friction[0];
+  if (typeof msg.benchAdmitPair !== "boolean" || !/^[0-9a-f]{64}$/.test(hash) ||
+      json(msg.benchPartner).expected_sha256 !== hash || cond.notes?.bench_partner_sha256 !== hash ||
+      partner.expected_sha256 !== hash || partner.id !== test?.partner_material_id ||
+      partner.id === report.material.id || hash === report.material_sha256 ||
+      !["woven","knit","sheet","hide","nonwoven","laminate"].includes(partner.record?.form) ||
+      (partner.record.structure?.specimen_origin === "synthetic_lab_test_only" && !report.synthetic_lab_only) ||
+      input.unlike_friction.length !== 1 || report.diagnostics.unlike_friction.length !== 1 ||
+      channel.property !== "friction_unlike:" + partner.id || channel.counterface !== test.series.counterface ||
+      test.series.angle_unit !== "deg" || channel.evidence !== "measured" || !Number.isFinite(channel.mu_mean)) {
+    throw Error("Use the exact sheet revision and single steady-slip series recorded for this partner.");
+  }
+  const source = report.material.sources.bench_kit_acquisition;
+  return JSON.stringify({
+    materials:[report.material_sha256,hash].sort(), allow_estimates:msg.benchAdmitPair,
+    friction:{value:channel.mu_mean, unit:"1", evidence:"estimate", source:"bench", bounds:null,
+      method:"Inclined-plane sled. Mean tan(steady slip angle) over FIT trials. Independent CHECK in coefficient units.",
+      conditions:{specimen:report.material.id, partner:partner.id, counterface:channel.counterface,
+        lot_id:cond.lot_id, temperature_c:String(cond.temperature_c), relative_humidity_pct:String(cond.relative_humidity_pct),
+        conditioning_hours:String(cond.conditioning_hours), angle_sigma_deg:String(test.series.instrument_sigma),
+        fit_count:String(channel.fit_count), check_count:String(channel.check_count), combined_sigma:String(channel.combined_sigma),
+        check_peak_abs_mu:String(channel.check_peak_abs_mu), max_check_abs_mu:String(test.series.max_check_abs_mu),
+        synthetic_lab_only:String(report.synthetic_lab_only)}},
+    sources:{bench:{...source, reference:"local:ftx-bench-observations/1:sha256=" + report.input_sha256}}
+  });
+}
+
 // Keep Rust's frozen JSON verbatim. Re-encoding selection numbers in JS can invalidate
 // a material digest. Every variant starts from the original pattern, including its lining.
 function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool }) {
@@ -874,6 +906,11 @@ self.onmessage = async ({ data: msg }) => {
         files = [file("bench-ingest-report.json", raw), file("bench-observations-input.json", msg.benchRequest)];
         if (typeof result.selection_json === "string") {
           files.push(file(result.report?.synthetic_lab_only ? "bench-synthetic-selection.json" : "bench-measured-selection.json", result.selection_json));
+        }
+        if (msg.benchPartner !== undefined) {
+          result.benchInterface = benchContact(msg, result.report);
+          files.push(file("bench-partner-selection.json", msg.benchPartner),
+            file("bench-interface.json", result.benchInterface));
         }
         break;
       }

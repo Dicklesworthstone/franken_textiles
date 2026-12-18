@@ -1,7 +1,7 @@
 // Native bench code owns the protocol, reduction, uncertainty and CHECK admission.
 export const MAX_BENCH_OBSERVATION_BYTES = 4 * 1024 * 1024;
 export const KIT_FIELDS = ["Material", "Name", "Form", "Lot", "Supplier", "Date", "Construction", "Finish",
-  "Surface", "Width", "Gauge", "Repeats"];
+  "Surface", "Width", "Gauge", "Repeats", "Partner"];
 
 export function buildBenchKitRequest(fields) {
   const read = (key, label) => {
@@ -17,6 +17,10 @@ export function buildBenchKitRequest(fields) {
   };
   for (const key of ["Construction", "Finish"]) {
     if (fields[key].trim()) request.structure[key.toLowerCase()] = read(key, key.toLowerCase());
+  }
+  if (fields.Partner?.trim()) {
+    request.unlike_counterface = read("Partner", "partner material ID");
+    if (request.unlike_counterface === request.material_id) throw Error("Use self-friction for the same material.");
   }
   // Omit blank settings so both Rust entry points use the same defaults.
   for (const [key, property, label] of [["Width", "strip_width_mm", "strip width"],
@@ -60,6 +64,11 @@ export const BENCH_FIELDS = [
   ["SelfLimit", "friction_self.max_check_abs_mu", "positive", "self-friction CHECK limit"],
   ["SelfFit", "friction_self.fit_angles", "fit", "self-friction FIT angles"],
   ["SelfCheck", "friction_self.check_angles", "check", "self-friction CHECK angles"],
+  ["PairSurface", "unlike_friction.0.series.counterface", "text", "tested faces and direction"],
+  ["PairSigma", "unlike_friction.0.series.instrument_sigma", "positive", "partner angle uncertainty"],
+  ["PairLimit", "unlike_friction.0.series.max_check_abs_mu", "positive", "partner CHECK limit"],
+  ["PairFit", "unlike_friction.0.series.fit_angles", "fit", "partner FIT angles"],
+  ["PairCheck", "unlike_friction.0.series.check_angles", "check", "partner CHECK angles"],
   ["StripForceSigma", "membrane_strips.force_sigma_n", "positive", "strip-force uncertainty"],
   ["StripLengthSigma", "membrane_strips.length_sigma", "positive", "strip-length uncertainty"],
   ["StripLimit", "membrane_strips.max_check_rel_residual", "positive", "strip CHECK limit"],
@@ -67,7 +76,10 @@ export const BENCH_FIELDS = [
 ];
 const clone = value => JSON.parse(JSON.stringify(value));
 const get = (value, path) => path.split(".").reduce((v, key) => v?.[key], value);
-function set(value, path, next) { const [group, key] = path.split("."); value[group][key] = next; }
+function set(value, path, next) {
+  const keys = path.split("."), key = keys.pop();
+  keys.reduce((v, k) => v[k], value)[key] = next;
+}
 function object(value, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error(`Supply the ${label} object.`);
 }
@@ -183,6 +195,57 @@ function display(value, kind) {
     [s.id, s.orientation_deg, s.width, s.gauge, s.partition, st.load_n, st.extension, st.mid_width_after ?? ""].join(", "))).join("\n");
   return String(value);
 }
+
+// An ID alone cannot identify the tested revision. Older files and multi-pair
+// acquisitions remain intact and never acquire a snapshot by name matching.
+function recordedPartner(doc) {
+  const digest = doc.conditioning.notes?.bench_partner_sha256;
+  if (digest === undefined) return null;
+  const pair = doc.unlike_friction?.[0], series = pair?.series;
+  if (doc.unlike_friction?.length !== 1 || typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest) ||
+      typeof pair?.partner_material_id !== "string" || !pair.partner_material_id.trim() ||
+      pair.partner_material_id === doc.material_id || series?.angle_unit !== "deg" ||
+      series.evidence !== "measured" || !Array.isArray(series.fit_angles) || !Array.isArray(series.check_angles)) {
+    throw Error("The recorded partner must identify one distinct frozen sheet and one slip series in degrees.");
+  }
+  return {id:pair.partner_material_id, digest};
+}
+
+export function attachBenchPartner(source, selectionJson) {
+  const doc = source.document, partner = JSON.parse(selectionJson);
+  const {id, expected_sha256:digest, record} = partner;
+  if (typeof id !== "string" || !id.trim() || id === doc.material_id || record?.id !== id ||
+      typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest) ||
+      !["sheet","woven","knit","hide","nonwoven","laminate"].includes(record.form)) {
+    throw Error("Inspect a different sheet material with a frozen revision first.");
+  }
+  if (record.structure?.specimen_origin === "synthetic_lab_test_only" && doc.synthetic_lab_only !== true) {
+    throw Error("A synthetic partner requires a synthetic practice record. Keep real measurements separate.");
+  }
+  const planned = doc.conditioning.notes?.bench_planned_partner;
+  if (planned && planned !== id) throw Error("Inspect the partner named on the worksheet.");
+  if (source.partner) {
+    if (source.partner.id !== id || source.partner.digest !== digest) throw Error("This record already names a different partner revision.");
+  } else {
+    if (doc.unlike_friction?.length) throw Error("Keep existing partner observations in their original file.");
+    doc.conditioning.notes ??= {};
+    object(doc.conditioning.notes, "conditioning notes");
+    doc.conditioning.notes.bench_partner_sha256 = digest;
+    doc.unlike_friction = [{partner_material_id:id, series:{counterface:"", angle_unit:"deg", evidence:"measured",
+      instrument_sigma:null, fit_angles:[], check_angles:[], max_check_abs_mu:null}}];
+  }
+  source.partner = {id, digest, selectionJson, added:!source.partner};
+}
+
+export function detachBlankPartner(source, fields) {
+  if (!source.partner?.added || BENCH_FIELDS.some(([key]) => key.startsWith("Pair") && fields[key].trim())) {
+    throw Error("Only a newly attached partner with empty readings can be detached.");
+  }
+  delete source.document.conditioning.notes.bench_partner_sha256;
+  source.document.unlike_friction = [];
+  source.partner = null;
+}
+
 export function openBenchObservations(raw, mode = "template") {
   if (typeof raw !== "string" || new TextEncoder().encode(raw).byteLength > MAX_BENCH_OBSERVATION_BYTES) {
     throw Error("Bench observations are limited to 4 MiB of UTF-8 JSON.");
@@ -205,7 +268,9 @@ export function openBenchObservations(raw, mode = "template") {
   const blank = mode !== "observations";
   if (blank && doc.unlike_friction?.length) throw Error("Use recorded-observation mode to retain existing unlike-material friction, or the advanced file workflow to author it.");
   const document = clone(doc), fields = {};
+  const partner = blank ? null : recordedPartner(document);
   for (const [key, path, kind] of BENCH_FIELDS) {
+    if (key.startsWith("Pair") && !partner) { fields[key] = ""; continue; }
     // A locally planned specimen can carry its identity, never a planned date or instrument settings.
     const keepIdentity = mode === "specimen" && ["Lot", "Supplier", "BodyCounterface", "SelfCounterface"].includes(key);
     if (blank && !keepIdentity) set(document, path, ["fit", "check", "bending", "strips"].includes(kind) ? [] : ["text", "date"].includes(kind) ? "" : null);
@@ -225,7 +290,7 @@ export function openBenchObservations(raw, mode = "template") {
     }
     fields.MassFit = fields.MassCheck = "";
   }
-  return { raw, document, fields };
+  return { raw, document, fields, partner };
 }
 export function buildBenchObservations(source, fields, { complete = true, confirmed = false } = {}) {
   if (!source?.document) throw Error("Load an observation template first.");
@@ -244,6 +309,7 @@ export function buildBenchObservations(source, fields, { complete = true, confir
     delete doc.conditioning.notes[MASS_NOTE];
   }
   for (const [key, path, kind, label, min, max] of BENCH_FIELDS) {
+    if (key.startsWith("Pair") && !source.partner) continue;
     const massList = key === "MassFit" || key === "MassCheck";
     if (weighed && massList) continue;
     const raw = String(fields[key] ?? ""), trimmed = raw.trim(); let value;
@@ -272,8 +338,9 @@ export function buildBenchObservations(source, fields, { complete = true, confir
 
 // Carry the sample labels, never the nominal width or free length, into the
 // measurement columns. The normal draft reader handles the remaining blanks.
-export function benchCutDraft(template, mode, samples) {
+export function benchCutDraft(template, mode, samples, plannedPartner) {
   const blank = openBenchObservations(template, mode);
+  if (plannedPartner) blank.document.conditioning.notes.bench_planned_partner = plannedPartner;
   const mass = [], bending = [], strips = [];
   for (const {id, angle, part, strip, square} of samples) {
     if (square) mass.push([id,part,"","",""].join(", "));

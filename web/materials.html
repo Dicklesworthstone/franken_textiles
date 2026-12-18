@@ -22,7 +22,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 .coupon-check input[type=text]{width:100%;min-width:0}
 .coupon-check table{font-variant-numeric:tabular-nums}
 .coupon-check td{white-space:nowrap}
-#thermalSources,#steadyReference,#steadyDifference{overflow-wrap:anywhere}
+#thermalSources,#steadyReference,#steadyDifference,#benchPartnerStatus,#calibratedInterfaceSummary{overflow-wrap:anywhere}
 #thermalSources,#steadyDifference{container-type:inline-size}
 #thermalSources table,#steadyDifference table{font-variant-numeric:tabular-nums}
 #thermalSources td,#steadyDifference td{min-width:0}
@@ -610,6 +610,9 @@ missing body friction, unobserved permanent-deformation properties or clamp-slip
 <label>Finish (optional) <input id="kitFinish" type="text" maxlength="2048"></label>
 </div>
 <label>Body or form surface for friction test <input id="kitSurface" type="text" maxlength="2048" placeholder="e.g. silicone form A" required></label>
+<label>Second material ID for a sliding test (optional) <input id="kitPartner" type="text" maxlength="2048"></label>
+<p class="note">Adds two sled pieces marked U for a roll or remnant layout. Supply the other material separately.
+In the recorder, select the exact revision of the second material that you test.</p>
 <div class="study-fields">
 <label>Strip width (mm) <input id="kitWidth" type="text" inputmode="decimal" placeholder="50"></label>
 <label>Free gauge (mm) <input id="kitGauge" type="text" inputmode="decimal" placeholder="150"></label>
@@ -717,6 +720,24 @@ Every sample needs a unique ID. Commas or tabs separate table columns; IDs canno
 <label>Self-friction FIT angles, at least three <textarea id="benchSelfFit" rows="2"></textarea></label>
 <label>Self-friction independent CHECK angles <textarea id="benchSelfCheck" rows="2"></textarea></label>
 </div></fieldset>
+<fieldset><legend>Sliding against a second material (optional)</legend>
+<p class="note">Inspect the second sheet above, then attach it before entering angles. Keep this exact selection
+with the record. After reopening a draft, reattach the same revision to prepare the pair for your garment.</p>
+<p id="benchPartnerStatus" role="status"></p>
+<button id="benchAttachPartner" type="button" disabled>Use inspected sheet as partner</button>
+<button id="benchDetachPartner" type="button" hidden>Detach empty partner</button>
+<div id="benchPairFields" hidden>
+<label>Tested faces and sliding direction <input id="benchPairSurface" type="text" maxlength="2048"></label>
+<div class="study-fields">
+<label>Angle uncertainty (°) <input id="benchPairSigma" type="text" inputmode="decimal"></label>
+<label>Maximum absolute CHECK error in μ <input id="benchPairLimit" type="text" inputmode="decimal"></label>
+<label>FIT steady-slip angles (°, at least three) <textarea id="benchPairFit" rows="2"></textarea></label>
+<label>Independent CHECK angles (°, at least one) <textarea id="benchPairCheck" rows="2"></textarea></label>
+</div>
+<label><input type="checkbox" id="benchAdmitPair"> Allow this pair’s estimated kinetic friction in contact calculations</label>
+<p class="note">Record steady motion, excluding the initial breakaway angle. Each sheet keeps its own estimate policy.
+The pair uses the mean tangent of the FIT angles. CHECK readings only test that estimate.</p>
+</div></fieldset>
 <fieldset><legend>Directional weighted-strip observations</legend><div class="study-fields">
 <label>Force uncertainty (N) <input id="benchStripForceSigma" type="text" inputmode="decimal"></label>
 <label>Length / width uncertainty (source length unit) <input id="benchStripLengthSigma" type="text" inputmode="decimal"></label>
@@ -727,8 +748,8 @@ Every sample needs a unique ID. Commas or tabs separate table columns; IDs canno
 Supply 0°, 90° and 45° FIT strips and an independent CHECK strip. At least one axial FIT station needs an actual mid-gauge width reading.
 Leave the final column empty when width was not measured. No force, extension or width is calculated by this form.</p></fieldset>
 <p class="note">Scalar reading lists accept commas, spaces or newlines. Keep FIT and held-out CHECK readings independent.
-The source's material identity, composition, construction and evidence classes are retained. Existing unlike-material friction and
-apparatus notes survive reopening unchanged; use the complete-file workflow to author those optional fields.</p>
+The source's material identity, composition, construction and evidence classes are retained. Unlinked and multi-partner
+series stay unchanged. Use the complete-file workflow to edit those series.</p>
 <label><input id="benchObservedConsent" type="checkbox"> I checked the data origin, units, uncertainty and independent CHECK limits. Stack thickness represents an unloaded stack.</label>
 <button id="benchSaveObservations" type="button" disabled>Save current observations / incomplete draft</button>
 <p id="benchObservationSaveStatus" class="note" role="status"></p><div id="benchObservationFiles" class="links"></div>

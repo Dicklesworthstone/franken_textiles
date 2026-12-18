@@ -10,7 +10,7 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
 import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations,
-  buildBenchObservations, benchCutDraft, benchScaleReadings } from "./materials-bench-builder.js";
+  buildBenchObservations, benchCutDraft, benchScaleReadings, attachBenchPartner, detachBlankPartner } from "./materials-bench-builder.js";
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
@@ -877,7 +877,8 @@ function clear(keys) {
     }
     if (key === "savedStudy") $("savedStudyFiles").replaceChildren();
     if (key === "garmentcode") { preparedImport = null; $("useGarmentcodeFit").checked = false; }
-    if (key === "calibrate") {
+    if (key === calibratedPair?.origin) {
+      if (pending?.op === "stageInterface") start();
       calibratedPair = null;
       $("calibratedInterfaceSummary").textContent = "No current calibrated contact pair.";
       $("replaceCalibratedInterface").checked = false;
@@ -968,7 +969,7 @@ function benchObservationControls() {
   $("benchIngest").disabled ||= form ? !benchObservationSource || !$("benchObservedConsent").checked : !has("benchIngestRequest");
   $("benchGeneratedTemplate").disabled = !benchGeneratedTemplates.length;
   $("benchUseGenerated").disabled = !form || !benchGeneratedTemplates.length;
-  $("benchUseGenerated").textContent = benchGeneratedTemplates[0]?.draft ?
+  $("benchUseGenerated").textContent = benchGeneratedTemplates[0]?.name === "bench-cut-observations.json" ?
     "Start with the cut IDs (replaces current draft)" : $("benchKitPreset").value === "specimen" ?
     "Start a blank record with this lot and surfaces" : "Start a blank record from this kit";
   $("benchOpenSource").disabled = !form || !has("benchObservationSource");
@@ -979,6 +980,12 @@ function benchObservationControls() {
   if ($("benchMassRows").value.trim()) $("benchMassFit").disabled = $("benchMassCheck").disabled = true;
   $("benchObservedConsent").disabled = !form || !benchObservationSource;
   $("benchPractice").disabled = !form || !benchObservationSource || benchObservationSource.document.synthetic_lab_only === true;
+  const partner = benchObservationSource?.partner;
+  $("benchAttachPartner").disabled = !form || !benchObservationSource || !inspected || !!pending || !!partner?.selectionJson ||
+    (!partner && !!benchObservationSource.document.unlike_friction?.length);
+  $("benchPairFields").hidden = !partner;
+  $("benchDetachPartner").hidden = !partner?.added;
+  $("benchAdmitPair").disabled = !form || !partner?.selectionJson;
 }
 function benchObservationFields() {
   return {MassRows:$("benchMassRows").value,
@@ -1011,11 +1018,13 @@ function invalidateBenchObservations(resetConsent = true) {
 function setBenchGeneratedTemplates(files, layout) {
   benchGeneratedTemplates = files.filter(f => typeof f.text === "string" &&
     /(?:^|\/)(?:bench-observations-template|observations_template)\.json$/.test(f.name));
-  if (layout) {
+  const request = files.find(f => f.name === "bench-kit-request.json");
+  const planned = request && JSON.parse(request.text).unlike_counterface;
+  if (layout || planned) {
     const source = benchGeneratedTemplates[0];
     const kind = $("benchKitPreset").value === "specimen" ? "specimen" : "template";
-    const draft = {name:"bench-cut-observations.json", mime:"application/json",
-      text:benchCutDraft(source.text, kind, layout.samples)};
+    const draft = {name:layout ? "bench-cut-observations.json" : "bench-partner-observations.json", mime:"application/json",
+      text:benchCutDraft(source.text, kind, layout?.samples ?? [], planned)};
     benchGeneratedTemplates = [{...draft, draft:true}];
     files.push(draft);
   }
@@ -1034,6 +1043,7 @@ function installBenchObservations(next) {
   $("benchMassUnit").textContent = "(" + next.document.mass.unit + ")";
   previewBenchScale();
   $("benchObservationMode").value = "form";
+  $("benchAdmitPair").checked = false;
   const d = next.document;
   benchObservationIdentity(d);
   $("benchObservationUnits").textContent = `Retained units: mass ${d.mass.unit}; stack height ${d.thickness.unit}; ` +
@@ -1047,10 +1057,15 @@ function installBenchObservations(next) {
 }
 function benchObservationIdentity(d) {
   $("benchPractice").checked = d.synthetic_lab_only === true;
+  const pair = benchObservationSource.partner, planned = d.conditioning.notes?.bench_planned_partner;
+  $("benchPartnerStatus").textContent = pair ?
+    `${pair.id} · ${pair.digest}. ${pair.selectionJson ? "Revision attached." : "Reattach the original selection to stage this pair."}` :
+    d.unlike_friction?.length ? "Existing partner series retained as supplied." :
+    planned ? "Planned partner · " + planned : "No partner attached.";
   $("benchObservationIdentity").textContent = `${d.name} (${d.material_id}), ${d.form}. ` +
     ($("benchPractice").checked ? "Synthetic-lab record. No real-specimen qualification. " : "Native checks pending. ") +
     `Evidence classes by channel · ${["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"].map(k => `${k} (${d[k].evidence})`).join(", ")}. ` +
-    `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`;
+    (pair ? "Partner slip readings in degrees." : `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`);
 }
 async function loadBenchObservations() {
   const file = $("benchObservationSource").files[0], kind = $("benchOpenKind").value || "template";
@@ -1273,6 +1288,12 @@ function benchIngestResult(parent, report) {
   row("Strip stations", d.membrane, "Relative force", d.membrane.check_rms_rel_force, d.membrane.check_peak_rel_force);
   for (const channel of [d.friction_skin, d.friction_self, ...d.unlike_friction]) {
     row(`${channel.property} · ${channel.counterface}`, channel, "Absolute μ", channel.check_rms_abs_mu, channel.check_peak_abs_mu);
+  }
+  if (d.unlike_friction.length) {
+    const pairs = table(parent, "Inclined-plane contacts", ["Tested pair", "FIT μ", "Combined σ", "95% bootstrap interval"]);
+    for (const channel of d.unlike_friction) {
+      cells(pairs, [channel.property, metric(channel.mu_mean), metric(channel.combined_sigma), channel.bootstrap_ci95.join(" – ")]);
+    }
   }
   const properties = table(parent, "Frozen material properties", ["Property", "Value", "Unit", "Bounds", "Evidence"]);
   for (const [key, p] of Object.entries(material.properties)) {
@@ -6826,9 +6847,13 @@ function show(op, msg, request) {
     const pairCalibration = op === "calibrate" && r.binding?.kind === "interface";
     if (op === "benchKit") setBenchGeneratedTemplates(msg.files, r.layout);
     if (op === "treatment") preparedTreatment = typeof r.pattern_json === "string" ? r.pattern_json : null;
-    if (pairCalibration) {
-      calibratedPair = r.interface_json;
-      $("calibratedInterfaceSummary").textContent = `Calibrated pair: ${r.binding.interface.materials.join(" / ")}. Stage this pair after assigning those exact materials.`;
+    if (pairCalibration || (op === "benchIngest" && r.benchInterface)) {
+      calibratedPair = {origin:op, json:pairCalibration ? r.interface_json : r.benchInterface};
+      const pair = JSON.parse(calibratedPair.json);
+      $("replaceCalibratedInterface").checked = false;
+      const label = pairCalibration ? "Calibrated pair" : r.report.synthetic_lab_only ? "Synthetic bench pair" : "Bench pair";
+      $("calibratedInterfaceSummary").textContent = `${label}: ${pair.materials.join(" / ")}. Stage this pair after assigning those exact materials.` +
+        (pairCalibration ? "" : pair.allow_estimates ? " Pair estimate admitted." : " Pair estimate disabled for contact.");
     }
     if (op === "pressure" || op === "linearizeOrigin" || (op === "calibrate" && !pairCalibration) || op === "stripFit" || op === "cylinderFit" || op === "benchIngest") {
       invalidateThermalSelection();
@@ -6844,6 +6869,12 @@ function show(op, msg, request) {
       }
     }
     const s = sections.get(op); s.section.hidden = false;
+    if (op === "benchIngest" && r.benchInterface) {
+      const next = document.createElement("a");
+      next.href = "#calibratedInterfaceSummary";
+      next.textContent = "Assign the two exact sheets and stage their contact pair";
+      s.comparison.append(next);
+    }
     if (request.exchange) exchangeSourceNote(s.comparison, request.exchange);
     if (exchangeOps.includes(op)) exchangeMap(s.comparison, op, r);
     if (op === "cut" || op === "stock") {
@@ -9842,7 +9873,7 @@ async function execute(op, studio = null) {
     else if (op === "stageInterface") {
       if (!sourceText || !interfaceReady || !calibratedPair) throw Error("Load the garment, retain valid interface edits and identify a current contact pair first.");
       msg.pattern = sourceText; msg.changes = changes();
-      msg.interfaceJson = calibratedPair; msg.replaceExisting = $("replaceCalibratedInterface").checked;
+      msg.interfaceJson = calibratedPair.json; msg.replaceExisting = $("replaceCalibratedInterface").checked;
     }
     else if (op === "pressure") {
       msg.compressionLayer = $("compressionLayer").value;
@@ -9879,9 +9910,15 @@ async function execute(op, studio = null) {
           stock:finite ? {id:$("kitStockId").value.trim(), length:mm("StockLength"), step:mm("StockStep")} : null};
       }
     }
-    else if (op === "benchIngest") msg.benchRequest = benchObservationMode() === "form" ?
-      buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed: $("benchObservedConsent").checked }) :
-      await read("benchIngestRequest");
+    else if (op === "benchIngest") {
+      if (benchObservationMode() === "form") {
+        msg.benchRequest = buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed:$("benchObservedConsent").checked });
+        if (benchObservationSource.partner?.selectionJson) {
+          msg.benchPartner = benchObservationSource.partner.selectionJson;
+          msg.benchAdmitPair = $("benchAdmitPair").checked;
+        }
+      } else msg.benchRequest = await read("benchIngestRequest");
+    }
     else if (op === "benchTrio") await prepareBenchTrio(msg);
     else if (exchangeOps.includes(op)) {
       const request = pending;
@@ -11218,6 +11255,22 @@ for (const key of ["RollWidth","RollGap","RollMargin","Finite","StockId","StockL
   $("kit" + key).addEventListener(event, () => invalidate(["benchKit"], true));
 }
 $("benchOpenSource").onclick = loadBenchObservations;
+$("benchAttachPartner").onclick = () => {
+  try {
+    attachBenchPartner(benchObservationSource, inspected);
+    benchObservationIdentity(benchObservationSource.document);
+    invalidateBenchObservations();
+  } catch (e) { error(e.message); }
+};
+$("benchDetachPartner").onclick = () => {
+  try {
+    detachBlankPartner(benchObservationSource, benchObservationFields());
+    $("benchAdmitPair").checked = false;
+    benchObservationIdentity(benchObservationSource.document);
+    invalidateBenchObservations();
+  } catch (e) { error(e.message); }
+};
+$("benchAdmitPair").addEventListener("change", () => invalidateBenchObservations());
 $("benchPractice").addEventListener("change", () => {
   if (!benchObservationSource || !$("benchPractice").checked) return;
   benchObservationSource.document.synthetic_lab_only = true;
