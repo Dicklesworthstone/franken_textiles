@@ -372,6 +372,17 @@ full-size SVG locally with `ftx materials cut-plan roll-pattern.json roll-option
 `ftx materials cut-svg roll-pattern.json roll-options.json 0 roll.svg`. The SVG is a planning
 preview. Check the flat warnings and a muslin before committing cloth.
 
+For fabric you already have, choose **Check a remnant**. Enter a stock ID and the dimensions of
+a rectangle with the grain running up its length. Measure each interior defect from the lower
+left corner, right and then up, and enter its width and height. The margin protects the edges
+and defects. The piece gap separates cuts. A failed search leaves open the possibility that a
+different arrangement will work. Unused area can be scattered across several scraps.
+
+Save the **Layout-only pattern** and **Original inventory** to replay the layout with
+`ftx materials stock-plan remnant-pattern.json stock-request.json --json`. **Remaining stock**
+reserves the outlines of all planned cuts. Use it as the next inventory only if you cut exactly
+as shown, with the same frozen material selection. Keep the original inventory until then.
+
 Open **Seam walk and truing** to find the two edges to join and the direction to walk side B.
 The panel opens automatically for a warning or failure. Follow the seam lines from the start of
 side A. Check each notch in order. A positive residual means extra length on A after accounting

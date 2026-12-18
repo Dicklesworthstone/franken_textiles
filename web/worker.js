@@ -156,25 +156,64 @@ function checkedThumbPose(value) {
   }
   return out;
 }
+function planRemnant(msg, binding, material) {
+  const { id, length, margin, step, defects } = msg.remnant;
+  if (!id.trim() || id.length > 80) throw Error("Give this remnant a short, unique stock ID.");
+  if (![length, margin, step].every(Number.isFinite) || length <= 0 || margin < 0 || step <= 0) {
+    throw Error("Enter a positive remnant length and search step, and a nonnegative margin.");
+  }
+  const rectangle = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const defects_mm = defects.map(([x, y, w, h], i) => {
+    if (![x, y, w, h].every(n => Number.isFinite(n) && n > 0) || x + w >= msg.width || y + h >= length) {
+      throw Error(`Defect ${i + 1} must have positive dimensions and lie strictly inside the remnant. Trim edge damage from the rectangle first.`);
+    }
+    return rectangle(x, y, w, h);
+  });
+  const options = JSON.stringify({
+    schema: "ftx-finite-stock-request/1",
+    stocks: [{ id, material, outline_mm: rectangle(0, 0, msg.width, length), defects_mm,
+      grain_mm: [[0, 0], [0, length]], geometry_source: { reference: "local:remnant", accessed_on: clock().today,
+        note: "User-entered rectangle and exclusions in mm, grain along length. Layout estimate only." } }],
+    options: { copies: msg.copies, gap_mm: msg.gap, boundary_margin_mm: margin, step_mm: step,
+      seam_allowance_mm: rollRound.sa, work_limit: 20000000 }
+  });
+  // This one search owns all three outputs, including occupied regions for the next job.
+  const job = JSON.parse(ftx.stock_job(binding.pattern_json, options));
+  const plan = JSON.parse(job.plan_json);
+  if (job.schema !== "ftx-stock-job/1" || job.stock_index !== 0 || typeof job.residual_json !== "string" ||
+      plan.schema !== "ftx-finite-stock-plan/1" || plan.pattern_sha256 !== binding.pattern_sha256 ||
+      plan.markers.length !== 1 || plan.markers[0].id !== id) {
+    throw Error("The layout does not match this remnant and cut.");
+  }
+  const marker = plan.markers[0];
+  return { type: "rollReady", request: msg.request, round: msg.round, pattern: binding.pattern_json, options,
+    plan: job.plan_json, preview: job.preview_svg, refusal: job.preview_refusal?.message, residual: job.residual_json,
+    stock: id, width: msg.width / 1000, length: length / 1000, count: marker.placements.length,
+    utilization: marker.utilization, remaining: marker.available_area_m2 - marker.external_cut_area_m2 };
+}
 function planRoll(msg) {
   if (!rollRound || msg.round !== rollRound.request) throw Error("Check the current pattern before planning fabric.");
-  if (typeof ftx.material_bind !== "function" || typeof ftx.roll_job !== "function") {
+  if (typeof ftx.material_bind !== "function" || typeof (msg.remnant ? ftx.stock_job : ftx.roll_job) !== "function") {
     throw Error("Rebuild web/pkg via ./tools/build_web.sh to plan fabric.");
   }
-  if (!Number.isFinite(msg.width) || msg.width <= 0) throw Error("Enter the full roll width in millimetres.");
-  if (!Number.isSafeInteger(msg.copies) || ![msg.gap, msg.edge, msg.end].every(Number.isFinite)) {
-    throw Error("Enter a whole number of garments and fill in all three clearances.");
+  if (!Number.isFinite(msg.width) || msg.width <= 0) throw Error("Enter the full fabric width in millimetres.");
+  if (!Number.isSafeInteger(msg.copies) || !Number.isFinite(msg.gap) ||
+      (!msg.remnant && ![msg.edge, msg.end].every(Number.isFinite))) {
+    throw Error("Enter a whole number of garments and fill in all clearances.");
   }
+  const kind = msg.remnant ? "remnant" : "roll";
   const record = {
-    id: "workbench-roll", name: "Entered woven roll", form: "woven",
+    id: "workbench-" + kind, name: "Entered woven " + kind, form: "woven",
     properties: { width: { value: msg.width / 1000, unit: "m", evidence: "estimate",
-      source: "entry", method: "Roll width entered for a single-ply layout" } },
-    sources: { entry: { reference: "local:roll-width", accessed_on: clock().today, note: "Estimate for layout only" } }
+      source: "entry", method: msg.remnant ? "Width of the entered remnant" : "Roll width entered for a single-ply layout" } },
+    sources: { entry: { reference: "local:" + kind + "-width", accessed_on: clock().today, note: "Estimate for layout only" } }
   };
+  const material = { id: record.id, record, allow_estimates: true };
   const binding = JSON.parse(ftx.material_bind(rollRound.pattern, JSON.stringify({
-    schema: "ftx-material-bindings/1", default: { id: record.id, record, allow_estimates: true }
+    schema: "ftx-material-bindings/1", default: material
   })));
-  if (binding.geometry_changed !== false) throw Error("The roll binding changed the cut geometry.");
+  if (binding.geometry_changed !== false) throw Error("The layout binding changed the cut geometry.");
+  if (msg.remnant) return planRemnant(msg, binding, material);
   const options = JSON.stringify({ copies: msg.copies, gap_mm: msg.gap, edge_margin_mm: msg.edge,
     end_margin_mm: msg.end, seam_allowance_mm: rollRound.sa, ...(msg.compact ? { nesting: {} } : {}) });
   const job = JSON.parse(ftx.roll_job(binding.pattern_json, options, 0));

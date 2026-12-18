@@ -34,6 +34,9 @@ label { display: block; }
 .row > label { flex: 1 1 140px; }
 #rollForm .row { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); }
 #rollForm label { min-width: 0; }
+#rollForm fieldset { margin: 0 0 12px; }
+#defects .row { border-top: 1px solid var(--line); padding: 6px 0; }
+#defects .row button { align-self: center; }
 #rollLayout { overflow-wrap: anywhere; }
 #rollStatus:not(:empty) { margin: 12px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 #rollSheet { margin: 10px 0; }
@@ -285,24 +288,63 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <div id="resFiles" class="files"></div>
     <details id="rollLayout" hidden>
       <summary>Plan fabric for this cut</summary>
-      <p>All explicit cut pieces on one woven roll, single ply, following the marked grain.
+      <p>All explicit cut pieces on a single layer of woven fabric, following the marked grain.
         <span id="rollAllowance"></span> <span id="rollNominal"></span></p>
       <form id="rollForm">
+        <div class="seg" role="group" aria-label="Fabric to plan">
+          <label><input type="radio" name="layoutStock" value="roll" checked> Estimate roll length</label>
+          <label><input type="radio" name="layoutStock" value="remnant" id="useRemnant"> Check a remnant</label>
+        </div>
         <div class="row">
-          <label>Roll width (mm)<input id="rollWidth" type="number" required min="0" step="any"></label>
+          <label>Full width (mm)<input id="rollWidth" type="number" required min="0" step="any"></label>
+          <label id="remnantLengthBox" hidden>Length (mm)<input id="remnantLength" type="number" required disabled min="0" step="any"></label>
           <label>Garments<input id="rollCopies" type="number" required min="1" max="4096" value="1"></label>
           <label>Piece gap (mm)<input id="rollGap" type="number" required min="0" step="any" value="2"></label>
-          <label>Each selvage (mm)<input id="rollEdge" type="number" required min="0" step="any" value="5"></label>
-          <label>Each end (mm)<input id="rollEnd" type="number" required min="0" step="any" value="10"></label>
         </div>
-        <p><label><input id="rollCompact" type="checkbox"> Try a tighter layout within a fixed search budget</label></p>
-        <p class="mut">Use the full width including selvages. The estimate applies only to a layout copy.
+        <fieldset id="rollSettings">
+          <legend>Roll margins</legend>
+          <div class="row">
+            <label>Each selvage (mm)<input id="rollEdge" type="number" required min="0" step="any" value="5"></label>
+            <label>Each end (mm)<input id="rollEnd" type="number" required min="0" step="any" value="10"></label>
+          </div>
+          <label><input id="rollCompact" type="checkbox"> Try a tighter layout within a fixed search budget</label>
+          <small>Include both selvages in the full width.</small>
+        </fieldset>
+        <fieldset id="remnantSettings" hidden disabled>
+          <legend>One rectangular remnant</legend>
+          <p>Lay the fabric face up with the grain running up the length. Measure a rectangle clear of edge damage.
+            The same margin applies along all edges and around defects.</p>
+          <div class="row">
+            <label>Stock ID<input id="remnantId" type="text" required maxlength="80" placeholder="e.g. Blue 01"></label>
+            <label>Margin (mm)<input id="remnantMargin" type="number" required min="0" step="any" value="5"></label>
+            <label>Search step (mm)<input id="remnantStep" type="number" required min="0" step="any" value="10"></label>
+          </div>
+          <p>Mark each interior defect with a rectangle. Measure right and up from the bottom left corner of the fabric
+            to the bottom left corner of the defect. Keep rectangles clear of one another and the edges.</p>
+          <div id="defects"></div>
+          <template id="defectRow">
+            <div class="row" role="group" aria-label="Excluded rectangle">
+              <label>Right (mm)<input type="number" required min="0" step="any"></label>
+              <label>Up (mm)<input type="number" required min="0" step="any"></label>
+              <label>Width (mm)<input type="number" required min="0" step="any"></label>
+              <label>Height (mm)<input type="number" required min="0" step="any"></label>
+              <button type="button">Remove defect</button>
+            </div>
+          </template>
+          <button type="button" id="addDefect">Add a defect</button>
+          <p class="mut">If the search finds no layout, another arrangement may still work. A smaller step tests
+            closer positions and can use up the search budget sooner.</p>
+        </fieldset>
+        <p class="mut">The estimate applies only to a layout copy.
           Your pattern and drape keep their fabric settings.</p>
         <button type="submit" id="planRoll" class="primary">Estimate on this roll</button>
       </form>
       <p id="rollStatus" role="status"></p>
       <div id="rollSheet" class="sheet" hidden><img id="rollPreview" alt="Single-ply layout along the roll"></div>
       <div id="rollFiles" class="files"></div>
+      <p class="mut" id="remnantNote" hidden>The remaining-stock file marks every planned cut as occupied.
+        Use it only after cutting as shown. Keep the original inventory if the cuts change.
+        The SVG is a planning preview. Exclusions and stock edges are guides.</p>
       <p class="mut">Allow extra for shrinkage, print matching and any separate lining. A layout gives one possible length.
         Check the flat results above and sew a muslin before cutting your final fabric.</p>
     </details>
@@ -740,11 +782,33 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("planRoll").disabled = dead;
     $("rollStatus").textContent = "";
     $("rollFiles").replaceChildren();
+    $("remnantNote").hidden = true;
     $("rollSheet").hidden = true;
     $("rollPreview").removeAttribute("src");
     for (const url of rollUrls.splice(0)) URL.revokeObjectURL(url);
   }
   $("rollForm").addEventListener("input", clearRoll);
+  function chooseStock() {
+    const finite = $("useRemnant").checked;
+    $("remnantSettings").disabled = $("remnantSettings").hidden = !finite;
+    $("remnantLength").disabled = $("remnantLengthBox").hidden = !finite;
+    $("rollSettings").disabled = $("rollSettings").hidden = finite;
+    $("planRoll").textContent = finite ? "Check this remnant" : "Estimate on this roll";
+    clearRoll();
+  }
+  for (const mode of document.querySelectorAll('input[name="layoutStock"]')) mode.onchange = chooseStock;
+  chooseStock();
+  $("addDefect").onclick = () => {
+    clearRoll();
+    const row = $("defectRow").content.firstElementChild.cloneNode(true);
+    row.querySelector("button").onclick = () => {
+      clearRoll();
+      row.remove();
+      $("addDefect").focus();
+    };
+    $("defects").append(row);
+    row.querySelector("input").focus();
+  };
   $("rollForm").addEventListener("submit", event => {
     event.preventDefault();
     if (dead || $("rollLayout").hidden || $("planRoll").disabled) return;
@@ -752,25 +816,39 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("planRoll").disabled = true;
     $("rollStatus").textContent = "Laying out cut pieces…";
     worker.postMessage({ type: "planRoll", request: rollRequest, round: roundRequest,
+      remnant: $("useRemnant").checked ? {
+        id: $("remnantId").value.trim(), length: $("remnantLength").valueAsNumber,
+        margin: $("remnantMargin").valueAsNumber, step: $("remnantStep").valueAsNumber,
+        defects: Array.from($("defects").children, row => Array.from(row.querySelectorAll("input"), el => el.valueAsNumber))
+      } : null,
       width: $("rollWidth").valueAsNumber, copies: $("rollCopies").valueAsNumber,
       gap: $("rollGap").valueAsNumber, edge: $("rollEdge").valueAsNumber, end: $("rollEnd").valueAsNumber,
       compact: $("rollCompact").checked });
   });
   function showRoll(msg) {
     $("planRoll").disabled = false;
-    const metres = (Math.ceil(msg.length * 1000) / 1000).toFixed(3);
-    $("rollStatus").textContent = metres + " m including end margins · " + msg.count +
-      " cut pieces · " + (100 * msg.utilization).toFixed(1) + "% of the roll area used." +
+    if ($("useRemnant").checked !== !!msg.stock) {
+      $("rollStatus").textContent = "The planner returned a different stock type. Reload the workbench and try again.";
+      return;
+    }
+    const stock = msg.stock ? "Layout found on " + msg.stock : (Math.ceil(msg.length * 1000) / 1000).toFixed(3) + " m including end margins";
+    $("rollStatus").textContent = stock + " · " + msg.count +
+      " cut pieces · " + (100 * msg.utilization).toFixed(1) + "% of the " + (msg.stock ? "remnant" : "roll") + " area used." +
+      (msg.stock ? " About " + msg.remaining.toFixed(3) + " m² outside cuts and defects, before gaps and margins. This area may be in separate scraps." : "") +
       (msg.nesting?.budget_exhausted ? " Search budget reached." : "") +
       (msg.preview ? "" : " Preview unavailable. " + (msg.refusal || "See the full plan."));
     const file = (text, name, label) => blobLink(text, name, label, "application/json", rollUrls);
-    $("rollFiles").innerHTML = (msg.preview ? blobLink(msg.preview, "roll.svg", "Layout SVG", "image/svg+xml", rollUrls) : "") +
-      file(msg.plan, "cut-plan.json", "Cut plan") + file(msg.pattern, "roll-pattern.json", "Layout-only pattern") +
-      file(msg.options, "roll-options.json", "Layout settings");
+    $("remnantNote").hidden = !msg.stock;
+    const kind = msg.stock ? "remnant" : "roll";
+    $("rollFiles").innerHTML = (msg.preview ? blobLink(msg.preview, kind + ".svg", "Layout SVG", "image/svg+xml", rollUrls) : "") +
+      file(msg.plan, msg.stock ? "finite-stock-plan.json" : "cut-plan.json", "Cut plan") +
+      file(msg.pattern, kind + "-pattern.json", "Layout-only pattern") +
+      (msg.stock ? file(msg.options, "stock-request.json", "Original inventory") +
+        file(msg.residual, "residual-stock-request.json", "Remaining stock") : file(msg.options, "roll-options.json", "Layout settings"));
     if (msg.preview) {
       // Native hairlines are fractions of a millimetre. Style only the image at screen scale.
       const unit = Math.min(msg.width, msg.length) * 1000;
-      const style = "<style>#stock{fill:#fffdf6}.cut-exterior{fill:#e2eee9;stroke:#235d55}" +
+      const style = "<style>#stock,#stock-boundary{fill:#fffdf6}#stock-defects{fill:#ea9f88;stroke:#a5321d}.cut-exterior{fill:#e2eee9;stroke:#235d55}" +
         "g[data-instance]:nth-child(even) .cut-exterior{fill:#ebdfca;stroke:#745331}" +
         "g[data-instance] :is(path,circle){vector-effect:non-scaling-stroke;stroke-width:1.25px}" +
         ".grain{stroke:#983b16;stroke-dasharray:5 3;marker-end:url(#screen-arrow)}" +
@@ -781,6 +859,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const image = new Blob([msg.preview.replace("</svg>", style + "</svg>")], { type: "image/svg+xml" });
       const url = URL.createObjectURL(image);
       rollUrls.push(url);
+      $("rollPreview").alt = msg.stock ? "Remnant layout with any excluded rectangles in red" : "Single-ply layout along the roll";
       $("rollPreview").src = url;
       $("rollSheet").hidden = false;
     }
