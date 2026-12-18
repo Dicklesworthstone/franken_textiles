@@ -419,6 +419,13 @@ The downloaded cut plan retains the original coordinates.
 The layout uses one layer of fabric. Trace both halves of a half-pattern across the fold line.
 For a mirrored left piece, flip the paper. A 180° turn rotates the template on the same face.
 
+To find the matching piece on the cloth, select a cut piece and choose **Match a seam on
+this piece**. Gold marks your selection and blue marks its partner in the same garment copy.
+Use **Go to** to swap between them. Both edges of an underarm seam may be on one sleeve.
+Check the named edges and walk side B in the indicated direction, even when the cloth layout
+turns a piece. **Show print pages for both pieces** combines the required sheets and lists
+how to use each paper template. Always check the PDF scale on page 1 before printing the rest.
+
 Open **Seam walk and truing** to find the two edges to join and the direction to walk side B.
 The panel opens automatically for a warning or failure. Follow the seam lines from the start of
 side A. Check each notch in order. A positive residual means extra length on A after accounting

@@ -61,6 +61,11 @@ label { display: block; }
 #placementInfo table { max-width: 34rem; }
 #placementInfo :is(th, td) { padding: 4px 2px; }
 #placementInfo :is(td, thead th:not(:first-child)) { text-align: right; }
+#joinWalk article { padding: 0; border: 0; }
+#joinWalk { margin-bottom: 8px; }
+#joinWalk .pair { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+#joinWalk .pair span { border-left: 8px solid #ffc144; padding-left: 5px; font-weight: 600; }
+#joinWalk .pair span + span { border-color: #79caff; }
 #rollViewport { overflow: auto; max-height: 65vh; }
 #rollPreview { max-width: calc(100% * var(--zoom, 1)); max-height: calc(65vh * var(--zoom, 1)); }
 input[type=number], input[type=text], select, textarea {
@@ -420,6 +425,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           <div id="placementMarks" role="status"></div>
           <p class="mut">Measure from the bottom left corner. Check the full outline and grain arrow.
             Rounded to 0.1 mm. Copy numbers start at 0.</p>
+          <label id="joinBox" hidden>Match a seam on this piece
+            <select id="joinSeam" aria-controls="joinWalk rollViewport"></select>
+          </label>
+          <div id="joinWalk" class="walk" role="status"></div>
+          <button id="joinOther" type="button" hidden></button>
           <button id="findPaper" type="button">Show print pages for this piece</button>
         </div>
         <div id="rollViewport" tabindex="0" role="region" aria-label="Cutting layout">
@@ -870,7 +880,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("rollFiles").replaceChildren();
     $("remnantNote").hidden = true;
     $("rollSheet").hidden = true;
-    $("placement").onchange = null;
+    $("placement").onchange = $("joinSeam").onchange = $("joinOther").onclick = null;
+    $("joinSeam").replaceChildren();
+    $("joinWalk").replaceChildren();
+    $("joinBox").hidden = $("joinOther").hidden = true;
+    clearPartner();
     centerPlacement = null;
     $("placement").replaceChildren();
     $("placementInfo").hidden = $("placementPaper").hidden = true;
@@ -881,7 +895,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("rollPreview").removeAttribute("src");
     for (const url of rollUrls.splice(0)) URL.revokeObjectURL(url);
   }
-  let centerPlacement;
+  let centerPlacement, partnerUrl;
+  function clearPartner() {
+    if (partnerUrl) URL.revokeObjectURL(partnerUrl);
+    partnerUrl = null;
+  }
   $("rollZoom").onchange = () => {
     const view = $("rollViewport");
     // Begin at the lower left where the stock coordinates start. Keep that point in view on further zooms.
@@ -953,16 +971,28 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       gap: $("rollGap").valueAsNumber, edge: $("rollEdge").valueAsNumber, end: $("rollEnd").valueAsNumber,
       compact: $("rollCompact").checked });
   });
-  function showPlacements(placements, url, width, length) {
+  function showPlacements(placements, url, width, length, preview) {
     const pick = $("placement"), img = $("rollPreview"), view = $("rollViewport");
+    const join = $("joinSeam"), other = $("joinOther"), seams = cutRound?.seams || [];
     const name = p => p.instance + " / copy " + p.copy;
+    let partner;
     pick.replaceChildren(new Option("Whole layout", ""));
     placements.forEach((p, i) => pick.add(new Option(name(p) + (p.grain_reversed ? " · 180°" : ""), i)));
-    pick.onchange = () => {
+    pick.onchange = () => selectPiece("");
+    function selectPiece(seam) {
       const p = placements[pick.selectedIndex - 1];
       $("placementInfo").hidden = !p;
-      $("placementPaper").hidden = true;
-      img.src = p ? url + "#piece-" + pick.value : url;
+      join.replaceChildren(new Option("Just this piece", ""));
+      // A fold half is an edge suffix. Only the exact instance before '/' locates a cut.
+      if (p) seams.forEach((s, i) => {
+        if (typeof s.a !== "string" || typeof s.b !== "string") return;
+        const onA = s.a.startsWith(p.instance + "/");
+        if (onA || s.b.startsWith(p.instance + "/"))
+          join.add(new Option(s.seam + " · " + (onA ? s.b : s.a), i));
+      });
+      $("joinBox").hidden = join.length <= 1;
+      join.value = seam;
+      showJoin();
       if (!p) {
         centerPlacement = null;
         $("placementMarks").replaceChildren();
@@ -983,10 +1013,63 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         view.scrollTop = (1 - (y0 + y1) / (2000 * length)) * img.clientHeight - view.clientHeight / 2;
       };
       centerPlacement();
+    }
+    join.onchange = showJoin;
+    function showJoin() {
+      const p = placements[pick.selectedIndex - 1];
+      const walk = $("joinWalk");
+      clearPartner();
+      partner = null;
+      walk.replaceChildren();
+      other.hidden = $("placementPaper").hidden = true;
+      $("findPaper").textContent = "Show print pages for this piece";
+      if (p && join.value !== "") {
+        const i = Number(join.value), s = seams[i];
+        const [a, b] = [s.a, s.b].map(ref => ref.split("/", 1)[0]);
+        const mate = a === p.instance ? b : a;
+        const index = placements.findIndex(x => x.copy === p.copy && x.instance === mate);
+        walk.innerHTML = seamWalk([cutRound], cutRound.reverseB, i);
+        const key = document.createElement("p");
+        walk.prepend(key);
+        const direction = cutRound.reverseB?.[i];
+        const guide = document.createElement("p");
+        if (direction != null) guide.textContent = "Match the start of A to the " + (direction ? "end" : "start") + " of B.";
+        // The validator residual already accounts for the ratio. Raw lengths can still differ.
+        if (Number.isFinite(s.len_a_mm) && Number.isFinite(s.len_b_mm) && s.len_a_mm !== s.len_b_mm) {
+          const delta = s.len_a_mm - s.len_b_mm;
+          guide.textContent += " Side " + (delta > 0 ? "A" : "B") + " is about " + Math.abs(delta).toFixed(1) +
+            " mm longer before accounting for the target ratio.";
+        }
+        walk.append(guide);
+        if (a === b) {
+          key.textContent = "Both edges are on " + name(p) + " (gold).";
+        } else if (index < 0) {
+          key.textContent = "No matching placement for " + mate + " in this copy.";
+        } else {
+          partner = placements[index];
+          partnerUrl = preview(index);
+          key.className = "pair";
+          for (const piece of [p, partner]) {
+            const mark = document.createElement("span");
+            mark.textContent = (piece === p ? "Gold · " : "Blue · ") + name(piece) +
+              (piece.grain_reversed ? " · turned 180°" : "");
+            key.append(mark);
+          }
+          other.hidden = false;
+          other.textContent = "Go to " + partner.instance;
+          $("findPaper").textContent = "Show print pages for both pieces";
+        }
+      }
+      img.src = p ? (partnerUrl || url) + "#piece-" + pick.value : url;
+    }
+    other.onclick = () => {
+      if (!partner) return;
+      pick.selectedIndex = placements.indexOf(partner) + 1;
+      selectPiece(join.value);
     };
     $("findPaper").onclick = () => {
       const p = placements[pick.selectedIndex - 1];
-      if (p && printPlacement) printPlacement(p);
+      if (p && printPlacement) printPlacement(partner ? [p, partner] : [p]);
     };
   }
   function showRoll(msg) {
@@ -1025,19 +1108,23 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         "px);font-weight:bold;fill:#202825;paint-order:stroke;stroke:#fffdf6;stroke-width:" + unit * .005 + "px}</style>" +
         '<defs><marker id="screen-arrow" viewBox="0 0 4 4" refX="4" refY="2" orient="auto" markerUnits="userSpaceOnUse"' +
         ' markerWidth="' + unit * .03 + '" markerHeight="' + unit * .03 + '"><path fill="#983b16" d="M0 0L4 2L0 4Z"/></marker></defs>';
-      const image = new Blob([msg.preview.replace("</svg>", style + "</svg>")], { type: "image/svg+xml" });
-      const url = URL.createObjectURL(image);
+      // Reuse the native paths. Only a numeric placement index enters the extra CSS.
+      const image = new Blob([msg.preview.slice(0, msg.preview.lastIndexOf("</svg>")), style]);
+      const preview = index => URL.createObjectURL(new Blob([image, index == null ? "" :
+        "<style>#piece-" + index + " .cut-exterior{fill:#79caff;stroke:#11476d}</style>", "</svg>"],
+        { type: "image/svg+xml" }));
+      const url = preview();
       rollUrls.push(url);
       $("rollPreview").alt = msg.stock ? "Remnant layout with earlier cuts in grey and defects in red" : "Single-ply layout along the roll";
       $("rollPreview").src = url;
-      showPlacements(msg.placements, url, msg.width, msg.length);
+      showPlacements(msg.placements, url, msg.width, msg.length, preview);
       $("rollSheet").hidden = false;
     }
   }
   function intervalName(i, count) {
     return (i ? "notch " + i : "start") + " → " + (i + 1 === count ? "end" : "notch " + (i + 1));
   }
-  function seamWalk(cuts, reverseB = []) {
+  function seamWalk(cuts, reverseB = [], only) {
     const signed = value => Number.isFinite(value) ? (value > 0 ? "+" : "") + value + " mm" : "—";
     function reading(s) {
       const intervals = s.notch_segments_mm || [];
@@ -1049,7 +1136,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         + (details ? `<span class="intervals">${details}</span>` : s.notch_match === "none" ? " · No interior notches" : "");
     }
     const current = cuts[cuts.length - 1], pair = cuts.length === 2;
-    const seams = (current.seams || []).map((s, i) => {
+    const row = (s, i) => {
       const direction = reverseB[i] == null ? "" : reverseB[i] ? " (reverse)" : " (forward)";
       const source = s.a == null && pair ? cuts[0].seams[i] : s;
       const sides = source.a == null ? "" : ` · A ${esc(source.a)} ↔ B ${esc(source.b)}${direction}`;
@@ -1058,7 +1145,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         + (pair && before !== after
           ? `<p>Reference · ${before}</p><p>Current · ${after}</p>`
           : `<p>${pair ? "Both · " : ""}${after}</p>`) + "</article>";
-    }).join("");
+    };
+    if (only != null) return row(current.seams[only], only);
+    const seams = (current.seams || []).map(row).join("");
     const corners = cuts.map((cut, i) => {
       const rows = cut.truing || [];
       if (!rows.length) return "";
@@ -1095,25 +1184,28 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!files) return;
 
     const pieces = [];
-    printPlacement = p => {
+    printPlacement = placements => {
       panel.open = true;
       showMap();
       // The master has one template per source piece, even for a mirrored pair (spec 03).
-      const template = pieces.find(item => item.source === p.piece);
-      if (!template || panel.hidden) {
+      const templates = placements.map(p => pieces.find(item => item.source === p.piece));
+      if (templates.some(t => !t) || panel.hidden) {
         $("placementMarks").append(" No matching print template is available.");
         $("findPaper").hidden = true;
         return;
       }
-      for (const item of pieces) item.check.checked = item === template;
-      template.check.onchange();
+      for (const item of pieces) item.check.checked = templates.includes(item);
+      templates[0].check.onchange();
       const note = $("placementPaper");
-      note.textContent = p.instance + " / copy " + p.copy + " uses paper " + template.check.value + "." +
-        (template.half ? " Trace both halves across the fold line to make the full single-layer template." : "") +
-        (template.mirror && p.instance.endsWith(".L") ? " Flip the paper for the left piece." : "") +
-        (p.grain_reversed ? " Rotate the template 180° as shown in the layout." : "");
+      note.textContent = placements.map((p, i) => {
+        const template = templates[i];
+        return p.instance + " / copy " + p.copy + " uses paper " + template.check.value + "." +
+          (template.half ? " Trace both halves across the fold line to make the full single-layer template." : "") +
+          (template.mirror && p.instance.endsWith(".L") ? " Flip the paper for the left piece." : "") +
+          (p.grain_reversed ? " Rotate the template 180° as shown in the layout." : "");
+      }).join(" ");
       note.hidden = false;
-      template.check.focus({preventScroll:true});
+      templates[0].check.focus({preventScroll:true});
       note.scrollIntoView({block:"center"});
     };
     // Only copy path coordinates from the generated master. Never insert imported markup into the page.
@@ -2850,7 +2942,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       $("go").disabled = false; status("Done.");
       renderResult(msg.res, msg.blobs, msg.reverseB, msg.homePrint);
       cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis, sundress: msg.sundress,
-        fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [], reverseB: msg.reverseB } : null;
+        fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [],
+        seams: msg.res.validation?.seams, reverseB: msg.reverseB } : null;
       currentFlat = flatSnapshot(msg); showFlat();
       materialSources = msg.roundSources && !msg.res.errors && msg.res.zip &&
         ["pattern", "measurements", "fit"].every(id => typeof msg.roundSources[id] === "string")
