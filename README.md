@@ -358,6 +358,14 @@ new source files or changed inputs invalidate pending results and old exports. D
 accept patterns up to 4 MiB, 128 drafted pieces and 8192 drafted edges. Flat checks, measurement
 readiness and any subsequent drape retain their separate verdicts.
 
+To reprint just a sleeve or another changed piece, open **Find print pages by piece**.
+Choose A4 or US Letter, then tap the pieces on the map or check their names. Clear the
+selection for the full pattern. Download the original PDF and print page 1 at **Actual size**.
+Measure both test squares across and down before entering the suggested pages in the print dialog.
+Page ranges skip blank placeholders and cover the full rectangle around each selected cut outline.
+Some sheets can include parts of other pieces. Keep the pages for each piece from one PDF.
+Recheck the mating seams before combining an altered piece with an earlier cut.
+
 Open **Plan fabric for this cut** below the downloads to estimate a single-ply woven layout.
 Enter the full roll width in millimetres, including both selvages. Check the number of garments,
 piece gap and margins before choosing **Estimate on this roll**. The planner expands pairs and

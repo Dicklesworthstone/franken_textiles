@@ -412,6 +412,17 @@ onmessage = async (ev) => {
         result = { type: "result", request: msg.request, res, blobs, foldable,
           bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable };
         if (!reference && roundSources && res.status !== "BLOCKED" && data.meta?.scale_status !== "UNSCALED") {
+          // Use the checked round's own blank-tile decisions. The paper grid changes with the cut.
+          const master = res.files?.find(f => f.name.endsWith("_master_mm.svg"));
+          if (master && res.preview_svg && res.exports?.pass) {
+            const manifest = text(round.file(master.name.replace(/_master_mm\.svg$/, "_export_manifest.json")));
+            if (manifest) {
+              const { pdf_a4, pdf_letter } = JSON.parse(manifest).files;
+              if (pdf_a4 && pdf_letter && blobs[pdf_a4.file] && blobs[pdf_letter.file]) {
+                result.homePrint = { A4: pdf_a4, LETTER: pdf_letter };
+              }
+            }
+          }
           // A material label is informational, but different labels can denote different stock.
           const pieces = data.pieces;
           // The built-in woven drafts carry legacy simulation coefficients, not material selections.

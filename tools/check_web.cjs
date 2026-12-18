@@ -134,6 +134,50 @@ async function directAlterations(browser, origin) {
     await drafted.click("#go");await settled(drafted);
     const patternHash=async tab=>sha(Buffer.from(await tab.evaluate(()=>window.__lastAlterationSource)));
     const baseline=await patternHash(drafted),shortZip=await savedZip(drafted);
+    // Read the actual PDF page dictionaries, independently of the manifest used by the picker.
+    async function printTiles(paper, keep) {
+      await drafted.selectOption("#printPaper",paper);
+      const pdf=await bytes(drafted,'#resFiles a[download$="_'+paper+'.pdf"]');
+      assert.ok(pdf.equals(await bytes(drafted,"#printDownload")));
+      const records=Array.from(pdf.toString("latin1").matchAll(/\/FPTile << \/Name \(([A-Z]+\d+)\).*?\/Blank (true|false) >>/g));
+      assert.ok(records.length>0);
+      assert.equal(records.some(r=>r[2]==="true"),keep);
+      const labels=await drafted.locator("#printMap text").allTextContents();
+      assert.deepEqual(labels.filter(t=>!t.endsWith("blank")),records.map(([,name,blank],i)=>
+        name+" · "+(blank==="true"?"skip ":"p")+(i+2)));
+      assert.ok(await drafted.$eval("#homePrint",el=>el.scrollWidth<=el.clientWidth+1));
+    }
+    await drafted.click("#homePrint summary");
+    await drafted.waitForSelector("#printPages");
+    const range=()=>drafted.textContent("#printPages");
+    await printTiles("A4",false);
+    assert.equal(await range(),"2-7");
+    const sleeveTile='#printPieces input[value="sleeve.R"]';
+    assert.match(await drafted.locator("#printPieces label").filter({hasText:"sleeve.R"}).textContent(),/cut 2 mirrored/);
+    await drafted.check(sleeveTile);
+    // The sleeve covers A1/B1 and A2/B2. The back covers A2/A3, sharing A2 with it.
+    assert.equal(await range(),"2-3, 5-6");
+    await drafted.locator("#homePrint").screenshot({path:path.join(work,"sleeve-pages.png")});
+    await drafted.check('#printPieces input[value="back"]');
+    assert.equal(await range(),"2-3, 5-7");
+    await drafted.uncheck(sleeveTile);
+    assert.equal(await range(),"5, 7");
+    await printTiles("LETTER",false);
+    assert.equal(await range(),"5, 8");
+    await drafted.click("#printMap path.active");
+    assert.equal(await range(),"2-8");
+    await drafted.click("#exportSection summary");
+    await drafted.check("#exKeepBlank");
+    assert.equal(await drafted.locator("#printDownload[href], #printPages, #printMap path").count(),0);
+    await drafted.click("#go");await settled(drafted);
+    await printTiles("A4",true);
+    assert.equal(await range(),"2-6, 8");
+    await printTiles("LETTER",true);
+    await drafted.uncheck("#exKeepBlank");
+    await drafted.click("#go");await settled(drafted);
+    await printTiles("A4",false);
+    assert.ok(shortZip.equals(await savedZip(drafted)));
+    console.log("PASS home-print piece ranges match both PDFs with omitted and retained blanks on a phone");
     await drafted.click("#rollLayout summary");
     assert.equal(await drafted.inputValue("#rollWidth"),"");
     await drafted.fill("#rollWidth","1500");
@@ -212,12 +256,15 @@ async function directAlterations(browser, origin) {
     const style=JSON.parse(await drafted.inputValue("#style"));
     await drafted.fill("#style",JSON.stringify({...style,sleeve_extra:65}));
     assert.equal(await drafted.isVisible("#rollLayout"),false);
+    assert.equal(await drafted.locator("#printDownload[href], #printPieces input").count(),0);
     assert.equal(await drafted.textContent("#rollStatus"),"");
     assert.equal(await drafted.isVisible("#flatReference"),true);
     assert.equal(await drafted.locator("#flatComparison tr").count(),0);
     await drafted.click("#go");await settled(drafted);
     const flatRows=tab=>tab.locator("#flatComparison tr").evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.textContent)));
     const rows=await flatRows(drafted),longZip=await savedZip(drafted);
+    await printTiles("A4",false);
+    assert.equal(await drafted.locator("#printPieces input:checked").count(),0);
     if (!await drafted.isVisible("#useRemaining")) await drafted.click("#rollLayout summary");
     await drafted.check("#useRemaining");
     assert.ok(await drafted.isDisabled("#planRoll"));
@@ -556,6 +603,7 @@ async function directAlterations(browser, origin) {
     assert.equal(await manual.isVisible("#saveMuslin"),false);
     await manual.click("#forgetFlat");
     await round(manual,pattern.replace('"meta":{','"meta":{"scale_status":"UNSCALED",'));
+    assert.equal(await manual.isVisible("#homePrint"),false);
     assert.equal(await manual.isVisible("#keepFlat"),false);
     assert.equal(await manual.isVisible("#saveMuslin"),false);
     console.log("PASS worksheet escapes labels, preserves unmeasurable points and refuses changed fit, seam and unscaled sources");
@@ -1513,6 +1561,10 @@ async function offlineViewer(browser, file) {
       await page.check(`input[name=program][value=${program}]`);
       const err = await settle("#go", 120000);
       check(!err && (await page.textContent("#resStatus")) === status, `${program} round ${status}`);
+      await page.locator("#homePrint").evaluate(panel=>panel.open=true);
+      await page.waitForSelector("#printPages");
+      check(await page.locator("#printMap path.active").count()>0 && await page.locator("#printPieces input:checked").count()===0,
+        program+" has a fresh full-sheet print map");
     }
     // Actual file uploads through the page/worker/WASM; saved fold inputs must follow records.
     const oracle = JSON.parse(fs.readFileSync(path.join(root, "tests/fixtures/oracle/web/webapp.json")));

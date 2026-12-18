@@ -32,6 +32,19 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 label { display: block; }
 .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .row > label { flex: 1 1 140px; }
+#homePrint { overflow-wrap: anywhere; }
+#printPieces { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#printPieces label { margin: 0; padding: 10px 0; cursor: pointer; }
+#printSelection { margin: 12px 0; padding: 10px 14px; background: var(--inset); border-left: 3px solid var(--action); }
+#printPages { display: block; font-size: 1.3rem; color: var(--action); font-variant-numeric: tabular-nums; user-select: all; }
+#homePrint .scroll { margin-bottom: 12px; }
+#printMap { display: block; width: 100%; max-width: 650px; margin: auto; background: #f8f6eb; }
+#printMap path { fill: #d8d5ca; stroke: #86877d; stroke-width: 2; cursor: pointer; }
+#printMap path.active { fill: #9ec7b4; stroke: #215347; }
+#printMap rect { fill: none; stroke: #757268; stroke-dasharray: 6 3; }
+#printMap text { font: 600 22px sans-serif; fill: #736f67; stroke: #f8f6eb; stroke-width: 6; paint-order: stroke; }
+#printMap text.active { fill: #0c4336; }
+#printMap g { pointer-events: none; }
 #rollForm .row { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); }
 #rollForm label { min-width: 0; }
 #rollForm fieldset { margin: 0 0 12px; }
@@ -289,6 +302,28 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <p id="resDraftBody" class="mut" hidden></p>
     <div id="resGate"></div>
     <div id="resFiles" class="files"></div>
+    <details id="homePrint" hidden>
+      <summary>Find print pages by piece</summary>
+      <div class="row">
+        <label>Paper <select id="printPaper"><option>A4</option><option value="LETTER">US Letter</option></select></label>
+        <div class="files"><a id="printDownload">Download PDF</a></div>
+      </div>
+      <p>Print page 1 first at <b>Actual size (100%)</b>. Check both squares across and down.
+        If the 4 in square differs from 101.6 mm or the 10 cm square from 100 mm by more
+        than 1 mm, correct the scale first.</p>
+      <fieldset><legend>Choose pieces or tap the map. Clear all for the full pattern.</legend>
+        <div id="printPieces"></div>
+      </fieldset>
+      <p id="printSelection" role="status"></p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Pattern tile map">
+        <svg id="printMap" aria-label="Cut outlines and PDF page numbers"></svg>
+      </div>
+      <p class="mut">Green shows the selected pieces. Each tile gives its code and PDF page.
+        “Blank” tiles are omitted, and “skip” marks blank placeholders. Trim the right and bottom
+        margins and match the half-diamonds.
+        The map covers each selected cut outline’s full rectangle, so it can include extra sheets.
+        Keep each piece’s pages from the same PDF. Check the flat results before cutting.</p>
+    </details>
     <details id="rollLayout" hidden>
       <summary>Plan fabric for this cut</summary>
       <p>All explicit cut pieces on a single layer of woven fabric, following the marked grain.
@@ -947,12 +982,107 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       Match the ends and each numbered notch. A positive residual means extra length on A after allowing for the ratio.
       A zero total can hide misplaced ease between notches.</p>${seams}${corners}`;
   }
-  function renderResult(res, blobs, reverseB) {
+  function pageRanges(numbers) {
+    const ranges = [];
+    for (let i = 0; i < numbers.length; ++i) {
+      const start = numbers[i];
+      while (numbers[i + 1] === numbers[i] + 1) ++i;
+      ranges.push(start === numbers[i] ? start : start + "-" + numbers[i]);
+    }
+    return ranges.join(", ");
+  }
+  function homePrint(files, master) {
+    const panel = $("homePrint"), map = $("printMap"), choices = $("printPieces"), paper = $("printPaper");
+    const link = $("printDownload"), selection = $("printSelection");
+    panel.ontoggle = paper.onchange = null;
+    panel.hidden = !files;
+    link.removeAttribute("href");
+    selection.textContent = "";
+    choices.replaceChildren();
+    map.replaceChildren();
+    if (!files) return;
+
+    // Only copy path coordinates from the generated master. Never insert imported markup into the page.
+    function showMap() {
+      if (!panel.open || map.childElementCount) return;
+      const doc = new DOMParser().parseFromString(master, "image/svg+xml");
+      const pieces = [];
+      const groups = doc.querySelectorAll("svg > g[data-instance]");
+      for (const group of groups) {
+        const d = group.querySelector(".cut path")?.getAttribute("d");
+        if (!d) break;
+        const path = document.createElementNS(map.namespaceURI, "path");
+        path.setAttribute("d", d);
+        map.append(path);
+        const label = document.createElement("label"), check = document.createElement("input");
+        const attr = key => group.getAttribute("data-" + key);
+        check.type = "checkbox";
+        check.value = attr("instance");
+        label.append(check, " " + attr("name") + " · " + check.value + " · cut " + attr("qty") +
+          (attr("mirror") === "true" ? " mirrored" : "") + (attr("fold-mode") === "half" ? " on fold" : ""));
+        choices.append(label);
+        check.onchange = update;
+        path.onclick = () => check.click();
+        pieces.push({ check, path });
+      }
+      // The panel must be open when the browser measures the SVG in master millimetres.
+      for (const piece of pieces) piece.box = piece.path.getBBox();
+      if (!pieces.length || pieces.length !== groups.length ||
+          pieces.some(p => !(p.box.width > 0 && p.box.height > 0))) {
+        homePrint();
+        return;
+      }
+      const grid = document.createElementNS(map.namespaceURI, "g");
+      map.append(grid);
+      paper.onchange = update;
+      update();
+      function update() {
+        const entry = files[paper.value];
+        const pdf = Array.from($("resFiles").querySelectorAll("a[download]")).find(a => a.download === entry.file);
+        if (!pdf) return homePrint();
+        link.href = pdf.href;
+        link.download = entry.file;
+        link.textContent = "Download " + paper.selectedOptions[0].text + " PDF";
+        // Spec 03 §7.4. Tile frames butt together. The 5 mm bleed is for alignment only.
+        const [w, h] = paper.value === "A4" ? [190, 277] : [190.5, 254];
+        const { cols, rows, tiles, pages } = entry;
+        map.setAttribute("viewBox", `0 0 ${cols*w} ${rows*h}`);
+        map.style.minWidth = cols * 92 + "px";
+        const selected = pieces.filter(p => p.check.checked);
+        for (const p of pieces) p.path.classList.toggle("active", !selected.length || p.check.checked);
+        const blank = new Set(entry.blank), keep = pages === tiles + 1;
+        const numbers = [], labels = [];
+        let page = 1;
+        for (let r = 0; r < rows; ++r) for (let c = 0; c < cols; ++c) {
+          let name = String(r + 1);
+          for (let n = c + 1; n; n = Math.floor((n - 1) / 26)) {
+            name = String.fromCharCode(65 + (n - 1) % 26) + name;
+          }
+          const empty = blank.has(name), x = c*w, y = r*h;
+          if (!empty || keep) ++page;
+          const active = !empty && (!selected.length || selected.some(({box: b}) =>
+            b.x <= x+w && b.x+b.width >= x && b.y <= y+h && b.y+b.height >= y));
+          if (active) numbers.push(page);
+          const code = empty ? (keep ? "skip " + page : "blank") : "p" + page;
+          labels.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}"/>
+            <text x="${x+8}" y="${y+27}" class="${active ? "active" : ""}">${name} · ${code}</text>`);
+        }
+        if (page !== pages || !numbers.length) return homePrint();
+        grid.innerHTML = labels.join("");
+        selection.innerHTML = `${selected.length ? selected.length + " selected" : "Whole pattern"} · ${numbers.length} of ${entry.printed} sheets
+          <br>PDF pages after the scale check<strong id="printPages">${pageRanges(numbers)}</strong>`;
+      }
+    }
+    panel.ontoggle = showMap;
+    showMap();
+  }
+  function renderResult(res, blobs, reverseB, printFiles) {
     urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
     $("errorBox").classList.add("hidden");
     $("results").classList.remove("hidden");
     $("walkDetails").hidden = !!res.errors;
     if (res.errors) {
+      homePrint();
       $("resDraftBody").hidden = true;
       $("resTitle").textContent = "The pattern file has structure errors";
       $("resStatus").textContent = res.status; $("resStatus").className = "pill " + res.status;
@@ -981,6 +1111,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       f.name.endsWith(".pdf") ? "application/pdf" : f.name.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream")).join(" · ") + "</p>";
     files += `<p class="mut"><small>Print the PDFs at 100 % / Actual size and check the test square with a ruler before cutting.</small></p>`;
     $("resFiles").innerHTML = files;
+    homePrint(printFiles, res.preview_svg);
     if (res.preview_svg) {
       const u = URL.createObjectURL(new Blob([res.preview_svg], { type: "image/svg+xml" })); urls.push(u);
       $("resPreview").src = u;
@@ -2272,6 +2403,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
     cancelSavedRead();
     clearRoll();
+    homePrint();
     $("rollLayout").hidden = $("rollNeedsMaterials").hidden = true;
     currentFlat = null; showFlat();
     cutRound = null;
@@ -2601,7 +2733,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     else if (msg.type === "result") {
       $("go").disabled = false; status("Done.");
-      renderResult(msg.res, msg.blobs, msg.reverseB);
+      renderResult(msg.res, msg.blobs, msg.reverseB, msg.homePrint);
       cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis, sundress: msg.sundress,
         fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [], reverseB: msg.reverseB } : null;
       currentFlat = flatSnapshot(msg); showFlat();
