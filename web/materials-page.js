@@ -13,7 +13,8 @@ import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitReq
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
-const boundOperations = ["exports", "fold", "heat", "vaporSurface", "coverage", "cut", "stock", "stockIdentities", "stockPrice", "cutJob", "price", "sew", "sewPreview"];
+const exchangeOps = ["heat", "vaporSurface", "coverage"];
+const boundOperations = ["exports", "fold", ...exchangeOps, "cut", "stock", "stockIdentities", "stockPrice", "cutJob", "price", "sew", "sewPreview"];
 const operations = [...boundOperations, "screen", "study", "scenario", "pressure", "linearizeOrigin", "treatment", "vapor", "calibrate",
   "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "benchTrio", "outfit", "thermalSteady", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
 const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
@@ -246,7 +247,7 @@ const guidedRequired = [
 let studyCandidateSequence = 0;
 const outfitTargets = new Map();
 const sections = new Map();
-const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalSteady", "thermalPoint", "thermalHistory", "sew", "sewPreview"];
+const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalSteady", "thermalPoint", "thermalHistory", "sew", "sewPreview", ...exchangeOps];
 for (const op of operations) {
   const section = document.createElement("div"); section.hidden = true;
   const title = document.createElement("h3"); title.textContent = ({ screen: "Source-qualified screening",
@@ -254,6 +255,7 @@ for (const op of operations) {
     pressure: "Pressure-conditioned material", linearizeOrigin: "Bounded origin membrane approximation",
     treatment: "Laundering and dimensional treatment", vapor: "Potential evaporative transfer", calibrate: "Identified material behavior",
     thermalSteady: "Steady heat flow through the sample",
+    heat: "Independent sheet heat", coverage: "Layered body coverage",
     thermalPoint: "Material at the stated temperature", thermalHistory: "Dry heating and cooling history",
     microclimate: "Microclimate air, convection and radiosity", lowerVisco: "Fractional viscoelastic Prony lowering",
     stripAcquisition: "Complete clamped-strip acquisitions", stripExperiment: "Clamped-strip experiment",
@@ -277,7 +279,8 @@ for (const op of operations) {
   if (linkedResults.includes(op)) {
     section.id = op + "Result";
     const back = document.createElement("a"); back.href = op === "thermalSteady" ? "#steadySource" : "#" + op;
-    back.textContent = op === "thermalSteady" ? "Back to steady heat controls" :
+    back.textContent = exchangeOps.includes(op) ? "Back to drape exchange controls" :
+      op === "thermalSteady" ? "Back to steady heat controls" :
       op.startsWith("thermal") ? "Back to temperature controls" :
       op.startsWith("sew") ? "Back to sewing controls" : "Back to bench controls";
     section.append(back);
@@ -678,7 +681,14 @@ function controls() {
   $("guidedMassGoal").disabled = !$("guidedMass").checked;
   $("studyOnBody").disabled = guided;
   $("clearInterfaces").disabled = interfaceChange === null && interfaceReady;
-  for (const op of boundOperations) $(op).disabled ||= !bound;
+  const saved = $("exchangeSource").value === "file";
+  $("exchangeFile").hidden = !saved;
+  $("exchangeReport").disabled = !saved;
+  const exchangeReady = saved ? has("exchangeReport") : !!drape;
+  $("exchangeStatus").textContent = saved ?
+    (exchangeReady ? "The engine will check the saved surface when you calculate." : "Choose a saved report. No body model or new solve is needed.") :
+    (drape ? "Using the current drape shown in the viewer." : "Run a fresh drape above or open a saved report.");
+  for (const op of boundOperations) $(op).disabled ||= exchangeOps.includes(op) ? !exchangeReady : !bound;
   $("screen").disabled ||= guidedScreenMode() ? !$("guidedScreenBasis").value : !has("screenRequest");
   $("linearizeOrigin").disabled ||= !originSource?.allowEstimates || !$("originEstimates").checked ||
     [...originDomainFields.flat(), ...originRationaleFields].some(id => !$(id).value.trim());
@@ -786,7 +796,7 @@ function controls() {
     const authored = sheetConditionsMode(id) === "form";
     $(id + "Form").hidden = !authored; $(id + "FileField").hidden = authored; $(id).disabled = authored;
     for (const [field] of form.fields) $(field).disabled = !authored;
-    $(form.operation).disabled ||= !drape || (!authored && !has(id));
+    $(form.operation).disabled ||= !authored && !has(id);
   }
   exteriorControls("heatExterior", sheetConditionsMode("heatConditions") === "form", "heat");
   exteriorControls("guidedCoverageExterior", !!source && guidedScenarioMode() && steadyCoverageForm,
@@ -796,7 +806,7 @@ function controls() {
   exteriorControls("guidedMotionCoverageExterior", editMotion && $("guidedMotionCoverage").checked,
     "guidedMotionCoverage", "guidedMotionCoverageBare");
   exteriorControls("guidedMotionExposedExterior", editMotion && exposedFilms, "guidedMotionExposed");
-  $("coverage").disabled ||= !drape || !has("map") || !has("coverageConditions");
+  $("coverage").disabled ||= !has("map") || !has("coverageConditions");
   $("clearCoverageBridges").disabled = !has("coverageBridges");
   $("cancel").disabled = !pending;
   microclimateAdoptionControls();
@@ -2376,12 +2386,65 @@ function microclimateConvectionDetails(parent, label, result, { field = "microcl
   detail(parent, `${label}: microclimate air state, dimensionless groups and correlation receipt`, {
     exterior_model: result.exterior_model, [field]: mc });
 }
+function exchangeStatus(report) {
+  const settled = report?.settled === true ? "Settled" : report?.settled === false ? "Unsettled" : "Settling unknown";
+  const gates = Array.isArray(report?.gating) ?
+    (report.gating.length ? "Gated" : "No reported gates") : "Gates unknown";
+  return { settled, gates, gating: report?.gating, flags: report?.flags, scope: report?.simulation_scope };
+}
+function exchangeSourceNote(parent, source) {
+  const note = document.createElement("p");
+  note.className = "exchange-source";
+  note.textContent = [source.label, source.settled, source.gates,
+    ...(Array.isArray(source.flags) && source.flags.length ? [source.flags.length + " source warnings"] : [])].join(" · ");
+  parent.append(note);
+  if (source.gating?.length || source.flags?.length || source.scope) {
+    detail(parent, "Source drape gates, warnings and simulation scope", source);
+  }
+}
+function sheetPower(parent, result) {
+  const { steady, triangle_instance: owners, instances } = result;
+  if (!steady?.patches || !owners || !instances) return;
+  // Patch order follows the solver triangles. Material columns can be shared by unrelated pieces.
+  const pieces = instances.map(name => ({ name, area: 0, power: 0 }));
+  if (owners.length !== steady.patches.length) return;
+  for (const [i, patch] of steady.patches.entries()) {
+    const piece = pieces[owners[i]];
+    if (!piece) return;
+    piece.area += patch.area_m2;
+    piece.power += patch.power_w;
+  }
+  const t = table(parent, "Independent sheets · current cloth area", ["Piece", "Area (m²)", "Mean flux (W/m²)", "Power (W)"]);
+  t.className = "sheet-power";
+  const show = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unknown";
+  const row = (name, area, power) => cells(t, [name, show(area), area > 0 ? show(power / area) : "Unknown", show(power)]);
+  for (const piece of pieces) if (piece.area > 0) row(piece.name, piece.area, piece.power);
+  row("All sheets", steady.area_m2, steady.power_w);
+  const note = document.createElement("p");
+  note.textContent = "Positive power flows from inside to outside. Each piece counts separately, including overlaps. " +
+    "Mean flux is signed power divided by current cloth area. Use a body map to evaluate coverage. The report retains unrounded values.";
+  parent.append(note);
+}
+function coveredPower(parent, steady) {
+  if (!Number.isFinite(steady?.body_area_m2) || !Number.isFinite(steady.covered_area_m2)) return;
+  const t = table(parent, "Body coverage · each body area counts once", ["Quantity", "Value", "Unit"]);
+  t.className = "covered-power";
+  for (const [label, value, unit] of [
+    ["Body area", steady.body_area_m2, "m²"], ["Covered area", steady.covered_area_m2, "m²"],
+    ["Bare area", steady.body_area_m2 - steady.covered_area_m2, "m²"],
+    ["Unassigned cloth at reference size", steady.unassigned_cloth_reference_area_m2, "m²"],
+    ["Bare body power", steady.bare_power_w, "W"], ["Body power including bare areas, before bridges", steady.power_w, "W"]
+  ]) cells(t, [label, metric(value), unit]);
+}
 function coverageResult(parent, result) {
+  sheetPower(parent, result);
+  coveredPower(parent, result.steady);
   steadyHeatBounds(parent, "Steady heat", result);
   steadyExteriorDetails(parent, "Steady exterior", result);
   microclimateConvectionDetails(parent, "Steady exterior", result);
   thermalBridges(parent, "Coverage", result);
-  return { steady: result.steady,
+  const { patches, columns, regions, body, ...totals } = result.steady || {};
+  return { steady: totals, request_sha256: result.request_sha256, drape_steady_frame_sha256: result.drape_steady_frame_sha256,
     ...(Object.hasOwn(result, "thermal_bridges") ? { thermal_bridges: result.thermal_bridges } : {}),
     ...(Object.hasOwn(result, "microclimate_convection") ? {
       microclimate_convection: result.microclimate_convection,
@@ -6502,6 +6565,7 @@ function show(op, msg, request) {
       }
     }
     const s = sections.get(op); s.section.hidden = false;
+    if (request.exchange) exchangeSourceNote(s.comparison, request.exchange);
     if (op === "cut" || op === "stock") {
       knifeProgramResult(s.comparison, r.program, op === "stock" ? "Finite-stock plan" : "Cutting plan", r.program_refusal);
     }
@@ -6651,7 +6715,7 @@ function show(op, msg, request) {
       }
     }
     // The parsed result is for display only: JSON.stringify changes 1.0/-0.0 and breaks locks.
-    if (op === "fold") drape = msg.reportText;
+    if (op === "fold") drape = msg.reportText ? { raw: msg.reportText, status: exchangeStatus(r) } : null;
     if (["exports", "fold"].includes(op)) offerCheckedGarment(op, msg, request);
     if (op === "sew") retainSewingPreview(r, request);
     if (op === "stock") {
@@ -6756,7 +6820,7 @@ $("guidedFitAdd").onclick = () => {
   try { saveGuidedFit([...guidedFitPoints, guidedFitPoint()]); } catch (e) { error(String(e.message || e)); }
 };
 $("guidedFitClear").onclick = () => saveGuidedFit([]);
-async function read(id, binary = false) {
+async function read(id, binary = false, inspect = null) {
   if (id === "stockRequest" && selectedStockRequest !== null) return selectedStockRequest;
   if (id === "fit" && fitMode() !== "file") {
     const raw = selectedFitSource(); if (raw === null) throw Error("Save at least one explicit fit target before continuing."); return raw;
@@ -6771,7 +6835,8 @@ async function read(id, binary = false) {
   if (bytes.byteLength > limit) throw Error(budgetMessage);
   if (binary) return bytes;
   const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  JSON.parse(raw);
+  const parsed = JSON.parse(raw);
+  if (inspect) inspect(parsed);
   return raw;
 }
 function sheetConditionsSource(id) {
@@ -9522,6 +9587,29 @@ async function execute(op, studio = null) {
       buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed: $("benchObservedConsent").checked }) :
       await read("benchIngestRequest");
     else if (op === "benchTrio") await prepareBenchTrio(msg);
+    else if (exchangeOps.includes(op)) {
+      const request = pending;
+      if ($("exchangeSource").value === "file") {
+        const file = $("exchangeReport").files[0];
+        if (!file) throw Error("Choose a saved sim_report.json first.");
+        msg.report = await read("exchangeReport", false, report => {
+          request.exchange = { label: "Saved drape · " + file.name, ...exchangeStatus(report) };
+        });
+        if (pending !== request) return;
+      } else {
+        if (!drape) throw Error("Re-drape the current material first.");
+        msg.report = drape.raw;
+        request.exchange = { label: "Current workbench drape", ...drape.status };
+        if (outfit) { msg.outfit = outfit; msg.pattern = bound.pattern_json; }
+      }
+      const conditionId = op === "heat" ? "heatConditions" : op === "vaporSurface" ? "vaporSurfaceConditions" : "coverageConditions";
+      const authored = op === "coverage" ? null : sheetConditionsSource(conditionId);
+      msg.conditions = typeof authored === "string" ? authored : await read(conditionId);
+      if (op === "coverage") {
+        msg.map = await read("map");
+        if (has("coverageBridges")) msg.thermalBridges = await read("coverageBridges");
+      }
+    }
     else if (op === "screen") msg.screenRequest = guidedScreenMode() ?
       buildMaterialScreenRequest(guidedScreenInput()) : await read("screenRequest");
     else if (op === "study" || op === "scenario") {
@@ -9599,16 +9687,6 @@ async function execute(op, studio = null) {
       if (op === "exports") { const d = new Date(), pad = n => String(n).padStart(2, "0");
         msg.today = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
         msg.created = `${msg.today}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
-      if (op === "heat" || op === "vaporSurface" || op === "coverage") {
-        if (!drape) throw Error("Re-drape the current material first."); msg.report = drape;
-        const conditionId = op === "heat" ? "heatConditions" : op === "vaporSurface" ? "vaporSurfaceConditions" : "coverageConditions";
-        const authored = op === "coverage" ? null : sheetConditionsSource(conditionId);
-        msg.conditions = typeof authored === "string" ? authored : await read(conditionId);
-        if (op === "coverage") {
-          msg.map = await read("map");
-          if (has("coverageBridges")) msg.thermalBridges = await read("coverageBridges");
-        }
-      }
       if (op === "cut" || op === "price") msg.options = rollOptionsMode() === "form" ? authoredRollOptions() : await read("cutOptions");
       if (op === "cut") {
         const marker = Number($("rollPreview").value || "1");
@@ -9631,7 +9709,7 @@ async function execute(op, studio = null) {
         if (cell.cell !== null) msg.cell = cell.cell;
       }
     }
-    if (outfit && (op === "bind" || boundOperations.includes(op))) msg.outfit = outfit;
+    if (outfit && (op === "bind" || boundOperations.includes(op) && !exchangeOps.includes(op))) msg.outfit = outfit;
     if (pending?.id !== id) return;
     if (op === "sew") pending.sewingInputs = { pattern: msg.pattern, options: msg.options };
     if (["exports", "fold"].includes(op)) pending.garmentInputs = {
@@ -10953,6 +11031,9 @@ for (const suffix of viscoFields) for (const event of ["input", "change"]) {
   $("visco" + suffix).addEventListener(event, () => {
     if (viscoMode() === "form") invalidate(["lowerVisco"], true); else controls();
   });
+}
+for (const id of ["exchangeSource", "exchangeReport"]) {
+  $(id).addEventListener("change", () => invalidate(exchangeOps, true));
 }
 for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","fold","heat","vaporSurface","coverage"], fit:["exports","fold","heat","vaporSurface","coverage"],
   body:["bodyCheck","fold","heat","vaporSurface","coverage"], selfContact:["fold","heat","vaporSurface","coverage"], twoStart:["fold","heat","vaporSurface","coverage"], cutOptions:["cut","price"], quotes:["price"], market:["price"],

@@ -1234,7 +1234,8 @@ self.onmessage = async ({ data: msg }) => {
       }
       case "heat":
         raw = ftx.thermal_steady_surface(msg.report, msg.conditions); result = json(raw);
-        files = [file("thermal-surface.json", raw)]; break;
+        files = [file("thermal-surface.json", raw), file("heat-source-drape.json", msg.report),
+          file("heat-surface-conditions.json", msg.conditions)]; break;
       case "coverage": {
         // Validate each complete JSON fragment, but preserve its number representation. A JS
         // parse/stringify round trip would invalidate the Rust material/geometry receipt hashes.
@@ -1245,7 +1246,11 @@ self.onmessage = async ({ data: msg }) => {
           bridges = `,"thermal_bridges":${msg.thermalBridges}`;
         }
         raw = ftx.thermal_steady_coverage(`{"schema":"ftx-steady-coverage-request/1","report":${msg.report},"map":${msg.map},"conditions":${msg.conditions}${bridges}}`);
-        result = json(raw); files = [file("thermal-coverage.json", raw)]; break;
+        result = json(raw);
+        files = [file("thermal-coverage.json", raw), file("coverage-source-drape.json", msg.report),
+          file("coverage-map.json", msg.map), file("coverage-conditions.json", msg.conditions)];
+        if (msg.thermalBridges !== undefined) files.push(file("coverage-bridges.json", msg.thermalBridges));
+        break;
       }
       case "cut": {
         const index = msg.rollIndex ?? 0;

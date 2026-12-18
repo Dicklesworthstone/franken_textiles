@@ -1989,6 +1989,7 @@ test('coverage worker forwards optional qualified paths losslessly and refuses m
   const request=w.called.find(c=>c[0]==='coverage');
   assert.equal(request[2],`{"schema":"ftx-steady-coverage-request/1","report":${report},"map":${map},"conditions":${conditions},"thermal_bridges":${thermalBridges}}`);
   assert.deepEqual(request[1].thermal_bridges,JSON.parse(thermalBridges));
+  assert.deepEqual(plain(result.files.slice(1).map(f=>f.text)),[report,map,conditions,thermalBridges]);
   await w.send({type:'coverage',report,map,conditions});
   assert.equal(Object.hasOwn(w.called.filter(c=>c[0]==='coverage')[1][1],'thermal_bridges'),false);
   const refused=await w.send({type:'coverage',report,map,conditions,thermalBridges:'invalid'});
@@ -7036,6 +7037,86 @@ test('material changes withdraw drape and thermal outputs while environment edit
   await p.inspect('different'); p.e.assign.onclick(); assert.equal(p.live.size, 0); assert.equal(p.e.viewer.hidden, true); assert.equal(p.e.heat.disabled, true);
 });
 
+test('saved drape exchange uses only the selected source, never replaces the viewer and cancels delayed reads',async()=>{
+  const p=await pageModule(),e=p.e;
+  const report=' {"settled":false,"gating":["contact"],"flags":["review"],"value":-0.0,"receipt":18446744073709551615}\n';
+  for(const id of ['heatConditions','vaporSurfaceConditions','map','coverageConditions'])p.select(id);
+  e.exchangeSource.value='file';e.exchangeSource.handlers.change();
+  assert.equal(e.heat.disabled,true);assert.equal(e.vaporSurface.disabled,true);assert.equal(e.coverage.disabled,true);
+  p.select('exchangeReport',report);e.exchangeReport.handlers.change();
+  assert.equal(e.fold.disabled,true);assert.equal(e.heat.disabled,false);
+  assert.equal(e.vaporSurface.disabled,false);assert.equal(e.coverage.disabled,false);
+  await e.vaporSurface.onclick();
+  const sent=p.current().messages.at(-1);
+  assert.equal(sent.report,report);assert.equal(sent.type,'vaporSurface');
+  for(const key of ['pattern','bytes','outfit','measurements'])assert.ok(!(key in sent));
+  p.emit({pieces:[],columns:[]},[{name:'source.json',text:report}]);
+  assert.match(visibleText(section(p,'vaporSurface')),/Saved drape · exchangeReport.json · Unsettled · Gated/);
+  assert.equal(e.vaporSurfaceReview.hidden,false);
+  let finish;
+  e.exchangeReport.files=[{name:'old.json',size:2,arrayBuffer:()=>new Promise(resolve=>{finish=resolve;})}];
+  e.exchangeReport.handlers.change();assert.equal(p.live.size,0);assert.equal(e.vaporSurfaceReview.hidden,true);
+  const stale=p.current(),wait=e.heat.onclick(),before=stale.messages.length;
+  p.select('exchangeReport',report);e.exchangeReport.handlers.change();assert.equal(stale.dead,true);p.ready();
+  finish(new TextEncoder().encode('{}').buffer);await wait;
+  assert.equal(stale.messages.length,before);assert.equal(e.heatReview.hidden,true);
+  await p.load();await p.bind();
+  for(const id of ['measurements','fit','body'])p.select(id);
+  await e.fold.onclick();p.emit({settled:true,gating:[]},[{name:'viewer.html',mime:'text/html',text:'current'}],'{"current":true}');
+  const viewer=e.viewer.src;
+  await e.heat.onclick();assert.equal(p.current().messages.at(-1).report,report);
+  p.emit({steady:{}},[{name:'saved.json',text:report}]);
+  assert.equal(e.heatReview.hidden,false);
+  e.exchangeSource.value='current';e.exchangeSource.handlers.change();
+  assert.equal(e.heatReview.hidden,true);assert.equal(e.viewer.src,viewer);assert.ok(p.live.has(viewer));
+  await e.heat.onclick();assert.equal(p.current().messages.at(-1).report,'{"current":true}');
+  p.emit({steady:{}});assert.match(visibleText(section(p,'heat')),/Current workbench drape · Settled · No reported gates/);
+  e.exchangeSource.value='file';e.exchangeSource.handlers.change();
+  for(const invalid of ['{bad','\ufeff{}']){
+    p.select('exchangeReport',invalid);e.exchangeReport.handlers.change();
+    const count=p.current().messages.length;await e.heat.onclick();
+    assert.equal(p.current().messages.length,count);assert.equal(e.heatReview.hidden,true);
+  }
+});
+
+test('compiled WASM saved drape exchange preserves original inputs and separates current cloth from body coverage',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const fixture=name=>fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials',name+'.json'),'utf8');
+    const choose=(id,raw)=>{p.select(id,raw);e[id].handlers.change();};
+    const run=async op=>{
+      assert.equal(e[op].disabled,false);await e[op].onclick();
+      const request=p.current().messages.at(-1);assert.equal(request.type,op);
+      const out=await w.send(request);p.current().emit(out);return out;
+    };
+    const source=fixture('synthetic-steady-surface-report'),conditions=fixture('steady-surface-conditions');
+    e.exchangeSource.value='file';e.exchangeSource.handlers.change();
+    choose('exchangeReport',source);choose('heatConditions',conditions);
+    const heat=await run('heat');assert.equal(heat.type,'result',heat.message);
+    assert.deepEqual(plain(heat.files.slice(1).map(f=>f.text)),[source,conditions]);
+    const rows=()=>descendants(section(p,'heat')).find(n=>n.className==='sheet-power').children.slice(2)
+      .map(row=>row.children.map(cell=>cell.textContent));
+    assert.deepEqual(rows(),[['front','0.5','42.85714','21.42857'],['back','0.5','27.27273','13.63636'],['All sheets','1','35.06494','35.06494']]);
+    assert.match(visibleText(section(p,'heat')),/Settling unknown · Gates unknown/);
+    choose('heatConditions',conditions.replace('"inside_c": 30.0','"inside_c": -10.0'));
+    assert.equal(e.heatReview.hidden,true);
+    const reversed=await run('heat');assert.equal(reversed.type,'result',reversed.message);
+    assert.ok(rows().every(row=>Number(row[3])<0));
+    choose('map',fixture('steady-coverage-map'));choose('coverageConditions',fixture('steady-coverage-conditions'));
+    const covered=await run('coverage');assert.equal(covered.type,'result',covered.message);
+    assert.equal(covered.result.steady.covered_area_m2,1);
+    assert.match(visibleText(section(p,'coverage')),/Bare area\n0\nm²/);
+    choose('vaporSurfaceConditions',fixture('vapor-surface-conditions'));
+    assert.equal((await run('vaporSurface')).type,'error');
+    assert.equal(e.vaporSurfaceReview.hidden,true);assert.equal(e.coverageReview.hidden,false);
+    choose('exchangeReport',source.replace('29daad30','09daad30'));
+    assert.equal(p.live.size,0);assert.equal(e.coverageReview.hidden,true);
+    for(const op of ['heat','coverage'])assert.equal((await run(op)).type,'error');
+  });
+
 test('original drafting worker also retains replayable drape JSON and frees its fold handle', async () => {
   const sent=[], raw='{"coordinate":-0.0,"coefficient":1.0,"hem_heights_mm":{"back/hem":-250}}', freed=[],requests=[];
   let viewer='<html/>';
@@ -8268,7 +8349,7 @@ test('coverage presents baseline and qualified seam excess separately and invali
   assert.equal(p.current().messages.at(-1).thermalBridges,bridgeInput);
   const r=seamHeatReport(), raw=` ${JSON.stringify(r)}\n`;
   p.emit(r,[{name:'coverage-result.json',text:raw,mime:'application/json'}]);
-  const s=section(p,'coverage'), tables=descendants(s).filter(n=>n.tag==='table');
+  const s=section(p,'Layered body coverage'), tables=descendants(s).filter(n=>n.tag==='table');
   assert.deepEqual(plain(tables[0].children[2].children.map(n=>n.textContent)),['6','1.5','7.5']);
   assert.deepEqual(plain(tables[1].children[2].children.map(n=>n.textContent)),['<zipper & seam>','front','0.25','1.5']);
   assert.match(visibleText(s),/do not supply transient heat/);
@@ -28192,7 +28273,7 @@ test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views
   p.e.heatConditions.handlers.change();
   await p.e.heat.onclick();
   p.emit({ steady: { power_w: 12.5 }, comfort_claim: false, empirical_validation_claim: false }, []);
-  const heatDef = section(p, 'heat');
+  const heatDef = section(p, 'Independent sheet heat');
   assert.doesNotMatch(visibleText(heatDef), /qualified exterior convection and radiation/);
   assert.doesNotMatch(visibleText(heatDef), /validity-gated microclimate convection/);
   assert.equal(Object.hasOwn(JSON.parse(heatDef.children[1].textContent), 'microclimate_convection'), false);
@@ -28210,7 +28291,7 @@ test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views
     exterior_model: 'validity-gated moist-air Nusselt correlation convection (Evidence::Estimate; model-form discrepancy allowance retained); not a measured garment film',
     comfort_claim: false, empirical_validation_claim: false
   }, []);
-  const heatMc = section(p, 'heat');
+  const heatMc = section(p, 'Independent sheet heat');
   assert.match(visibleText(heatMc), /Steady exterior: qualified exterior convection and radiation/);
   assert.match(visibleText(heatMc), /6\.2/);
   assert.match(visibleText(heatMc), /3\.2/);

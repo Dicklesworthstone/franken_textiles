@@ -78,6 +78,21 @@ code{overflow-wrap:anywhere}
 small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px;text-align:left;border-bottom:1px solid var(--line)}
 .links a{display:inline-block;margin:8px 16px 8px 0}iframe{width:100%;height:520px;border:1px solid var(--line)}img{max-width:100%;max-height:440px}
 .comparison{overflow-x:auto}.comparison table{margin:16px 0}.comparison caption{text-align:left;font-weight:600;margin:8px 0}.comparison td{vertical-align:top;min-width:110px;overflow-wrap:anywhere}.comparison details{margin:8px 0}
+.exchange-source{border-left:3px solid var(--action);background:var(--inset);padding:10px 12px;overflow-wrap:anywhere}
+.comparison :is(.sheet-power,.covered-power) td{min-width:0;font-variant-numeric:tabular-nums}
+.sheet-power tr:last-child{background:var(--inset);font-weight:600}
+#heatResult .comparison{container-type:inline-size}
+@container(max-width:500px){
+  :is(.sheet-power,.sheet-power caption,.sheet-power tbody){display:block}
+  .sheet-power tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .sheet-power tr:has(td){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(86px,100%),1fr));gap:4px;border-top:1px solid var(--edge);padding:8px 0}
+  .sheet-power td{padding:0;border:0}
+  .sheet-power td:first-child{grid-column:1/-1;font-weight:600}
+  .sheet-power td::before{display:block;font-size:.82em;color:var(--secondary);font-weight:400}
+  .sheet-power td:nth-child(2)::before{content:"Area · m²"}
+  .sheet-power td:nth-child(3)::before{content:"Flux · W/m²"}
+  .sheet-power td:nth-child(4)::before{content:"Power · W"}
+}
 @media(max-width:960px){
   .coupon-check :is(table,caption){display:block}
   .coupon-check tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
@@ -1077,9 +1092,20 @@ an exact frozen yarn selection, consumption per traversed interval and explicit 
 Optional <code>consumables.purchasing</code> supplies its own dated quote book and market.
 Missing channels or eligible offers keep complete quantities or prices unknown; partial diagnostic rows are retained.</p>
 </div></div>
-<h3>Thermal exchange on this drape</h3>
-<p class="note">Run a fresh drape above first. Author explicit uniform conditions or retain an original request.
-The same section-3 conditions can also be used in material comparisons below. No environmental or material values are inferred.</p>
+<h3>Thermal exchange on a drape</h3>
+<label>Geometry and materials for the three calculations below
+<select id="exchangeSource">
+<option value="current">Current drape from this page</option>
+<option value="file">Open a saved drape report</option>
+</select></label>
+<div id="exchangeFile" hidden>
+<label>Saved sim_report.json <input type="file" id="exchangeReport" accept=".json,application/json"></label>
+<p class="note">Use the original report with its retained surface. The file stays local and may contain private geometry.
+This calculation uses the saved materials and pose. It leaves the current pattern, viewer and material studies alone.</p>
+</div>
+<p id="exchangeStatus" class="note" role="status"></p>
+<p class="note">Author uniform conditions or choose the original conditions file. The same section-3 conditions can
+also be used in material comparisons below. No environmental or material values are inferred.</p>
 <div class="grid"><div>
 <label>Sheet heat conditions <select id="heatConditionsSource"><option value="file">Retain original JSON</option><option value="form">Author uniform conditions</option></select></label>
 <label id="heatConditionsFileField">Steady surface conditions JSON <input id="heatConditions" type="file" accept=".json,application/json"></label>
@@ -1124,6 +1150,7 @@ it does not acquire a source-bounded comparison or a whole-wearer comfort claim.
 </fieldset>
 </fieldset>
 <button id="heat" data-command="heat" disabled>Evaluate independent sheet heat</button>
+<a id="heatReview" href="#heatResult" hidden>View heat by piece and replay files</a>
 <label>Sheet vapor conditions <select id="vaporSurfaceConditionsSource"><option value="file">Retain original JSON</option><option value="form">Author uniform conditions</option></select></label>
 <label id="vaporSurfaceConditionsFileField">Vapor conditions JSON (<code>ftx-vapor-surface-conditions/1</code>) <input id="vaporSurfaceConditions" type="file" accept=".json,application/json"></label>
 <fieldset id="vaporSurfaceConditionsForm" hidden><legend>Uniform independent-sheet vapor potential</legend>
@@ -1139,6 +1166,7 @@ Both vapor films and latent heat must be positive. No relative-humidity conversi
 Original JSON retains exact observation filters, protocol consent and nonuniform model-bound conditions.</p>
 </fieldset>
 <button id="vaporSurface" data-command="vaporSurface" disabled>Evaluate vapor transfer on this drape</button>
+<a id="vaporSurfaceReview" href="#vaporSurfaceResult" hidden>View vapor potential and replay files</a>
 <p class="note">Uses each piece's retained vapor resistance and current draped area with the supplied vapor
 pressures and boundary films. Results are independent sheet potentials; they do not establish sweat
 availability, layered body evaporation or cooling feedback into the dry-heat simulation.</p></div>
@@ -1148,7 +1176,8 @@ availability, layered body evaporation or cooling feedback into the dry-heat sim
 <button id="clearCoverageBridges" type="button" disabled>Clear seam/closure paths</button>
 <p class="note">Supply explicit paths on the retained drape mesh and source-qualified excess conductance for the exact material stack and reservoir films.
 Coverage reports keep the unbridged baseline, seam/closure excess and combined power separately. An incompatible material, geometry or qualification refuses this heat result; no seam benefit is inferred from a name.</p>
-<button id="coverage" data-command="coverage" disabled>Recompute layered body coverage</button></div></div>
+<button id="coverage" data-command="coverage" disabled>Recompute layered body coverage</button>
+<a id="coverageReview" href="#coverageResult" hidden>View covered and bare areas and replay files</a></div></div>
 </section>
 <section id="materialComparison"><h2>4. Compare material alternatives on the original pattern</h2>
 <p>Run a source-qualified shortlist, then compare real manufacturing and simulation outcomes side by side.
