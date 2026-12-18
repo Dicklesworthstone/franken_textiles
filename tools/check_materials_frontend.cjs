@@ -1150,6 +1150,64 @@ test('compiled WASM steady heat solves both FSRI runs without storage, preserves
     assert.deepEqual(JSON.parse((await run()).frozen).interface_resistance_m2_k_w,[]);
     e.steadyUndo.onclick();assert.equal(e.thermalSteady.disabled,true);
   });
+test('compiled WASM steady heat keeps one exact reference, compares layer stacks and rejects changed boundaries',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const fixture=name=>JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials',name+'.json'),'utf8'));
+    const inspect=async selection=>{
+      e.selection.value=JSON.stringify(selection);e.selection.handlers.input();
+      await e.inspect.onclick();
+      const out=await w.send(p.current().messages.at(-1));assert.equal(out.type,'result',out.message);
+      p.current().emit(out);return visibleText(e.capabilities);
+    };
+    const pooled=await inspect({id:'fsri.cotton-batting.dried.2026-10-14'});
+    assert.match(pooled,/Specific heat unavailable/);
+    assert.match(pooled,/15\n0\.032\n0\n/);
+    assert.equal(descendants(e.capabilities).some(n=>n.href==='#steadySource'),false);
+    const fit=await inspect({id:'nist/7282/aralite',allow_estimates:true});
+    assert.match(fit,/fitted law/);assert.doesNotMatch(fit,/Reported SD/);
+    const matched=await inspect(fixture('synthetic-variable-thermal').layers[0]);
+    assert.match(matched,/Unreported/);assert.match(matched,/transient thermal\nCoefficient inputs available · 0 to 60/);
+    e.selection.handlers.input();assert.equal(visibleText(e.capabilities),'');
+    e.steadySource.value='file';e.steadySource.handlers.change();
+    const solve=async input=>{
+      p.select('steadyRequest',JSON.stringify(input));e.steadyRequest.handlers.change();
+      assert.equal(visibleText(e.steadyDifference),'');
+      await e.thermalSteady.onclick();
+      const out=await w.send(p.current().messages.at(-1));p.current().emit(out);return out;
+    };
+    const exterior=fixture('synthetic-exterior-exchange'),single={...exterior,inside_c:5,outside_c:35};
+    delete single.exterior_exchange;
+    const first=await solve(single);assert.equal(first.type,'result',first.message);
+    e.steadyKeep.onclick();
+    const original=e.steadyReferenceFiles.children[0].href;
+    assert.equal(await p.blobs.get(original).text(),first.files.find(f=>f.name==='thermal-steady-replay.json').text);
+    const pair={...single,layers:[...single.layers,...single.layers],interface_resistance_m2_k_w:[0.1]};
+    const second=await solve(pair);assert.equal(second.type,'result',second.message);
+    const text=visibleText(e.steadyDifference);
+    assert.match(text,/contacts 0.1/);
+    const delta=second.result.state.flux_w_m2-first.result.state.flux_w_m2;
+    assert.ok(delta>0 && second.result.power_w<0 && text.includes('+'+Number(delta.toPrecision(7))));
+    assert.ok(text.includes(String(Number(second.result.state.layer_faces_c[1][1].toPrecision(7)))));
+    const csv=descendants(e.steadyDifference).find(n=>n.download==='thermal-steady-changes.csv');
+    assert.ok((await p.blobs.get(csv.href).text()).includes(','+delta+','));
+    e.steadyKeep.onclick();assert.equal(p.live.has(original),false);
+    assert.equal(p.live.has(csv.href),false);
+    const replacement=e.steadyReferenceFiles.children[0].href;
+    for(const field of ['area_m2','inside_c','outside_c','inside_resistance_m2_k_w','outside_resistance_m2_k_w']){
+      const changed=await solve({...single,[field]:single[field]+0.01});
+      assert.equal(changed.type,'result',changed.message);
+      assert.match(visibleText(e.steadyDifference),/Comparison withheld/);
+    }
+    assert.equal((await solve(exterior)).type,'result');
+    assert.match(visibleText(e.steadyDifference),/exterior exchange/);assert.equal(e.steadyKeep.hidden,true);
+    assert.equal((await solve({...single,area_m2:0})).type,'error');
+    assert.equal(visibleText(e.steadyDifference),'');assert.equal(p.live.has(replacement),true);
+    e.steadyForget.onclick();assert.equal(p.live.size,0);
+  });
 test('compiled WASM steady heating carries the exact solved stack into a transient and keeps failed storage independent',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
     const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');

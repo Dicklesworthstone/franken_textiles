@@ -21,6 +21,30 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 .coupon-check input[type=text]{width:100%;min-width:0}
 .coupon-check table{font-variant-numeric:tabular-nums}
 .coupon-check td{white-space:nowrap}
+#thermalSources,#steadyReference,#steadyDifference{overflow-wrap:anywhere}
+#thermalSources,#steadyDifference{container-type:inline-size}
+#thermalSources table,#steadyDifference table{font-variant-numeric:tabular-nums}
+#thermalSources td,#steadyDifference td{min-width:0}
+#steadyDifference td:last-child{font-weight:700;color:var(--action)}
+@container(max-width:440px){
+  :is(#thermalSources,#steadyDifference) :is(table,caption,tbody){display:block}
+  :is(#thermalSources,#steadyDifference) tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  :is(#thermalSources,#steadyDifference) tr:has(td){display:grid;gap:4px 8px;border-top:1px solid var(--edge);padding:8px 0}
+  :is(#thermalSources,#steadyDifference) td{padding:0;border:0}
+  :is(#thermalSources,#steadyDifference) td::before{color:var(--secondary);font-size:.85em;font-weight:400}
+  #thermalSources td:first-child::after{content:" °C"}
+  #thermalSources td:nth-child(2)::before{content:"Mean · "}
+  #thermalSources td:nth-child(3)::before{content:"Reported SD · "}
+  #steadyDifference tr:has(td){grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr))}
+  #steadyDifference td:first-child{grid-column:1/-1;font-weight:600}
+  #steadyDifference td::before{display:block}
+  #steadyDifference td:nth-child(2)::before{content:"Reference"}
+  #steadyDifference td:nth-child(3)::before{content:"Current"}
+  #steadyDifference td:nth-child(4)::before{content:"Change"}
+}
+#steadyReference,#steadyDifference{margin:14px 0;border-left:3px solid var(--action);padding:10px 12px;background:var(--inset)}
+#steadyDifference:empty{display:none}
+#steadyReference .links{display:flex;flex-wrap:wrap;gap:8px}
 #thermalHistoryResult .thermal-samples td{white-space:nowrap;min-width:7em}
 .thermal-profile{max-width:660px;margin:18px 0}
 .thermal-profile canvas{display:block;width:100%;height:155px;background:var(--inset);cursor:crosshair}
@@ -140,7 +164,15 @@ Changing the selected source resets this confirmation. Changing approximation in
 </details>
 <h3>Steady heat flow</h3>
 <p class="note">Use a measured resistance or a matched thickness and conductivity. No heat capacity is needed.
-Try the two-layer NIST example to continue into heating and cooling, or either cotton run for steady heat alone.</p>
+Try the two-layer NIST example for heating and cooling, or either cotton run for steady heat alone.
+To compare samples, keep the first result as a reference and calculate the next at the same boundary conditions.</p>
+<div id="steadyReference" hidden>
+<strong>Reference for steady heat flow</strong>
+<p id="steadyReferenceLabel"></p>
+<div class="links" id="steadyReferenceFiles"></div>
+<button id="steadyRestore" type="button">Use reference area, temperatures and films</button>
+<button id="steadyForget" type="button">Forget reference</button>
+</div>
 <label>Material or stack
 <select id="steadySource">
 <option value="selection">Current material selection above</option>
@@ -194,6 +226,8 @@ Keep the same specimen, area, contacts, plate pressures and temperatures. Enter 
 </details>
 <button id="thermalSteady" data-command="thermalSteady" disabled>Calculate steady heat flow</button>
 <a id="thermalSteadyReview" href="#thermalSteadyResult" hidden>View heat flow, material faces and replay files</a>
+<button type="button" id="steadyKeep" hidden>Keep as heat flow reference</button>
+<div id="steadyDifference" class="comparison" role="status"></div>
 <h3>Material temperature and dry heating / cooling</h3>
 <a href="#selectionFile">Load or edit a material selection</a>
 <label>Material temperature (°C) <input id="thermalPointTemperature" type="number" step="any" placeholder="50"></label>

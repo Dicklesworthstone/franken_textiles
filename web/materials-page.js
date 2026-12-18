@@ -18,7 +18,7 @@ const operations = [...boundOperations, "screen", "study", "scenario", "pressure
   "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "benchTrio", "outfit", "thermalSteady", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
 const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
-let thermalInitial = null, steadyHistory = null;
+let thermalInitial = null, steadyHistory = null, steadyReference = null;
 const steadyLayers = [];
 let source = null, inspected = null, bound = null, drape = null;
 let patternTransfer = null;
@@ -695,6 +695,8 @@ function controls() {
   }
   $("vapor").disabled ||= !has("vaporRequest");
   const steady = steadySource();
+  $("steadyRestore").hidden = steady === "file";
+  $("steadyRestore").disabled = !!pending;
   $("steadyForm").hidden = steady === "file";
   $("steadyFile").hidden = steady !== "file";
   $("steadySelection").hidden = steady !== "selection";
@@ -801,7 +803,12 @@ function controls() {
 }
 function clear(keys) {
   if (keys.includes("thermalPoint")) thermalInitial = null;
-  if (keys.includes("thermalSteady")) steadyHistory = null;
+  if (keys.includes("thermalSteady")) {
+    steadyHistory = null;
+    keys = [...keys, "steadyDelta"];
+    $("steadyKeep").hidden = true;
+    $("steadyDifference").replaceChildren();
+  }
   if ((keys.includes("thermalPoint") && $("thermalFromPoint").checked) ||
       (keys.includes("thermalSteady") && $("thermalFromSteady").checked)) {
     if (pending?.op === "thermalHistory") start();
@@ -3772,6 +3779,54 @@ function originRequest() {
   return `{"schema":"ftx-wang2011-linearization/1","material":${originSource.selectionJson},` +
     `"green_strain_domain":${JSON.stringify(domain)},"approximation_source":${JSON.stringify({ reference, accessed_on, note })}}`;
 }
+function thermalSources(parent, snapshot, capabilities) {
+  const material = snapshot?.authored, response = material?.thermal_response;
+  if (!response) return;
+  const panel = document.createElement("div");
+  panel.id = "thermalSources"; panel.className = "comparison";
+  parent.append(panel);
+  const note = value => {
+    const p = document.createElement("p"); p.textContent = value; panel.append(p);
+  };
+  note(`${response.specimen} · ${response.conditioning}`);
+  const thickness = material.properties.thickness;
+  if (thickness) note(`Thickness ${thickness.value} ${thickness.unit} · ${thickness.evidence}. ${thickness.conditions?.gauge_scope || ""}`);
+  for (const [key, title] of [["conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
+    const series = response[key];
+    if (!series) {
+      if (!material.properties[key === "conductivity" ? "thermal_conductivity" : key]) note(title + " unavailable.");
+      continue;
+    }
+    const heading = `${title} · ${series.unit} · ${series.evidence}`;
+    if (series.polynomial) {
+      note(heading + " · fitted law from " + series.polynomial.domain_c.join(" to ") + " °C.");
+    } else {
+      const t = table(panel, heading, ["°C", "Mean", "Reported SD"]);
+      for (const point of series.points) {
+        cells(t, [metric(point.temperature_c), metric(point.mean),
+          point.standard_deviation == null ? "Unreported" : metric(point.standard_deviation)]);
+      }
+      note("SD describes reported variation. A displayed zero can reflect rounding.");
+    }
+    note(series.method);
+    if (series.conditions?.variability) note(series.conditions.variability);
+    detail(panel, title + " source and test conditions", {
+      source: material.sources[series.source], conditions: series.conditions
+    });
+  }
+  if (capabilities.steady_conduction?.ready) {
+    const use = document.createElement("a");
+    use.href = "#steadySource"; use.textContent = "Use this selection for steady heat flow";
+    use.onclick = () => {
+      if (steadySource() !== "selection") {
+        $("steadySource").value = "selection";
+        $("steadyConsent").checked = false;
+        invalidate(["thermalSteady"], true);
+      }
+    };
+    panel.append(use);
+  }
+}
 function inspectResult(r, selectionJson) {
   invalidateThermalSelection();
   inspected = selectionJson || r.selection_json || text(r.selection);
@@ -3792,10 +3847,13 @@ function inspectResult(r, selectionJson) {
   for (const [name, state] of Object.entries(r.capabilities)) {
     const row = document.createElement("tr"), a = document.createElement("th"), b = document.createElement("td");
     a.textContent = name.replaceAll("_", " ");
-    b.textContent = state.ready ? "Coefficient inputs available" : state.refusal.message;
+    const thermal = name === "steady_conduction" || name === "transient_thermal";
+    const domain = thermal && Array.isArray(state.value) ? " · " + state.value.join(" to ") + " °C" : "";
+    b.textContent = state.ready ? "Coefficient inputs available" + domain : state.refusal.message;
     row.append(a, b); table.append(row);
   }
   $("capabilities").append(table);
+  thermalSources($("capabilities"), r.snapshot, r.capabilities);
 }
 function originResult(parent, r) {
   const domain = table(parent, "Authored approximation domain", ["Green strain component", "Lower", "Upper"]);
@@ -4110,6 +4168,91 @@ function couponResult(op, section, request, msg) {
   };
 }
 
+// Only the boundary is held fixed. Layer order, thickness and interlayer contacts belong to the sample.
+const steadyBoundary = [
+  ["Area", "area_m2", "area"], ["Inside", "inside_c", "inside temperature"],
+  ["Outside", "outside_c", "outside temperature"],
+  ["InsideFilm", "inside_resistance_m2_k_w", "inside film"],
+  ["OutsideFilm", "outside_resistance_m2_k_w", "outside film"]
+];
+function steadyComparison() {
+  const box = $("steadyDifference"), keep = $("steadyKeep");
+  clear(["steadyDelta"]);
+  box.replaceChildren();
+  const note = value => {
+    const p = document.createElement("p"); p.textContent = value; box.append(p);
+  };
+  const current = steadyHistory?.report, prior = steadyReference?.report;
+  const q = current?.request;
+  keep.hidden = !current || !!q.exterior_exchange || !!q.microclimate_exterior;
+  if (!current) return;
+  if (keep.hidden) {
+    note("To compare samples, use fixed film resistances on both runs. This result uses exterior exchange.");
+    return;
+  }
+  keep.textContent = prior ? "Replace reference with this result" : "Keep as heat flow reference";
+  if (!prior) return;
+  if (prior === current) {
+    keep.hidden = true;
+    note("Reference kept in this tab. Choose a different sample and calculate again.");
+    return;
+  }
+  const different = steadyBoundary.filter(([, field]) => q[field] !== prior.request[field]);
+  if (different.length) {
+    note("Comparison withheld. Check the " + different.map(([, , label]) => label).join(", ") + ".");
+    return;
+  }
+  const describe = (name, run) => {
+    const { layers, interface_resistance_m2_k_w: contacts } = run.request;
+    note(name + " · " + layers.map(l => l.id).join(" → ") +
+      (contacts.length ? " · contacts " + contacts.join(", ") + " m² K/W" : ""));
+    detail(box, name + " sources and bounds", {
+      request_sha256: run.request_sha256, layers: layers.map(l => ({
+        id: l.id, material_sha256: l.expected_sha256, allow_estimates: l.allow_estimates,
+        conditioning: l.record.thermal_response?.conditioning, thickness: l.record.properties.thickness
+      })), power_bounds: run.reported_bounds, flux_bounds: run.state.reported_bounds,
+      bounds_unavailable: run.bounds_unavailable
+    });
+  };
+  describe("Reference", prior); describe("Current", current);
+  const t = table(box, "Current minus reference", ["Quantity", "Reference", "Current", "Change"]);
+  const rows = [
+    ["Heat flux (W/m²)", r => r.state.flux_w_m2], ["Power (W)", r => r.power_w],
+    ["Inside face (°C)", r => r.state.layer_faces_c[0][0]],
+    ["Outside face (°C)", r => r.state.layer_faces_c.at(-1)[1]]
+  ];
+  const display = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unavailable";
+  const csv = ["quantity_and_unit,reference,current,current_minus_reference,reference_request_sha256,current_request_sha256"];
+  for (const [title, read] of rows) {
+    const a = read(prior), b = read(current), change = b - a;
+    cells(t, [title, display(a), display(b), (Number.isFinite(change) && change > 0 ? "+" : "") + display(change)]);
+    csv.push([title, a, b, Number.isFinite(change) ? change : "", prior.request_sha256, current.request_sha256].join(","));
+  }
+  link("steadyDelta", box, { name: "thermal-steady-changes.csv", mime: "text/csv;charset=utf-8", text: csv.join("\r\n") + "\r\n" });
+  note("Positive flux goes from inside to outside. Changes use unrounded predictions. They describe the complete samples, including contacts and conditioning. They do not isolate moisture effects or establish comfort.");
+}
+function retainSteady(entry) {
+  clear(["steadyReference"]);
+  steadyReference = entry;
+  const files = $("steadyReferenceFiles"), label = $("steadyReferenceLabel");
+  files.replaceChildren(); label.textContent = "";
+  $("steadyReference").hidden = !entry;
+  if (entry) {
+    const q = entry.report.request;
+    label.textContent = entry.description + ` Films inside and outside · ${q.inside_resistance_m2_k_w} and ${q.outside_resistance_m2_k_w} m² K/W.`;
+    link("steadyReference", files, { name: "thermal-reference-replay.json", mime: "application/json", text: entry.frozen });
+  }
+  steadyComparison();
+}
+$("steadyKeep").onclick = () => {
+  if (steadyHistory && !$("steadyKeep").hidden) retainSteady(steadyHistory);
+};
+$("steadyForget").onclick = () => retainSteady(null);
+$("steadyRestore").onclick = () => {
+  if (!steadyReference || pending || steadySource() === "file") return;
+  for (const [id, field] of steadyBoundary) $("steady" + id).value = String(steadyReference.report.request[field]);
+  invalidate(["thermalSteady"], true);
+};
 function thermalSteadyResult(parent, r) {
   const { request, state } = r;
   const range = values => Array.isArray(values) ? values.map(metric).join(" to ") : "Unavailable";
@@ -6259,7 +6402,7 @@ function show(op, msg, request) {
     $("catalog").replaceChildren();
     for (const record of r.materials) {
       const option = document.createElement("option"); option.value = record.id;
-      option.textContent = `${record.name} · ${record.form} · ${record.property_count} observations`;
+      option.textContent = `${record.name} · ${record.form} · ${record.property_count} scalar properties`;
       $("catalog").append(option);
     }
   } else if (op === "inspect") {
@@ -6478,8 +6621,9 @@ function show(op, msg, request) {
     for (const f of msg.files) {
       if (op === "thermalSteady" && f.name === "thermal-steady-replay.json") {
         const q = r.request;
-        steadyHistory = { frozen: f.text, description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
+        steadyHistory = { frozen: f.text, report: r, description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
           `${q.area_m2} m², inside ${q.inside_c} °C, outside ${q.outside_c} °C.` };
+        steadyComparison();
       }
       if (op === "thermalPoint" && f.name === "thermal-point-frozen-selection.json" && f.text) {
         thermalInitial = { frozen: f.text, id: r.selection.id, temperature: r.temperature_c };

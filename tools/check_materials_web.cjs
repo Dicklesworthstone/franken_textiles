@@ -1411,6 +1411,64 @@ const server = http.createServer((req, res) => {
     const caps = await page.locator('#capabilities').textContent();
     assert.match(caps, /steady conductionCoefficient inputs available/);
     assert.match(caps, /specific_heat|areal_density|characterization/);
+    const thermalPanel=page.locator('#thermalSources');
+    assert.match(await thermalPanel.innerText(),/Specific heat unavailable/);
+    assert.match(await thermalPanel.innerText(),/Within-run sample SD/);
+    assert.deepEqual(await thermalPanel.locator('table tr').nth(1).locator('td').allTextContents(),
+      ['15','0.022633333333333335','0.00027300793639257695']);
+    await page.setViewportSize({width:390,height:844});
+    await thermalPanel.screenshot({path:path.join(work,'cotton-source.png')});
+    await page.selectOption('#steadySource','nist');
+    await thermalPanel.getByRole('link').click();
+    assert.equal(await page.inputValue('#steadySource'),'selection');
+    for(const [key,value] of Object.entries({Area:'0.01', Inside:'60', Outside:'20', InsideFilm:'0.01', OutsideFilm:'0.02'}))
+      await page.fill('#steady'+key,value);
+    const solveSteady=async name=>{
+      assert.equal(await run('thermalSteady'),'');
+      const frozen=await download('thermal-steady-replay.json'), file=path.join(work,name+'.json');
+      fs.writeFileSync(file,frozen,{flag:'wx'});
+      const result=JSON.parse(await download('thermal-steady-report.json'));
+      assert.deepEqual(result,JSON.parse(invoke('thermal-steady',file)));
+      return {result,frozen};
+    };
+    const dry=await solveSteady('dry-reference');
+    await page.click('#steadyKeep');
+    assert.equal(await download('thermal-reference-replay.json'),dry.frozen);
+    await page.selectOption('#steadySource','fsri/hfm/cotton-sheet/wet/220318-r1');
+    assert.ok(await page.isDisabled('#thermalSteady'));
+    await page.check('#steadyConsent');
+    const wet=await solveSteady('as-received'),diff=page.locator('#steadyDifference');
+    assert.equal(await diff.locator('tr').count(),5);
+    const flux=await diff.locator('tr').nth(1).locator('td').allTextContents();
+    assert.equal(Number(flux[3]),Number((wet.result.state.flux_w_m2-dry.result.state.flux_w_m2).toPrecision(7)));
+    assert.ok(Number(flux[3])<0);
+    const changes=await download('thermal-steady-changes.csv');
+    assert.equal(changes.trim().split(/\r?\n/).length,5);
+    const a=dry.result.state.flux_w_m2,b=wet.result.state.flux_w_m2;
+    assert.deepEqual(changes.split('\r\n')[1].split(','),
+      ['Heat flux (W/m²)',String(a),String(b),String(b-a),dry.result.request_sha256,wet.result.request_sha256]);
+    assert.ok(await diff.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await diff.locator('td:last-child').evaluateAll(cells=>cells.every(cell=>{
+      const range=document.createRange();range.selectNodeContents(cell);
+      return range.getClientRects().length===1;
+    })), 'the numeric changes remain on one line at phone width');
+    await diff.screenshot({path:path.join(work,'cotton-difference.png')});
+    await page.fill('#steadyArea','0.02');
+    assert.equal(await diff.locator('tr').count(),0);
+    assert.equal(await page.locator('a[download="thermal-steady-changes.csv"]').count(),0);
+    await solveSteady('different-area');
+    assert.match(await diff.innerText(),/withheld.*area/);
+    await page.click('#steadyRestore');
+    assert.equal(await page.inputValue('#steadyArea'),'0.01');
+    assert.equal((await solveSteady('restored')).frozen,wet.frozen);
+    assert.equal(await download('thermal-steady-changes.csv'),changes);
+    fs.writeFileSync(path.join(work,'thermal-steady-changes.csv'),changes,{flag:'wx'});
+    await page.click('#steadyForget');
+    assert.equal(await diff.locator('tr').count(),0);
+    assert.equal(await page.locator('a[download="thermal-reference-replay.json"]').count(),0);
+    assert.equal(await download('thermal-steady-replay.json'),wet.frozen);
+    await page.setViewportSize({width:1280,height:900});
+    console.log('PASS: FSRI source readings, same-boundary changes, mismatch withdrawal and exact native replays on a phone.');
     await page.setInputFiles('#patternFile', fixture('synthetic-sewing-pattern.json'));
     await page.waitForFunction(() => !document.getElementById('assign').disabled);
     for (const [mode, filename] of [['nonlinear','synthetic-nonlinear-swatch.json'],

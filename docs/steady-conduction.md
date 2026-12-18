@@ -43,6 +43,28 @@ in the steady result. The [two-layer NIST example](material-thermal.md#heat-a-tw
 walks through the handoff and compares time steps and cell sizes. The conductivity-only FSRI
 examples lack the heat storage data required for a history.
 
+## Compare two samples under the same conditions
+
+**Inspect sources & capabilities** shows the usable temperature range, specimen conditions
+and the reported means and standard deviations for tabulated thermal data. A reported zero
+can reflect rounding. An unreported deviation stays unknown. Fitted laws show their domain.
+The catalog count covers scalar properties only.
+
+After the dry cotton example, click **Keep as heat flow reference**. Choose
+**FSRI cotton sheet · Wet (as received) · 220318 R1**, allow interpolation again and calculate.
+For 0.01 m², reservoirs at 60 and 20 °C and films of 0.01 and 0.02 m² K/W, predicted
+heat flux changes from 953.9194 to 888.8546 W/m². The change in power is about −0.651 W.
+These are different specimens with different loaded thicknesses (0.30 and 0.43 mm).
+This comparison cannot isolate the effect of moisture or establish comfort.
+
+The table subtracts the reference from the current result for the whole stack, including its
+contacts. Face temperatures refer to the innermost and outermost surfaces. Both runs must
+use the same area, reservoir temperatures and fixed films. **Use reference area, temperatures
+and films** restores those five fields in the form. File inputs keep their own conditions.
+The reference stays in this tab until replaced, forgotten or reloaded. Save
+`thermal-reference-replay.json`, `thermal-steady-replay.json` and `thermal-steady-changes.csv`
+together. The CSV includes both request hashes and differences computed before display rounding.
+
 ## Compare independent readings
 
 Before calculating, open **Plan an independent heat flux check** and enable the comparison.
