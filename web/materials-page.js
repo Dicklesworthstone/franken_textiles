@@ -991,9 +991,9 @@ function previewBenchScale() {
   try {
     const unit = benchObservationSource.document.mass.unit;
     const {samples} = benchScaleReadings(raw, unit);
-    const preview = table(box, "Areal mass by square", ["Cut", "Role", unit]);
+    const preview = table(box, "Areal mass by square (preview rounded to 12 significant digits)", ["Cut", "Role", unit]);
     for (const {id, part, value} of samples) {
-      cells(preview, [id, part.toUpperCase(), value === null ? "Incomplete" : String(value)]);
+      cells(preview, [id, part.toUpperCase(), value === null ? "Incomplete" : String(Number(value.toPrecision(12)))]);
     }
   } catch (e) { box.textContent = e.message; }
 }

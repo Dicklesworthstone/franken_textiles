@@ -651,6 +651,16 @@ test('compiled WASM bench roll lays out the exact kit by grain and keeps planned
     const draft=JSON.parse(files['bench-cut-observations.json']);
     assert.equal(e.benchLot.value,'SAMPLE-A');
     assert.equal(draft.conditioning.temperature_c,null);
+    const squares=e.benchMassRows.value.split('\n');
+    assert.equal(squares.length,kit.min_repeats+2);
+    assert.deepEqual(draft.mass.fit_values,Array(kit.min_repeats).fill(null));
+    assert.deepEqual(draft.mass.check_values,[null,null]);
+    assert.equal(e.benchMassFit.disabled,true);assert.equal(e.benchMassRows.disabled,false);
+    for(const [i,row] of squares.entries()){
+      const role=i<kit.min_repeats?'FIT':'CHECK',id='M'+String(i+1).padStart(2,'0')+'_'+role;
+      assert.deepEqual(row.split(',').map(x=>x.trim()),[id,role,'','','']);
+      assert.ok(roll.placements.some(c=>c.piece===id));
+    }
     for(const [rows,code] of [[draft.bending.samples,'B'],[draft.membrane_strips.strips,'S']]){
       assert.equal(rows.length,6);
       for(const angle of [0,45,90])for(const part of ['fit','check']){
@@ -725,6 +735,84 @@ async function openBenchRecord(p,record=benchObservationFixture(),kind='observat
   p.select('benchObservationSource',typeof record==='string'?record:JSON.stringify(record));p.e.benchObservationSource.handlers.change();
   await p.e.benchOpenSource.onclick();
 }
+
+test('bench scale readings retain measured areas, raw precision and roles in both supported units',async()=>{
+  const b=await benchBuilder();
+  for(const unit of ['g/m2','kg/m2']){
+    const fixture=benchObservationFixture(),kg=unit==='kg/m2';
+    fixture.mass.unit=unit;fixture.mass.instrument_sigma=kg ? .001 : 1;
+    fixture.mass.fit_values=[];fixture.mass.check_values=[];
+    const source=b.openBenchObservations(JSON.stringify(fixture),'observations');
+    const raw='M01_FIT, FIT, 100, 100, 2.100\nD\tcheck\t100\t99\t2.079\nB,fit,101,100,2.121\nC,fit,100,100,2.120';
+    const save=(MassRows,complete=true,extra={})=>b.buildBenchObservations(source,
+      {...source.fields,MassRows,...extra},{complete,confirmed:true});
+    const saved=save(raw),doc=JSON.parse(saved);
+    assert.equal(doc.mass.fit_values.length,3);assert.equal(doc.mass.check_values.length,1);
+    for(const [i,value] of [...doc.mass.fit_values,...doc.mass.check_values].entries()){
+      assert.ok(Math.abs(value*(kg?1000:1)-[210,210,212,210][i])<1e-12);
+    }
+    assert.equal(doc.mass.instrument_sigma,fixture.mass.instrument_sigma);
+    assert.equal(doc.conditioning.notes.apparatus,fixture.conditioning.notes.apparatus);
+    assert.equal(doc.conditioning.notes.scale_id_role_width_mm_length_mm_mass_g,raw);
+    const reopened=b.openBenchObservations(saved,'observations');
+    assert.equal(reopened.fields.MassRows,raw);assert.equal(reopened.fields.MassFit,'');
+    assert.equal(b.buildBenchObservations(reopened,reopened.fields,{confirmed:true}),saved);
+    assert.equal(b.openBenchObservations(saved,'template').fields.MassRows,'');
+    doc.mass.check_values[0]=9;
+    assert.throws(()=>b.openBenchObservations(JSON.stringify(doc),'observations'),/disagree/);
+    const incomplete=raw.replace('2.079',''),partial=save(incomplete,false);
+    assert.deepEqual(JSON.parse(partial).mass.check_values,[null]);
+    assert.equal(b.openBenchObservations(partial,'observations').fields.MassRows,incomplete);
+    assert.throws(()=>save(incomplete),/net mass/);
+    assert.throws(()=>save(raw,true,{MassCheck:'0.5'}),/either/);
+    for(const bad of ['D,fit,100,100,2','Z,fit,1e-244,1e-244,2','Z,fit,100,100,-1',
+      'Z,check,0,100,2','Z,fit,1cm,100,2','Z,fit,100,99','Z_CHECK,FIT,100,100,2']){
+      assert.throws(()=>save(raw+'\n'+bad,false),undefined,bad);
+    }
+    assert.throws(()=>save(raw.replace('\tcheck\t','\tfit\t')),/independent CHECK/);
+    const cleared=JSON.parse(b.buildBenchObservations(reopened,{...reopened.fields,MassRows:''},{complete:false}));
+    assert.deepEqual(cleared.mass.fit_values,[]);assert.deepEqual(cleared.mass.check_values,[]);
+    assert.deepEqual(cleared.conditioning.notes,fixture.conditioning.notes);
+  }
+});
+
+test('compiled WASM bench scale checks independent squares, invalidates old results and keeps raw drafts',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=path.resolve(process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg'));
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    await openBenchRecord(p);assert.equal(e.benchMassRows.disabled,true);
+    for(const field of [e.benchMassFit,e.benchMassCheck]){field.value='';field.handlers.input();}
+    assert.equal(e.benchMassRows.disabled,false);
+    const raw='A,fit,100,100,2.10\nB,fit,100,100,2.11\nC,fit,100,100,2.09\nD,check,99,100,2.079';
+    const weigh=value=>{e.benchMassRows.value=value;e.benchMassRows.handlers.input();};
+    weigh(raw);
+    assert.ok(descendants(e.benchScalePreview).some(n=>n.textContent==='211'));
+    assert.equal(e.benchMassCheck.disabled,true);
+    e.benchSaveObservations.onclick();
+    const saved=await p.blobs.get(e.benchObservationFiles.children[0].href).text();
+    await openBenchRecord(p,saved);assert.equal(e.benchMassRows.value,raw);
+    const ingest=async()=>{
+      e.benchObservedConsent.checked=true;e.benchObservedConsent.handlers.change();
+      await e.benchIngest.onclick();const msg=p.current().messages.at(-1),reply=await w.send(msg);
+      p.current().emit(reply);return reply;
+    };
+    const ok=await ingest();assert.equal(ok.type,'result',ok.message);
+    assert.equal(ok.result.report.synthetic_lab_only,true);
+    assert.equal(ok.result.report.real_specimen_qualified,false);
+    const mass=ok.result.report.diagnostics.mass;
+    assert.equal(mass.fit_count,3);assert.equal(mass.check_count,1);assert.ok(Math.abs(mass.value-.210)<1e-15);
+    assert.equal(ok.files.find(f=>f.name==='bench-observations-input.json').text,saved);
+    assert.ok(e.selection.value);
+    weigh(raw.replace('2.079','3.0'));
+    assert.equal(e.benchObservedConsent.checked,false);assert.equal(e.selection.value,'');
+    assert.equal(e.benchObservationFiles.children.length,0);
+    const refused=await ingest();assert.equal(refused.type,'error');assert.match(refused.message,/mass: held-out CHECK/);
+    weigh(raw+'\nD,fit,100,100,2');
+    assert.match(e.benchScalePreview.textContent,/unique ID/);
+    weigh('');assert.equal(e.benchMassFit.disabled,false);assert.equal(e.benchMassFit.value,'');
+  });
 
 test('bench observation builder clears planned values and preserves incomplete drafts without inventing measurements',async()=>{
   const b=await benchBuilder(),fixture=benchObservationFixture(),source=b.openBenchObservations(JSON.stringify(fixture),'template');
