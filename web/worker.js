@@ -415,6 +415,11 @@ onmessage = async (ev) => {
         }
         const pattern = text(round.file("pattern.json"));
         const data = pattern && !res.errors ? JSON.parse(pattern) : null;
+        // A flat check cannot recover construction details missing from evaluated panels.
+        const review = data?.meta?.import;
+        if (review?.schema === "ftx-garmentcode-import/1" && review.status === "REVIEW_REQUIRED") {
+          res.garmentcodeReview = true;
+        }
         // a fold-up needs a pattern that validates, is to scale and has a piece with a fold-up placement
         const foldable = !!data && res.status !== "BLOCKED" && (data.meta || {}).scale_status !== "UNSCALED"
           && (data.pieces || []).some((p) => truthy(p.placement) && p.sim !== false);
@@ -489,7 +494,7 @@ onmessage = async (ev) => {
       // Digest availability only controls comparison. The ordinary checked exports remain usable.
       if (identity) result.flatIdentity = await identity.catch(() => null);
       if (reference) {
-        const {title,basis,validation,errors} = result.res;
+        const {title,basis,validation,errors,garmentcodeReview} = result.res;
         if (!result.flatIdentity) throw Error(errors?.[0] || "Reopen this cut separately to check its scale and validation errors.");
         // Only the pattern differs. Never hold a second set of wearer data.
         const saved = result.flatIdentity;
@@ -498,7 +503,7 @@ onmessage = async (ev) => {
             Object.keys(saved.basis).every(key => saved.basis[key] === msg.basis[key])) {
           slot.pattern = result.roundSources.pattern;
         }
-        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation},
+        return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation,garmentcodeReview},
           flatIdentity:saved, canDrape:!!slot?.pattern});
       }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));

@@ -7397,11 +7397,23 @@ async function currentAlterationPage() {
   p.e.alterAxis.value='x';p.e.alterEnd.value='end';p.e.alterRatio.value='1.06';
   return p;
 }
+test('GarmentCode review and reference readiness stay separate from a failed or successful flat check',async()=>{
+  const p=draftingPage();
+  for(const [status,imported] of [['NOT_CONVERGED',true],['CONVERGED',true],['CONVERGED',false]]){
+    await p.e.go.handlers.click();
+    p.result(undefined,{res:{title:'Synthetic cuff',basis:{},status,zip:'round.zip',readiness:{status:'READY_REFERENCE'},
+      garmentcodeReview:imported,validation:{}}});
+    assert.equal(p.e.resStatus.textContent,status);
+    assert.match(p.e.resGate.innerHTML,/reference body/);
+    assert.doesNotMatch(p.e.resGate.innerHTML,/fits the chart/);
+    assert.equal(p.e.resGate.innerHTML.includes('REVIEW_REQUIRED'),imported);
+  }
+});
 test('direct alteration worker retains original sources, rejects stale rounds and keeps refused candidates retryable',async()=>{
-  const sent=[],calls=[];let refusal=false,targetFailure=null;
+  const sent=[],calls=[];let refusal=false,targetFailure=null,pattern=alterationPattern;
   const values={default:async()=>{},program_info:()=> '{}',calibration_dictionaries:()=> '[]',
     run:()=>({page:()=>'{"status":"CONVERGED","zip":"round.zip"}',zip:()=>new Uint8Array([1]),
-      file:n=>new TextEncoder().encode(n==='pattern.json'?alterationPattern:n==='fit_spec.json'?alterationFit:'{}'),free(){}}),
+      file:n=>new TextEncoder().encode(n==='pattern.json'?pattern:n==='fit_spec.json'?alterationFit:'{}'),free(){}}),
     alteration_targets:source=>{calls.push({targets:source});if(targetFailure)throw targetFailure;return JSON.stringify(alterationTargets);},
     alter_pattern:(source,operation,other)=>{calls.push({source,operation,other});if(refusal)throw Error('unreachable operation');
       return JSON.stringify({pattern_json:alterationPattern.replace('"probe":-0.0','"probe":-0.0,"altered":true'),why:'Changed',targets:alterationTargets});}};
@@ -7423,7 +7435,11 @@ test('direct alteration worker retains original sources, rejects stale rounds an
   assert.equal((await send({type:'alter',request:8,round:4,operation})).type,'altered','A cancelled reply can be retried on the same unchanged source');
   const lookup=await send({type:'alterSource',request:9,source:alterationPattern});
   assert.equal(lookup.type,'alterSourceReady');assert.deepEqual(plain(lookup.targets),alterationTargets);
-  await send({type:'run',request:10,req:'{}'});
+  assert.equal(result.res.garmentcodeReview,undefined);
+  pattern=garmentcodeImport().pattern_json;
+  const imported=await send({type:'run',request:10,req:'{}'});
+  assert.equal(imported.res.garmentcodeReview,true);
+  pattern=alterationPattern;
   assert.equal((await send({type:'alter',request:11,round:4,operation})).type,'error');
   targetFailure=Error('direct alteration budget exceeded');
   const ordinary=await send({type:'run',request:12,req:'{}'});
