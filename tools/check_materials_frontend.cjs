@@ -814,6 +814,98 @@ test('compiled WASM bench scale checks independent squares, invalidates old resu
     weigh('');assert.equal(e.benchMassFit.disabled,false);assert.equal(e.benchMassFit.value,'');
   });
 
+test('compiled WASM bench partner uses exact sheet revisions, independent consent and the native contact binder',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=path.resolve(process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg'));
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const run=async op=>{
+      await e[op].onclick();
+      const msg=p.current().messages.at(-1);
+      assert.equal(msg.type,op,e.error.textContent);
+      const reply=await w.send(msg);
+      assert.equal(reply.type,'result',reply.message);
+      p.current().emit(reply);
+      return reply;
+    };
+    const partner=benchObservationFixture();partner.material_id='synthetic/lining';
+    const freeze=doc=>JSON.parse(ftx.material_bench_ingest(JSON.stringify(doc))).selection_json;
+    const lining=freeze(partner);
+    const inspect=async raw=>{e.selection.value=raw;e.selection.handlers.input();await run('inspect');};
+    planBenchSpecimen(p);e.kitPartner.value=partner.material_id;
+    const kit=await run('benchKit');
+    assert.equal(kit.result.swatches.find(s=>s.id==='inclined_plane_unlike_synthetic/lining').quantity,2);
+    const blank=JSON.parse(kit.files.find(f=>f.name==='bench-partner-observations.json').text);
+    assert.equal(blank.conditioning.notes.bench_planned_partner,partner.material_id);
+    assert.deepEqual(blank.unlike_friction,[]);
+    const doc=benchObservationFixture();doc.synthetic_lab_only=false;
+    doc.conditioning.notes.bench_planned_partner=partner.material_id;
+    await openBenchRecord(p,doc);
+    await inspect(lining);e.benchAttachPartner.onclick();
+    assert.match(e.error.textContent,/synthetic practice/);
+    assert.equal(e.benchPractice.checked,false);assert.equal(e.benchPairFields.hidden,true);
+    e.benchPractice.checked=true;e.benchPractice.handlers.change();e.benchAttachPartner.onclick();
+    e.benchDetachPartner.onclick();assert.equal(e.benchPairFields.hidden,true);e.benchAttachPartner.onclick();
+    assert.equal(e.benchPractice.checked,true);assert.equal(e.benchPractice.disabled,true);
+    assert.equal(e.benchPairFields.hidden,false);assert.equal(e.benchAdmitPair.checked,false);
+    const fill=(key,value)=>{e[key].value=value;e[key].handlers.input();};
+    fill('benchPairSurface','face to lining, warp');fill('benchPairFit','20 21 22');
+    e.benchDetachPartner.onclick();assert.match(e.error.textContent,/empty readings/);assert.equal(e.benchPairFields.hidden,false);
+    e.benchSaveObservations.onclick();
+    const partial=JSON.parse(await p.blobs.get(e.benchObservationFiles.children[0].href).text());
+    assert.equal(partial.unlike_friction[0].series.instrument_sigma,null);
+    await openBenchRecord(p,partial);
+    assert.equal(e.benchPairFit.value,'20, 21, 22');assert.equal(e.benchAdmitPair.disabled,true);
+    partner.conditioning.lot_id='OTHER';
+    const changed=freeze(partner);
+    await inspect(changed);e.benchAttachPartner.onclick();assert.match(e.error.textContent,/different partner revision/);
+    assert.equal(e.benchAdmitPair.disabled,true);assert.equal(e.benchPairFit.value,'20, 21, 22');
+    await inspect(lining);e.benchAttachPartner.onclick();
+    fill('benchPairSigma','0.5');fill('benchPairLimit','0.03');fill('benchPairCheck','21');
+    const pattern=fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-sewing-pattern.json'),'utf8');
+    p.select('patternFile',pattern);await e.patternFile.onchange();
+    e.target.value='back';e.assign.onclick();
+    let original;
+    for(const admit of [false,true]){
+      e.benchAdmitPair.checked=admit;e.benchAdmitPair.handlers.change();
+      e.benchObservedConsent.checked=true;e.benchObservedConsent.handlers.change();
+      const response=await run('benchIngest'),r=response.result;
+      const msg=p.current().messages.at(-1);
+      const pair=JSON.parse(r.benchInterface);
+      assert.equal(pair.allow_estimates,admit);assert.equal(pair.friction.evidence,'estimate');
+      assert.equal(pair.friction.conditions.synthetic_lab_only,'true');
+      assert.ok(pair.sources.bench.reference.endsWith(r.report.input_sha256));
+      assert.deepEqual(pair.materials,[r.report.material_sha256,JSON.parse(lining).expected_sha256].sort());
+      assert.ok(Math.abs(pair.friction.value-[20,21,22].reduce((n,x)=>n+Math.tan(x*Math.PI/180),0)/3)<1e-14);
+      assert.equal(pair.friction.value,r.report.diagnostics.unlike_friction[0].mu_mean);
+      assert.equal(response.files.find(f=>f.name==='bench-partner-selection.json').text,
+        JSON.parse(ftx.material_inspect(lining)).selection_json);
+      assert.equal(response.files.find(f=>f.name==='bench-interface.json').text,r.benchInterface);
+      assert.equal((await w.send({...msg,benchPartner:changed})).type,'error');
+      assert.equal((await w.send({...msg,benchAdmitPair:undefined})).type,'error');
+      assert.equal((await w.send({...msg,benchRequest:msg.benchRequest.replace('"synthetic_lab_only": true','"synthetic_lab_only": false')})).type,'error');
+      const bad=JSON.parse(msg.benchRequest);bad.unlike_friction[0].series.check_angles=[60];
+      const failed=await w.send({...msg,benchRequest:JSON.stringify(bad)});
+      assert.equal(failed.type,'error');assert.match(failed.message,/held-out CHECK friction/);
+      if(!admit)original=r.selection_json;
+      assert.equal(e.selection.value,original);assert.equal(e.stageInterface.disabled,false);
+      e.target.value='';e.assign.onclick();
+      e.replaceCalibratedInterface.checked=admit;
+      await run('stageInterface');
+      const bound=await run('bind');
+      assert.equal(bound.result.geometry_changed,false);assert.deepEqual(plain(bound.result.pattern.fabric.interfaces),[pair]);
+      assert.equal(bound.result.drape_materials_with_self_contact.ready,admit);
+    }
+    e.calibrationMode.handlers.change();assert.equal(e.stageInterface.disabled,false);
+    await e.stageInterface.onclick();const old=p.current();
+    fill('benchPairCheck','60');
+    assert.equal(old.dead,true);assert.equal(e.benchObservedConsent.checked,false);
+    p.ready();assert.equal(e.stageInterface.disabled,true);
+    await e.bind.onclick();
+    assert.equal(JSON.parse(p.current().messages.at(-1).changes).interfaces.length,1);
+  });
+
 test('bench observation builder clears planned values and preserves incomplete drafts without inventing measurements',async()=>{
   const b=await benchBuilder(),fixture=benchObservationFixture(),source=b.openBenchObservations(JSON.stringify(fixture),'template');
   for(const [key]of b.BENCH_FIELDS)assert.equal(source.fields[key],'',key);
