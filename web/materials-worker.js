@@ -175,6 +175,113 @@ function budget(msg) {
   if (msg.bytes?.byteLength > 256 * 1024 * 1024) throw Error("Body model exceeds 256 MiB.");
 }
 
+// Labels follow the local long axis even on the two diagonals. Apply the
+// planner's transform before flipping the roll's y coordinate for the page.
+function benchMap(placements, pieces, w, h, finite, worksheet) {
+  const em = w/42;
+  const byId = new Map(pieces.map(p => [p.id,p]));
+  const parts = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-em} ${-4.5*em} ${w+2*em} ${h+10*em}"
+    font-family="sans-serif" font-size="${em}" fill="#173f3d">
+    <title>Swatch map with sample IDs and grip lines</title>
+    <rect x="-100%" y="-100%" width="300%" height="300%" fill="#faf7ef"/>
+    <text y="${-2.4*em}" font-size="${1.7*em}" font-weight="bold">Swatch map</text>
+    <text x="${w/2}" y="${-2.4*em}" text-anchor="middle">Kit ${worksheet.slice(0,12)}</text>
+    <text x="${w}" y="${-2.4*em}" text-anchor="end" font-weight="bold">0° AXIS ↑</text>
+    <text y="${-0.8*em}">${pieces.length} cuts · ${w} mm wide · ${finite ? h+" mm remnant" : "allow "+Math.ceil(h)+" mm along the roll"}</text>
+    <rect width="${w}" height="${h}" fill="#fff" stroke="#80796c" stroke-width="0.6"/>
+    <text y="${h+1.55*em}">M mass · T thickness · F friction · U unlike surface</text>
+    <text y="${h+2.95*em}">B bending · S weighted strip · dashed lines mark grips</text>
+    <text y="${h+4.35*em}" font-weight="bold">Reserve CHECK strips · Diagram only</text>
+    <g transform="translate(0 ${h}) scale(1 -1)" text-anchor="middle" font-weight="bold">`];
+  for (const {piece, transform:[u,v]} of placements) {
+    // All printed IDs are local codes. Specimen and supplier strings stay in the worksheet.
+    const {id,vertices:{c:[width,len]}} = byId.get(piece);
+    const strip = id.startsWith("S");
+    const [fill,ink] = id.endsWith("_CHECK") ? ["#f4c095","#692f19"] :
+      id.endsWith("_FIT") ? ["#9fd2bd","#103f36"] : ["#e0e8e7","#254750"];
+    const size = Math.min(15,width*.58,(len-(strip?50:0))/(id.length*.78));
+    parts.push(`<g transform="matrix(${u[0]} ${v[0]} ${u[1]} ${v[1]} ${u[2]} ${v[2]})" fill="${ink}">
+      <rect width="${width}" height="${len}" fill="${fill}" stroke="${ink}" stroke-width=".85"/>`);
+    if (strip) parts.push(`<path d="M0 25H${width}M0 ${len-25}H${width}" stroke="${ink}" stroke-dasharray="4 2"/>`);
+    parts.push(`<text font-size="${size}" dy=".35em"
+      transform="translate(${width/2} ${len/2}) rotate(${u[1] < -.5 ? -90 : 90}) scale(1 -1)">${id}</text></g>`);
+  }
+  return parts.join("") + "</g></svg>";
+}
+
+// A swatch is a separate cut, even when its dimensions match a held-out partner.
+// Keep the long dimension in local +y. The native planner turns the grain to +y
+// on the roll, so a 45° strip needs a diagonal *grain*, not a rotated cut box.
+function benchLayout(kit, {width, gap, margin, today, stock}, files) {
+  if (![width, gap, margin].every(Number.isFinite) || width <= 0 || gap < 0 || margin < 0) {
+    throw Error("Enter a positive width and nonnegative gap and margin in mm.");
+  }
+  if (stock && (!stock.id || stock.id.length > 80 || ![stock.length,stock.step].every(n => Number.isFinite(n) && n > 0))) {
+    throw Error("Supply a unique stock ID, positive length and positive placement grid in mm.");
+  }
+  const pieces = [], samples = [];
+  for (const item of kit.swatches) {
+    const [w,h] = item.dimensions_mm;
+    const bend = item.id === "peirce_cantilever_strips";
+    const strip = item.id.startsWith("weighted_strip_");
+    const code = bend ? "B" : strip ? "S" : item.id === "mass_squares" ? "M" :
+      item.id === "thickness_unloaded_stack" ? "T" : item.id === "inclined_plane_skin_and_self" ? "F" :
+      item.id.startsWith("inclined_plane_unlike_") ? "U" : null;
+    if (!code || (bend && item.quantity !== 6) || (strip && item.quantity !== 2) ||
+        ![0,45,90].includes(item.orientation_deg ?? 0)) {
+      throw Error("Review the new swatch protocol before laying it out.");
+    }
+    for (let i=0; i<item.quantity; i++) {
+      // The Peirce procedure names three directions in a single worksheet
+      // row. Assign one FIT coupon and one CHECK coupon per direction.
+      const angle = bend ? [0,90,45][Math.floor(i/2)] : item.orientation_deg ?? 0;
+      const part = i % 2 ? "CHECK" : "FIT";
+      const id = bend || strip ? code + angle + "_" + part : code + String(i+1).padStart(2,"0");
+      if (bend || strip) samples.push({id, angle, part, strip});
+      const span = Math.min(w,h)*.7;
+      const dx = angle === 0 ? 0 : span, dy = angle === 90 ? 0 : span;
+      pieces.push({id, name:id, swatch:item.id, sim:false, cut:{qty:1}, sa:0,
+        vertices:{a:[0,0],b:[w,0],c:[w,h],d:[0,h]},
+        edges:["a","b","c","d"].map((from,j,r) => ({id:"e"+j, from, to:r[(j+1)%4]})),
+        grain:[[(w-dx)/2,(h-dy)/2],[(w+dx)/2,(h+dy)/2]]});
+    }
+  }
+  const pattern = {schema:"fabric-pattern/1", units:"mm", style:"BENCH", fabric:{}, pieces, seams:[],
+    meta:{sa_mm:0, bench_worksheet_sha256:kit.worksheet_sha256, lot_id:kit.lot_id, material_id:kit.material_id}};
+  // A hide has a measured boundary, never a roll width. Keep unrelated kits
+  // distinct even when the entered stock dimensions coincide.
+  const record = {id:"bench-"+kit.worksheet_sha256, name:"Swatch layout", form:kit.form,
+    properties:stock ? {} : {width:{value:width/1000, unit:"m", evidence:"estimate", source:"entry", method:"Entered roll width"}},
+    sources:{entry:{reference:"local:bench-layout", accessed_on:today, note:"Single-ply layout only"}}};
+  const material = {id:record.id, record, allow_estimates:true};
+  const bound = json(ftx.material_bind(JSON.stringify(pattern), JSON.stringify({
+    schema:"ftx-material-bindings/1", default:material
+  })));
+  const common = {copies:1, gap_mm:gap, seam_allowance_mm:0};
+  const options = JSON.stringify(stock ? {
+    schema:"ftx-finite-stock-request/1",
+    stocks:[{id:stock.id, material, outline_mm:[[0,0],[width,0],[width,stock.length],[0,stock.length]],
+      grain_mm:[[0,0],[0,stock.length]], geometry_source:{reference:"local:bench-stock", accessed_on:today,
+        note:"User-declared clean rectangle in mm, length along the selected 0 degree axis."}}],
+    options:{...common, boundary_margin_mm:margin, step_mm:stock.step, work_limit:20000000}
+  } : {...common, edge_margin_mm:margin, end_margin_mm:margin, nesting:{}});
+  const job = json(stock ? ftx.stock_job(bound.pattern_json,options) : ftx.roll_job(bound.pattern_json,options,0));
+  const plan = json(job.plan_json), markers = stock ? plan.markers : plan.rolls, marker = markers[0];
+  if (bound.geometry_changed !== false || plan.pattern_sha256 !== bound.pattern_sha256 ||
+      markers.length !== 1 || marker.placements.length !== pieces.length ||
+      (stock && (stock.id !== marker.id || typeof job.residual_json !== "string"))) {
+    throw Error("The marker does not match this kit and stock.");
+  }
+  const length = stock ? stock.length : marker.length_m*1000;
+  if (job.preview_svg) files.push(file("bench-map.svg",benchMap(marker.placements,pieces,width,length,!!stock,kit.worksheet_sha256),"image/svg+xml"),
+    file(stock ? "bench-stock.svg" : "bench-roll.svg",job.preview_svg,"image/svg+xml"));
+  if (stock) files.push(file("bench-remaining.json",job.residual_json));
+  files.push(file("bench-pattern.json",bound.pattern_json), file(stock ? "bench-stock.json" : "bench-options.json",options),
+    file("bench-plan.json",job.plan_json));
+  return {width, length, count:pieces.length, utilization:marker.utilization, samples,
+    stock:stock?.id, nesting:marker.nesting, previewRefusal:job.preview_refusal?.message};
+}
+
 // Keep Rust's frozen JSON verbatim. Re-encoding selection numbers in JS can invalidate
 // a material digest. Every variant starts from the original pattern, including its lining.
 function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool }) {
@@ -737,6 +844,13 @@ self.onmessage = async ({ data: msg }) => {
           file("bench-observations-template.json", JSON.stringify(result.observation_template, null, 2)),
           file("bench-kit-request.json", msg.benchRequest),
         ];
+        if (msg.layout) {
+          try { result.layout = benchLayout(result, msg.layout, files); }
+          catch (e) {
+            if (e instanceof WebAssembly.RuntimeError) throw e;
+            result.layoutRefusal = String(e.message || e);
+          }
+        }
         break;
       }
       case "benchCheckDesign": {

@@ -720,8 +720,26 @@ Generate the cut list and printable checklist, then check the design before cutt
 the same request. To replay it locally, run `ftx-materials bench-kit bench-kit-request.json` and
 `ftx-materials bench-kit bench-kit-request.json --check-design`.
 
+For a single kit, open **Lay out swatches on a roll or remnant** before generating the worksheet.
+Enter the full width, gap and margins in millimetres. For a remnant, tick the box and give it a
+stock ID, length and placement grid. Measure a clean rectangle wholly inside the usable material.
+Align its length with the 0° direction you chose for the test, such as warp, wale or a hide’s
+backbone. Use the [finite stock planner](docs/finite-stock-cutting.md) for irregular outlines or defects.
+If the placement search fails, check the dimensions and try a finer grid. The worksheet is still available.
+
+Open **View cuts and downloads**. The coloured map gives each cut its own ID. The six bending
+strips (B) form a FIT and a CHECK pair at each of 0°, 90° and 45°. Weighted strips (S) follow
+the directions in your kit. Mark 25 mm grips at each end and set the CHECK strips aside.
+Use the worksheet dimensions for cutting. The map is a diagram. The roll length is an estimate
+for one ply, without seam allowance. To replay, run `ftx materials cut-plan bench-pattern.json bench-options.json --json`
+or `ftx materials stock-plan bench-pattern.json bench-stock.json --json`. Only use
+`bench-remaining.json` if the cuts match the plan. It reserves their complete outlines.
+
 Choose **Record or edit observations here** and start a blank record from the kit. Verify the lot,
-supplier and surfaces. Enter the actual conditions, uncertainties, readings and independent CHECK
+supplier and surfaces. With a layout, **Start with the cut IDs** fills the strip names, directions
+and roles. To resume later, open `bench-cut-observations.json` as an incomplete draft.
+Measure actual width and free gauge on each strip. Repeat its row for each additional load.
+Enter the actual conditions, uncertainties, readings and independent CHECK
 limits. Mark practice data as synthetic before saving. Review the reported errors and compare the
 recorded counts and dimensions against your plan. Passing ingestion alone cannot establish garment fit.
 

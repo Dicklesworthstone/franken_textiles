@@ -609,6 +609,112 @@ function benchObservationFixture() {
         stations:[{load_n:2,extension:1,...(angle===0?{mid_width_after:49.9}:{})},{load_n:4,extension:2}]}))},
     allow_estimate_output:false,synthetic_lab_only:true};
 }
+test('compiled WASM bench roll lays out the exact kit by grain and keeps planned dimensions out of readings',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=path.resolve(process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg'));
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    planBenchSpecimen(p);
+    e.kitWidth.value='60';e.kitGauge.value='130';e.kitRollWidth.value='600';
+    e.kitRollGap.value='5';e.kitRollMargin.value='10';
+    const run=async()=>{
+      await e.benchKit.onclick();
+      const reply=await w.send(p.current().messages.at(-1));
+      assert.equal(reply.type,'result',reply.message);
+      p.current().emit(reply);
+      return {kit:reply.result,files:Object.fromEntries(reply.files.map(f=>[f.name,f.text]))};
+    };
+    const {kit,files}=await run();
+    assert.ok(kit.layout,kit.layoutRefusal);
+    const pattern=JSON.parse(files['bench-pattern.json']),roll=JSON.parse(files['bench-plan.json']).rolls[0];
+    assert.equal(files['bench-plan.json'],ftx.cut_plan(files['bench-pattern.json'],files['bench-options.json']));
+    assert.equal(pattern.meta.bench_worksheet_sha256,kit.worksheet_sha256);
+    assert.equal(roll.placements.length,kit.swatches.reduce((n,s)=>n+s.quantity,0));
+    assert.equal(new Set(roll.placements.map(p=>p.piece)).size,roll.placements.length);
+    for(const cut of roll.placements){
+      const piece=pattern.pieces.find(p=>p.id===cut.piece);
+      const item=kit.swatches.find(s=>s.id===piece.swatch);
+      const [a,b]=cut.grain_mm;
+      assert.ok(Math.abs(a[0]-b[0])<1e-8 && b[1]>a[1]);
+      const [u,v]=cut.transform;
+      const angle=Math.atan2(-u[1],v[1])*180/Math.PI;
+      const expected=cut.piece.startsWith('B')?Number(cut.piece.slice(1).split('_')[0]):item.orientation_deg??0;
+      assert.ok(Math.abs(angle-expected)<1e-8);
+      const lengths=cut.cut_mm.map(([x,y],i)=>Math.hypot(x-cut.cut_mm[(i+1)%4][0],y-cut.cut_mm[(i+1)%4][1])).sort((a,b)=>a-b);
+      const dims=plain(item.dimensions_mm).sort((a,b)=>a-b);
+      assert.ok(lengths.length===4&&lengths.every((n,i)=>Math.abs(n-dims[i>>1])<1e-8));
+      assert.ok(files['bench-roll.svg'].includes('data-instance="'+cut.piece+'"'));
+      assert.ok(files['bench-map.svg'].includes('>'+cut.piece+'</text>'));
+    }
+    e.benchObservationMode.value='form';e.benchObservationMode.handlers.change();e.benchUseGenerated.onclick();
+    const draft=JSON.parse(files['bench-cut-observations.json']);
+    assert.equal(e.benchLot.value,'SAMPLE-A');
+    assert.equal(draft.conditioning.temperature_c,null);
+    for(const [rows,code] of [[draft.bending.samples,'B'],[draft.membrane_strips.strips,'S']]){
+      assert.equal(rows.length,6);
+      for(const angle of [0,45,90])for(const part of ['fit','check']){
+        const id=code+angle+'_'+part.toUpperCase(),row=rows.find(r=>r.id===id);
+        assert.equal(row.partition,part);assert.equal(row.direction_deg??row.orientation_deg,angle);
+        assert.ok(roll.placements.some(c=>c.piece===id));
+        if(code==='B')assert.equal(row.overhang,null);
+        else assert.deepEqual([row.width,row.gauge,row.stations[0].load_n,row.stations[0].extension],[null,null,null,null]);
+      }
+    }
+    assert.match(e.benchBendingRows.value,/B45_CHECK, 45, , check/);
+    assert.match(e.benchStripRows.value,/S90_FIT, 90, , , fit, , ,/);
+    e.benchStripRows.value='retain my edits';e.benchStripRows.handlers.input();
+    for(const [width,form] of [['130','woven'],['bad','knit'],['650','hide']]){
+      e.kitRollWidth.value=width;e.kitRollWidth.handlers.input();e.kitForm.value=form;e.kitForm.handlers.change();
+      assert.equal(e.benchKitReview.hidden,true);
+      const refused=await run();assert.ok(refused.kit.layoutRefusal);assert.ok(refused.files['bench-kit-checklist.svg']);
+      assert.equal(refused.files['bench-plan.json'],undefined);assert.equal(refused.files['bench-cut-observations.json'],undefined);
+      assert.equal(e.benchStripRows.value,'retain my edits');
+    }
+    e.benchKitPreset.value='';e.benchKitPreset.handlers.change();
+    const input=JSON.parse(files['bench-kit-request.json']);input.include_bias_45=false;
+    p.select('benchKitRequest',JSON.stringify(input));e.benchKitRequest.handlers.change();
+    const custom=await run();assert.ok(custom.kit.layout,custom.kit.layoutRefusal);
+    assert.doesNotMatch(custom.files['bench-roll.svg'],/S45_/);assert.match(custom.files['bench-roll.svg'],/B45_CHECK/);
+    assert.equal(e.benchStripRows.value,'retain my edits');
+  });
+
+test('compiled WASM bench hide uses its actual finite rectangle and preserves all occupied coupons',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=path.resolve(process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg'));
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    e.benchKitPreset.value='bovine_leather';e.benchKitPreset.handlers.change();
+    e.kitFinite.checked=true;e.kitFinite.handlers.change();assert.equal(e.kitStock.hidden,false);
+    e.kitRollWidth.value='600';e.kitRollGap.value='5';e.kitRollMargin.value='10';
+    e.kitStockId.value='hide-A';e.kitStockLength.value='900';e.kitStockStep.value='10';
+    const run=async()=>{
+      await e.benchKit.onclick();
+      const reply=await w.send(p.current().messages.at(-1));
+      assert.equal(reply.type,'result',reply.message);p.current().emit(reply);
+      return {kit:reply.result,files:Object.fromEntries(reply.files.map(f=>[f.name,f.text]))};
+    };
+    const {kit,files}=await run();
+    assert.equal(kit.layout?.stock,'hide-A',kit.layoutRefusal);
+    const pattern=files['bench-pattern.json'],request=files['bench-stock.json'],stock=JSON.parse(request).stocks[0];
+    assert.equal(stock.material.record.form,'hide');assert.equal(stock.material.record.properties.width,undefined);
+    assert.deepEqual(stock.grain_mm,[[0,0],[0,900]]);assert.deepEqual(stock.outline_mm[2],[600,900]);
+    const plan=JSON.parse(files['bench-plan.json']),m=plan.markers[0];
+    assert.equal(m.id,'hide-A');assert.equal(m.placements.length,kit.swatches.reduce((n,s)=>n+s.quantity,0));
+    assert.equal(files['bench-plan.json'],ftx.stock_plan(pattern,request));
+    const after=JSON.parse(files['bench-remaining.json']).stocks[0];
+    assert.equal(after.id,m.id);assert.deepEqual(after.occupied_mm,m.placements.map(x=>x.cut_mm));
+    assert.ok(files['bench-map.svg'].includes('900 mm remnant'));
+    assert.ok(files['bench-stock.svg']);assert.equal(files['bench-roll.svg'],undefined);
+    e.kitStockLength.value='90';e.kitStockLength.handlers.input();assert.equal(e.benchKitReview.hidden,true);
+    for(const id of ['hide-A','']){
+      e.kitStockId.value=id;e.kitStockId.handlers.input();
+      const failed=await run();assert.ok(failed.kit.layoutRefusal);
+      assert.equal(failed.files['bench-remaining.json'],undefined);assert.equal(failed.files['bench-map.svg'],undefined);
+    }
+  });
+
 async function benchBuilder() {
   const module=new vm.SourceTextModule(read('materials-bench-builder.js'),{context:vm.createContext({TextEncoder,Date})});
   await module.link(()=>{throw Error('The observation builder has no dependencies.');});await module.evaluate();return module.namespace;

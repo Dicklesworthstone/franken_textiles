@@ -5,6 +5,7 @@
 <link rel="icon" href="data:,">
 <title>Material workbench · FrankenTextiles</title>
 <style>
+#benchKitResult img{display:block;width:100%;max-height:70vh;object-fit:contain}
 :root{color-scheme:light;--ink:#172c36;--accent:#145b68;--line:#cbd9dc;--paper:#f3f6f5}
 *{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,sans-serif;background:var(--paper);color:var(--ink)}
 main{max-width:1180px;margin:auto;padding:28px}h1{margin:.2em 0;font-size:2.1rem}h2{font-size:1.25rem}h3{font-size:1.05rem}
@@ -619,6 +620,26 @@ Compare the actual counts and dimensions with your plan. Ingestion checks the re
 Generate the worksheet, then choose “Record or edit observations here” to start with these specimen IDs. Verify the lot and surfaces before recording.</p>
 </fieldset>
 <label id="benchKitFileField">Bench kit request JSON (<code>ftx-bench-kit/1</code> worksheet + printable SVG ruler) <input id="benchKitRequest" type="file" accept=".json,application/json"></label>
+<details id="benchRoll"><summary>Lay out swatches on a roll or remnant</summary>
+<p class="note">Leave width blank to skip the roll layout. Use a single ply, with the warp or wale along its length.
+The planner adds no seam allowance.</p>
+<label><input id="kitFinite" type="checkbox"> Use a clean rectangular remnant, including a section of hide</label>
+<fieldset id="kitStock" hidden><legend>One stock item</legend>
+<p class="note">Measure a rectangle entirely inside the usable stock, clear of defects.
+Align its length with your designated 0° axis, such as the backbone direction. Keep the same orientation when cutting.</p>
+<div class="study-fields">
+<label>Stock ID <input id="kitStockId" type="text" maxlength="80"></label>
+<label>Available length (mm) <input id="kitStockLength" type="text" inputmode="decimal"></label>
+<label>Placement grid (mm) <input id="kitStockStep" type="text" inputmode="decimal" value="10"></label>
+</div></fieldset>
+<div class="study-fields">
+<label>Full width (mm) <input id="kitRollWidth" type="text" inputmode="decimal"></label>
+<label>Gap between cuts (mm) <input id="kitRollGap" type="text" inputmode="decimal" value="5"></label>
+<label>Unused margin on each side and end (mm) <input id="kitRollMargin" type="text" inputmode="decimal" value="10"></label>
+</div>
+<p class="note">Review these planning allowances before cutting. The width estimate stays with this layout.
+The observation draft carries strip IDs, directions and FIT or CHECK roles. Measure actual widths and free lengths separately.</p>
+</details>
 <button id="benchKit" data-command="benchKit" disabled>Generate bench worksheet &amp; SVG checklist</button>
 <a id="benchKitReview" href="#benchKitResult" hidden>View cuts and downloads</a>
 <label id="benchDesignFileField">Protocol design JSON (<code>ftx-doe-design/1</code>, <code>ftx-strip-calibration/1</code>, or bench request) <input id="benchCheckDesignRequest" type="file" accept=".json,application/json"></label>

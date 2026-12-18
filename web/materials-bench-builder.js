@@ -215,3 +215,16 @@ export function buildBenchObservations(source, fields, { complete = true, confir
   if (new TextEncoder().encode(text).byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("The observation record exceeds 4 MiB.");
   return text;
 }
+
+// Carry the sample labels, never the nominal width or free length, into the
+// measurement columns. The normal draft reader handles the remaining blanks.
+export function benchCutDraft(template, mode, samples) {
+  const blank = openBenchObservations(template, mode);
+  const bending = [], strips = [];
+  for (const {id, angle, part, strip} of samples) {
+    if (strip) strips.push([id,angle,"","",part,"","",""].join(", "));
+    else bending.push([id,angle,"",part].join(", "));
+  }
+  return buildBenchObservations(blank, { ...blank.fields,
+    BendingRows:bending.join("\n"), StripRows:strips.join("\n") }, {complete:false});
+}

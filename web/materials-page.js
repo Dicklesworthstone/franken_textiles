@@ -9,7 +9,7 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   buildWorkbenchStudyBundle, parseWorkbenchStudyBundle,
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
-import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations, buildBenchObservations } from "./materials-bench-builder.js";
+import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations, buildBenchObservations, benchCutDraft } from "./materials-bench-builder.js";
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
@@ -750,6 +750,8 @@ function controls() {
   const benchPreset = $("benchKitPreset")?.value || "";
   for (const op of linkedResults) $(op + "Review").hidden = sections.get(op).section.hidden;
   $("benchSpecimen").hidden = benchPreset !== "specimen";
+  $("benchRoll").hidden = benchPreset === "plan-25-trio";
+  $("kitStock").hidden = !$("kitFinite").checked;
   $("benchKitFileField").hidden = $("benchDesignFileField").hidden = !!benchPreset;
   $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
   $("benchCheckDesign").disabled ||= benchPreset === "plan-25-trio" || (!benchPreset && !has("benchCheckDesignRequest"));
@@ -965,7 +967,8 @@ function benchObservationControls() {
   $("benchIngest").disabled ||= form ? !benchObservationSource || !$("benchObservedConsent").checked : !has("benchIngestRequest");
   $("benchGeneratedTemplate").disabled = !benchGeneratedTemplates.length;
   $("benchUseGenerated").disabled = !form || !benchGeneratedTemplates.length;
-  $("benchUseGenerated").textContent = $("benchKitPreset").value === "specimen" ?
+  $("benchUseGenerated").textContent = benchGeneratedTemplates[0]?.draft ?
+    "Start with the cut IDs (replaces current draft)" : $("benchKitPreset").value === "specimen" ?
     "Start a blank record with this lot and surfaces" : "Start a blank record from this kit";
   $("benchOpenSource").disabled = !form || !has("benchObservationSource");
   $("benchSaveObservations").disabled = !form || !benchObservationSource;
@@ -987,9 +990,17 @@ function invalidateBenchObservations(resetConsent = true) {
   }
   invalidate(["benchIngest"], true);
 }
-function setBenchGeneratedTemplates(files) {
+function setBenchGeneratedTemplates(files, layout) {
   benchGeneratedTemplates = files.filter(f => typeof f.text === "string" &&
     /(?:^|\/)(?:bench-observations-template|observations_template)\.json$/.test(f.name));
+  if (layout) {
+    const source = benchGeneratedTemplates[0];
+    const kind = $("benchKitPreset").value === "specimen" ? "specimen" : "template";
+    const draft = {name:"bench-cut-observations.json", mime:"application/json",
+      text:benchCutDraft(source.text, kind, layout.samples)};
+    benchGeneratedTemplates = [{...draft, draft:true}];
+    files.push(draft);
+  }
   $("benchGeneratedTemplate").replaceChildren();
   benchGeneratedTemplates.forEach((f, index) => {
     const option = document.createElement("option"); option.value = String(index); option.textContent = f.name;
@@ -1180,7 +1191,34 @@ function cells(t, values) {
   for (const value of values) { const td = document.createElement("td"); td.textContent = value; row.append(td); }
   t.append(row);
 }
-function benchKitResult(parent, kit) {
+function benchKitResult({comparison:parent, links}, kit, files) {
+  if (kit.layoutRefusal || kit.layout) {
+    const r = kit.layout, note = document.createElement("p");
+    if (kit.layoutRefusal) note.textContent = "No swatch layout. " + kit.layoutRefusal;
+    else {
+      const heading = document.createElement("h4");
+      heading.textContent = `${r.count} swatches · ${r.width} mm wide × ` +
+        (r.stock ? `${r.length} mm long · stock ${r.stock}` : `${Math.ceil(r.length)} mm long (length rounded up)`);
+      parent.append(heading);
+      const map = files.find(f => f.name === "bench-map.svg");
+      if (map) {
+        const zoom = document.createElement("a"), img = document.createElement("img");
+        zoom.href = img.src = link("benchKit",links,map);
+        zoom.target = "_blank"; zoom.rel = "noopener";
+        img.alt = "Open the swatch map with sample IDs, grip positions and grain direction";
+        zoom.append(img); parent.append(zoom);
+      }
+      const saving = r.nesting?.saved_length_m || 0;
+      note.textContent = `Kit ${kit.worksheet_sha256.slice(0,12)} · ${(r.utilization*100).toFixed(1)}% used in this single-ply layout. ` +
+        (saving > 0 ? `Compaction saved ${Number((saving*1000).toFixed(2))} mm over the shelf layout. ` : "") +
+        (r.nesting?.budget_exhausted ? "The search reached its work limit. A shorter layout may exist. " : "") +
+        (r.stock ? "The remaining stock file reserves every planned cut. Use it only if the cuts match. " : "") +
+        "Reserve CHECK strips before testing. Mark 25 mm grips at both ends of each S strip. " +
+        "Use the cut IDs in the observation recorder. Measure the actual cuts." +
+        (r.previewRefusal ? " Map unavailable. " + r.previewRefusal : "");
+    }
+    parent.append(note);
+  }
   const cuts = table(parent, `${kit.name} · lot ${kit.lot_id} · ${kit.supplier_id} · planned ${kit.test_date}`,
     ["Test", "Pieces", "Cut size (mm)", "Procedure"]);
   for (const item of kit.swatches) {
@@ -6765,7 +6803,7 @@ function show(op, msg, request) {
     $("interfacesSummary").textContent = `Staged calibrated pair in ${JSON.parse(r.interfaces_json).length} retained contact pair(s). Freeze selections & bind to apply.`;
   } else {
     const pairCalibration = op === "calibrate" && r.binding?.kind === "interface";
-    if (op === "benchKit") setBenchGeneratedTemplates(msg.files);
+    if (op === "benchKit") setBenchGeneratedTemplates(msg.files, r.layout);
     if (op === "treatment") preparedTreatment = typeof r.pattern_json === "string" ? r.pattern_json : null;
     if (pairCalibration) {
       calibratedPair = r.interface_json;
@@ -6798,7 +6836,7 @@ function show(op, msg, request) {
     if (request.coupon) couponResult(op, s, request, msg);
     const foldElasticHold = op === "fold" ? elasticHoldWindowSummary(r) : null;
     const summary = ["screen", "study", "scenario"].includes(op) ? comparison(op, r) :
-      op === "benchKit" && Array.isArray(r.swatches) ? benchKitResult(s.comparison, r) :
+      op === "benchKit" && Array.isArray(r.swatches) ? benchKitResult(s, r, msg.files) :
       op === "benchCheckDesign" && Array.isArray(r.recommended_additions) ? benchDesignResult(s.comparison, r) :
       op === "benchIngest" && r.report?.diagnostics ? benchIngestResult(s.comparison, r.report) :
       op === "benchTrio" ? benchTrioResult(r) :
@@ -6913,6 +6951,7 @@ function show(op, msg, request) {
       if (op === "thermalPoint" && f.name === "thermal-point-frozen-selection.json" && f.text) {
         thermalInitial = { frozen: f.text, id: r.selection.id, temperature: r.temperature_c };
       }
+      if (op === "benchKit" && f.name === "bench-map.svg") continue; // linked with the figure
       const url = link(op, s.links, f);
       if (op === "fold" && f.mime === "text/html") { $("viewer").src = url; $("viewer").hidden = false; }
       if (op === "cut" && f.mime === "image/svg+xml") {
@@ -9809,6 +9848,15 @@ async function execute(op, studio = null) {
       msg.benchRequest = preset === "specimen" ?
         buildBenchKitRequest(Object.fromEntries(KIT_FIELDS.map(key => [key, $("kit" + key).value]))) :
         preset ? JSON.stringify({ preset }) : await read(`${op}Request`);
+      const finite = $("kitFinite").checked;
+      if (op === "benchKit" && preset !== "plan-25-trio" && (finite || $("kitRollWidth").value.trim())) {
+        const mm = key => {
+          const raw = $("kit" + key).value.trim();
+          return /^(?:\d+\.?\d*|\.\d+)$/.test(raw) ? Number(raw) : null;
+        };
+        msg.layout = {width:mm("RollWidth"), gap:mm("RollGap"), margin:mm("RollMargin"), today:new Date().toISOString().slice(0,10),
+          stock:finite ? {id:$("kitStockId").value.trim(), length:mm("StockLength"), step:mm("StockStep")} : null};
+      }
     }
     else if (op === "benchIngest") msg.benchRequest = benchObservationMode() === "form" ?
       buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed: $("benchObservedConsent").checked }) :
@@ -11145,6 +11193,9 @@ for (const id of [...originDomainFields.flat(), ...originRationaleFields, "origi
 for (const key of KIT_FIELDS) for (const event of ["input", "change"]) {
   $("kit" + key).addEventListener(event, () => invalidate(["benchKit", "benchCheckDesign"], true));
 }
+for (const key of ["RollWidth","RollGap","RollMargin","Finite","StockId","StockLength","StockStep"]) for (const event of ["input","change"]) {
+  $("kit" + key).addEventListener(event, () => invalidate(["benchKit"], true));
+}
 $("benchOpenSource").onclick = loadBenchObservations;
 $("benchPractice").addEventListener("change", () => {
   if (!benchObservationSource || !$("benchPractice").checked) return;
@@ -11156,7 +11207,7 @@ $("benchUseGenerated").onclick = () => {
   const file = benchGeneratedTemplates[Number($("benchGeneratedTemplate").value)];
   if (!file) return;
   const kind = $("benchKitPreset").value === "specimen" ? "specimen" : "template";
-  try { installBenchObservations(openBenchObservations(file.text, kind)); }
+  try { installBenchObservations(openBenchObservations(file.text, file.draft ? "observations" : kind)); }
   catch (e) { error(String(e.message || e)); }
 };
 $("benchSaveObservations").onclick = () => {
