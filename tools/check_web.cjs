@@ -1592,6 +1592,12 @@ async function offlineViewer(browser, file) {
       ]);
       if (!await page.locator("#section").evaluate(el => el.open)) await page.click("#section summary");
       if (await page.isVisible("#forget")) await page.click("#forget");
+      const verdict = page.locator("#verdict"), findings = page.locator("#activeFlags div");
+      await verdict.press("Enter");
+      const currentFlags = await findings.textContent();
+      check(await findings.isVisible() && currentFlags && (await verdict.textContent()).startsWith("Current"),
+        "the active drape's findings open from the keyboard without hover");
+      await verdict.press("Enter");
       await page.locator("#rulers strong").first().waitFor();
       const level = page.locator("#level"), outline = page.locator("#profile path");
       const initial = await level.inputValue();
@@ -1636,12 +1642,18 @@ async function offlineViewer(browser, file) {
       const data = text => text.split("\nconst D = ")[1].split(";\nconst $ = ")[0];
       const record = JSON.parse(data(html));
       const note = "</script><script>window.openedOther = true</script>";
+      record.report.gating.push("test gate");
       record.report.advisory.push(note);
       await reference.setInputFiles({name:"private-filename.html", mimeType:"text/html",
         buffer:Buffer.from("\nconst D = " + JSON.stringify(record) + ";\nconst $ = ")});
       await pair.waitFor({timeout:10000});
       await page.check("#showReference");
       check(/Reference/.test(await page.textContent("#phase")), "the reference can be inspected in 3D");
+      await verdict.click();
+      check((await verdict.textContent()).startsWith("Reference") && await findings.isVisible() &&
+        (await findings.textContent()).includes("Gating · test gate") &&
+        (await findings.textContent()).endsWith("Advisory · "+note) && !await findings.locator("script").count(),
+        "the displayed reference exposes its own gating and advisory text in order");
       const save = page.locator("#savePair");
       await page.check("#plain");
       await page.selectOption("#finish", {label:"Deep"});
@@ -1670,6 +1682,8 @@ async function offlineViewer(browser, file) {
       await slider.press("Home");
       check(!await page.isChecked("#showReference") && await pair.isVisible() && await save.isDisabled(),
         "scrubbing restores the current recording and keeps the final comparison");
+      check((await verdict.textContent()).startsWith("Current") && await findings.textContent() === currentFlags,
+        "returning to the current cut withdraws the other garment's findings");
       await slider.press("End");
       await level.fill("-1");
       check(!await pair.isVisible() && !await outline.count(), "invalid levels also clear the comparison");
