@@ -74,7 +74,7 @@ async function directAlterations(browser, origin) {
     const Original = Worker;
     window.Worker = class extends Original {
       constructor(...args) {super(...args);this.addEventListener("message", e => {
-        if (e.data.type === "result" || e.data.type === "alterTrial") {
+        if (e.data.res && (e.data.type === "result" || e.data.type === "alterTrial")) {
           const {basis,validation,exports}=e.data.res;
           if(e.data.type==="result") {
             window.__lastAlterationSource = e.data.alterationSources?.pattern;
@@ -479,7 +479,9 @@ async function directAlterations(browser, origin) {
     const keptPins=await pinTitles(armWalk);
     await drafted.click("#alterPreview");
     await drafted.locator("#trialPaperView svg").waitFor();
-    assert.equal(await drafted.inputValue("#trialPaperPiece"),String(await drafted.locator("#trialPaperPiece option").evaluateAll(opts=>opts.findIndex(o=>o.textContent==="front.R · changed"))));
+    assert.equal(await drafted.textContent("#trialPaperPiece option:checked"),"front.R · changed");
+    assert.match(await drafted.innerText("#alterTrial ul"),/side_R · FAIL[\s\S]*side_L · FAIL/);
+    assert.match(await drafted.innerText("#alterTrial b.PASS"),/183\/183/);
     await drafted.selectOption("#trialPaperLine","sew");
     await drafted.selectOption("#trialPaperPin","side_hem");
     assert.match(await drafted.innerText("#trialPaperView"),/Sewing line[\s\S]*Trial minus checked/);
