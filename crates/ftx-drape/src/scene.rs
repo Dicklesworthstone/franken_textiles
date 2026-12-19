@@ -1926,6 +1926,7 @@ pub(crate) fn build_scene_resolved_with_options(
     elastics: &[ElasticCasing],
     mut display_contact: Option<&mut crate::animation::ReplayContact>,
     options: SceneBuildOptions,
+    recorded_start: Option<StartState>,
 ) -> Result<Scene, Refusal> {
     options.validate()?;
     let (skin_vertices, skin_triangles) = collision;
@@ -1957,7 +1958,8 @@ pub(crate) fn build_scene_resolved_with_options(
         scene.solver.model.check_membrane_domains(&scene.solver.x)?;
         Ok::<_, Refusal>(scene)
     };
-    let mut scene = build(mesh, None, Some(&mut relaxation))?;
+    let recorded = recorded_start.is_some();
+    let mut scene = build(mesh, recorded_start, Some(&mut relaxation))?;
     if let Some(params) = material.options.self_contact {
         let admit = |candidate: &Scene,
                      display: Option<&mut crate::animation::ReplayContact>|
@@ -1979,6 +1981,8 @@ pub(crate) fn build_scene_resolved_with_options(
             Ok(())
         };
         match admit(&scene, display_contact.as_deref_mut()) {
+            // A transferred state must pass unchanged. No search over alternative starts.
+            Err(e) if recorded => return Err(e),
             Err(e)
                 if matches!(
                     e.code,
@@ -5533,6 +5537,7 @@ mod grain_tests {
                 &[],
                 check,
                 SceneBuildOptions::default(),
+                None,
             )
             .unwrap()
         };
@@ -5610,6 +5615,7 @@ mod grain_tests {
                 &[],
                 display,
                 SceneBuildOptions::default(),
+                None,
             )
             .unwrap()
         };
@@ -5794,6 +5800,7 @@ mod grain_tests {
             &[],
             None,
             SceneBuildOptions::default(),
+            None,
         )
         .unwrap();
         assert_eq!(original.start.relax_iterations, 200);
@@ -5843,6 +5850,7 @@ mod grain_tests {
             &[],
             None,
             SceneBuildOptions::default(),
+            None,
         )
         .unwrap();
         assert_eq!(recovered.start_backtracked_from, Some(200));
@@ -5905,6 +5913,7 @@ mod grain_tests {
             &[],
             None,
             SceneBuildOptions::default(),
+            None,
         )
         .err()
         .expect("an unknown source surface must refuse");

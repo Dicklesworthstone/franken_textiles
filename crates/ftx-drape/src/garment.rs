@@ -15,7 +15,7 @@ use ftx_core::det;
 use ftx_core::np::{arange, interp, linspace, percentile};
 use ftx_core::polyline::{at_fractions, cumulative, point_in_polygon, polyline_length};
 use ftx_core::py;
-use ftx_core::{Refusal, RefusalCode, Vec2};
+use ftx_core::{Refusal, RefusalCode, Vec2, Vec3};
 use ftx_pattern::{Instance, Pattern, PyError, Seam, truthy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -328,6 +328,150 @@ pub struct GarmentMesh {
     pub creases: Vec<CreaseEdge>,
     /// How many of `pairs` (the last ones) are closure pairs (spec 04 §2.8).
     pub closure_pairs: usize,
+}
+
+/// Transfer from the original unwelded vertices to one refined interior fan.
+/// New vertices are consecutive at the end of the owner's range, outer ring first.
+#[derive(Debug, Serialize)]
+pub struct FanRefinement {
+    vertex: usize,
+    neighbours: Vec<usize>,
+    levels: usize,
+    insert_at: usize,
+    original_vertices: usize,
+}
+
+impl FanRefinement {
+    /// Transfer a piecewise linear field (positions or velocities) without smoothing the fold.
+    ///
+    /// # Errors
+    /// The input must be in the original garment vertex order, before welding.
+    pub fn transfer(&self, field: &[Vec3]) -> Result<Vec<Vec3>, Refusal> {
+        if field.len() != self.original_vertices {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "wrong refinement field size",
+            ));
+        }
+        let mut result = field.to_vec();
+        let extra = (1..=self.levels).flat_map(|level| {
+            self.neighbours.iter().map(move |&v| {
+                field[self.vertex] + (field[v] - field[self.vertex]) / (1 << level) as f64
+            })
+        });
+        result.splice(self.insert_at..self.insert_at, extra);
+        Ok(result)
+    }
+}
+
+impl GarmentMesh {
+    // Bisect just the spokes. Even a fan touching a sewn edge leaves its entire rim intact.
+    pub(crate) fn refine_fan(
+        &mut self,
+        vertex: usize,
+        levels: usize,
+    ) -> Result<FanRefinement, Refusal> {
+        let invalid = || {
+            Refusal::new(
+                RefusalCode::OutOfRange,
+                "refinement needs one or two levels at an interior vertex away from seams and creases",
+            )
+        };
+        if !(1..=2).contains(&levels)
+            || vertex >= self.verts2d.len()
+            || self.index.values().any(|ids| ids.contains(&vertex))
+            || self.pairs.iter().any(|&(a, b)| a == vertex || b == vertex)
+            || self.creases.iter().any(|c| c.verts.contains(&vertex))
+        {
+            return Err(invalid());
+        }
+        let mut spokes = BTreeMap::new();
+        for f in self.faces.iter().filter(|f| f.contains(&vertex)) {
+            for &v in f {
+                if v != vertex {
+                    *spokes.entry(v).or_insert(0) += 1;
+                }
+            }
+        }
+        if spokes.len() < 3 || spokes.values().any(|&n| n != 2) {
+            return Err(invalid());
+        }
+        let owner = self.owner[vertex];
+        let insert_at = self.inst_range[owner].1;
+        let neighbours: Vec<_> = spokes.into_keys().collect();
+        let count = levels * neighbours.len();
+        let patch = FanRefinement {
+            vertex,
+            neighbours,
+            levels,
+            insert_at,
+            original_vertices: self.verts2d.len(),
+        };
+        let shift = |v: usize| if v >= insert_at { v + count } else { v };
+        let mut extra = Vec::with_capacity(count);
+        for level in 1..=levels {
+            for &v in &patch.neighbours {
+                extra.push(
+                    self.verts2d[vertex]
+                        + (self.verts2d[v] - self.verts2d[vertex]) / (1 << level) as f64,
+                );
+            }
+        }
+        self.verts2d.splice(insert_at..insert_at, extra);
+        self.owner
+            .splice(insert_at..insert_at, std::iter::repeat_n(owner, count));
+        self.inst_range[owner].1 += count;
+        for (lo, hi) in &mut self.inst_range[owner + 1..] {
+            *lo += count;
+            *hi += count;
+        }
+        for v in self
+            .corner
+            .values_mut()
+            .chain(self.index.values_mut().flatten())
+        {
+            *v = shift(*v);
+        }
+        for seam in &mut self.seams {
+            for v in seam.side_a.iter_mut().chain(&mut seam.side_b) {
+                *v = shift(*v);
+            }
+        }
+        for (a, b) in self
+            .pairs
+            .iter_mut()
+            .chain(self.seams.iter_mut().flat_map(|s| &mut s.pairs))
+        {
+            *a = shift(*a);
+            *b = shift(*b);
+        }
+        for crease in &mut self.creases {
+            crease.verts = crease.verts.map(shift);
+        }
+        let x = &self.verts2d;
+        for f in std::mem::take(&mut self.faces) {
+            let Some(i) = f.iter().position(|&v| v == vertex) else {
+                self.faces.push(f.map(shift));
+                continue;
+            };
+            let (mut a, mut b) = (f[(i + 1) % 3], f[(i + 2) % 3]);
+            let ia = patch.neighbours.binary_search(&a).unwrap();
+            let ib = patch.neighbours.binary_search(&b).unwrap();
+            for level in 0..levels {
+                let base = insert_at + level * patch.neighbours.len();
+                let (u, v) = (base + ia, base + ib);
+                // The shorter diagonal splits the trapezoid without reversing the public side.
+                if (x[u] - x[b]).norm2() <= (x[a] - x[v]).norm2() {
+                    self.faces.extend([[u, a, b], [u, b, v]]);
+                } else {
+                    self.faces.extend([[u, a, v], [a, b, v]]);
+                }
+                (a, b) = (u, v);
+            }
+            self.faces.push([vertex, a, b]);
+        }
+        Ok(patch)
+    }
 }
 
 fn doc_error(e: &PyError) -> Refusal {
@@ -3004,6 +3148,83 @@ mod tests {
         seam["gather_relief_mm"] = json!("deep");
         let refusal = build_garment(&pattern(seam), 20.0).unwrap_err();
         assert_eq!(refusal.code, RefusalCode::InvalidDocument);
+    }
+
+    #[test]
+    fn refine_fan_preserves_winding_area_and_seam_correspondence() {
+        let pat = Pattern::new(json!({
+            "schema":"fabric-pattern/1","units":"mm",
+            "pieces":[rect("A",100.,50.),rect("B",80.,50.)],
+            "seams":[{"id":"s1","a":"A/right","b":"B/left"}]
+        }));
+        let g = build_garment(&pat, 12.).unwrap();
+        let cut = g.inst_range[0].1;
+        let centre = (0..cut)
+            .find(|i| !g.index.values().any(|edge| edge.contains(i)))
+            .unwrap();
+        let area = |mesh: &GarmentMesh| {
+            mesh.faces
+                .iter()
+                .map(|tri| {
+                    let [a, b, c] = tri.map(|i| mesh.verts2d[i]);
+                    let twice = (b - a).cross(c - a);
+                    assert!(twice > 0.);
+                    twice * 0.5
+                })
+                .sum::<f64>()
+        };
+        let field = |mesh: &GarmentMesh| {
+            mesh.verts2d
+                .iter()
+                .map(|p| Vec3::new(p.x, 3. * p.y, p.x + 2. * p.y))
+                .collect::<Vec<_>>()
+        };
+        for levels in [1, 2] {
+            let mut fine = g.clone();
+            let patch = fine.refine_fan(centre, levels).unwrap();
+            let extra = fine.verts2d.len() - g.verts2d.len();
+            assert_eq!(
+                extra,
+                levels * g.faces.iter().filter(|t| t.contains(&centre)).count()
+            );
+            assert_eq!(fine.faces.len(), g.faces.len() + 2 * extra);
+            assert!((area(&g) - area(&fine)).abs() < 1e-9);
+            assert!(patch.transfer(&[]).is_err());
+            for (p, q) in patch.transfer(&field(&g)).unwrap().iter().zip(field(&fine)) {
+                assert!((*p - q).norm() < 1e-12);
+            }
+            let shift = |i: usize| if i < cut { i } else { i + extra };
+            for (key, path) in &g.index {
+                assert_eq!(
+                    fine.index[key],
+                    path.iter().copied().map(shift).collect::<Vec<_>>()
+                );
+            }
+            assert_eq!(fine.pairs, fine.seams[0].pairs);
+            assert_eq!(
+                fine.pairs,
+                g.pairs
+                    .iter()
+                    .map(|&(a, b)| (shift(a), shift(b)))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(fine.inst_range[1], (cut + extra, fine.verts2d.len()));
+            assert!(
+                fine.faces
+                    .iter()
+                    .all(|f| f.iter().all(|&v| fine.owner[v] == fine.owner[f[0]]))
+            );
+        }
+        let mut invalid = g.clone();
+        for (i, n) in [(usize::MAX, 1), (g.pairs[0].0, 1), (centre, 0), (centre, 3)] {
+            assert!(invalid.refine_fan(i, n).is_err());
+        }
+        invalid.creases.push(CreaseEdge {
+            verts: [centre, 0],
+            rest_angle_rad: 0.5,
+        });
+        assert!(invalid.refine_fan(centre, 1).is_err());
+        assert_eq!(invalid.faces, g.faces);
     }
 
     /// Two rectangles sewn right edge (curved) to left edge: matched samples, CCW triangles covering

@@ -721,8 +721,15 @@ pub fn drape_observed_with_nedo(
         simulated = casings_at_cut_length(pattern, &elastics);
         &simulated
     };
-    let (mut scene, display_contact) =
-        start_scene(pattern, body, &material, &elastics, &mut progress, refused)?;
+    let (mut scene, display_contact) = start_scene(
+        pattern,
+        body,
+        &material,
+        &elastics,
+        &mut progress,
+        refused,
+        None,
+    )?;
     if let Some(weights) = nedo_weights {
         scene.solver.set_nedo_weights(weights);
         if let Some(ranges) = contiguous_outfit_component_ranges(&scene) {
@@ -881,10 +888,67 @@ pub fn restart_from_cache(
     admit_state(scene, rounds, &state)
 }
 
+/// Rebuild a recorded scene and independently refine one interior fan of the flat mesh.
+/// Returns the admitted original, the refined restart at rest, and the unwelded field transfer.
+/// Rebuilds mass, bending, contact and material ownership on the new triangles.
+///
+/// # Errors
+/// As for [`restart_from_cache`]. Also refuses boundary vertices, unsupported levels,
+/// construction weight changes and transfers that would need placement repair.
+pub fn restart_refined_from_cache(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    cache: &crate::point_cache::PointCache<'_>,
+    mesh_map: &Value,
+    vertex: usize,
+    levels: usize,
+) -> Result<(Scene, Scene, crate::garment::FanRefinement), Refusal> {
+    let original = restart_from_cache(pattern, body, opts, cache, mesh_map)?;
+    let mut mesh = original.mesh.clone();
+    let patch = mesh.refine_fan(vertex, levels)?;
+    let start = crate::start::StartState {
+        wrapped: patch.transfer(&original.start.wrapped)?,
+        presewn: patch.transfer(&original.start.presewn)?,
+        groups: crate::start::sewing_groups(mesh.verts2d.len(), &mesh.pairs),
+        relaxed: patch.transfer(&original.positions())?,
+        relax_iterations: 0,
+        block_p95: Vec::new(),
+        gather_weights: crate::start::gather_weights(&mesh),
+    };
+    let (mut fine, rounds) = restart_with_mesh(pattern, body, opts, Some((mesh, start)))?;
+    let mass = |s: &Scene| s.solver.model.mass.iter().sum::<f64>();
+    if fine.positions() != fine.start.relaxed
+        || fine.target_thickness != original.target_thickness
+        || (mass(&fine) - mass(&original)).abs() > 1e-10
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "local refinement changed the recorded positions, offset or total mass",
+        ));
+    }
+    let mut state = DrapeState::checkpoint(&mut fine);
+    state.gravity = original.solver.gravity;
+    state.friction_rounds = original.solver.friction_rounds;
+    if let Some(contact) = &mut state.contact {
+        contact.thickness = fine.target_thickness;
+    }
+    Ok((original, admit_state(fine, rounds, &state)?, patch))
+}
+
 fn restart_scene(
     pattern: &Pattern,
     body: &DrapeBody,
     opts: &DrapeOptions,
+) -> Result<(Scene, [usize; 2]), Refusal> {
+    restart_with_mesh(pattern, body, opts, None)
+}
+
+fn restart_with_mesh(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    recorded: Option<(GarmentMesh, crate::start::StartState)>,
 ) -> Result<(Scene, [usize; 2]), Refusal> {
     effective_arm_deg(body)?;
     let material = crate::material::resolve(pattern, opts)?;
@@ -903,6 +967,7 @@ fn restart_scene(
         &elastics,
         &mut |_: &str| {},
         &mut None,
+        recorded,
     )?;
     if scene.solver.check_settling_history().is_err() {
         return Err(Refusal::new(
@@ -1027,13 +1092,19 @@ fn start_scene(
     elastics: &[crate::scene::ElasticCasing],
     progress: &mut impl FnMut(&str),
     refused: &mut Option<RefusedRun>,
+    recorded: Option<(GarmentMesh, crate::start::StartState)>,
 ) -> Result<(Scene, Option<crate::animation::ReplayContact>), Refusal> {
     let opts = &material.options;
     let fabric = material.fabric;
-    let mesh = if opts.mesh.is_default() {
-        build_garment(pattern, opts.spacing)?
+    let (mesh, start) = if let Some((mesh, start)) = recorded {
+        (mesh, Some(start))
+    } else if opts.mesh.is_default() {
+        (build_garment(pattern, opts.spacing)?, None)
     } else {
-        build_garment_with_options(pattern, opts.spacing, opts.mesh)?
+        (
+            build_garment_with_options(pattern, opts.spacing, opts.mesh)?,
+            None,
+        )
     };
     if mesh.verts2d.is_empty() {
         // a cone (fez) or a pattern whose pieces have no placement is judged flat, as `fab round` says
@@ -1066,6 +1137,7 @@ fn start_scene(
         elastics,
         display_contact.as_mut(),
         scene_options,
+        start,
     )?;
     if let Some(p) = opts.self_contact {
         let mut crossing = None;
@@ -3124,6 +3196,43 @@ mod self_contact_tests {
                 assert_eq!(err.code, RefusalCode::InvalidDocument);
                 assert!(err.message.contains("adaptive range"));
             }
+        });
+    }
+
+    #[test]
+    fn refined_cache_restart_rebuilds_mass_and_preserves_the_standing_surface() {
+        sewn_band(|pat, body| {
+            let opts = DrapeOptions {
+                spacing: 7.,
+                sew_steps: 4,
+                drape_steps: 6,
+                step: 0.001,
+                ..DrapeOptions::default()
+            };
+            let run = drape(&pat, &json!({}), &body, &opts, |_| {}).unwrap();
+            let mesh = &run.scene.mesh;
+            let map = crate::animation::mesh_map(mesh, &run.fold);
+            let bytes = crate::animation::pc2(&run.fold.frames);
+            let cache = crate::point_cache::PointCache::read(&bytes).unwrap();
+            let centre = (0..mesh.owner.len())
+                .find(|i| !mesh.index.values().any(|edge| edge.contains(i)))
+                .unwrap();
+            let (coarse, fine, patch) =
+                restart_refined_from_cache(&pat, &body, &opts, &cache, &map, centre, 2).unwrap();
+            assert_eq!(coarse.mesh.faces, mesh.faces);
+            assert_eq!(
+                patch.transfer(&coarse.positions()).unwrap(),
+                fine.positions()
+            );
+            assert_eq!(coarse.solver.gravity, fine.solver.gravity);
+            assert!(fine.solver.model.mass.len() > coarse.solver.model.mass.len());
+            assert!(
+                fine.mesh
+                    .pairs
+                    .iter()
+                    .all(|&(a, b)| fine.weld[a] == fine.weld[b])
+            );
+            assert_eq!(fine.start.relax_iterations, 0);
         });
     }
 

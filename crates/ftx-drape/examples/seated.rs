@@ -13,6 +13,8 @@
 //! --substeps N caps each advance at 1/(48*N) seconds, including during holds.
 //! --newton-tol-m-s V tightens the standing solve's correction threshold.
 //! Both settings persist on restart. Changing either starts a fresh quiet count.
+//! --refine-vertex V [--refine-levels 1|2] bisects the spokes of one interior
+//! fan at the standing state or a coarse checkpoint. Repeat the same options to resume.
 //! Keep the standing drape's damping unless explicitly overriding its Rayleigh
 //! times with --rayleigh-membrane-s S and/or --rayleigh-bending-s S.
 //! Use ftx render NEW_DIR to inspect the endpoint seams and strain.
@@ -34,7 +36,9 @@ use ftx_drape::damping::DampingOptions;
 use ftx_drape::motion::{MotionOptions, advance_body_carried, cloth_turn_slope};
 use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
-use ftx_drape::run::{DrapeBody, DrapeOptions, DrapeState, restart_from_cache};
+use ftx_drape::run::{
+    DrapeBody, DrapeOptions, DrapeState, restart_from_cache, restart_refined_from_cache,
+};
 use ftx_drape::start::{edge_strain, face_edges};
 use ftx_drape::{ContactParams, GarmentMesh, material};
 use ftx_pattern::Pattern;
@@ -368,6 +372,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut max_cloth_turn_deg = None;
     let mut substeps = None;
     let mut newton_tol = None;
+    let mut refine_vertex = None;
+    let mut refine_levels = None;
     let mut membrane = None;
     let mut bending = None;
     let mut flags = flags.iter();
@@ -380,6 +386,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .ok_or_else(|| format!("expected a number after {flag}"))
         };
         match flag {
+            "--refine-vertex" if refine_vertex.is_none() => {
+                refine_vertex = Some(
+                    flags
+                        .next()
+                        .and_then(|s| s.to_str()?.parse::<usize>().ok())
+                        .ok_or("expected a zero-based garment vertex")?,
+                );
+            }
+            "--refine-levels" if refine_levels.is_none() => {
+                refine_levels = Some(
+                    flags
+                        .next()
+                        .and_then(|s| s.to_str()?.parse::<usize>().ok())
+                        .filter(|n| (1..=2).contains(n))
+                        .ok_or("expected one or two refinement levels")?,
+                );
+            }
             "--split-next" if !split => split = true,
             "--slow-bend" if schedule == Bend::Linear => schedule = Bend::Eased,
             "--substeps" if substeps.is_none() => {
@@ -401,9 +424,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => return Err(format!("unknown or repeated option {flag}").into()),
         }
     }
+    if refine_levels.is_some() && refine_vertex.is_none() {
+        return Err("--refine-levels requires --refine-vertex".into());
+    }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--substeps N] [--newton-tol-m-s V] [--max-cloth-turn-deg D] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--substeps N] [--newton-tol-m-s V] [--max-cloth-turn-deg D] [--refine-vertex V [--refine-levels 1|2]] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
                 .into(),
         );
     }
@@ -509,7 +535,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     let map = serde_json::from_slice(&read("mesh_map.json")?)?;
     let recording = read("fold.pc2")?;
     let cache = PointCache::read(&recording)?;
-    let mut scene = restart_from_cache(&pattern, &body, &opts, &cache, &map)?;
+    let (coarse, refined) = if let Some(v) = refine_vertex {
+        let (original, fine, patch) = restart_refined_from_cache(
+            &pattern,
+            &body,
+            &opts,
+            &cache,
+            &map,
+            v,
+            refine_levels.unwrap_or(1),
+        )?;
+        (original, Some((fine, patch)))
+    } else {
+        (
+            restart_from_cache(&pattern, &body, &opts, &cache, &map)?,
+            None,
+        )
+    };
+    let scene = &coarse;
     let mass = scene.solver.model.mass.iter().sum::<f64>();
     if (mass - report["mass_kg"].as_f64().ok_or("missing mass")?).abs() > 1e-10
         || report["cloth_offset_mm"] != scene.target_thickness * 1000.
@@ -543,10 +586,41 @@ fn main() -> Result<(), Box<dyn Error>> {
         arm_deg,
         schedule.steps(),
     ))?);
-    let source = motion_source(source, &opts)?;
+    let original_source = motion_source(source, &opts)?;
+    let (mut scene, patch, source) = if let Some((fine, patch)) = refined {
+        let source = sha256_hex(&serde_json::to_vec(&(
+            &original_source,
+            &patch,
+            &fine.mesh.faces,
+        ))?);
+        (fine, Some((coarse.weld, patch)), source)
+    } else {
+        (coarse, None, original_source.clone())
+    };
+    let standing = scene.positions();
     let mut start = 0;
     let mut quiet = 0;
-    if let Some(saved) = checkpoint {
+    let mut transferred = false;
+    if let Some(mut saved) = checkpoint {
+        if let Some((weld, patch)) = &patch
+            && saved.source == original_source
+        {
+            let lift = |field: &[Vec3]| -> Result<Vec<Vec3>, Box<dyn Error>> {
+                if field.len() != weld.iter().max().unwrap() + 1 {
+                    return Err("wrong coarse welded field size".into());
+                }
+                let expanded: Vec<_> = weld.iter().map(|&w| field[w]).collect();
+                let mut lifted = vec![Vec3::ZERO; scene.solver.x.len()];
+                for (&w, p) in scene.weld.iter().zip(patch.transfer(&expanded)?) {
+                    lifted[w] = p;
+                }
+                Ok(lifted)
+            };
+            saved.x = lift(&saved.x)?;
+            saved.v = lift(&saved.v)?;
+            saved.source = source.clone();
+            transferred = true;
+        }
         if saved.source != source
             || saved.x.len() != scene.solver.x.len()
             || saved.v.len() != scene.solver.v.len()
@@ -558,7 +632,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         start = saved
             .tick(last, schedule)
             .ok_or("expected an earlier unfinished step with a consistent quiet count; extra rest requires a completed hold and at most 48 more steps")?;
-        quiet = saved.quiet_at(previous, resolution, max_cloth_turn_deg);
+        if !transferred {
+            quiet = saved.quiet_at(previous, resolution, max_cloth_turn_deg);
+        }
         let fraction = schedule.fraction(start);
         full.vertices = moving_body(&original.vertices, fraction);
         let contact = scene.solver.contact.as_mut().ok_or("missing collider")?;
@@ -658,6 +734,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut gating = Vec::new();
+    if patch.is_some() {
+        gating.push("local mesh sensitivity trial");
+    }
     if tick < schedule.steps() * PARTS {
         gating.push("partial pose");
     } else if quiet < 3 {
@@ -692,6 +771,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         "scope": "Prescribed chart legs and fixed arm pose. Rayleigh overrides are uncalibrated. No chair, floor, fit or static equilibrium claim.",
     });
     let mechanics = motion_mechanics(&opts);
+    if let Some((_, patch)) = patch {
+        result["local_refinement"] = json!({
+            "patch": patch, "from_coarse_checkpoint": transferred,
+            "mass_kg": scene.solver.model.mass.iter().sum::<f64>(),
+            "standing_mass_kg": mass, "mesh": ftx_drape::animation::pattern_mesh_map(mesh),
+        });
+    }
     if !mechanics.is_null() {
         result["motion_mechanics"] = mechanics;
     }
