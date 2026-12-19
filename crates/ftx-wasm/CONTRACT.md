@@ -499,8 +499,13 @@ The workbench offers a separate standing study on a checked Garden sundress or i
 It passes the current round and selected body to this same configured fold, leaving the custom
 controls intact. The 24 mm mesh, 1 mm self-contact, full hands, synthetic 0.05 compression
 factor, principal model, construction multipliers and repelling start are study choices.
-The resulting settings and report are downloadable. A comparison ZIP supplies flat evidence
-only. The worksheet includes a fold only for its matching checked cut. Neither settling nor a
+The resulting settings and report are downloadable. Both the ordinary fold controls and
+the fixed study can run a compatible saved reference. The worker retains only its pattern
+for folding, reuses the current measurements and fit contract after byte equality checks,
+and requires matching flat-check body, garment, pieces and seams. The two results keep
+separate reports, downloads and gates. The viewer can compare another height when no waist
+reading is shared. The worksheet includes a fold only for its matching checked cut and
+keeps the original waist plane. Neither settling nor a
 matching shape establishes physical fit.
 
 Set `step_s`, `sew_steps`, `drape_steps` and `newton_tol_m_s`

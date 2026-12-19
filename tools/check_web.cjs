@@ -765,6 +765,10 @@ async function directAlterations(browser, origin) {
       await drafted.click("#compareDrapes");
       const viewer=drafted.frameLocator("#foldView");
       await viewer.locator("#comparison").waitFor();
+      assert.match(await drafted.textContent("#pairViewHint"),/No shared waist reading/);
+      const changes=await viewer.locator("#comparison td").allTextContents();
+      assert.equal(changes.at(-2),"—","the open front has no centreline reading");
+      assert.ok(Number.isFinite(Number(changes.at(-1))),"the back has a comparable gap inside the jacket");
       await viewer.locator("#showReference").check();
       const both=await worksheet(drafted,"both-folds");
       assert.equal(await both.locator("#predictedFold").count(),1);

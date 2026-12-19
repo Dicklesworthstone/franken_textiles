@@ -582,16 +582,22 @@ mesh vertices. Record zero for contact with the base and leave hidden edges blan
 missing body reference or below-base prediction supplies no measurement target. Treat gated or
 unsettled predictions as provisional.
 
-For a Garden sundress pair, use **Compare both cuts in workbench** from the fitting room,
-or open the second ZIP and select the original under **Compare with a saved cut**. After
-loading the local model, choose **Drape reference cut** and **Drape current cut** in either
-order. Both use the same study settings. The original stays separate from the editable
-cut. For tape fitting, include age when redrafting.
+To fold two saved patterns, open the revised ZIP and select the original under
+**Compare with a saved cut**. Both cuts need drape placements, the same garment pieces
+and seams, identical measurements and fit targets, and the same flat-check body. Load
+the local body model, choose the fold settings once and run **Fold reference cut** and
+**Fold current cut** in either order. Only the current cut is editable.
 
-The workbench keeps both sets of downloads for the active Garden pair. Save them before
+For the fixed Garden sundress study, **Compare both cuts in workbench** opens the pair
+from the fitting room. Choose **Drape reference cut** and **Drape current cut** to use
+the study settings. For tape fitting, include age when redrafting.
+
+The workbench keeps both sets of downloads for the active pair. Save them before
 editing inputs, forgetting a cut or leaving the page. Reference filenames start with
 `reference-`. With matching fold settings and body, choose **Compare cuts in 3D**.
-The viewer opens the current cut at the fitted waist and loads the reference locally.
+The viewer starts at the fitted waist when the cuts share a reading there. Otherwise
+it starts midway up the current garment. This exploratory section leaves the worksheet
+unchanged. A dash means the centreline reading is unavailable.
 Use **Show reference garment in 3D** to switch without moving the camera. The change is
 current minus reference in either solve order. **Return to last drape** reopens the
 individual recording that finished last. Earlier viewers let you switch between
