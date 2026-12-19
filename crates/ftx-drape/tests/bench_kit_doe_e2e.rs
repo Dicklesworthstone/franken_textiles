@@ -359,6 +359,7 @@ fn synthesize_observations(a: &Archetype) -> (BenchKitRequest, BenchObservations
                 },
             ],
             max_check_rel_residual: 0.05,
+            max_check_abs_width: None,
         },
         allow_estimate_output: false,
         synthetic_lab_only: true,

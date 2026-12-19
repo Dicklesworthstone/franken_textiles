@@ -441,6 +441,9 @@ pub struct MembraneStripObservations {
     pub strips: Vec<WeightedStripRecord>,
     /// Maximum tolerated relative CHECK residual on predicted strip load.
     pub max_check_rel_residual: f64,
+    /// Optional absolute width budget in `length_unit`, covering every CHECK load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_check_abs_width: Option<f64>,
 }
 
 /// Complete bench characterization observation payload consumed by `ftx materials bench-ingest`.
@@ -580,6 +583,38 @@ pub struct PeirceBendingDiagnostics {
     pub check_peak_rel_overhang: f64,
 }
 
+/// One independent transverse measurement at the observed axial extension.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StripWidthResidual {
+    /// Cut ID from the observation file.
+    pub id: String,
+    /// One-based load position on this cut.
+    pub station: usize,
+    /// Applied force in newtons.
+    pub load_n: f64,
+    /// Mid-gauge width in the report's length unit.
+    pub observed: f64,
+    /// Uniaxial prediction in the same unit.
+    pub predicted: f64,
+    /// Prediction minus observation.
+    pub error: f64,
+}
+
+/// CHECK widths are never used to identify the transverse response.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StripWidthCheck {
+    /// Original length unit for all widths, errors and the optional budget.
+    pub length_unit: String,
+    /// Absent for a diagnostic comparison without a declared threshold.
+    pub max_abs_error: Option<f64>,
+    /// Root mean square of the independent errors.
+    pub rms_error: f64,
+    /// Largest absolute error.
+    pub peak_abs_error: f64,
+    /// Only supplied CHECK measurements, in input order.
+    pub readings: Vec<StripWidthResidual>,
+}
+
 /// Membrane strip compliance reduction + Cramér–Rao lower bounds + held-out CHECK residuals.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MembraneStripDiagnostics {
@@ -605,6 +640,9 @@ pub struct MembraneStripDiagnostics {
     pub check_rms_rel_force: f64,
     /// Held-out CHECK peak relative force residual.
     pub check_peak_rel_force: f64,
+    /// Absent if the test only checked forces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_check: Option<StripWidthCheck>,
 }
 
 /// Complete structured diagnostic log emitted by `bench-ingest`.
@@ -1160,6 +1198,7 @@ pub fn generate_bench_kit(req: &BenchKitRequest) -> Result<BenchKitWorksheet, Re
             length_sigma: 0.2,
             strips: Vec::new(),
             max_check_rel_residual: 0.15,
+            max_check_abs_width: None,
         },
         allow_estimate_output: false,
         synthetic_lab_only: false,
@@ -1330,6 +1369,132 @@ fn angle_bucket(deg: f64) -> Option<u8> {
     } else {
         None
     }
+}
+
+// The cut map encodes the test, orientation and independent role in these IDs.
+// Preserve arbitrary lab IDs and their case-sensitive uniqueness.
+fn cut_key(id: &str, test: char, angle: f64, role: Partition) -> Result<String, Refusal> {
+    let id = id.trim();
+    if !id.is_ascii() || !(6..=9).contains(&id.len()) {
+        return Ok(id.to_owned());
+    }
+    let code = id.to_ascii_uppercase();
+    if let Some((label, part @ ("FIT" | "CHECK"))) = code.split_once('_')
+        && label.starts_with(['B', 'S'])
+        && matches!(&label[1..], "0" | "45" | "90")
+    {
+        if !label.starts_with(test)
+            || label[1..].parse::<f64>() != Ok(angle)
+            || (part == "FIT") != (role == Partition::Fit)
+        {
+            return Err(invalid(format!(
+                "keep the test, direction and FIT or CHECK role printed on {id}"
+            )));
+        }
+        return Ok(code);
+    }
+    Ok(id.to_owned())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StripPhoto {
+    id: String,
+    strip: String,
+    direction: f64,
+    role: Partition,
+    unit: String,
+    free_gauge: f64,
+    free_width: f64,
+    load_n: f64,
+    provenance: String,
+    image_sha256: String,
+    gauge_mm: f64,
+    gauge_sigma_mm: f64,
+    width_mm: Option<f64>,
+    width_sigma_mm: Option<f64>,
+}
+
+fn check_strip_photos(input: &BenchObservations) -> Result<(), Refusal> {
+    let Some(raw) = input.conditioning.notes.get("strip_photo_stations") else {
+        return Ok(());
+    };
+    let series = &input.membrane_strips;
+    if series.evidence != Evidence::Estimate || !input.allow_estimate_output {
+        return Err(invalid(
+            "strip_photo_stations require estimated strip evidence and allow_estimate_output=true",
+        ));
+    }
+    let photos: Vec<StripPhoto> = serde_json::from_str(raw)
+        .map_err(|e| invalid(format!("invalid strip_photo_stations: {e}")))?;
+    if !(1..=4096).contains(&photos.len()) {
+        return Err(invalid("expected 1–4096 strip_photo_stations"));
+    }
+    let mut cuts = BTreeMap::new();
+    for cut in &series.strips {
+        let name = cut.id.to_lowercase().replace([' ', '-'], "_");
+        cuts.entry(name)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(cut));
+    }
+    let mut images = BTreeSet::new();
+    let mut stations = BTreeSet::new();
+    let mm = if series.length_unit == "m" {
+        1000.0
+    } else {
+        1.0
+    };
+    for p in &photos {
+        let Some(&Some(cut)) = cuts.get(&p.strip) else {
+            return Err(invalid("missing or ambiguous strip photo cut"));
+        };
+        let mut matches = cut.stations.iter().filter(|s| s.load_n == p.load_n);
+        let station = matches
+            .next()
+            .ok_or_else(|| invalid("missing strip photo load"))?;
+        if matches.next().is_some()
+            || !stations.insert((&cut.id, p.load_n.to_bits()))
+            || !images.insert(&p.image_sha256)
+        {
+            return Err(invalid(
+                "repeated strip image or ambiguous photo load station",
+            ));
+        }
+        // Match the recorder's exact tenth-mm subtraction without rounding a
+        // finer source gauge. Inputs in this note must reproduce the saved row.
+        let loaded = p.gauge_mm * 10.0;
+        let free = cut.gauge * (mm * 10.0);
+        let ticks = |n: f64| n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0;
+        let extension = if ticks(loaded) && ticks(free) {
+            (loaded - free) / (mm * 10.0)
+        } else {
+            (p.gauge_mm - cut.gauge * mm) / mm
+        };
+        if p.provenance != "PHOTO_ESTIMATED"
+            || p.image_sha256.len() != 64
+            || !p
+                .image_sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || p.id != cut.id
+            || p.unit != series.length_unit
+            || p.direction != cut.orientation_deg
+            || p.role != cut.partition
+            || p.free_gauge != cut.gauge
+            || p.free_width != cut.width
+            || p.gauge_sigma_mm <= 0.0
+            || p.width_mm.is_some() != p.width_sigma_mm.is_some()
+            || p.width_sigma_mm.is_some_and(|s| s <= 0.0)
+            || station.extension != extension
+            || station.mid_width_after != p.width_mm.map(|w| w / mm)
+        {
+            return Err(invalid(format!(
+                "strip photo disagrees with {} at {} N or lacks valid evidence",
+                cut.id, p.load_n
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Validate and reduce raw bench observations (`ftx-bench-observations/1`) into a source-bearing
@@ -1659,7 +1824,8 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     let mut fit_45 = Vec::new();
     let mut check_samples = Vec::new();
     for s in &input.bending.samples {
-        if !non_empty(&s.id) || !bend_ids.insert(s.id.trim()) {
+        if !non_empty(&s.id) || !bend_ids.insert(cut_key(&s.id, 'B', s.direction_deg, s.partition)?)
+        {
             return Err(invalid(format!(
                 "bending sample '{}' has empty or duplicate ID",
                 s.id
@@ -1859,6 +2025,12 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
         ));
     }
 
+    let width_limit = input.membrane_strips.max_check_abs_width;
+    if width_limit.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+        return Err(out_of_range(
+            "max_check_abs_width must be finite and positive",
+        ));
+    }
     let sigma_f = input.membrane_strips.force_sigma_n;
     let sigma_l_m = input.membrane_strips.length_sigma * strip_scale_to_m;
     let mut strip_ids = BTreeSet::new();
@@ -1871,7 +2043,14 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     let mut check_pts = Vec::new();
 
     for strip in &input.membrane_strips.strips {
-        if !non_empty(&strip.id) || !strip_ids.insert(strip.id.trim()) {
+        if !non_empty(&strip.id)
+            || !strip_ids.insert(cut_key(
+                &strip.id,
+                'S',
+                strip.orientation_deg,
+                strip.partition,
+            )?)
+        {
             return Err(invalid(format!(
                 "membrane strip '{}' has empty or duplicate ID",
                 strip.id
@@ -1897,7 +2076,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
                 strip.id
             )));
         }
-        for st in &strip.stations {
+        for (index, st) in strip.stations.iter().enumerate() {
             let ext_m = st.extension * strip_scale_to_m;
             if !st.load_n.is_finite() || st.load_n <= 0.0 || !ext_m.is_finite() || ext_m <= 0.0 {
                 return Err(out_of_range(format!(
@@ -1941,11 +2120,12 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
                         }
                     }
                 }
-                Partition::Check => check_pts.push((bucket, eps, w_m, st.load_n)),
+                Partition::Check => check_pts.push((bucket, eps, w_m, strip, index, st)),
             }
         }
     }
 
+    check_strip_photos(input)?;
     if fit_0_pts.is_empty() || fit_90_pts.is_empty() || fit_45_pts.is_empty() {
         return Err(invalid(
             "membrane_strips FIT protocol is rank-deficient: 0 deg (warp), 90 deg (weft), AND 45 deg (bias) FIT strips are ALL required so shear_stiffness is identifiable (run bench-kit --check-design before cutting)",
@@ -2031,20 +2211,75 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
             + (dg_dnu * crlb_nu12).powi(2),
     );
 
-    // Held-out CHECK verification on membrane strips.
-    let mem_check_rel: Vec<f64> = check_pts
+    // Predict force and width independently at each observed CHECK extension.
+    // At 45°, axial minus transverse compliance is 1/(2G) (spec 06).
+    let mut mem_check_rel = Vec::with_capacity(check_pts.len());
+    let mut widths = Vec::new();
+    for &(bucket, eps, w_m, strip, index, station) in &check_pts {
+        let (modulus, nu) = match bucket {
+            0 => (e1, nu12),
+            90 => (e2, nu12 * e2 / e1),
+            45 => (e45, e45 / (2.0 * g12) - 1.0),
+            _ => unreachable!(),
+        };
+        let load_pred = modulus * w_m * eps;
+        mem_check_rel.push(((load_pred - station.load_n) / station.load_n).abs());
+        let Some(observed) = station.mid_width_after else {
+            if width_limit.is_some() {
+                return Err(invalid(format!(
+                    "max_check_abs_width requires mid_width_after on every CHECK load, missing {} station {}",
+                    strip.id,
+                    index + 1
+                )));
+            }
+            continue;
+        };
+        let predicted = strip.width * (1.0 - nu * eps);
+        if !predicted.is_finite() || predicted <= 0.0 {
+            return Err(out_of_range(format!(
+                "nonphysical CHECK width on {}",
+                strip.id
+            )));
+        }
+        widths.push(StripWidthResidual {
+            id: strip.id.clone(),
+            station: index + 1,
+            load_n: station.load_n,
+            observed,
+            predicted,
+            error: predicted - observed,
+        });
+    }
+    let width_check = if let Some(worst) = widths
         .iter()
-        .map(|&(bucket, eps, w_m, load_obs)| {
-            let e_pred = match bucket {
-                0 => e1,
-                90 => e2,
-                45 => e45,
-                _ => unreachable!(),
-            };
-            let load_pred = e_pred * w_m * eps;
-            ((load_pred - load_obs) / load_obs).abs()
+        .max_by(|a, b| a.error.abs().total_cmp(&b.error.abs()))
+    {
+        let unit = &input.membrane_strips.length_unit;
+        let peak = worst.error.abs();
+        if let Some(limit) = width_limit
+            && peak > limit
+        {
+            return Err(invalid(format!(
+                "CHECK width on {} station {} ({} N): predicted {} {unit}, observed {} {unit}, absolute error {peak} {unit} exceeds max_check_abs_width={limit} {unit}",
+                worst.id, worst.station, worst.load_n, worst.predicted, worst.observed
+            )));
+        }
+        let rms_error = if peak == 0.0 {
+            0.0
+        } else {
+            let sum = widths.iter().map(|r| (r.error / peak).powi(2)).sum::<f64>();
+            peak * det::sqrt(sum / widths.len() as f64)
+        };
+        Some(StripWidthCheck {
+            length_unit: unit.clone(),
+            max_abs_error: width_limit,
+            rms_error,
+            peak_abs_error: peak,
+            readings: widths,
         })
-        .collect();
+    } else {
+        None
+    };
     let mem_check_peak = mem_check_rel.iter().copied().fold(0.0_f64, f64::max);
     let mem_check_rms =
         det::sqrt(mem_check_rel.iter().map(|&r| r * r).sum::<f64>() / mem_check_rel.len() as f64);
@@ -2073,6 +2308,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
         check_stations: check_pts.len(),
         check_rms_rel_force: mem_check_rms,
         check_peak_rel_force: mem_check_peak,
+        width_check,
     };
 
     // 7. Assemble ordinary source-bearing Material + frozen Selection.
@@ -2349,6 +2585,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     // Published observations can inform mechanics, but do not attest to a measured coupon.
     let real_specimen_qualified = !input.synthetic_lab_only
         && !allow_estimates
+        && (diagnostics.membrane.width_check.is_none() || width_limit.is_some())
         && material
             .properties
             .values()
@@ -2753,6 +2990,7 @@ mod tests {
                     },
                 ],
                 max_check_rel_residual: 0.05,
+                max_check_abs_width: None,
             },
             allow_estimate_output: false,
             synthetic_lab_only: true,
