@@ -763,12 +763,14 @@ async function directAlterations(browser, origin) {
       await drafted.locator("#foldSettingsStatus").filter({hasText:expected}).waitFor();
     };
     await restore({...defaults,arm_pose:{left_abduction_deg:33,right_abduction_deg:40},
-      skinning:"dqs",legs:"seated",leg_fraction:0.4,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
+      skinning:"dqs",legs:"seated",leg_fraction:0.4,hip_abduction_deg:6,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
     assert.equal(await drafted.inputValue("#drapeArmRight"),"40");
     assert.ok(await drafted.isDisabled("#bodyArmDeg"));
     assert.equal(await drafted.inputValue("#drapeSkinning"),"dqs");
     await restore({...defaults,mesh:{cvt_iterations:100}},/cvt_iterations/);
     assert.equal(await drafted.inputValue("#drapeLegFraction"),"0.4");
+    await restore({...defaults,hip_abduction_deg:"6"},/incomplete/);
+    assert.equal(await drafted.inputValue("#drapeHipDeg"),"6");
     await restore({...defaults,bodyFitConsent:true},/Unsupported fold setting/);
     assert.equal(await drafted.isChecked("#bodyFitConsent"),false);
     await restore(customSettings,/Loaded/);
@@ -776,6 +778,7 @@ async function directAlterations(browser, origin) {
     assert.ok(await drafted.isEnabled("#bodyArmDeg") && await drafted.isDisabled("#timeMaxTrials"));
     assert.equal(await drafted.inputValue("#drapeSkinning"),"lbs");
     assert.equal(await drafted.inputValue("#drapeLegs"),"standing");
+    assert.equal(await drafted.inputValue("#drapeHipDeg"),"0");
     assert.ok(await drafted.isDisabled("#foldReference") && longZip.equals(await savedZip(drafted)));
     console.log("PASS fold settings restore editable controls before body selection and refuse partial or unrelated changes");
     if (model) {

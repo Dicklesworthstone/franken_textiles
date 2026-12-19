@@ -2613,10 +2613,11 @@ function workbenchStudyBundle(value) {
         throw Error("Supplemental accepted-fit replay requires original primary measurements and a valid arm angle.");
       }
       if (own(request, "measurementAcceptedPose")) {
-        const pose = object(request.measurementAcceptedPose, ["arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"], [], "Supplemental accepted-fit pose");
+        const pose = object(request.measurementAcceptedPose, ["arm_pose", "legs", "leg_fraction", "hip_abduction_deg", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"], [], "Supplemental accepted-fit pose");
         if (!Object.keys(pose).length
           || (own(pose, "legs") && !["standing", "seated", "squat"].includes(pose.legs))
           || (own(pose, "leg_fraction") && (!Number.isFinite(pose.leg_fraction) || pose.leg_fraction < 0 || pose.leg_fraction > 1))
+          || (own(pose, "hip_abduction_deg") && (!Number.isFinite(pose.hip_abduction_deg) || Math.abs(pose.hip_abduction_deg) > 180))
           || (own(pose, "skinning") && !["lbs", "dqs"].includes(pose.skinning))
           || (own(pose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(pose.hand_collider))
           || (own(pose, "foot_collider") && !["convex", "ankle"].includes(pose.foot_collider))
@@ -2630,12 +2631,13 @@ function workbenchStudyBundle(value) {
       throw Error("Supplemental accepted-fit pose metadata requires an accepted body-fit source.");
     }
     if (own(request, "measurementPose")) {
-      const pose = object(request.measurementPose, ["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"],
+      const pose = object(request.measurementPose, ["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "hip_abduction_deg", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"],
         ["arm_abduction_deg", "legs", "leg_fraction"], "Supplemental preview pose");
       if (!own(request, "measurementPrimary") || own(request, "measurementAcceptedFit")
         || !Number.isFinite(pose.arm_abduction_deg) || pose.arm_abduction_deg < 0 || pose.arm_abduction_deg > 180
         || !["standing", "seated", "squat"].includes(pose.legs) || !Number.isFinite(pose.leg_fraction)
         || pose.leg_fraction < 0 || pose.leg_fraction > 1
+        || (own(pose, "hip_abduction_deg") && (!Number.isFinite(pose.hip_abduction_deg) || Math.abs(pose.hip_abduction_deg) > 180))
         || (own(pose, "skinning") && !["lbs", "dqs"].includes(pose.skinning))
         || (own(pose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(pose.hand_collider))
         || (own(pose, "foot_collider") && !["convex", "ankle"].includes(pose.foot_collider))

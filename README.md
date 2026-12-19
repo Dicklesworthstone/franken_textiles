@@ -617,6 +617,13 @@ pattern, measurements, fit contract, material, model and any accepted fit or NeD
 weights. Settings alone contain none of those sources. The fixed Garden study has its
 own buttons above the custom controls.
 
+For trousers, try **Hip angle per leg** in Pattern or Materials. Enter 6 to turn
+each thigh outward by 6° or use a negative angle to draw the legs together. The
+angle applies in full at every leg fraction. Return to standing with fraction 1
+and angle 0 for waist and hem readings referenced to the standing body.
+Materials saves the settings for both neutral and posed folds. A change in pose
+can change the drape even when the flat cut stays the same.
+
 **Find a pattern edge.** Tap the cloth in a new fold viewer to pause it, or choose
 an edge by name below the picture. The orange line follows that physical edge on the
 garment and on its flat panel. The dot marks where you tapped. The viewer measures

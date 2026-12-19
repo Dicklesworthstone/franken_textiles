@@ -495,6 +495,13 @@ zero hip abduction, and no additional settling. Optional `spacing_mm` sets the b
 stiffness relative to tension (greater than 0, at most 1, default 1). The shared material
 restrictions and adaptive mesh refinement bounds still apply.
 
+Pattern and Materials pass a nonzero symmetric hip angle to the configured solver
+for tape-fitted and accepted shapes. Positive values spread the legs. The angle is
+independent of the leg fraction. Both workbenches omit zero and export a settings
+file even for ordinary folds. The Materials preview and accepted study sources
+carry the same initial angle through supplemental measurement fusion and replay.
+Separate body requests keep their own pose. The fitted measurements are unchanged.
+
 The workbench offers a separate standing study on a checked Garden sundress or its redraft.
 It passes the current round and selected body to this same configured fold, leaving the custom
 controls intact. The 24 mm mesh, 1 mm self-contact, full hands, synthetic 0.05 compression

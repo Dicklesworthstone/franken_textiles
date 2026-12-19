@@ -998,6 +998,8 @@ studies below use their separately selected body source. Independent angles repl
 on the wearer's left and right. Select the preview or accepted body source below to use these initial angles in a study.</p>
 <label>Leg posture <select id="drapeLegs"><option value="standing">Standing</option><option value="seated">Seated</option><option value="squat">Squat</option></select></label>
 <label>Leg fraction (0–1) <input id="drapeLegFraction" type="number" min="0" max="1" step="0.05" value="1"></label>
+<label>Hip angle per leg (°) <input id="drapeHipDeg" type="number" min="-180" max="180" step="any" value="0"></label>
+<p class="note">Positive spreads the legs. Negative draws them together. The angle applies in full at any leg fraction.</p>
 <label>Skinning <select id="drapeSkinning"><option value="lbs">LBS (Anny default)</option><option value="dqs">DQS (dual-quaternion)</option></select></label>
 <label>Hand collider <select id="drapeHands"><option value="convex">Convex hand hulls (default)</option><option value="wrist">Wrist cap (legacy)</option><option value="palm">Palm (wrist + metacarpals)</option><option value="knuckle">Knuckle (+ first finger bone)</option><option value="full">Full hand (whole hand)</option></select></label>
 <label>Foot collider <select id="drapeFeet"><option value="convex">Convex foot hulls (default)</option><option value="ankle">Ankle cap (legacy)</option></select></label>
@@ -3222,7 +3224,8 @@ every case must explicitly enable <code>options.self_contact</code>. Download th
 The selected <strong>Body source for body-dependent studies</strong> governs every study. Measurement mode fits
 section-3 measurements at 35°. Accepted-shape mode uses the original report and ordinary arm angle above,
 with explicit wearer association and optional current measurements. It needs no separately authored request file.
-Separate-request mode instead owns its measurements, optional <code>accepted_body_fit</code> report and
+Separate-request mode instead owns its measurements, optional <code>accepted_body_fit</code> report,
+optional <code>hip_abduction_deg</code> (−180° to 180° per leg, default 0°),
 <code>arm_abduction_deg</code> (0–180°, default 35°), <code>legs</code> (<code>standing</code>, <code>seated</code>, <code>squat</code>),
 <code>leg_fraction</code> (0–1, default 1), optional <code>skinning</code> (<code>lbs</code> default, or <code>dqs</code>), optional <code>hand_collider</code> (<code>wrist</code> default for scenario body requests, <code>convex</code>, <code>palm</code>, <code>knuckle</code>, or <code>full</code>), optional <code>foot_collider</code> (<code>ankle</code> default for scenario body requests, or <code>convex</code>), optional <code>hand_pose</code> (<code>open</code> default, or <code>tucked</code>) and optional <code>thumb_pose</code> (<code>{"left_rotation_vector_rad":[x,y,z],"right_rotation_vector_rad":[x,y,z]}</code>, radians with magnitude ≤ π); section-3 report, pose and measurement edits do not alter that request.
 Accepted shapes must match the exact model and are never refitted; optional tapes report residuals only.

@@ -322,8 +322,8 @@ function bodyDependentStudies(id) {
   const mode = studyBodyMode();
   const used = id === "body" || (id === "scenarioBody" && mode === "request") ||
     (id === "measurements" && ["measurements", "accepted", "preview"].includes(mode)) ||
-    (["bodyArmDeg", "drapeIndependentArms", "drapeArmLeft", "drapeArmRight", "drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose"].includes(id) && mode === "preview") ||
-    (["bodyFitFile", "bodyFitConsent", "bodyArmDeg", "drapeIndependentArms", "drapeArmLeft", "drapeArmRight", "drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose"].includes(id) && mode === "accepted");
+    (["bodyArmDeg", "drapeIndependentArms", "drapeArmLeft", "drapeArmRight", "drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose"].includes(id) && ["preview", "accepted"].includes(mode)) ||
+    (["bodyFitFile", "bodyFitConsent"].includes(id) && mode === "accepted");
   return used ? ["scenario", ...(studyUsesBody() || (id === "body" && savedStudy?.request.onBody) ? ["study"] : [])] : [];
 }
 function guidedSourceStudies(id) {
@@ -7161,6 +7161,7 @@ function show(op, msg, request) {
       ["stripAcquisition", "stripExperiment", "stripFit"].includes(op) ? stripResult(s.comparison, op, r) :
       op === "fold" ? { settled: r.settled, flags: r.flags, material: r.material?.basis,
         legs: r.body?.legs || "standing", leg_fraction: r.body?.leg_fraction ?? 1,
+        ...(r.body?.hip_abduction_deg ? { hip_abduction_deg: r.body.hip_abduction_deg } : {}),
         ...(r.body?.skinning ? { skinning: r.body.skinning } : {}),
         ...(r.hand_collider ? { hand_collider: r.hand_collider } : {}),
         ...(r.foot_collider ? { foot_collider: r.foot_collider } : {}),
@@ -8415,6 +8416,13 @@ function setThumbPose(value) {
   const tp = checkedThumbPose(value);
   $("drapeThumbPose").value = tp !== undefined ? JSON.stringify(tp) : "";
 }
+function drapeHipAngle() {
+  const value = $("drapeHipDeg").value.trim();
+  const angle = Number(value);
+  if (!value || !Number.isFinite(angle) || Math.abs(angle) > 180)
+    throw Error("Supply a hip angle per leg from −180 to 180 degrees.");
+  return angle;
+}
 function drapeArmAngle() {
   const angle = $("bodyArmDeg").value.trim();
   if (!angle || !Number.isFinite(Number(angle)) || Number(angle) < 0 || Number(angle) > 180) {
@@ -8446,6 +8454,7 @@ async function measurementInput(msg) {
 }
 function section3Pose() {
   const angle = drapeArmAngle();
+  const hip = drapeHipAngle();
   const fraction = $("drapeLegFraction").value.trim(), skinning = $("drapeSkinning").value;
   const handCollider = $("drapeHands").value;
   const footCollider = $("drapeFeet")?.value ?? "convex";
@@ -8457,6 +8466,7 @@ function section3Pose() {
   const thumbPose = drapeThumbPose();
   const armPose = drapeArmPose();
   const pose = { arm_abduction_deg: angle, legs: $("drapeLegs").value, leg_fraction: Number(fraction),
+    ...(hip !== 0 ? { hip_abduction_deg: hip } : {}),
     ...(armPose !== undefined ? { arm_pose: armPose } : {}),
     ...(skinning !== "lbs" ? { skinning } : {}),
     ...(handCollider !== "wrist" ? { hand_collider: handCollider } : {}),
@@ -8487,6 +8497,7 @@ async function studyBodyInput(msg) {
     ...(pose.arm_pose ? { arm_pose: pose.arm_pose } : {}),
     ...(pose.legs !== "standing" ? { legs: pose.legs } : {}),
     ...(pose.leg_fraction !== 1 ? { leg_fraction: pose.leg_fraction } : {}),
+    ...(pose.hip_abduction_deg !== undefined ? { hip_abduction_deg: pose.hip_abduction_deg } : {}),
     ...(pose.skinning ? { skinning: pose.skinning } : {}),
     ...(pose.hand_collider ? { hand_collider: pose.hand_collider } : {}),
     ...(pose.foot_collider ? { foot_collider: pose.foot_collider } : {}),
@@ -10286,6 +10297,8 @@ async function execute(op, studio = null, originalCrossing = "") {
         const armPose = drapeArmPose();
         msg.legs = $("drapeLegs").value;
         msg.legFraction = Number($("drapeLegFraction").value);
+        const hip = drapeHipAngle();
+        if (hip !== 0) msg.hipAbductionDeg = hip;
         msg.skinning = skinning;
         if (handCollider !== "convex") msg.handCollider = handCollider;
         if (footCollider !== "convex") msg.footCollider = footCollider;
@@ -10364,6 +10377,7 @@ async function execute(op, studio = null, originalCrossing = "") {
         ...(msg.nedoWeights ? { nedoWeights: new Blob([msg.nedoWeights]) } : {}),
         drapeSettings: { self_contact_mm: msg.selfContactMm, two_start: msg.twoStart,
           arm_abduction_deg: msg.armDeg, legs: msg.legs, leg_fraction: msg.legFraction, max_settle_steps: msg.maxSettleSteps,
+          ...(msg.hipAbductionDeg !== undefined ? { hip_abduction_deg: msg.hipAbductionDeg } : {}),
           ...(msg.elasticHoldSteps !== undefined ? { elastic_hold_steps: msg.elasticHoldSteps } : {}),
           ...(msg.skinning !== "lbs" ? { skinning: msg.skinning } : {}),
           ...(msg.handCollider !== undefined ? { hand_collider: msg.handCollider } : {}),
@@ -11751,7 +11765,8 @@ for (const id of ["exchangeSource", "exchangeReport"]) {
 }
 for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","fold","heat","vaporSurface","coverage"], fit:["exports","fold","heat","vaporSurface","coverage"],
   body:["bodyCheck","fold","heat","vaporSurface","coverage"], selfContact:["fold","heat","vaporSurface","coverage"], twoStart:["fold","heat","vaporSurface","coverage"], cutOptions:["cut","price"], quotes:["price"], market:["price"],
-  drapeLegs:["fold","heat","vaporSurface","coverage"], drapeLegFraction:["fold","heat","vaporSurface","coverage"], drapeSkinning:["fold","heat","vaporSurface","coverage"], drapeHands:["fold","heat","vaporSurface","coverage"], drapeFeet:["fold","heat","vaporSurface","coverage"], drapeHandPose:["fold","heat","vaporSurface","coverage"], drapeThumbPose:["fold","heat","vaporSurface","coverage"],
+  drapeLegs:["fold","heat","vaporSurface","coverage"], drapeLegFraction:["fold","heat","vaporSurface","coverage"], drapeHipDeg:["fold","heat","vaporSurface","coverage"],
+  drapeSkinning:["fold","heat","vaporSurface","coverage"], drapeHands:["fold","heat","vaporSurface","coverage"], drapeFeet:["fold","heat","vaporSurface","coverage"], drapeHandPose:["fold","heat","vaporSurface","coverage"], drapeThumbPose:["fold","heat","vaporSurface","coverage"],
   drapeNewtonStrategy:["fold","heat","vaporSurface","coverage"], drapeNedoIterations:["fold","heat","vaporSurface","coverage"], drapeNedoWeightsFile:["fold","heat","vaporSurface","coverage","scenario"], drapeIntegrator:["fold","heat","vaporSurface","coverage"], drapeRhoInf:["fold","heat","vaporSurface","coverage"], maxSettleSteps:["fold","heat","vaporSurface","coverage"], elasticHoldSteps:["fold","heat","vaporSurface","coverage"],
   splitTimeSteps:["fold","heat","vaporSurface","coverage"], timeMaxHalvings:["fold","heat","vaporSurface","coverage"], timeMaxTrials:["fold","heat","vaporSurface","coverage"],
   customDrapeSchedule:["fold","heat","vaporSurface","coverage"], drapeStepS:["fold","heat","vaporSurface","coverage"], drapeSewSteps:["fold","heat","vaporSurface","coverage"], drapeDrapeSteps:["fold","heat","vaporSurface","coverage"], drapeNewtonTol:["fold","heat","vaporSurface","coverage"],
@@ -11783,7 +11798,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
     if (id === "fit") { clearImportFit(); $("fitSource").value = "file"; }
     if (id === "measurements") $("supplementalConsent").checked = false;
     if (id === "measurements" || id === "body") $("bodyFitConsent").checked = false;
-    if (["measurements", "fit", "body", "selfContact", "twoStart", "drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeNedoWeightsFile", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps",
+    if (["measurements", "fit", "body", "selfContact", "twoStart", "drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeNedoWeightsFile", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps",
       "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol",
       "staticEquilibrium", "staticTolMm", "staticMaxNewton", ...REALISM_SUFFIXES.map(suffix => "drape" + suffix)].includes(id)) {
       ++roundRead; roundToken = null; window.opener = null; roundFiles.delete(id);
@@ -11795,12 +11810,12 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
       "sewOptions", "sewOptimize", "quotes", "market"].includes(id);
     invalidate([...keys, ...bodyDependentStudies(id), ...guidedKeys], guidedProcessSource || guidedKeys.length > 0 ||
       id === "treatmentRequest" ||
-      (["preview", "accepted"].includes(studyBodyMode()) && ["drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose"].includes(id)) ||
+      (["preview", "accepted"].includes(studyBodyMode()) && ["drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose"].includes(id)) ||
       ["measurements", "fit", "body", "selfContact", "scenarioBody", "heatConditions", "vaporSurfaceConditions"].includes(id));
     return scenarioCasesLoading;
   });
 }
-for (const id of ["drapeLegFraction", "drapeThumbPose", "drapeNedoIterations", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "timeMaxHalvings", "timeMaxTrials", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticTolMm", "staticMaxNewton", ...REALISM_NUM_SUFFIXES.map(suffix => "drape" + suffix)]) {
+for (const id of ["drapeLegFraction", "drapeHipDeg", "drapeThumbPose", "drapeNedoIterations", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "timeMaxHalvings", "timeMaxTrials", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticTolMm", "staticMaxNewton", ...REALISM_NUM_SUFFIXES.map(suffix => "drape" + suffix)]) {
   $(id).addEventListener("input", () => {
     ++roundRead; roundToken = null; window.opener = null;
     invalidate(["fold", "heat", "vaporSurface", "coverage", ...bodyDependentStudies(id)], true);
@@ -12059,6 +12074,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
           ![0, 2].includes(settings.self_contact_mm) || typeof settings.two_start !== "boolean" ||
           !["standing", "seated", "squat"].includes(settings.legs) || !Number.isFinite(settings.leg_fraction) ||
           settings.leg_fraction < 0 || settings.leg_fraction > 1 ||
+          (settings.hip_abduction_deg !== undefined && (!Number.isFinite(settings.hip_abduction_deg) || Math.abs(settings.hip_abduction_deg) > 180)) ||
           (settings.skinning !== undefined && !["lbs", "dqs"].includes(settings.skinning)) ||
           (settings.hand_collider !== undefined && !["convex", "wrist", "palm", "knuckle", "full"].includes(settings.hand_collider)) ||
           (settings.foot_collider !== undefined && !["convex", "ankle"].includes(settings.foot_collider)) ||
@@ -12129,6 +12145,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
       if (settings !== undefined) {
         $("selfContact").checked = settings.self_contact_mm === 2; $("twoStart").checked = settings.two_start;
         $("drapeLegs").value = settings.legs; $("drapeLegFraction").value = String(settings.leg_fraction);
+        $("drapeHipDeg").value = String(settings.hip_abduction_deg ?? 0);
         $("drapeSkinning").value = settings.skinning ?? "lbs";
         $("drapeHands").value = settings.hand_collider ?? "convex";
         if ($("drapeFeet")) $("drapeFeet").value = settings.foot_collider ?? "convex";

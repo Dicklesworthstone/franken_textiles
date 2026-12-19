@@ -708,6 +708,11 @@ onmessage = async (ev) => {
       if (!Number.isSafeInteger(settings.max_settle_steps) || settings.max_settle_steps < 0 || settings.max_settle_steps > 256) {
         throw new Error("Maximum extra settling steps must be a whole number from 0 to 256.");
       }
+      if (msg.hipAbductionDeg !== undefined) {
+        if (!Number.isFinite(msg.hipAbductionDeg) || Math.abs(msg.hipAbductionDeg) > 180)
+          throw Error("Supply a hip angle per leg from −180 to 180 degrees.");
+        if (msg.hipAbductionDeg !== 0) settings.hip_abduction_deg = msg.hipAbductionDeg;
+      }
       if (msg.spacingMm !== undefined) {
         if (!Number.isFinite(msg.spacingMm) || msg.spacingMm < 12 || msg.spacingMm > 24) {
           throw Error("Browser base mesh spacing must be between 12 and 24 mm.");
@@ -1027,7 +1032,7 @@ onmessage = async (ev) => {
       }
       const configured = (!imported && armDeg !== 35) ||
         settings.spacing_mm !== undefined || settings.compression_factor !== undefined ||
-        settings.legs !== "standing" || settings.leg_fraction !== 1 || skinning !== "lbs" ||
+        settings.legs !== "standing" || settings.leg_fraction !== 1 || settings.hip_abduction_deg !== undefined || skinning !== "lbs" ||
         handCollider !== "convex" || footCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
         settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||
         settings.newton_strategy !== undefined || settings.integrator !== undefined ||

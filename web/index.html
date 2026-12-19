@@ -554,6 +554,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         </span>
         <label>Leg posture <select id="drapeLegs"><option value="standing">Standing</option><option value="seated">Seated</option><option value="squat">Squat</option></select></label>
         <label>Leg fraction (0–1) <input id="drapeLegFraction" type="number" min="0" max="1" step="0.05" value="1"></label>
+        <label>Hip angle per leg (°) <input id="drapeHipDeg" type="number" min="-180" max="180" step="any" value="0">
+          <small>Positive spreads the legs. Negative draws them together.</small></label>
         <label>Skinning <select id="drapeSkinning"><option value="lbs">LBS (Anny default)</option><option value="dqs">DQS (dual-quaternion)</option></select></label>
         <label>Hand collider <select id="drapeHands"><option value="convex">Convex hand hulls (default)</option><option value="wrist">Wrist cap (legacy)</option><option value="palm">Palm (wrist + metacarpals)</option><option value="knuckle">Knuckle (+ first finger bone)</option><option value="full">Full hand (whole hand)</option></select></label>
         <label>Foot collider <select id="drapeFeet"><option value="convex">Convex foot hulls (default)</option><option value="ankle">Ankle cap (legacy)</option></select></label>
@@ -622,6 +624,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <p class="mut">Retries a stalled step as smaller steps without extending simulated time. The trial limit covers sewing, draping and settling, separately for each start. Exhausting the limits refuses the run.</p>
       <p class="mut">Arm angle applies to tape-fitted or accepted shapes; the default is 35°.
         Leg fraction moves from standing (0) to the full selected posture (1), keeping the fitted shape and arm angle.
+        The hip angle applies in full at any fraction. Set it to zero for standing waist and hem readings.
         Extra settling continues the sewn garment until its quiet window or the step limit; 0 keeps the fixed schedule.
         History-dependent materials require a fixed-duration run and refuse automatic settling.</p>
       <p class="mut">The optional comparison runs a second full solve at 18 sewing steps versus the
@@ -2018,6 +2021,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     return { left_abduction_deg: value.left_abduction_deg, right_abduction_deg: value.right_abduction_deg };
   }
+  function drapeHipAngle() {
+    const value = $("drapeHipDeg").value.trim();
+    const angle = Number(value);
+    if (!value || !Number.isFinite(angle) || Math.abs(angle) > 180)
+      throw Error("Supply a hip angle per leg from −180 to 180 degrees.");
+    return angle;
+  }
   function drapeArmPose() {
     if (!$("drapeIndependentArms").checked) return undefined;
     const left = $("drapeArmLeft").value.trim(), right = $("drapeArmRight").value.trim();
@@ -2361,7 +2371,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   // A settings file and a checked Materials handoff must both be expressible
   // by the form. Validate the entire recipe before replacing any control.
   function checkFoldSettings(s) {
-    const keys = ["self_contact_mm", "two_start", "arm_abduction_deg", "arm_pose", "legs", "leg_fraction",
+    const keys = ["self_contact_mm", "two_start", "arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "hip_abduction_deg",
       "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose", "max_settle_steps",
       "time_subdivision", "newton_strategy", "integrator", "step_s", "sew_steps", "drape_steps",
       "newton_tol_m_s", "elastic_hold_steps", "static_equilibrium", "bending_model", "compression_model",
@@ -2376,6 +2386,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         !Number.isFinite(s.arm_abduction_deg) || s.arm_abduction_deg < 0 || s.arm_abduction_deg > 180 ||
         !["standing", "seated", "squat"].includes(s.legs) || !Number.isFinite(s.leg_fraction) ||
         s.leg_fraction < 0 || s.leg_fraction > 1 ||
+        (s.hip_abduction_deg !== undefined && (!Number.isFinite(s.hip_abduction_deg) || Math.abs(s.hip_abduction_deg) > 180)) ||
         (s.skinning !== undefined && !["lbs", "dqs"].includes(s.skinning)) ||
         (s.hand_collider !== undefined && !["convex", "wrist", "palm", "knuckle", "full"].includes(s.hand_collider)) ||
         (s.foot_collider !== undefined && !["convex", "ankle"].includes(s.foot_collider)) ||
@@ -2398,6 +2409,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("twoStart").checked = s.two_start;
     $("drapeLegs").value = s.legs;
     $("drapeLegFraction").value = String(s.leg_fraction);
+    $("drapeHipDeg").value = String(s.hip_abduction_deg ?? 0);
     $("drapeSkinning").value = s.skinning ?? "lbs";
     $("drapeHands").value = s.hand_collider ?? "convex";
     $("drapeFeet").value = s.foot_collider ?? "convex";
@@ -3310,6 +3322,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     let nedoWeights;
     try {
+      const hip = drapeHipAngle();
+      if (hip !== 0) drapeSettings.hip_abduction_deg = hip;
       const subdivision = drapeTimeSubdivision();
       if (subdivision !== undefined) drapeSettings.time_subdivision = subdivision;
       const newtonStrategy = drapeNewtonStrategy();
@@ -4105,6 +4119,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (r.body?.legs || r.body?.leg_fraction !== undefined) {
         $("foldSummary").innerHTML += `<br>Leg posture: ${esc(r.body.legs || "standing")}, fraction ${esc(r.body.leg_fraction ?? 1)}`;
       }
+      if (r.body?.hip_abduction_deg) {
+        $("foldSummary").innerHTML += `<br>Hip angle per leg · ${esc(r.body.hip_abduction_deg)}°`;
+      }
       if (r.body?.skinning) {
         $("foldSummary").innerHTML += `<br>Skinning: ${esc(r.body.skinning)}`;
       }
@@ -4431,7 +4448,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       armPoseControls(); cancelMaterialImport(); invalidateFold();
     });
   }
-  for (const id of ["drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
+  for (const id of ["drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
     for (const event of ["input", "change"]) $(id).addEventListener(event,()=>{cancelMaterialImport();invalidateFold();});
   }
   function clearNedoWeights() {
@@ -4675,9 +4692,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!["open", "tucked"].includes(handPose)) {
       showError("Choose open or tucked hand pose."); return;
     }
-    let armPose, thumbPose, timeSubdivision, newtonStrategy, integrator, schedule, elasticHoldSteps, staticEquilibrium, realism;
+    let armPose, hipAbductionDeg, thumbPose, timeSubdivision, newtonStrategy, integrator, schedule, elasticHoldSteps, staticEquilibrium, realism;
     try {
       armPose = drapeArmPose();
+      hipAbductionDeg = drapeHipAngle();
       thumbPose = drapeThumbPose();
       timeSubdivision = drapeTimeSubdivision();
       newtonStrategy = drapeNewtonStrategy();
@@ -4696,6 +4714,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       armDeg: Number(angle), legs: $("drapeLegs").value,
       ...(armPose !== undefined ? { armPose } : {}),
       legFraction: Number($("drapeLegFraction").value), skinning,
+      ...(hipAbductionDeg !== 0 ? { hipAbductionDeg } : {}),
       ...(handCollider !== "convex" ? { handCollider } : {}),
       ...(footCollider !== "convex" ? { footCollider } : {}),
       ...(handPose !== "open" ? { handPose } : {}),

@@ -2296,9 +2296,15 @@ test('material fold reuses the exact accepted shape and pose, with explicit asso
     assert.equal(result.files.find(f=>f.name==='fold-settings.json').text,call[3]);
     assert.equal(result.files.find(f=>f.name==='sim_report.json').text,result.reportText);
     assert.deepEqual(freed.slice(-2),['fold','body']);
+    const spread = await w.send({...input,bodyFit,bodyFitConsent:true,armDeg:35,hipAbductionDeg:6});
+    assert.equal(spread.type,'result',spread.message);
+    assert.equal(JSON.parse(called.at(-1)[3]).hip_abduction_deg,6);
+    assert.equal(called.at(-1)[4],bodyFit??undefined);
+    assert.equal(spread.files.find(f=>f.name==='fold-settings.json').text,called.at(-1)[3]);
   }
   const before=called.length;
-  for(const options of [{legs:'unknown'},{legFraction:NaN},{legFraction:1.01},{maxSettleSteps:1.5},{maxSettleSteps:257}]) {
+  for(const options of [{legs:'unknown'},{legFraction:NaN},{legFraction:1.01},{maxSettleSteps:1.5},{maxSettleSteps:257},
+    ...[null,'6',-181,180.1,Infinity,NaN].map(hipAbductionDeg=>({hipAbductionDeg}))]) {
     assert.equal((await w.send({...input,bodyFit:null,...options})).type,'error');
     assert.equal(called.length,before,'Invalid continuation settings refuse before loading the model');
   }
@@ -2315,7 +2321,9 @@ test('ordinary tape-fitted arm angles reach the configured material engine while
   for(const angle of [undefined,35,50,0,180]) {
     const result=await w.send({...input,armDeg:angle});assert.equal(result.type,'result',result.message);
     if(angle===undefined||angle===35) {
-      assert.equal(calls.at(-1),'legacy');assert.equal(result.files.some(f=>f.name==='fold-settings.json'),false);
+      assert.equal(calls.at(-1),'legacy');
+      assert.deepEqual(JSON.parse(result.files.find(f=>f.name==='fold-settings.json').text),
+        {self_contact_mm:0,two_start:false,arm_abduction_deg:35,legs:'standing',leg_fraction:1,max_settle_steps:0});
     } else {
       assert.equal(typeof calls.at(-1),'object','An explicit ordinary arm angle needs the configured engine');
       assert.equal(calls.at(-1).settings.arm_abduction_deg,angle);assert.equal(calls.at(-1).source,undefined);
@@ -2331,7 +2339,7 @@ test('ordinary tape-fitted arm angles reach the configured material engine while
 });
 test('nondefault garment pose or settling requires a configured engine instead of falling back to a legacy fold', async () => {
   const w=await workerModule();
-  for(const options of [{legs:'seated'},{legFraction:0.25},{maxSettleSteps:2},{armDeg:0},{armDeg:50},
+  for(const options of [{legs:'seated'},{legFraction:0.25},{hipAbductionDeg:6},{maxSettleSteps:2},{armDeg:0},{armDeg:50},
     {armPose:{left_abduction_deg:35,right_abduction_deg:35}}]) {
     const r=await w.send({type:'fold',bytes:new ArrayBuffer(1),pattern:'{}',measurements:'{}',fit:'{}',...options});
     assert.match(r.message,/missing configured pose and settling/);
@@ -2887,7 +2895,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
   e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
-  e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
+  e.drapeArmLeft.value='35';e.drapeArmRight.value='35';e.drapeHipDeg.value='0';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
   e.drapeStepS.value='0.041666666666666664';e.drapeSewSteps.value='12';e.drapeDrapeSteps.value='36';e.drapeNewtonTol.value='0.001';
   e.staticTolMm.value='0.001';e.staticMaxNewton.value='300';
@@ -3686,6 +3694,7 @@ test('material round handoff rejects malformed drape settings and receiving edit
   const settings={self_contact_mm:2,two_start:false,legs:'seated',leg_fraction:0.5,max_settle_steps:2};
   for(const bad of [null,[],{}, {...settings,self_contact_mm:1},{...settings,two_start:'false'},
     {...settings,legs:'unknown'},{...settings,leg_fraction:'0.5'},{...settings,leg_fraction:NaN},
+    {...settings,hip_abduction_deg:'6'},{...settings,hip_abduction_deg:-181},{...settings,hip_abduction_deg:null},
     {...settings,leg_fraction:1.01},{...settings,max_settle_steps:1.5},{...settings,max_settle_steps:257}]) {
     const p=await pageModule({roundToken:token});
     await p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,data:{type:'ftx-round-sources',token,files,drapeSettings:bad}});
@@ -3693,7 +3702,7 @@ test('material round handoff rejects malformed drape settings and receiving edit
     assert.equal(p.live.size,0);assert.equal(p.current().messages.length,0);
   }
   for(const [id,event] of [['selfContact','change'],['twoStart','change'],['drapeLegs','change'],['drapeLegFraction','input'],['maxSettleSteps','input'],['bodyArmDeg','input'],
-    ['splitTimeSteps','change'],['timeMaxHalvings','input'],['timeMaxTrials','input']]) {
+    ['drapeHipDeg','input'],['splitTimeSteps','change'],['timeMaxHalvings','input'],['timeMaxTrials','input']]) {
     const p=await pageModule({roundToken:token}),delayed=new Blob(['{"pieces":[]}']);let release;
     delayed.arrayBuffer=()=>new Promise(resolve=>{release=resolve;});
     const receiving=p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,
@@ -4208,7 +4217,7 @@ test('preview-pose studies refuse invalid controls and withdraw only consumed so
       p.e[id].value=value;const count=p.current().messages.length;await p.e[op].onclick();
       assert.equal(p.current().messages.length,count);assert.equal(p.e.error.hidden,false);
     }
-    for(const [id,event] of [['bodyArmDeg','input'],['drapeLegs','change'],['drapeLegFraction','input'],['measurements','change']]) {
+    for(const [id,event] of [['bodyArmDeg','input'],['drapeLegs','change'],['drapeLegFraction','input'],['drapeHipDeg','input'],['measurements','change']]) {
       p.e.bodyArmDeg.value='50';p.e.drapeLegs.value='seated';p.e.drapeLegFraction.value='0.25';
       await p.e[op].onclick();p.emit(op==='study'?{alternatives:[]}:scenarioReport(),[{name:'body-input.json',text:'{}'}]);
       const urls=[...p.live];p.e[id].handlers[event]();assert.ok(urls.every(url=>!p.live.has(url)));
@@ -7898,6 +7907,11 @@ test('drafting worker discards refused replacements, frees failed rounds and che
   assert.deepEqual(JSON.parse(posed.settingsText),calls.at(-1).settings);
   assert.equal(posed.reportText,'{"numerical":{"settling":{"steps":2}},"raw":-0.0}');
   for(const bodyFit of [undefined,exact]) {
+    const spread=await fold({bodyFit,bodyFitConsent:true,armDeg:35,hipAbductionDeg:-2.5});
+    assert.equal(spread.type,'folded',spread.message);
+    assert.equal(JSON.parse(spread.settingsText).hip_abduction_deg,-2.5);
+    assert.equal(calls.at(-1).settings.hip_abduction_deg,-2.5);
+    assert.equal(calls.at(-1).source,bodyFit);
     const timeSubdivision={max_halvings:8,max_trials:4096};
     const split=await fold({timeSubdivision,bodyFit,bodyFitConsent:true,armDeg:35});
     assert.equal(split.type,'folded',split.message);
@@ -7907,6 +7921,7 @@ test('drafting worker discards refused replacements, frees failed rounds and che
   }
   const count=calls.length;
   for(const options of [{legs:'kneeling'},{legFraction:Infinity},{maxSettleSteps:-1},{maxSettleSteps:257},
+    ...[null,'6',-181,180.1,Infinity,NaN].map(hipAbductionDeg=>({hipAbductionDeg})),
     {timeSubdivision:null},{timeSubdivision:{max_halvings:17,max_trials:4096}},
     {timeSubdivision:{max_halvings:8,max_trials:1.5}},{timeSubdivision:{max_halvings:8,max_trials:4096,typo:1}}]) {
     assert.equal((await fold(options)).type,'error');assert.equal(calls.length,count);
@@ -7953,7 +7968,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   const e=Object.fromEntries(ids.map(id=>[id,new Element()]));
   e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='30';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
-  e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
+  e.drapeArmLeft.value='35';e.drapeArmRight.value='35';e.drapeHipDeg.value='0';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
   e.drapeStepS.value='0.041666666666666664';e.drapeSewSteps.value='12';e.drapeDrapeSteps.value='36';e.drapeNewtonTol.value='0.001';
   e.staticTolMm.value='0.001';e.staticMaxNewton.value='300';
@@ -8524,16 +8539,18 @@ test('drafting round handoff snapshots all drape controls, rejects invalid value
   const send=p=>{const popup=p.popups.at(-1),token=new URL(popup.url).searchParams.get('roundImport');
     p.windowEvents.message({origin:'https://unit.invalid',source:popup,data:{type:'ftx-round-sources-ready',token}});return popup.messages.at(-1).data;};
   const p=await prepare();p.e.selfContact.checked=false;p.e.twoStart.checked=true;p.e.drapeLegs.value='squat';
+  p.e.drapeHipDeg.value='6';
   p.e.drapeLegFraction.value='0.25';p.e.maxSettleSteps.value='8';await p.e.chooseMaterials.handlers.click();
-  const packet=send(p);assert.deepEqual(plain(packet.drapeSettings),{self_contact_mm:0,two_start:true,arm_abduction_deg:35,legs:'squat',leg_fraction:0.25,max_settle_steps:8});
+  const packet=send(p);assert.deepEqual(plain(packet.drapeSettings),{self_contact_mm:0,two_start:true,arm_abduction_deg:35,legs:'squat',leg_fraction:0.25,hip_abduction_deg:6,max_settle_steps:8});
   for(const [id,value] of [['drapeLegs','unknown'],['drapeLegFraction',''],['drapeLegFraction','NaN'],
+    ['drapeHipDeg',''],['drapeHipDeg','NaN'],['drapeHipDeg','180.01'],['drapeHipDeg','-181'],
     ['drapeLegFraction','-0.01'],['drapeLegFraction','1.01'],['maxSettleSteps',''],['maxSettleSteps','1.5'],['maxSettleSteps','257'],
     ['bodyArmDeg',''],['bodyArmDeg','NaN'],['bodyArmDeg','-1'],['bodyArmDeg','181']]) {
     const q=await prepare();q.e[id].value=value;await q.e.chooseMaterials.handlers.click();
     assert.equal(q.popups.length,0,'Invalid configured sources must not open a defaulted material tab');
   }
   for(const [id,event] of [['selfContact','change'],['twoStart','change'],['drapeLegs','change'],['drapeLegFraction','input'],['maxSettleSteps','input'],
-    ['splitTimeSteps','change'],['timeMaxHalvings','input'],['timeMaxTrials','input']]) {
+    ['drapeHipDeg','input'],['splitTimeSteps','change'],['timeMaxHalvings','input'],['timeMaxTrials','input']]) {
     const q=await prepare();await q.e.chooseMaterials.handlers.click();await q.e[id].handlers[event]();
     assert.equal(send(q).type,'ftx-round-sources-cancelled');
   }
@@ -25350,7 +25367,7 @@ const checkedFit=' {"schema":"fabric-fit/1","points":[],"source_sequence":184467
 const checkedPrimary=' {"schema":"fabric-measurements/1","records":[],"primary":true,"source_sequence":18446744073709551615}\r\n';
 const checkedEffective=' {"schema":"fabric-measurements/1","records":[],"measurement_imports":["original photo evidence"],"probe":-0.0,"source_sequence":18446744073709551615}\r\n';
 const checkedBodyFit=' {"schema":"ftx-body-fit/1","source_sequence":18446744073709551615,"probe":-0.0}\r\n';
-const checkedSettings={self_contact_mm:2,two_start:true,arm_abduction_deg:50,legs:'seated',leg_fraction:0.25,max_settle_steps:8};
+const checkedSettings={self_contact_mm:2,two_start:true,arm_abduction_deg:50,legs:'seated',leg_fraction:0.25,hip_abduction_deg:6,max_settle_steps:8};
 const checkedNedo={kind:'nedo',iterations:12,polish:'fixed_iterations',truncation:'dat',inertial_predictor:true,monotone_guard:true};
 const checkedAction=p=>descendants(p.e.outputs).find(n=>n.tag==='button'&&n.textContent==='Continue checked garment in Pattern Workbench');
 function checkedPacket(token,body=false) {
@@ -25368,6 +25385,7 @@ async function checkedMaterialPage(op='exports',authored=false,accepted=false,su
     if(accepted){p.e.bodyFitFile.files=[new Blob([checkedBodyFit])];p.e.bodyFitFile.handlers.change();}
     p.e.bodyArmDeg.value='50';p.e.selfContact.checked=true;p.e.twoStart.checked=true;
     p.e.drapeLegs.value='seated';p.e.drapeLegFraction.value='0.25';p.e.maxSettleSteps.value='8';
+    p.e.drapeHipDeg.value='6';
     p.e.splitTimeSteps.checked=subdivision;
     if(nedoWeights){
       p.e.drapeNewtonStrategy.value='nedo_fixed';p.e.drapeNewtonStrategy.handlers.change();p.e.drapeNedoIterations.value='12';
@@ -25478,7 +25496,7 @@ test('checked garment receiver waits for engine readiness and rechecks raw evalu
   assert.equal(p.e.foldGo.disabled,false);await p.e.foldGo.handlers.click();const fold=p.last('fold');
   assert.equal(fold.bodyFit,checkedBodyFit);assert.equal(fold.bodyFitConsent,true);
   assert.deepEqual({self_contact_mm:fold.selfContactMm,two_start:fold.twoStart,arm_abduction_deg:fold.armDeg,
-    legs:fold.legs,leg_fraction:fold.legFraction,max_settle_steps:fold.maxSettleSteps},checkedSettings);
+    legs:fold.legs,leg_fraction:fold.legFraction,hip_abduction_deg:fold.hipAbductionDeg,max_settle_steps:fold.maxSettleSteps},checkedSettings);
   const bodyLink=p.e.bodyFitImportFiles.children.find(a=>a.download==='body-model.ftxbody');
   new Uint8Array(p.last('body').bytes).fill(9);
   assert.deepEqual([...new Uint8Array(await p.live.get(bodyLink.href).arrayBuffer())],[1,3,5],'Received model snapshot precedes transfer');
@@ -25716,7 +25734,8 @@ test('time subdivision is opt-in, source-preserving and bounded before material 
     fold_up_configured:(_body,_pattern,_measurements,_fit,raw,source)=>{calls.push({raw,source});return fold();}}});
   const input={type:'fold',request:1,bytes:new ArrayBuffer(1),pattern:'{}',measurements:'{}',fit:'{}'};
   const ordinary=await w.send(input);assert.equal(ordinary.type,'result',ordinary.message);
-  assert.equal(calls.at(-1),'legacy');assert.equal(ordinary.files.some(f=>f.name==='fold-settings.json'),false);
+  assert.equal(calls.at(-1),'legacy');
+  assert.equal(JSON.parse(ordinary.files.find(f=>f.name==='fold-settings.json').text).time_subdivision,undefined);
   for(const timeSubdivision of [policy,{max_halvings:0,max_trials:1},{max_halvings:16,max_trials:65535}]) {
     const result=await w.send({...input,timeSubdivision,bodyFit:checkedBodyFit,bodyFitConsent:true,armDeg:35});
     assert.equal(result.type,'result',result.message);
@@ -26888,10 +26907,12 @@ test('opt-in DQS skinning routes through fold_up_configured, invalidates stale d
   st.select('measurements', primary); st.e.measurements.handlers.change();
   st.e.studyBodySource.value = 'preview'; st.e.studyBodySource.handlers.change();
   st.e.drapeLegs.value = 'seated'; st.e.drapeLegFraction.value = '0.5'; st.e.drapeSkinning.value = 'dqs';
+  st.e.drapeHipDeg.value = '-2.5';
   st.e.supplementalFiles.files = [new Blob([extra])]; st.e.supplementalFiles.handlers.change();
   st.e.supplementalConsent.checked = true; st.e.supplementalConsent.handlers.change();
   const { bundle } = await savedStudyDownload(st);
-  assert.deepEqual(bundle.request.measurementPose, { arm_abduction_deg: 35, legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex', foot_collider: 'convex' });
+  assert.deepEqual(bundle.request.measurementPose, { arm_abduction_deg: 35, legs: 'seated', leg_fraction: 0.5, hip_abduction_deg: -2.5, skinning: 'dqs', hand_collider: 'convex', foot_collider: 'convex' });
+  assert.equal(JSON.parse(bundle.request.measurements).hip_abduction_deg,-2.5);
   assert.equal(JSON.parse(bundle.request.measurements).skinning, 'dqs');
   await st.e.study.onclick();
   const studyMsg = st.current().messages.at(-1);
@@ -27641,12 +27662,13 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   p.ready();
 
   // Supplemental fusion + saved study bundle preserve measurementAcceptedPose and feed exact JSON to WASM.
+  p.e.drapeHipDeg.value = '6'; p.e.drapeHipDeg.handlers.input();
   p.e.drapeSkinning.value = 'dqs'; p.e.drapeSkinning.handlers.change();
   p.e.supplementalFiles.files = [new Blob([extra])]; p.e.supplementalFiles.handlers.change();
   p.e.supplementalConsent.checked = true; p.e.supplementalConsent.handlers.change();
   p.e.bodyFitConsent.checked = true; p.e.bodyFitConsent.handlers.change();
   const { bundle } = await savedStudyDownload(p);
-  assert.deepEqual(bundle.request.measurementAcceptedPose, { legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex', foot_collider: 'convex' });
+  assert.deepEqual(bundle.request.measurementAcceptedPose, { legs: 'seated', leg_fraction: 0.5, hip_abduction_deg: 6, skinning: 'dqs', hand_collider: 'convex', foot_collider: 'convex' });
 
   const calls = [], merged = '{"schema":"fabric-measurements/1","fused":{"chest":{"value_mm":540}}}';
   const w = await workerModule({ bindings: {
@@ -27659,7 +27681,8 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   assert.equal(ok.type, 'result', ok.message);
   assert.equal(calls.at(-1),
     '{"schema":"ftx-scenario-body/1","measurements":' + merged + ',"accepted_body_fit":' + fit +
-    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex","foot_collider":"convex"}');
+    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"hip_abduction_deg":6,"skinning":"dqs","hand_collider":"convex","foot_collider":"convex"}');
+  assert.equal((await w.send({ ...bundle.request, bytes:new ArrayBuffer(8), measurementAcceptedPose:{hip_abduction_deg:null} })).type,'error');
   const bad = await w.send({ ...bundle.request, request: 702, bytes: new ArrayBuffer(8), measurementAcceptedPose: { skinning: 'bogus' } });
   assert.equal(bad.type, 'error');
   assert.match(bad.message, /accepted-fit pose/i);
@@ -29310,11 +29333,12 @@ test('initial independent arm controls preserve handoffs and invalidate drapes a
   const independent=st.current();st.e.drapeIndependentArms.handlers.change();assert.equal(independent.dead,false,'A separate body request owns its own initial pose');
 
   const files={pattern:new Blob(['{"pieces":[{"id":"front"}]}']),measurements:new Blob(['{}']),fit:new Blob(['{}'])};
-  const settings={self_contact_mm:2,two_start:false,arm_abduction_deg:35,legs:'standing',leg_fraction:1,max_settle_steps:0,arm_pose:arms};
+  const settings={self_contact_mm:2,two_start:false,arm_abduction_deg:35,legs:'standing',leg_fraction:1,max_settle_steps:0,arm_pose:arms,hip_abduction_deg:6};
   const token='d'.repeat(32),hq=await pageModule({roundToken:token});
   await hq.windowEvents.message({origin:'https://unit.invalid',source:hq.opener,data:{type:'ftx-round-sources',token,files,
     bodySource:{model:new Blob([new Uint8Array([1])])},drapeSettings:settings}});
   assert.equal(hq.e.drapeIndependentArms.checked,true);assert.equal(hq.e.drapeArmLeft.value,'15');assert.equal(hq.e.drapeArmRight.value,'85');
+  assert.equal(hq.e.drapeHipDeg.value,'6');
   const revToken='e'.repeat(32),rev=draftingPage({materialToken:revToken});
   rev.worker.onmessage({data:{type:'ready',info:{zouave_bolero:{title:'Bolero',style:{}}},sheetDictionaries:[],dxf:'built in',version:'wasm'}});
   await rev.windowEvents.message({origin:'https://unit.invalid',source:rev.opener,data:{type:'ftx-material-pattern',token:revToken,
@@ -29326,9 +29350,11 @@ test('initial independent arm controls preserve handoffs and invalidate drapes a
     res:{title:'Bolero',status:'CONVERGED',basis:{},zip:'r.zip'},blobs:{},foldable:true,bodyCheckable:true,
     roundSources:{pattern:'{}',measurements:'{}',fit:'{}'}}});
   await rev.e.foldGo.handlers.click();const fold=rev.messages.findLast(m=>m.type==='fold');assert.deepEqual(plain(fold.armPose),arms);
-  const report={settled:true,gating:[],arm_pose:arms,body:{arm_pose:arms}};
+  assert.equal(fold.hipAbductionDeg,6);
+  const report={settled:true,gating:[],arm_pose:arms,body:{arm_pose:arms,hip_abduction_deg:6}};
   rev.worker.onmessage({data:{type:'folded',request:fold.request,report,reportText:JSON.stringify(report),viewer:'<html/>'}});
   assert.match(rev.e.foldSummary.innerHTML,/left 15.*right 85/);
+  assert.match(rev.e.foldSummary.innerHTML,/Hip angle per leg · 6°/);
   rev.e.drapeIndependentArms.checked=false;await rev.e.drapeIndependentArms.handlers.change();
   assert.equal(rev.e.bodyArmDeg.disabled,false);assert.equal(rev.e.foldSummary.textContent,'');
   await rev.e.foldGo.handlers.click();assert.equal(rev.messages.findLast(m=>m.type==='fold').armPose,undefined);

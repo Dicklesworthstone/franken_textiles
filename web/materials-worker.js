@@ -547,11 +547,12 @@ self.onmessage = async ({ data: msg }) => {
       if (typeof ftx.measurement_file !== "function") throw Error("Rebuild web/pkg: missing shared measurement fusion.");
       const pose = msg.measurementPose;
       if (pose !== undefined && (!pose || typeof pose !== "object" || Array.isArray(pose) ||
-          Object.keys(pose).some(key => !["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"].includes(key)) ||
+          Object.keys(pose).some(key => !["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "hip_abduction_deg", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"].includes(key)) ||
           !["arm_abduction_deg", "legs", "leg_fraction"].every(key => Object.hasOwn(pose, key)) ||
           !Number.isFinite(pose.arm_abduction_deg) || pose.arm_abduction_deg < 0 || pose.arm_abduction_deg > 180 ||
           !["standing", "seated", "squat"].includes(pose.legs) || !Number.isFinite(pose.leg_fraction) ||
           pose.leg_fraction < 0 || pose.leg_fraction > 1 ||
+          (Object.hasOwn(pose, "hip_abduction_deg") && (!Number.isFinite(pose.hip_abduction_deg) || Math.abs(pose.hip_abduction_deg) > 180)) ||
           (Object.hasOwn(pose, "skinning") && !["lbs", "dqs"].includes(pose.skinning)) ||
           (Object.hasOwn(pose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(pose.hand_collider)) ||
           (Object.hasOwn(pose, "foot_collider") && !["convex", "ankle"].includes(pose.foot_collider)) ||
@@ -568,10 +569,11 @@ self.onmessage = async ({ data: msg }) => {
       const acceptedPose = msg.measurementAcceptedPose;
       if (acceptedPose !== undefined) {
         const keys = acceptedPose && typeof acceptedPose === "object" && !Array.isArray(acceptedPose) ? Object.keys(acceptedPose) : null;
-        if (!keys || !keys.length || keys.some(key => !["arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"].includes(key)) ||
+        if (!keys || !keys.length || keys.some(key => !["arm_pose", "legs", "leg_fraction", "hip_abduction_deg", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"].includes(key)) ||
             msg.measurementAcceptedFit === undefined || pose !== undefined ||
             (Object.hasOwn(acceptedPose, "legs") && !["standing", "seated", "squat"].includes(acceptedPose.legs)) ||
             (Object.hasOwn(acceptedPose, "leg_fraction") && (!Number.isFinite(acceptedPose.leg_fraction) || acceptedPose.leg_fraction < 0 || acceptedPose.leg_fraction > 1)) ||
+            (Object.hasOwn(acceptedPose, "hip_abduction_deg") && (!Number.isFinite(acceptedPose.hip_abduction_deg) || Math.abs(acceptedPose.hip_abduction_deg) > 180)) ||
             (Object.hasOwn(acceptedPose, "skinning") && !["lbs", "dqs"].includes(acceptedPose.skinning)) ||
             (Object.hasOwn(acceptedPose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(acceptedPose.hand_collider)) ||
             (Object.hasOwn(acceptedPose, "foot_collider") && !["convex", "ankle"].includes(acceptedPose.foot_collider)) ||
@@ -1084,6 +1086,11 @@ self.onmessage = async ({ data: msg }) => {
         if (!Number.isSafeInteger(settings.max_settle_steps) || settings.max_settle_steps < 0 || settings.max_settle_steps > 256) {
           throw Error("Maximum extra settling steps must be a whole number from 0 to 256.");
         }
+        if (msg.hipAbductionDeg !== undefined) {
+          if (!Number.isFinite(msg.hipAbductionDeg) || Math.abs(msg.hipAbductionDeg) > 180)
+            throw Error("Supply a hip angle per leg from −180 to 180 degrees.");
+          if (msg.hipAbductionDeg !== 0) settings.hip_abduction_deg = msg.hipAbductionDeg;
+        }
         if (msg.timeSubdivision !== undefined) {
           const value = msg.timeSubdivision;
           if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -1390,7 +1397,7 @@ self.onmessage = async ({ data: msg }) => {
           settings.start_self_repulsion = out;
         }
         const configured = (!imported && settings.arm_abduction_deg !== 35) ||
-          settings.legs !== "standing" || settings.leg_fraction !== 1 || skinning !== "lbs" ||
+          settings.legs !== "standing" || settings.leg_fraction !== 1 || settings.hip_abduction_deg !== undefined || skinning !== "lbs" ||
           handCollider !== "convex" || footCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
           settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||
           settings.newton_strategy !== undefined || settings.integrator !== undefined ||
@@ -1432,7 +1439,7 @@ self.onmessage = async ({ data: msg }) => {
           finally { fold.free(); }
         } finally { model.free(); }
         files = [file("sim_report.json", reportText), file("fold_viewer.html", viewer, "text/html")];
-        if (configured) files.push(file("fold-settings.json", JSON.stringify(settings)));
+        files.push(file("fold-settings.json", JSON.stringify(settings)));
         if (msg.measurementSources !== undefined) files.push(file("measurements.json", msg.measurements));
         if (imported) files.push(file("body_fit.json", msg.bodyFit));
         break;
