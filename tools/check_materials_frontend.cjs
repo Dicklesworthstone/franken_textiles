@@ -6616,6 +6616,26 @@ test('pressure-conditioned selections enter ordinary piece bindings without a nu
   assert.equal(p.live.size, 0);
 });
 
+test('pressure controls only offer exact rows without interpolation consent and drop a superseded source',async()=>{
+  const p=await pageModule(),e=p.e;await p.load();
+  // Presentation only. The engine's synthetic example has estimated inputs.
+  const input={schema:'ftx-material-compression/1',allow_estimates:false,pressure_pa:10,
+    samples:[{pressure_pa:10},{pressure_pa:50}],specimen:'test',loading_branch:'loading',conditioning:'test'};
+  const raw=JSON.stringify(input);
+  p.select('compressionRequest',raw);e.compressionRequest.handlers.change();await e.pressure.onclick();
+  p.emit({schema:'ftx-material-compression-report/1',input,selection:{id:'sample'},selection_json:'{"id":"sample"}',
+    pressure_range_pa:[10,50],material:{properties:{thickness:{value:1,unit:'mm',evidence:'test'}}},
+    inspection:{snapshot:{id:'sample'},capabilities:{}}},
+    [{name:'compression-request.json',text:raw,mime:'application/json'}]);
+  assert.deepEqual(e.pressureChoice.children.map(o=>o.value),['original','10','50']);
+  assert.match(e.pressureBasis.textContent,/Exact sample pressures only/);
+  assert.equal(e.pressureHeat.hidden,true);
+  assert.equal(e.thermalSteady.disabled,false);
+  e.compressionRequest.handlers.change();
+  assert.equal(e.pressureTrial.hidden,true);assert.equal(e.pressureReview.hidden,true);
+  assert.equal(e.selection.value,'');assert.equal(e.thermalSteady.disabled,true);
+});
+
 test('a newer selection cancels a delayed pressure request before it can replace the inspected material', async () => {
   const p = await pageModule(), delay = deferred(); await p.load();
   p.select('compressionRequest'); p.e.compressionRequest.files[0].arrayBuffer = async () => utf8Buffer(await delay.promise);
@@ -6695,6 +6715,60 @@ test('mixed pressure, gap and plate load heat histories show the prescribed boun
   p.e.compressionRequest.handlers.change();
   assert.equal(s.hidden,true); assert.equal(p.e.assign.disabled,true); assert.equal(p.live.size,0);
 });
+
+test('prescribed pressure trials retain the original acquisition and only replace the root target',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    await p.load();
+    const fixture=fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-compression.json'),'utf8');
+    // Put the target after nested numeric observations and a misleading literal in a source.
+    const original=fixture.replace('"pressure_pa": 250.0,','').replace('"pressure_pa": 0.0','"pressure_pa": -0.0')
+      .replace('Invented arithmetic','} \\"pressure_pa\\": 250.0 [ Invented arithmetic')
+      .replace(/\}\s*$/,', "pressure\\u005fpa" : 2.50e2 }\n');
+    p.select('compressionRequest',original);e.compressionRequest.handlers.change();
+    const prepare=async()=>{
+      await e.pressure.onclick();const msg=p.current().messages.at(-1);
+      assert.equal(msg.compressionRequest,original);
+      const response=await w.send(msg);p.current().emit(response);return response;
+    };
+    const first=await prepare();
+    assert.equal(first.type,'result',first.message);
+    assert.equal(e.pressureTrial.hidden,false);assert.equal(e.pressureHeat.hidden,false);
+    assert.match(e.pressureStatus.textContent,/250 Pa · interpolated between 0 and 500 Pa/);
+    assert.match(e.pressureThickness.textContent,/0.015 m · estimate/);
+    assert.match(e.pressureTransport.textContent,/0.375 m2\*K\/W · estimate/);
+    const choose=value=>{e.pressureChoice.value=value;e.pressureChoice.handlers.change();};
+    choose('custom');
+    assert.equal(e.pressureState.hidden,true);assert.equal(e.selection.value,'');assert.equal(e.assign.disabled,true);
+    assert.equal(e.thermalSteady.disabled,true);assert.equal(p.live.size,0);
+    await e.pressure.onclick();assert.match(e.pressureError.textContent,/finite target/);
+    for(const target of ['501','-1','125.5']){
+      e.pressureTarget.value=target;e.pressureTarget.handlers.input();
+      const response=await prepare();
+      if(target!=='125.5'){
+        assert.equal(response.type,'error');assert.match(e.pressureError.textContent,/extrapolation|nonnegative/);
+        assert.equal(e.pressureTrial.hidden,false);assert.equal(e.selection.value,'');continue;
+      }
+      assert.equal(response.type,'result',response.message);
+      const exact=original.replace('2.50e2',target);
+      assert.equal(response.files[2].text,exact);
+      assert.equal(response.files[0].text,ftx.material_pressure_condition(exact));
+      assert.equal(e.selection.value,response.result.selection_json);
+    }
+    choose('original');assert.equal((await prepare()).files[2].text,original);
+    assert.equal(e.selection.value,first.result.selection_json);
+    choose('500');await e.pressure.onclick();
+    const old=p.current(),late=await w.send(old.messages.at(-1));
+    e.compressionRequest.handlers.change();old.emit(late);
+    assert.equal(old.dead,true);assert.equal(e.pressureTrial.hidden,true);assert.equal(e.selection.value,'');
+    const blocked=await w.send({type:'pressure',pressurePa:10,compressionRequest:'{"schema":"ftx-compression-stack/1"}'});
+    assert.equal(blocked.type,'error');assert.match(blocked.message,/single material/);
+    const denied=await w.send({type:'pressure',pressurePa:125,compressionRequest:fixture.replace('"allow_estimates": true','"allow_estimates": false')});
+    assert.equal(denied.type,'error');assert.match(denied.message,/evidence|estimate/i);
+  });
 
 test('compiled WASM prescribed pressure and gap histories carry loft, heat and exact material selections through the browser',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{

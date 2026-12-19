@@ -1117,7 +1117,46 @@ const server = http.createServer((req, res) => {
         legs:[{holds:[hold(0.010)]},{branch_change:change,holds:[hold(0.020)]}]};
       const pattern=load('synthetic-stock-pattern.json'); await input('patternFile',pattern);
       await page.waitForFunction(()=>!document.getElementById('bind').disabled);
+      await page.setInputFiles('#compressionRequest',fixture('synthetic-compression.json'));
+      await page.selectOption('#steadySource','stack');
+      assert.equal(await run('pressure'),'');
+      assert.match(await page.innerText('#pressureState'),/250 Pa · interpolated/);
+      await page.click('#pressureHeat');assert.equal(await page.inputValue('#steadySource'),'selection');
+      for(const [key,value] of Object.entries({Area:'1',Inside:'40',Outside:'20',InsideFilm:'0',OutsideFilm:'0'}))
+        await page.fill('#steady'+key,value);
+      await page.setViewportSize({width:390,height:844});
+      for(const pressure of [0,500]){
+        await page.click('#pressureReturn');
+        await page.selectOption('#pressureChoice',String(pressure));
+        assert.equal(await page.inputValue('#selection'),'');
+        assert.ok(await page.isDisabled('#thermalSteady'));
+        assert.equal(await page.locator('a[download="thermal-steady-report.json"]').count(),0);
+        assert.equal(await run('pressure'),'');
+        const report=JSON.parse(await download('pressure-conditioned-material.json'));
+        const request=path.join(work,'pressure-'+pressure+'.json');
+        fs.writeFileSync(request,await download('compression-request.json'),{flag:'wx'});
+        if(index>=0)assert.deepEqual(report,JSON.parse(invoke('pressure-condition',request)));
+        assert.equal(report.input.pressure_pa,pressure);assert.equal(report.interpolated,false);
+        assert.equal(await page.inputValue('#selection'),report.selection_json);
+        assert.ok(await page.locator('#pressureTrial').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await page.click('#pressureHeat');assert.equal(await run('thermalSteady'),'');
+        const heat=JSON.parse(await download('thermal-steady-report.json'));
+        assert.equal(heat.state.flux_w_m2,pressure===0?40:80);
+        assert.ok((await download('thermal-steady-request.json')).includes(report.selection_json));
+        // Rust's steady replay sorts keys. The original content lock must survive.
+        assert.deepEqual(JSON.parse(await download('thermal-steady-layer-1.json')),report.selection);
+        if(pressure===0)await page.click('#steadyKeep');
+      }
+      assert.match(await page.innerText('#steadyDifference'),/0 Pa · 20 mm[\s\S]*500 Pa · 1 cm/);
+      assert.match(await download('thermal-steady-changes.csv'),/Heat flux \(W\/m²\),40,80,40,/);
+      await page.selectOption('#pressureChoice','custom');await page.fill('#pressureTarget','520');
+      assert.match(await run('pressure'),/extrapolation/);
+      assert.ok(await page.isDisabled('#assign'));assert.ok(await page.isDisabled('#thermalSteady'));
+      assert.equal(await page.locator('a[download="pressure-conditioned-selection.json"]').count(),0);
+      assert.match(await page.innerText('#steadyReferenceLabel'),/0 Pa · 20 mm/);
+      await page.click('#steadyForget');await page.setViewportSize({width:1280,height:900});
       await page.fill('#compressionLayer','layer');
+      assert.equal(await page.isVisible('#pressureTrial'),false);
       const upload=async request=>{
         const raw=' '+JSON.stringify(request).replace('"reference_area_m2":0.25','"reference_area_m2":0.2500')+'\n';
         await page.setInputFiles('#compressionRequest',{name:'history.json',mimeType:'application/json',buffer:Buffer.from(raw)});
