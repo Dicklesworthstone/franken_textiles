@@ -22,6 +22,7 @@ const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrat
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
 let thermalInitial = null, steadyHistory = null, steadyReference = null;
 const steadyLayers = [];
+let comparisonLayers = null;
 let source = null, inspected = null, bound = null, drape = null;
 let patternTransfer = null;
 let preparedBy = null;
@@ -707,15 +708,26 @@ function controls() {
     $(id).disabled = has("garmentcodeAnnotations") || !$("garmentcodeArcs").checked;
   }
   $("vapor").disabled ||= !has("vaporRequest");
-  const steady = steadySource();
-  $("steadyRestore").hidden = steady === "file";
+  const steady = steadySource(), comparing = steady === "comparison";
+  const layers = activeSteadyLayers();
+  $("steadyComparisonOption").disabled = !comparisonLayers;
+  $("steadyEdit").hidden = !comparisonLayers || comparing;
+  $("steadyEdit").disabled = $("steadyReset").disabled = !!pending;
+  $("steadyCopy").hidden = !comparing;
+  $("steadyRestore").hidden = steady === "file" || comparing;
   $("steadyRestore").disabled = !!pending;
-  $("steadyForm").hidden = steady === "file";
+  $("steadyForm").hidden = steady === "file" || comparing;
   $("steadyFile").hidden = steady !== "file";
   $("steadySelection").hidden = steady !== "selection";
-  $("steadyStack").hidden = steady !== "stack";
-  $("steadyAdd").disabled = !ready || !!pending || !inspected || steadyLayers.length >= 256;
-  $("steadyUndo").disabled = !steadyLayers.length;
+  $("steadyStack").hidden = steady !== "stack" && !comparing;
+  const canAdd = ready && !pending && !!inspected && !!layers;
+  $("steadyAdd").disabled = !canAdd || layers.length >= 256;
+  $("steadyUndo").disabled = !layers?.length;
+  $("steadyInspected").hidden = !inspected;
+  $("steadyReturn").hidden = !canAdd || $("steadyStack").hidden;
+  if (!$("steadyStack").hidden && layers) {
+    for (const layer of layers) layer.replace.disabled = !canAdd;
+  }
   const nist = steady === "nist";
   $("steadyExample").hidden = !nist && !steady.startsWith("fsri/");
   $("steadyConsentText").textContent = nist ?
@@ -725,7 +737,7 @@ function controls() {
     "Aralite inside and Nomex III-Defender outside. The illustrative contact resistance is 0.005 m² K/W. The common heating range is 20–70 °C." :
     "The two instrument runs have different thicknesses. Their labels do not measure water content or isolate the effect of wetting.";
   $("thermalSteady").disabled ||= steady === "file" ? !has("steadyRequest") :
-    steady === "stack" ? !steadyLayers.length :
+    steady === "stack" || comparing ? !layers?.length :
     steady === "selection" ? !$("selection").value.trim() : !$("steadyConsent").checked;
   $("thermalPoint").disabled ||= !$("selection").value.trim() || !$("thermalPointTemperature").value.trim() ||
     !Number.isFinite(Number($("thermalPointTemperature").value));
@@ -4202,6 +4214,9 @@ function thermalSources(parent, material, capabilities) {
 function inspectResult(r, selectionJson) {
   invalidateThermalSelection();
   inspected = selectionJson || r.selection_json || text(r.selection);
+  const revision = r.selection?.expected_sha256;
+  $("steadyInspected").textContent = "Inspected material · " + (r.selection?.id || r.snapshot?.authored?.id || "see source above") +
+    (revision ? " · " + revision.slice(0, 12) : "");
   if (preparedBy !== "linearizeOrigin") {
     resetOriginSource();
     const exact = selectionJson || r.selection_json;
@@ -4587,6 +4602,21 @@ function steadyComparison() {
     });
   };
   describe("Reference", prior); describe("Current", current);
+  if (q.layers.length === prior.request.layers.length) {
+    q.layers.forEach((layer, i) => {
+      const original = prior.request.layers[i];
+      if (layer.expected_sha256 !== original.expected_sha256) {
+        note(`Layer ${i + 1} changed · ` + (layer.id === original.id ?
+          `different source record for ${layer.id}.` : `${original.id} → ${layer.id}.`));
+      } else if (layer.allow_estimates !== original.allow_estimates) {
+        note(`Layer ${i + 1} changed · estimate policy only.`);
+      }
+    });
+    q.interface_resistance_m2_k_w.forEach((resistance, i) => {
+      const original = prior.request.interface_resistance_m2_k_w[i];
+      if (resistance !== original) note(`Contact ${i + 1}–${i + 2} changed · ${original} → ${resistance} m² K/W.`);
+    });
+  }
   const t = table(box, "Current minus reference", ["Quantity", "Reference", "Current", "Change"]);
   const rows = [
     ["Heat flux (W/m²)", r => r.state.flux_w_m2], ["Power (W)", r => r.power_w],
@@ -4622,6 +4652,7 @@ function frozenLayerSources(parent, key, layers, inspected) {
 function retainSteady(entry) {
   clear(["steadyReference"]);
   steadyReference = entry;
+  comparisonLayers = copyReferenceLayers();
   const files = $("steadyReferenceFiles"), label = $("steadyReferenceLabel");
   files.replaceChildren(); label.textContent = "";
   $("steadyReferenceSources").replaceChildren();
@@ -4632,15 +4663,21 @@ function retainSteady(entry) {
     link("steadyReference", files, { name: "thermal-reference-replay.json", mime: "application/json", text: entry.frozen });
     frozenLayerSources($("steadyReferenceSources"), "steadyReference", q.layers, entry.inspectedLayers);
   }
+  if (steadySource() === "comparison") {
+    if (!comparisonLayers) $("steadySource").value = "stack";
+    showSteadyLayers();
+    if (!entry) return invalidate(["thermalSteady"], true);
+  }
   steadyComparison();
+  controls();
 }
 $("steadyKeep").onclick = () => {
   if (steadyHistory && !$("steadyKeep").hidden) retainSteady(steadyHistory);
 };
 $("steadyForget").onclick = () => retainSteady(null);
 $("steadyRestore").onclick = () => {
-  if (!steadyReference || pending || steadySource() === "file") return;
-  for (const [id, field] of steadyBoundary) $("steady" + id).value = String(steadyReference.report.request[field]);
+  if (!steadyReference || pending || ["file", "comparison"].includes(steadySource())) return;
+  for (const [id, field] of steadyBoundary) $("steady" + id).value = steadyNumber(steadyReference.report.request[field]);
   invalidate(["thermalSteady"], true);
 };
 function stackHeatStorage(layers, inspected) {
@@ -7297,46 +7334,84 @@ function layerBoundary(prefix) {
     inside_resistance_m2_k_w: finiteField(prefix + "InsideFilm", "inside film resistance"),
     outside_resistance_m2_k_w: finiteField(prefix + "OutsideFilm", "outside film resistance") };
 }
-function addSteadyLayer() {
-  if (!inspected || pending || steadyLayers.length >= 256) return;
-  const layer = JSON.parse(inspected), index = steadyLayers.length;
-  if (!layer.record || !layer.expected_sha256) return error("Inspect a material to freeze its source before adding it.");
-  const size = new Blob([inspected]).size;
-  if (steadyLayers.reduce((sum, entry) => sum + entry.size, size) > 64 * 1024 * 1024) {
-    return error("The selected layers exceed the 64 MiB steady request limit.");
-  }
+function activeSteadyLayers() {
+  return steadySource() === "comparison" ? comparisonLayers : steadyLayers;
+}
+function showSteadyLayers() {
+  $("steadyLayers").replaceChildren(...(activeSteadyLayers() || []).map(layer => layer.row));
+}
+function copyReferenceLayers() {
+  const q = steadyReference?.report.request, checked = steadyReference?.inspectedLayers;
+  if (!q || q.exterior_exchange || q.microclimate_exterior || q.layers.some((_, i) => !checked?.[i]?.source)) return null;
+  return q.layers.map((layer, i) => steadyRow(layer, checked[i].source, i, q.interface_resistance_m2_k_w[i - 1]));
+}
+function steadyNumber(value) {
+  return Object.is(value, -0) ? "-0.0" : String(value);
+}
+function steadyRow(layer, selection, index, resistance) {
   const row = document.createElement("li");
-  row.textContent = `${layer.id} · estimates ${layer.allow_estimates ? "allowed" : "disabled"}`;
+  row.textContent = `${layer.id} · ${layer.expected_sha256.slice(0, 12)} · estimates ${layer.allow_estimates ? "allowed" : "disabled"}`;
   detail(row, "Inspect frozen layer and source identity", layer);
+  const replace = document.createElement("button");
+  replace.type = "button";
+  replace.textContent = `Replace layer ${index + 1} with inspected material`;
+  replace.onclick = () => {
+    if (activeSteadyLayers()?.[index]?.row === row) addSteadyLayer(index);
+  };
+  row.append(replace);
   let contact = null;
   if (index) {
     const label = document.createElement("label");
     label.textContent = `Contact between layers ${index} and ${index + 1} (m² K/W)`;
     contact = document.createElement("input");
     contact.type = "number"; contact.step = "any"; contact.min = "0";
+    if (resistance !== undefined) contact.value = steadyNumber(resistance);
     contact.addEventListener("input", () => {
-      if (steadySource() === "stack") invalidate(["thermalSteady"], true);
+      if (["stack", "comparison"].includes(steadySource()) && activeSteadyLayers()?.[index]?.row === row) {
+        invalidate(["thermalSteady"], true);
+      }
     });
     label.append(contact); row.append(label);
   }
-  steadyLayers.push({ selection: inspected, row, contact, size });
-  $("steadyLayers").append(row);
+  return { selection, digest: layer.expected_sha256, row, replace, contact, size: new Blob([selection]).size };
+}
+function addSteadyLayer(index = activeSteadyLayers()?.length) {
+  const layers = activeSteadyLayers();
+  if (!inspected || pending || !layers || index >= 256) return;
+  const layer = JSON.parse(inspected);
+  if (!layer.record || !layer.expected_sha256) return error("Inspect a material to freeze its source before adding it.");
+  const next = steadyRow(layer, inspected, index);
+  if (layers.reduce((sum, entry, i) => i === index ? sum : sum + entry.size, next.size) > 64 * 1024 * 1024) {
+    return error("The selected layers exceed the 64 MiB steady request limit.");
+  }
+  // A contact belongs to a pair of material revisions. Policy alone does not change the pair.
+  if (layers[index]?.digest === next.digest) {
+    if (next.contact) next.contact.value = layers[index].contact.value;
+  } else if (layers[index + 1]) layers[index + 1].contact.value = "";
+  layers[index] = next;
+  showSteadyLayers();
   invalidate(["thermalSteady"], true);
 }
 function steadyLayerRequest() {
-  const id = steadySource(), input = { schema: "ftx-thermal-steady/1", ...layerBoundary("steady") };
+  const id = steadySource(), comparing = id === "comparison";
+  if (comparing && !comparisonLayers) throw Error("Keep a verified fixed-film reference first.");
+  const input = comparing ? steadyReference.report.request : { schema: "ftx-thermal-steady/1", ...layerBoundary("steady") };
   if (input.area_m2 <= 0) throw Error("Area must be positive.");
   if (input.inside_resistance_m2_k_w < 0 || input.outside_resistance_m2_k_w < 0) throw Error("Film resistances cannot be negative.");
-  if (id === "stack") {
-    if (!steadyLayers.length) throw Error("Add at least one inspected material.");
-    input.interface_resistance_m2_k_w = steadyLayers.slice(1).map(({ contact }, i) => {
+  if (id === "stack" || comparing) {
+    const layers = activeSteadyLayers();
+    if (!layers.length) throw Error("Add at least one inspected material.");
+    const contacts = layers.slice(1).map(({ contact }, i) => {
       const value = Number(contact.value);
       if (!contact.value.trim() || !Number.isFinite(value) || value < 0) {
         throw Error(`Supply a nonnegative contact resistance between layers ${i + 1} and ${i + 2}.`);
       }
-      return value;
+      return steadyNumber(value);
     });
-    return JSON.stringify(input).slice(0, -1) + ',"layers":[' + steadyLayers.map(layer => layer.selection).join(",") + ']}';
+    // Carry the five fixed scalars (including signed zero) and the original Rust layer bytes.
+    const boundary = steadyBoundary.map(([, key]) => `"${key}":${steadyNumber(input[key])}`).join(",");
+    return `{"schema":"ftx-thermal-steady/1",${boundary},"interface_resistance_m2_k_w":[${contacts.join(",")}],` +
+      `"layers":[${layers.map(layer => layer.selection).join(",")}]}`;
   }
   let source = $("selection").value;
   if (id !== "selection") {
@@ -11629,14 +11704,28 @@ for (const [op, prefix] of [["thermalSteady", "steadyCheck"], ["thermalHistory",
     if (name === "Enabled" || $(prefix + "Enabled").checked) invalidate([op], true);
   });
 }
-$("steadyAdd").onclick = addSteadyLayer;
+$("steadyAdd").onclick = () => addSteadyLayer();
 $("steadyUndo").onclick = () => {
-  steadyLayers.pop();
-  $("steadyLayers").replaceChildren(...steadyLayers.map(layer => layer.row));
+  activeSteadyLayers()?.pop();
+  showSteadyLayers();
+  invalidate(["thermalSteady"], true);
+};
+$("steadyEdit").onclick = () => {
+  if (pending || !comparisonLayers) return;
+  $("steadySource").value = "comparison";
+  $("steadyConsent").checked = false;
+  showSteadyLayers();
+  invalidate(["thermalSteady"], true);
+};
+$("steadyReset").onclick = () => {
+  if (pending || steadySource() !== "comparison") return;
+  comparisonLayers = copyReferenceLayers();
+  showSteadyLayers();
   invalidate(["thermalSteady"], true);
 };
 $("steadySource").addEventListener("change", () => {
   $("steadyConsent").checked = false;
+  showSteadyLayers();
   invalidate(["thermalSteady"], true);
 });
 $("steadyRequest").addEventListener("change", () => {
@@ -11646,7 +11735,7 @@ $("steadyConsent").addEventListener("change", () => invalidate(["thermalSteady"]
 const steadyExampleFields = { Area: "0.01", Inside: "60", Outside: "20", InsideFilm: "0.01", OutsideFilm: "0.02" };
 for (const key of Object.keys(steadyExampleFields)) {
   $("steady" + key).addEventListener("input", () => {
-    if (steadySource() !== "file") invalidate(["thermalSteady"], true);
+    if (!["file", "comparison"].includes(steadySource())) invalidate(["thermalSteady"], true);
   });
 }
 $("steadyFill").onclick = () => {

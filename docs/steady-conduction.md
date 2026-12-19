@@ -76,6 +76,30 @@ The table subtracts the reference from the current result for the whole stack, i
 contacts. Face temperatures refer to the innermost and outermost surfaces. Both runs must
 use the same area, reservoir temperatures and fixed films. **Use reference area, temperatures
 and films** restores those five fields in the form. File inputs keep their own conditions.
+
+### Change one layer or contact
+
+Keep a fixed-film result and choose **Edit a copy under reference conditions**.
+The copy starts with every layer and contact in inside-to-outside order. The
+reference supplies the area, temperatures and films. Your manual stack stays
+separate. You can switch between the two using **Material or stack**.
+
+1. Open the NIST example, fill its example conditions, allow the property fits,
+   calculate and keep it. An unchanged copy reproduces the original replay.
+2. Inspect a replacement, for example the dry FSRI selection downloaded from
+   a previous run. Click **Replace layer 1 with inspected material**.
+3. Enter a contact resistance for the new pair. An illustrative value of
+   0.01 m² K/W lets you try the calculation. An interior replacement requires
+   new values on both sides. A different source record with the same material
+   ID also changes the pair. Unaffected contacts keep their values.
+4. Calculate again. The comparison lists changed positions and contacts when
+   layer counts match. The difference includes all changes. The dry cotton
+   substitute still lacks heat storage, so this stack supports steady heat only.
+
+Use **Reset to reference layers and contacts** to restore the copy.
+Replacing or forgetting the reference ends the previous comparison. Save any
+candidate replay you want to keep first. Exterior exchange and microclimate
+requests retain their own boundary models and cannot serve as fixed-film references.
 The reference stays in this tab until replaced, forgotten or reloaded. Save
 `thermal-reference-replay.json`, `thermal-steady-replay.json` and `thermal-steady-changes.csv`
 together. The CSV includes both request hashes and differences computed before display rounding.

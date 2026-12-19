@@ -26,7 +26,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 #benchPairSurface{width:100%}
 #boundSummary .comparison th{overflow-wrap:anywhere}
 #boundSummary .comparison td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums}
-.frozen-layer{overflow-wrap:anywhere}
+.frozen-layer,#steadyStack{overflow-wrap:anywhere}
 .thermal-sources,#steadyDifference{container-type:inline-size}
 .thermal-sources table,#steadyDifference table{font-variant-numeric:tabular-nums}
 .thermal-sources td,#steadyDifference td{min-width:0}
@@ -169,6 +169,7 @@ small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{wid
 <label>Selection to inspect <textarea id="selection" rows="5" spellcheck="false">{"id":"fs/il019-dusty-lotus-softened","allow_estimates":false}</textarea></label>
 <p class="note">Estimates stay disabled unless this selection explicitly sets <code>allow_estimates</code> to <code>true</code>. A digest-locked selection cannot be edited in place; author a new selection deliberately.</p>
 </details><button id="inspect" class="primary" data-command="inspect">Inspect sources &amp; capabilities</button>
+<a id="steadyReturn" href="#steadyStack" hidden>Return to the stack to add or replace a layer</a>
 <label>Optional comparison name <input id="studyCandidateName" type="text" maxlength="80" placeholder="e.g. lightweight shell"></label>
 <button id="addStudyCandidate" disabled>Add inspected material to comparison</button>
 <small><a href="#materialPattern">Load a pattern in section 2</a> to enable the shortlist. Keep up to seven individual materials or saved configurations, then
@@ -209,6 +210,7 @@ To compare samples, keep the first result as a reference and calculate the next 
 <p id="steadyReferenceLabel"></p>
 <div class="links" id="steadyReferenceFiles"></div>
 <div id="steadyReferenceSources"></div>
+<button id="steadyEdit" type="button" hidden>Edit a copy under reference conditions</button>
 <button id="steadyRestore" type="button">Use reference area, temperatures and films</button>
 <button id="steadyForget" type="button">Forget reference</button>
 </div>
@@ -216,22 +218,29 @@ To compare samples, keep the first result as a reference and calculate the next 
 <select id="steadySource">
 <option value="selection">Current material selection above</option>
 <option value="stack">Build a stack from inspected materials</option>
+<option id="steadyComparisonOption" value="comparison" disabled>Change layers in a copy of the kept reference</option>
 <option value="nist">NIST example · Aralite and Nomex III-Defender</option>
 <option value="fsri/hfm/cotton-sheet/dry/220330-r1">FSRI cotton sheet · Dry · 220330 R1</option>
 <option value="fsri/hfm/cotton-sheet/wet/220318-r1">FSRI cotton sheet · Wet (as received) · 220318 R1</option>
 <option value="file">Open a stack request, frozen replay or saved prediction</option>
 </select></label>
-<div id="steadyForm">
-<p id="steadySelection" class="note">Uses the exact selection above, including its estimate policy.</p>
 <div id="steadyStack" hidden>
-<p>Start at the inside face. <a href="#query">Choose a fabric</a>, click <strong>Inspect sources &amp; capabilities</strong>,
-then add it here. Repeat for each layer toward the outside. The stack keeps each inspected record and estimate policy.</p>
+<div id="steadyCopy" hidden>
+<p>Area, temperatures and films stay fixed. Replacing or forgetting the reference clears this copy.
+Your manual stack stays separate.</p>
+<button id="steadyReset" type="button">Reset to reference layers and contacts</button>
+</div>
+<p>Layers run from inside to outside. <a href="#query">Choose a fabric</a> and inspect it to add or replace a layer.</p>
+<p id="steadyInspected" class="note" aria-live="polite"></p>
 <button id="steadyAdd" type="button" disabled>Add inspected material as outermost layer</button>
 <button id="steadyUndo" type="button" disabled>Remove outermost layer</button>
-<p class="note">Supply a contact resistance between each pair. Enter zero only for ideal contact.
+<p class="note">Supply a contact resistance between each pair. Replacing a material clears the contacts on both sides.
+Enter zero only for ideal contact.
 This flat stack does not infer gaps, compression or wearer coverage.</p>
 <ol id="steadyLayers" aria-live="polite"></ol>
 </div>
+<div id="steadyForm">
+<p id="steadySelection" class="note">Uses the exact selection above, including its estimate policy.</p>
 <div id="steadyExample" hidden>
 <label><input id="steadyConsent" type="checkbox"> <span id="steadyConsentText"></span></label>
 <p class="note" id="steadyExampleNote"></p>

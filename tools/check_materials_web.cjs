@@ -1508,7 +1508,12 @@ const server = http.createServer((req, res) => {
       const range=document.createRange();range.selectNodeContents(cell);
       return range.getClientRects().length===1;
     })), 'the numeric changes remain on one line at phone width');
-    await diff.screenshot({path:path.join(work,'cotton-difference.png')});
+    // The complete layer comparison can be taller than the phone viewport.
+    const height=await diff.evaluate(el=>Math.ceil(el.getBoundingClientRect().height));
+    await page.setViewportSize({width:390,height:Math.max(844,height+2)});
+    await diff.evaluate(el=>el.scrollIntoView({behavior:'instant',block:'start'}));
+    await page.screenshot({path:path.join(work,'cotton-difference.png'),clip:await diff.boundingBox()});
+    await page.setViewportSize({width:390,height:844});
     await page.fill('#steadyArea','0.02');
     assert.equal(await diff.locator('tr').count(),0);
     assert.equal(await page.locator('a[download="thermal-steady-changes.csv"]').count(),0);
@@ -1541,6 +1546,31 @@ const server = http.createServer((req, res) => {
     assert.deepEqual(JSON.parse(await download('thermal-history-report.json')),
       JSON.parse(invoke('thermal-transient',fixture('nist-7282-transient.json'))));
     assert.equal(await download('thermal-steady-replay.json'),nist.frozen);
+    await page.click('#steadyKeep');
+    await page.setViewportSize({width:390,height:844});
+    await page.click('#steadyEdit');
+    assert.equal(await page.inputValue('#steadySource'),'comparison');
+    assert.ok(await page.isVisible('#steadyReturn'));
+    assert.equal(await page.locator('a[download="thermal-history-report.json"]').count(),0);
+    assert.equal(await page.locator('#steadyLayers > li').count(),2);
+    const contact=page.locator('#steadyLayers input');
+    assert.equal(await contact.inputValue(),'0.005');
+    assert.equal((await solveSteady('unchanged-copy')).frozen,nist.frozen);
+    await page.click('#steadyLayers > li:first-child button');
+    assert.equal(await contact.inputValue(),'');
+    assert.equal(await page.locator('a[download="thermal-steady-changes.csv"]').count(),0);
+    await contact.fill('0.01');
+    const variant=await solveSteady('cotton-inside');
+    assert.equal(variant.result.request.layers[0].id,dry.result.request.layers[0].id);
+    assert.deepEqual(variant.result.request.layers[1],nist.result.request.layers[1]);
+    assert.match(await diff.innerText(),/Layer 1 changed/);
+    assert.match(await diff.innerText(),/Contact 1–2 changed/);
+    assert.equal(await download('thermal-reference-replay.json'),nist.frozen);
+    assert.ok(await page.locator('#steadyStack').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.click('#steadyReset');
+    assert.equal((await solveSteady('reset-copy')).frozen,nist.frozen);
+    await page.click('#steadyForget');await page.selectOption('#steadySource','nist');
+    await page.setViewportSize({width:1280,height:900});
     await page.fill('#steadyArea','2');
     assert.ok(await page.isDisabled('#thermalFromSteady'));
     assert.equal(await page.locator('a[download="thermal-history-report.json"]').count(),0);

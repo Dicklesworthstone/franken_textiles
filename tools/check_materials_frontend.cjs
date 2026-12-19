@@ -1532,6 +1532,76 @@ test('compiled WASM steady heat keeps one exact reference, compares layer stacks
     e.steadyForget.onclick();assert.equal(p.live.size,0);
     assert.equal(e.steadyReferenceSources.children.length,0);
   });
+test('compiled WASM steady heat edits a reference copy without changing the manual stack or reusing stale contacts',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const run=async id=>{
+      await e[id].onclick();
+      const msg=p.current().messages.at(-1);
+      assert.equal(msg.type,id,e.error.textContent);
+      const out=await w.send(msg);assert.equal(out.type,'result',out.message);p.current().emit(out);return out;
+    };
+    const mode=value=>{e.steadySource.value=value;e.steadySource.handlers.change();};
+    const inspect=async layer=>{
+      e.selection.value=JSON.stringify(layer);e.selection.handlers.input();return (await run('inspect')).result.selection_json;
+    };
+    const contacts=()=>descendants(e.steadyLayers).filter(n=>n.tag==='input');
+    const replace=i=>descendants(e.steadyLayers.children[i]).find(n=>n.tag==='button');
+    const replay=out=>out.files.find(f=>f.name==='thermal-steady-replay.json').text;
+    const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/synthetic-exterior-exchange.json'),'utf8'));
+    const {exterior_exchange,layers:[sheet],...fixed}=fixture;
+    const four=JSON.stringify({...fixed,layers:Array(4).fill(sheet),inside_resistance_m2_k_w:0,
+      outside_resistance_m2_k_w:0.2,interface_resistance_m2_k_w:[0.01,0.02,0]})
+      .replace('"inside_resistance_m2_k_w":0,','"inside_resistance_m2_k_w":-0.0,').replace('0.02,0]','0.02,-0.0]');
+    mode('stack');await inspect({id:'demey/2025/cotton-jersey',allow_estimates:false});e.steadyAdd.onclick();
+    const draft=e.steadyLayers.children[0];e.steadyArea.value='0.03';
+    mode('file');p.select('steadyRequest',four);e.steadyRequest.handlers.change();
+    const original=await run('thermalSteady');e.steadyKeep.onclick();
+    assert.equal(e.steadyEdit.hidden,false);assert.equal(e.steadyComparisonOption.disabled,false);
+    const url=e.steadyReferenceFiles.children[0].href;
+    e.steadyEdit.onclick();
+    assert.equal(e.steadySource.value,'comparison');assert.equal(e.steadyForm.hidden,true);
+    assert.equal(e.steadyLayers.children.length,4);assert.equal(e.thermalSteadyReview.hidden,true);
+    assert.equal(replay(await run('thermalSteady')),replay(original));
+    assert.ok(Object.is(original.result.request.inside_resistance_m2_k_w,-0));
+    assert.ok(Object.is(original.result.request.interface_resistance_m2_k_w[2],-0));
+    const second=structuredClone(sheet);second.record.properties.thermal_resistance.value=0.6;
+    second.record.properties.thermal_resistance.conditions.conditioning='second-synthetic-state';
+    const replacement=await inspect(second);
+    assert.equal(e.thermalSteadyReview.hidden,false);assert.equal(replace(1).disabled,false);
+    replace(1).onclick();assert.equal(e.thermalSteadyReview.hidden,true);
+    assert.deepEqual(contacts().map(n=>n.value),['','','-0.0']);
+    assert.equal(visibleText(e.steadyDifference),'');
+    const sent=p.current().messages.length;
+    for(const [i,resistance] of ['0.03','0.04'].entries()){
+      await e.thermalSteady.onclick();assert.equal(p.current().messages.length,sent);
+      assert.match(e.error.textContent,new RegExp('layers '+(i+1)+' and '+(i+2)));
+      contacts()[i].value=resistance;contacts()[i].handlers.input();
+    }
+    mode('stack');assert.equal(e.steadyLayers.children[0],draft);assert.equal(e.steadyArea.value,'0.03');
+    mode('comparison');const edited=await run('thermalSteady');
+    assert.ok(p.current().messages.at(-1).steadyRequest.includes(replacement));
+    assert.deepEqual(plain(edited.result.request.layers.map(l=>l.expected_sha256)),
+      [0,1,2,3].map(i=>i===1?JSON.parse(replacement).expected_sha256:original.result.request.layers[i].expected_sha256));
+    assert.ok(Math.abs(edited.result.power_w-15/(3*0.4+0.6+0.03+0.04+0.2))<1e-10);
+    assert.match(visibleText(e.steadyDifference),/Layer 2 changed · different source record/);
+    assert.match(visibleText(e.steadyDifference),/Contact 2–3 changed/);
+    assert.equal(await p.blobs.get(url).text(),replay(original));
+    replace(1).onclick();assert.deepEqual(contacts().map(n=>n.value),['0.03','0.04','-0.0']);
+    replace(3).onclick();assert.deepEqual(contacts().map(n=>n.value),['0.03','0.04','']);
+    e.steadyReset.onclick();assert.equal(replay(await run('thermalSteady')),replay(original));
+    e.steadyUndo.onclick();assert.equal((await run('thermalSteady')).result.request.layers.length,3);
+    e.steadyKeep.onclick();assert.equal(p.live.has(url),false);
+    e.steadyReset.onclick();assert.equal(e.steadyLayers.children.length,3);
+    e.steadyForget.onclick();assert.equal(e.steadySource.value,'stack');
+    assert.equal(e.steadyLayers.children[0],draft);assert.equal(e.steadyComparisonOption.disabled,true);
+    assert.equal(e.thermalSteadyReview.hidden,true);
+    mode('file');p.select('steadyRequest',JSON.stringify(fixture));e.steadyRequest.handlers.change();
+    await run('thermalSteady');assert.equal(e.steadyKeep.hidden,true);assert.equal(e.steadyEdit.hidden,true);
+  });
 test('compiled WASM steady heating carries the exact solved stack into a transient and keeps failed storage independent',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
     const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
