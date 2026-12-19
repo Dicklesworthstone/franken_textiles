@@ -283,11 +283,21 @@ def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: 
         fail("matched geometry must be a JSON object")
     direct = "areal_density_kg_m2" in geometry
     mass_fields = ("areal_density_kg_m2",) if direct else ("mass_kg", "area_m2")
+    # The weighing footprint and the plate's loaded contact area are independent observations.
+    load_fields = ("normal_force_n", "loaded_area_m2")
+    if "pressure_pa" in geometry:
+        if any(key in geometry for key in load_fields):
+            fail("supply pressure_pa or normal_force_n with loaded_area_m2, never both")
+        pressure_fields = ("pressure_pa",)
+    else:
+        if not all(key in geometry for key in load_fields):
+            fail("pressure requires pressure_pa or both normal_force_n and loaded_area_m2")
+        pressure_fields = load_fields
     locks = {"conductivity_sha256": receipt["source_sha256"]}
     if capacity_hash is not None:
         locks["capacity_sha256"] = capacity_hash
     keys(geometry, {*locks, "specimen", "lot", "replicate",
-                    "conditioning", "ply_count", "pressure_pa", "direction", "thickness_mm",
+                    "conditioning", "ply_count", *pressure_fields, "direction", "thickness_mm",
                     *mass_fields, "source", "retention_note", "evidence"}, "matched geometry")
     for key, digest in locks.items():
         if geometry[key] != digest:
@@ -304,7 +314,7 @@ def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: 
     # Compare the printed gauges before converting JSON numbers to binary64.
     if geometry["thickness_mm"] != run.thickness_mm:
         fail("geometry does not match the instrument thickness")
-    for key in ("pressure_pa", "thickness_mm", *mass_fields):
+    for key in (*pressure_fields, "thickness_mm", *mass_fields):
         value = geometry[key]
         if isinstance(value, Decimal):
             value = float(value)
@@ -323,9 +333,18 @@ def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: 
     thickness_m = finite(float(run.thickness_mm) * 0.001, "plate thickness in metres", positive=True)
     density = finite(areal / thickness_m, "bulk density", positive=True)
     common = {key: str(geometry[key]) for key in ("specimen", "conditioning", "lot", "replicate",
-              "ply_count", "pressure_pa", "direction", *mass_fields, "thickness_mm")}
-    common.update(locks, geometry_sha256=geometry_hash,
-                  gauge_scope="Full HFM specimen under plate pressure, not unloaded clearance")
+              "ply_count", *pressure_fields, "direction", *mass_fields, "thickness_mm")}
+    matched = {"geometry": geometry, "geometry_sha256": geometry_hash,
+               "areal_density_kg_m2": areal, "bulk_density_kg_m3": density}
+    gauge = "Full HFM specimen under plate pressure, not unloaded clearance"
+    if "pressure_pa" not in geometry:
+        pressure = finite(geometry["normal_force_n"] / geometry["loaded_area_m2"],
+                          "mean plate pressure", positive=True)
+        basis = "Mean normal pressure from normal_force_n / loaded_area_m2"
+        common.update(pressure_pa=str(pressure), pressure_basis=basis)
+        matched.update(pressure_pa=pressure, pressure_basis=basis)
+        gauge += f". Mean pressure from {common['normal_force_n']} N over {common['loaded_area_m2']} m² of loaded contact."
+    common.update(locks, geometry_sha256=geometry_hash, gauge_scope=gauge)
     response = material["thermal_response"]
     response["specimen"] = geometry["specimen"]
     for observation in (response["conductivity"], material["properties"]["thickness"]):
@@ -342,8 +361,7 @@ def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: 
     material["properties"]["areal_density"] = {
         "value": areal, "unit": "kg/m2", "evidence": evidence, "source": "geometry",
         "method": method, "conditions": common, "bounds": None}
-    return {"geometry": geometry, "geometry_sha256": geometry_hash,
-            "areal_density_kg_m2": areal, "bulk_density_kg_m3": density}
+    return matched
 
 
 def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes, geometry_raw: bytes) -> None:

@@ -193,6 +193,50 @@ class MatchedHfmTests(unittest.TestCase):
             self.assertEqual(m["thermal_response"]["conductivity"]["evidence"], expected)
             self.assertEqual(m["properties"]["thickness"]["evidence"], expected)
 
+    def test_mean_pressure_uses_loaded_area_and_preserves_original_observations(self):
+        g = load_json(self.geometry)
+        g.pop("pressure_pa")
+        # The specimen weighed over 0.04 m² is loaded over only 0.02 m².
+        g.update(normal_force_n=10, loaded_area_m2=0.02)
+        paired, receipt = self.with_geometry(json.dumps(g).encode())
+        self.assertAlmostEqual(paired["thermal_response"]["specific_heat"]["points"][1]["mean"], 1200)
+        self.run["matched_geometry"] = self.run.pop("matched_capacity")["geometry"]
+        g.pop("capacity_sha256")
+        raw = json.dumps(g).encode()
+        self.run["matched_geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
+        single, single_receipt = convert(self.run, self.k, geometry_raw=raw)
+        self.assertNotIn("specific_heat", single["thermal_response"])
+        for material, matched in [(paired, receipt["matched_capacity"]), (single, single_receipt["matched_geometry"])]:
+            self.assertNotIn("pressure_pa", matched["geometry"])
+            self.assertEqual(matched["pressure_pa"], 500)
+            self.assertEqual(matched["areal_density_kg_m2"], 0.15)
+            response = material["thermal_response"]
+            observations = [*material["properties"].values(), response["conductivity"]]
+            if "specific_heat" in response:
+                observations.append(response["specific_heat"])
+            for prop in observations:
+                c = prop["conditions"]
+                self.assertEqual(float(c["pressure_pa"]), 500)
+                self.assertEqual(float(c["normal_force_n"]), 10)
+                self.assertEqual(float(c["loaded_area_m2"]), 0.02)
+                self.assertEqual(float(c["area_m2"]), 0.04)
+                self.assertIn("10.0 N over 0.02 m² of loaded contact", c["gauge_scope"])
+                self.assertEqual(c["pressure_basis"], matched["pressure_basis"])
+                self.assertEqual(c["geometry_sha256"], matched["geometry_sha256"])
+
+    def test_force_alone_cannot_borrow_the_mass_footprint(self):
+        g = load_json(self.geometry)
+        g.pop("pressure_pa")
+        valid = {"normal_force_n": 10, "loaded_area_m2": 0.02}
+        for load in [{}, {"normal_force_n": 10}, {"loaded_area_m2": 0.02},
+                     {**valid, "pressure_pa": 500}, {"pressure_pa": 500, "normal_force_n": 10},
+                     {**valid, "normal_force_n": True}, {**valid, "normal_force_n": -10},
+                     {**valid, "loaded_area_m2": 0}, {**valid, "loaded_area_m2": "200 cm²"},
+                     {"normal_force_n": 1e308, "loaded_area_m2": 1e-308},
+                     {"normal_force_n": 1e-308, "loaded_area_m2": 1e308}]:
+            with self.subTest(load=load), self.assertRaises(ValueError):
+                self.with_geometry(json.dumps({**g, **load}).encode())
+
     def test_preserve_each_runs_own_plate_readings(self):
         gauges = b"Rear Left: 0.20mm  Rear Right: 0.4 mm\nFront Right: .3 mm\nFront Left: .3 mm\n"
         self.k = self.k.replace(b"Thickness:", gauges + b"Thickness:")

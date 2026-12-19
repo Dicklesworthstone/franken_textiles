@@ -130,6 +130,13 @@ solver and carry no physical qualification.
   under `evidence/<sha256>.json` alongside the two retained exports.
   A hash identifies bytes. The experimenter must establish that
   the same specimen and loading conditions apply.
+* For either geometry path, supply `pressure_pa` directly or give both
+  `normal_force_n` and `loaded_area_m2`. All values must be positive. With a
+  force and contact area the importer retains the two observations, records
+  their ratio as mean `pressure_pa` alongside the original geometry in the
+  receipt, and shows the basis in the material inspector. A force alone
+  cannot establish pressure. A single plate state cannot establish a
+  compression or unloading curve.
 * Provide the conditioned full-stack `mass_kg` and actual footprint `area_m2`,
   or replace both with a directly measured `areal_density_kg_m2`. The importer
   refuses mixed inputs. A nominal catalog weight cannot stand in for this specimen.
@@ -152,6 +159,17 @@ solver and carry no physical qualification.
 The import receipt makes no readiness claim. Inspect the generated selection in
 Rust for applicable capabilities. Loaded plate thickness cannot qualify sewing or
 cutter clearance, and the importer supplies no mechanical law.
+
+### Three different areas
+
+These illustrative areas can differ even for one specimen. Record each where
+it was observed. The workbench does not infer any of them from the others.
+
+| Quantity | Input | Synthetic example |
+|---|---|---|
+| Mass per area | `area_m2` in the geometry file | 0.006 kg over 0.04 m² gives 0.15 kg/m² |
+| Mean plate pressure | `loaded_area_m2` in the same file | 10 N over 0.02 m² gives 500 Pa |
+| Total power | `area_m2` in the [steady heat calculation](steady-conduction.md#compare-independent-readings) | 1620 W/m² through 0.01 m² gives 16.2 W |
 
 ## Manifest and acquisition boundary
 
