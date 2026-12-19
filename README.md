@@ -469,6 +469,25 @@ The comparison leaves the current cut and its downloads intact. Choose **Apply**
 one result to recheck that cut, or leave both alone. For a mirrored copy, true the
 drafted side. Check misplaced notches separately.
 
+Under **Alter the current pattern**, choose **Keep the current cut open while trying
+changes** before editing to keep using the original downloads, pins and fold. Set up
+any of the six operations and choose **Preview alteration**. The workbench checks
+the proposed pattern with the same measurements, fit contract and export settings.
+It shows the trial’s flat, measurement and export results separately. Even a failed
+seam can produce valid files.
+
+In the preview, compare the dashed checked outline with the solid trial. Choose
+a template, a shared corner and either the cut line or the sewing line. The table
+reports trial minus checked in millimetres. On the 92 cm chart bolero, for example,
+moving `front` vertex `side_hem` down 12 mm (`x = 0`, `y = -12`) lengthens both mirrored
+front side seams by 12 mm. Both fail. Try `y = -2` from the same starting cut and
+both pass with a 2 mm residual. Neither trial changes the saved reference or worksheet.
+
+**Apply alteration and check** runs the selected edit and replaces the working cut
+if the operation succeeds. Fold the new cut separately. Without the keep-open option,
+editing withdraws the previous results. You can still preview against the last checked
+pattern. Run **Draft and check** to restore its results without applying the edit.
+
 To compare cuts **without a body model or a fold**, open the Pattern Workbench on localhost or
 HTTPS. After a scaled round, select **Keep this flat pattern to compare cuts** under **Finished
 measurements**. Alter the pattern or change a style dimension and check again. The table shows

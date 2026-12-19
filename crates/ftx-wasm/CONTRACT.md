@@ -575,10 +575,16 @@ limited to 4 MiB, 128 pieces and 8192 drafted edges; operation text to 16 KiB. S
 ordinary structure checks before publication. The CLI's ordered serializer preserves unrelated source
 fields, signed zero and full-width integer metadata while appending the canonical history sentence.
 The browser adopts only a successful current candidate, retains one-step undo, and reuses the ordinary
-round for seam, fit, measurement and export checks. Refusals retain the working pattern. Pending edits,
-replacement files and superseded messages withdraw earlier round/drape/material handoffs; an explicitly
-refused curve source never falls back to another pattern. No CAD curve editor or physical-fit claim is
-introduced. Tests reuse captured alteration bytes and the existing page/worker lifecycle seams.
+round for seam, fit, measurement and export checks. Refusals retain the working pattern. Direct edits
+withdraw earlier round, drape and material handoffs. The optional keep-open mode treats control
+changes as proposals while those handoffs stay attached to the checked cut. In either mode
+`tryAlter` checks an independent edit through the same native round with the original body selection,
+fit and export options. It returns check results and comparison geometry, releases its temporary
+handle and publishes no trial downloads. The worksheet, undo and saved reference remain unchanged.
+Changing an operation cancels its pending reply. Replacing a round source invalidates both the
+comparison baseline and the live results. An explicitly refused curve source never falls back to
+another pattern. The trial supplies no drape or physical-fit evidence. Tests reuse captured
+alteration bytes and the existing page and worker lifecycle checks.
 
 **Material treatments and production.** `materials::treatment` and `treatment_pattern` expose the
 shared source-qualified before/after state and grain-axis geometry consumers within a combined
