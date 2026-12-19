@@ -1595,6 +1595,7 @@ test('compiled WASM steady heat edits a reference copy without changing the manu
       outside_resistance_m2_k_w:0.2,interface_resistance_m2_k_w:[0.01,0.02,0]})
       .replace('"inside_resistance_m2_k_w":0,','"inside_resistance_m2_k_w":-0.0,').replace('0.02,0]','0.02,-0.0]');
     mode('stack');await inspect({id:'demey/2025/cotton-jersey',allow_estimates:false});e.steadyAdd.onclick();
+    assert.ok(e.steadyReverse.disabled);
     const draft=e.steadyLayers.children[0];e.steadyArea.value='0.03';
     mode('file');p.select('steadyRequest',four);e.steadyRequest.handlers.change();
     const original=await run('thermalSteady');e.steadyKeep.onclick();
@@ -1612,6 +1613,9 @@ test('compiled WASM steady heat edits a reference copy without changing the manu
     assert.equal(e.thermalSteadyReview.hidden,false);assert.equal(replace(1).disabled,false);
     replace(1).onclick();assert.equal(e.thermalSteadyReview.hidden,true);
     assert.deepEqual(contacts().map(n=>n.value),['','','-0.0']);
+    assert.equal(e.steadyReverse.disabled,false);
+    e.steadyReverse.onclick();assert.deepEqual(contacts().map(n=>n.value),['-0.0','','']);
+    e.steadyReverse.onclick();assert.deepEqual(contacts().map(n=>n.value),['','','-0.0']);
     assert.equal(visibleText(e.steadyDifference),'');
     const sent=p.current().messages.length;
     for(const [i,resistance] of ['0.03','0.04'].entries()){
@@ -1628,6 +1632,12 @@ test('compiled WASM steady heat edits a reference copy without changing the manu
     assert.match(visibleText(e.steadyDifference),/Layer 2 changed · different source record/);
     assert.match(visibleText(e.steadyDifference),/Contact 2–3 changed/);
     assert.equal(await p.blobs.get(url).text(),replay(original));
+    e.steadyReverse.onclick();
+    assert.deepEqual(contacts().map(n=>n.value),['-0.0','0.04','0.03']);
+    const reversed=await run('thermalSteady');
+    assert.deepEqual(plain(reversed.result.request.layers),plain(edited.result.request.layers).reverse());
+    assert.ok(p.current().messages.at(-1).steadyRequest.includes(replacement));
+    e.steadyReverse.onclick();assert.equal(replay(await run('thermalSteady')),replay(edited));
     replace(1).onclick();assert.deepEqual(contacts().map(n=>n.value),['0.03','0.04','-0.0']);
     replace(3).onclick();assert.deepEqual(contacts().map(n=>n.value),['0.03','0.04','']);
     e.steadyReset.onclick();assert.equal(replay(await run('thermalSteady')),replay(original));
@@ -1639,6 +1649,76 @@ test('compiled WASM steady heat edits a reference copy without changing the manu
     assert.equal(e.thermalSteadyReview.hidden,true);
     mode('file');p.select('steadyRequest',JSON.stringify(fixture));e.steadyRequest.handlers.change();
     await run('thermalSteady');assert.equal(e.steadyKeep.hidden,true);assert.equal(e.steadyEdit.hidden,true);
+  });
+test('compiled WASM history reference compares only matched boundary histories and retains the exact replay',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const input=JSON.parse(fs.readFileSync(path.join(__dirname,'../tests/fixtures/materials/nist-7282-transient.json'),'utf8'));
+    input.initial_temperature_c=50;input.steps=19;
+    const solve=async data=>{
+      p.select('thermalRequest',JSON.stringify(data));e.thermalRequest.handlers.change();
+      assert.equal(visibleText(e.historyDifference),'');
+      await e.thermalHistory.onclick();const out=await w.send(p.current().messages.at(-1));
+      p.current().emit(out);return out;
+    };
+    const csv=()=>descendants(e.historyDifference).find(n=>n.download==='thermal-history-changes.csv');
+    const a=(await solve(input)).result;
+    e.historyKeep.onclick();
+    const original=e.historyReferenceFiles.children[0].href;
+    assert.equal(await p.blobs.get(original).text(),a.replay_request_json);
+    assert.match(e.historyReferenceLabel.textContent,/aralite.*nomex.*50 °C/);
+    assert.ok(e.historyKeep.hidden);
+    const reopened=await solve({...a,trace:[],stored_energy_change_j:12345});
+    assert.equal(p.current().messages.at(-1).thermalRequest,a.replay_request_json);
+    assert.deepEqual(reopened.result,a);
+    const q=JSON.parse(a.replay_request_json);
+    const unlocked={...q,layers:q.layers.map(({expected_sha256,...other})=>other)};
+    for(const replay of [null,'{',JSON.stringify(input),JSON.stringify(unlocked)]){
+      p.select('thermalRequest',JSON.stringify({...a,replay_request_json:replay}));e.thermalRequest.handlers.change();
+      const sent=p.current().messages.length;
+      await e.thermalHistory.onclick();
+      assert.equal(p.current().messages.length,sent);
+      assert.match(e.error.textContent,/original report/);assert.equal(csv(),undefined);
+      assert.ok(p.live.has(original));
+    }
+    const changed=a.replay_request_json.replace(q.layers[0].expected_sha256,'0'.repeat(64));
+    assert.equal((await solve({...a,replay_request_json:changed})).type,'error');
+    const b=(await solve({...input,layers:input.layers.slice().reverse()})).result;
+    const url=csv().href, lines=(await p.blobs.get(url).text()).trim().split('\r\n');
+    assert.equal(lines.length,1+b.trace.length);
+    assert.equal(lines[1],'0,,,,,,,,,');
+    assert.equal(b.trace.at(-1).time_seconds,9.5);
+    for(let i=1;i<b.trace.length;i++){
+      const values=[a.trace[i].time_seconds];
+      for(const field of ['inside_heat_w','outside_heat_w','stored_energy_change_j']){
+        const x=a.trace[i][field],y=b.trace[i][field];values.push(x,y,y-x);
+      }
+      assert.deepEqual(lines[i+1].split(',').map(Number),values);
+    }
+    assert.ok(b.stored_energy_change_j<0 && b.stored_energy_change_j>a.stored_energy_change_j);
+    const slider=descendants(e.historyDifference).find(n=>n.tag==='input');
+    slider.value='1';slider.handlers.input();
+    assert.equal(slider.ariaValueText,'2.5 s');
+    for(const key of ['inside_c','outside_c','area_m2','inside_resistance_m2_k_w','outside_resistance_m2_k_w',
+      'initial_temperature_c','step_seconds','steps','record_every','cells_per_layer']){
+      const out=await solve({...input,[key]:input[key]+1});
+      assert.equal(out.type,'result',out.message);assert.equal(csv(),undefined);
+      assert.match(visibleText(e.historyDifference),/Comparison withheld/);
+    }
+    assert.equal(p.live.has(url),false);
+    assert.equal((await solve({...input,area_m2:0})).type,'error');
+    assert.ok(p.live.has(original));assert.ok(e.historyKeep.hidden);
+    await solve(input);
+    assert.ok((await p.blobs.get(csv().href).text()).includes(',0\r\n'));
+    e.historyKeep.onclick();assert.equal(p.live.has(original),false);assert.equal(csv(),undefined);
+    await solve(input);const replacement=csv().href;
+    e.historyForget.onclick();assert.equal(p.live.has(replacement),false);
+    assert.equal(e.historyKeep.hidden,false);assert.ok(e.historyReference.hidden);
+    assert.equal(e.thermalHistoryReview.hidden,false);
+    e.historyKeep.onclick();p.windowEvents.pagehide();assert.equal(p.live.size,0);
   });
 test('compiled WASM steady heating carries the exact solved stack into a transient and keeps failed storage independent',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{

@@ -22,40 +22,40 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 .coupon-check input[type=text]{width:100%;min-width:0}
 .coupon-check table{font-variant-numeric:tabular-nums}
 .coupon-check td{white-space:nowrap}
-#thermalSources,#steadyReference,#steadyDifference,#benchPartnerStatus,#calibratedInterfaceSummary{overflow-wrap:anywhere}
+#thermalSources,#steadyReference,#historyReference,.heat-difference,#benchPartnerStatus,#calibratedInterfaceSummary{overflow-wrap:anywhere}
 #benchPairSurface{width:100%}
 #boundSummary .comparison th{overflow-wrap:anywhere}
 #boundSummary .comparison td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums}
 .frozen-layer,#steadyStack{overflow-wrap:anywhere}
-.thermal-sources,#steadyDifference{container-type:inline-size}
-.thermal-sources table,#steadyDifference table{font-variant-numeric:tabular-nums}
-.thermal-sources td,#steadyDifference td{min-width:0}
+.thermal-sources,.heat-difference{container-type:inline-size}
+.thermal-sources table,.heat-difference table{font-variant-numeric:tabular-nums}
+.thermal-sources td,.comparison.heat-difference td{min-width:0}
 .thermal-sources td a{display:inline-block;min-width:44px;line-height:44px;font-weight:600}
 .thermal-sources td a::after{content:" °C"}
-#steadyDifference td:last-child{font-weight:700;color:var(--action)}
+.heat-difference td:last-child{font-weight:700;color:var(--action)}
 @container(max-width:440px){
-  :is(.thermal-sources,#steadyDifference) :is(table,caption,tbody){display:block}
-  :is(.thermal-sources,#steadyDifference) tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-  :is(.thermal-sources,#steadyDifference) tr:has(td){display:grid;gap:4px 8px;border-top:1px solid var(--edge);padding:8px 0}
-  :is(.thermal-sources,#steadyDifference) td{padding:0;border:0}
-  :is(.thermal-sources,#steadyDifference) td::before{color:var(--secondary);font-size:.85em;font-weight:400}
+  :is(.thermal-sources,.heat-difference) :is(table,caption,tbody){display:block}
+  :is(.thermal-sources,.heat-difference) tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  :is(.thermal-sources,.heat-difference) tr:has(td){display:grid;gap:4px 8px;border-top:1px solid var(--edge);padding:8px 0}
+  :is(.thermal-sources,.heat-difference) td{padding:0;border:0}
+  :is(.thermal-sources,.heat-difference) td::before{color:var(--secondary);font-size:.85em;font-weight:400}
   .thermal-sources td:first-child:not(:has(a))::after{content:" °C"}
   .thermal-sources td:nth-child(2)::before{content:"Mean · "}
   .thermal-sources td:nth-child(3)::before{content:"Reported SD · "}
   .thermal-sources td:nth-child(4)::before{content:"Readings · "}
-  #steadyDifference tr:has(td){grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr))}
-  #steadyDifference td:first-child{grid-column:1/-1;font-weight:600}
-  #steadyDifference td::before{display:block}
-  #steadyDifference td:nth-child(2)::before{content:"Reference"}
-  #steadyDifference td:nth-child(3)::before{content:"Current"}
-  #steadyDifference td:nth-child(4)::before{content:"Change"}
+  .heat-difference tr:has(td){grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr))}
+  .heat-difference td:first-child{grid-column:1/-1;font-weight:600}
+  .heat-difference td::before{display:block}
+  .heat-difference td:nth-child(2)::before{content:"Reference"}
+  .heat-difference td:nth-child(3)::before{content:"Current"}
+  .heat-difference td:nth-child(4)::before{content:"Change"}
 }
-#steadyReference,#steadyDifference,#pressureState{margin:14px 0;border-left:3px solid var(--action);padding:10px 12px;background:var(--inset)}
+#steadyReference,#historyReference,.heat-difference,#pressureState{margin:14px 0;border-left:3px solid var(--action);padding:10px 12px;background:var(--inset)}
 #pressureTrial,#pressureState{overflow-wrap:anywhere}
 #pressureState p{margin:4px 0;font-variant-numeric:tabular-nums}
 #pressureError{color:#a32222;overflow-wrap:anywhere}
 #pressureError:empty{display:none}
-#steadyDifference:empty{display:none}
+.heat-difference:empty{display:none}
 #steadyReference .links{display:flex;flex-wrap:wrap;gap:8px}
 #thermalHistoryResult .thermal-samples td{white-space:nowrap;min-width:7em}
 .thermal-profile{max-width:660px;margin:18px 0}
@@ -243,6 +243,8 @@ Your manual stack stays separate.</p>
 <p id="steadyInspected" class="note" aria-live="polite"></p>
 <button id="steadyAdd" type="button" disabled>Add inspected material as outermost layer</button>
 <button id="steadyUndo" type="button" disabled>Remove outermost layer</button>
+<button id="steadyReverse" type="button" disabled>Reverse layers with the same contacts</button>
+<p class="note">Reversing keeps each contact resistance between its two materials. Check that the new facing surfaces justify that assumption.</p>
 <p class="note">Supply a contact resistance between each pair. Replacing a material clears the contacts on both sides.
 Enter zero only for ideal contact.
 This flat stack does not infer gaps, compression or wearer coverage.</p>
@@ -285,7 +287,7 @@ Keep the same specimen, area, contacts, plate pressures and temperatures. Enter 
 <button id="thermalSteady" data-command="thermalSteady" disabled>Calculate steady heat flow</button>
 <a id="thermalSteadyReview" href="#thermalSteadyResult" hidden>View heat flow, material faces and replay files</a>
 <button type="button" id="steadyKeep" hidden>Keep as heat flow reference</button>
-<div id="steadyDifference" class="comparison" role="status"></div>
+<div id="steadyDifference" class="comparison heat-difference" role="status"></div>
 <h3>Material temperature and dry heating / cooling</h3>
 <a href="#selectionFile">Load or edit a material selection</a>
 <label>Material temperature (°C) <input id="thermalPointTemperature" type="number" step="any" placeholder="50"></label>
@@ -294,8 +296,14 @@ Keep the same specimen, area, contacts, plate pressures and temperatures. Enter 
 <p class="note">Uses the exact selection above, including its estimate policy. Inspect effective thermal resistance,
 areal heat capacity and the common source temperature interval. Download the source report and frozen selection for reuse;
 temperature-dependent laws refuse extrapolation and missing heat capacity stays unavailable.</p>
+<div id="historyReference" hidden>
+<strong>Heating and cooling reference</strong>
+<p id="historyReferenceLabel"></p>
+<div id="historyReferenceFiles" class="links"></div>
+<button id="historyForget" type="button">Forget history reference</button>
+</div>
 <fieldset><legend>Heating and cooling inputs</legend>
-<label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request, frozen history replay or saved prediction</label>
+<label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request, frozen history replay, history report or saved prediction</label>
 <label><input id="thermalFromSteady" type="radio" name="thermalSource" aria-describedby="thermalStackInfo" disabled> Use the last steady sample or stack</label>
 <p id="thermalStackInfo" class="note" aria-live="polite"></p>
 <label><input id="thermalFromPoint" type="radio" name="thermalSource"> Start a one-layer history from this evaluated material</label>
@@ -327,7 +335,8 @@ The layer uses the exact frozen selection and starts at the evaluated temperatur
 </div>
 </div>
 <div id="thermalFileForm">
-<label>Dry layer heating / cooling request JSON (<code>ftx-thermal-transient/1</code>) or <code>thermal-history-prediction.json</code> <input id="thermalRequest" type="file" accept=".json,application/json"></label>
+<label>Dry heating / cooling request (<code>ftx-thermal-transient/1</code>), <code>thermal-history-report.json</code> or <code>thermal-history-prediction.json</code> <input id="thermalRequest" type="file" accept=".json,application/json"></label>
+<p class="note">Opening a history report reruns its frozen inputs, including the saved estimate policy. The workbench ignores stored results.</p>
 <p class="note">The file supplies its own ordered material selections, interface resistances, area, reservoir temperatures,
 separate films, initial material temperature, cells per layer, time step, step count and trace interval.
 Optional source-qualified <code>exterior_exchange</code> or validity-gated <code>microclimate_exterior</code> (a model estimate requiring explicit consent) is retained. File mode ignores the selection editor.</p>
@@ -353,6 +362,8 @@ Unrecorded steps remain unavailable. Enter readings in the result.</p>
 </details>
 <button id="thermalHistory" data-command="thermalHistory" disabled>Run dry heating / cooling history</button>
 <a id="thermalHistoryReview" href="#thermalHistoryResult" hidden>View heat, temperatures and replay files</a>
+<button id="historyKeep" type="button" hidden>Keep as heating and cooling reference</button>
+<div id="historyDifference" class="comparison heat-difference" role="status"></div>
 <p class="note">Inspect signed heat and stored energy, browse every retained time and cell, and download the exact report, original input and frozen replay.
 Refine the time step and cell count to assess numerical convergence. These dry one-dimensional results do not establish garment warmth,
 comfort, moisture transport or seam heat storage.</p>

@@ -21,6 +21,7 @@ const operations = [...boundOperations, "screen", "study", "scenario", "pressure
 const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
 let thermalInitial = null, steadyHistory = null, steadyReference = null;
+let currentHistory = null, historyReference = null;
 const steadyLayers = [];
 let comparisonLayers = null;
 let source = null, inspected = null, bound = null, drape = null;
@@ -732,6 +733,7 @@ function controls() {
   const canAdd = ready && !pending && !!inspected && !!layers;
   $("steadyAdd").disabled = !canAdd || layers.length >= 256;
   $("steadyUndo").disabled = !layers?.length;
+  $("steadyReverse").disabled = !!pending || !layers || layers.length < 2;
   $("steadyInspected").hidden = !inspected;
   $("steadyReturn").hidden = !canAdd || $("steadyStack").hidden;
   if (!$("steadyStack").hidden && layers) {
@@ -856,6 +858,12 @@ function clear(keys) {
     if (!keys.includes("thermalHistory")) keys = [...keys, "thermalHistory"];
   }
   if (studySavedFor && keys.includes(studySavedFor)) keys = [...keys, "studySave"];
+  if (keys.includes("thermalHistory")) {
+    currentHistory = null;
+    keys = [...keys, "historyDelta"];
+    $("historyKeep").hidden = true;
+    $("historyDifference").replaceChildren();
+  }
   if (keys.includes("bind") && !keys.includes("treatment")) keys = [...keys, "treatment"];
   if (keys.includes("sew") && !keys.includes("sewPreview")) keys = [...keys, "sewPreview"];
   for (const key of keys) {
@@ -4368,6 +4376,18 @@ function couponPlan(op, saved = null) {
 async function thermalFile(id, request) {
   const raw = await read(id);
   const saved = JSON.parse(raw);
+  if (request.op === "thermalHistory" && saved?.schema === "ftx-thermal-transient-report/1") {
+    // Rerun the solver from its exact replay. Never use an imported trace as a prediction.
+    const replay = saved.replay_request_json;
+    let q;
+    try { q = typeof replay === "string" && JSON.parse(replay); }
+    catch { throw Error("Invalid heating replay. Choose the original report or thermal-history-replay.json."); }
+    if (q?.schema !== "ftx-thermal-transient/1" || !Array.isArray(q.layers) || !q.layers.length ||
+        !q.layers.every(l => l?.record && typeof l.expected_sha256 === "string" && /^[0-9a-f]{64}$/.test(l.expected_sha256))) {
+      throw Error("Missing frozen material or source lock. Choose the original report or thermal-history-replay.json.");
+    }
+    return replay;
+  }
   if (saved?.kind !== "thermal_prediction") return raw;
   if (request.coupon) throw Error("Uncheck the new comparison plan to use the plan in the saved prediction.");
   const p = saved.plan;
@@ -4641,6 +4661,12 @@ function steadyLayerLabel(layer) {
   if (state?.compression_model !== "pressure_conditioned_scalar/1" || state.compression_pressure_pa == null || !thickness) return layer.id;
   return `${layer.id} (${state.compression_pressure_pa} Pa · ${thickness.value} ${thickness.unit})`;
 }
+function heatChangeRow(t, title, a, b) {
+  const display = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unavailable";
+  const change = b - a;
+  cells(t, [title, display(a), display(b), (Number.isFinite(change) && change > 0 ? "+" : "") + display(change)]);
+  return Number.isFinite(change) ? change : "";
+}
 function steadyComparison() {
   const box = $("steadyDifference"), keep = $("steadyKeep");
   clear(["steadyDelta"]);
@@ -4702,12 +4728,10 @@ function steadyComparison() {
     ["Inside face (°C)", r => r.state.layer_faces_c[0][0]],
     ["Outside face (°C)", r => r.state.layer_faces_c.at(-1)[1]]
   ];
-  const display = n => Number.isFinite(n) ? String(Number(n.toPrecision(7))) : "Unavailable";
   const csv = ["quantity_and_unit,reference,current,current_minus_reference,reference_request_sha256,current_request_sha256"];
   for (const [title, read] of rows) {
-    const a = read(prior), b = read(current), change = b - a;
-    cells(t, [title, display(a), display(b), (Number.isFinite(change) && change > 0 ? "+" : "") + display(change)]);
-    csv.push([title, a, b, Number.isFinite(change) ? change : "", prior.request_sha256, current.request_sha256].join(","));
+    const a = read(prior), b = read(current);
+    csv.push([title, a, b, heatChangeRow(t, title, a, b), prior.request_sha256, current.request_sha256].join(","));
   }
   link("steadyDelta", box, { name: "thermal-steady-changes.csv", mime: "text/csv;charset=utf-8", text: csv.join("\r\n") + "\r\n" });
   note("Positive flux goes from inside to outside. Changes use unrounded predictions. They describe the complete samples, including contacts and conditioning. They do not isolate moisture effects or establish comfort.");
@@ -4927,6 +4951,107 @@ function temperatureProfile(parent, report, cell, chooseCell) {
   slider.addEventListener("input", draw);
   return draw;
 }
+const historyConditions = [
+  ...steadyBoundary.map(([, field, label]) => [field, label]),
+  ["initial_temperature_c", "starting temperature"], ["cells_per_layer", "cells per layer"],
+  ["step_seconds", "time step"], ["steps", "step count"], ["record_every", "recording interval"]
+];
+function historySample(r) {
+  // Keep the Rust replay bytes. Only boundary quantities can be compared across
+  // different stacks. The same cell number can lie at a different depth.
+  const q = JSON.parse(r.replay_request_json);
+  if (r.exterior_exchange || q.exterior_exchange || q.microclimate_exterior) return null;
+  const layers = q.layers.map(l => steadyLayerLabel(l) + " · " + l.expected_sha256.slice(0, 12) +
+    (l.allow_estimates ? " (estimates allowed)" : ""));
+  const contacts = q.interface_resistance_m2_k_w;
+  return {
+    frozen: r.replay_request_json,
+    stack: layers.join(" → ") + (contacts.length ? " · contacts " + contacts.join(", ") + " m² K/W" : ""),
+    conditions: Object.fromEntries(historyConditions.map(([key]) => [key, q[key]])),
+    incoming: r.incoming_energy_j, outgoing: r.outgoing_energy_j, stored: r.stored_energy_change_j,
+    trace: r.trace.map(s => [s.time_seconds, s.inside_heat_w, s.outside_heat_w, s.stored_energy_change_j])
+  };
+}
+function compareHistories() {
+  const box = $("historyDifference"), keep = $("historyKeep");
+  const prior = historyReference, current = currentHistory;
+  clear(["historyDelta"]);
+  box.replaceChildren();
+  keep.hidden = !current || prior === current;
+  keep.textContent = prior ? "Replace history reference with this run" : "Keep as heating and cooling reference";
+  if (!prior || prior === current || !current) return;
+  const note = value => {
+    const p = document.createElement("p"); p.textContent = value; box.append(p);
+  };
+  const different = historyConditions.filter(([key]) => prior.conditions[key] !== current.conditions[key]);
+  if (different.length) {
+    note("Comparison withheld. Check the " + different.map(([, label]) => label).join(", ") + ".");
+    return;
+  }
+  const a = prior.trace, b = current.trace;
+  if (a.length !== b.length || a.some(([time], i) => time !== b[i][0])) {
+    note("Comparison withheld. The retained times differ.");
+    return;
+  }
+  note("Current · " + current.stack);
+  const headings = ["Quantity", "Reference", "Current", "Change"];
+  const energy = table(box, `Current minus reference over ${b.at(-1)[0]} s`, headings);
+  heatChangeRow(energy, "Energy entering from inside (J)", prior.incoming, current.incoming);
+  heatChangeRow(energy, "Energy leaving to outside (J)", prior.outgoing, current.outgoing);
+  heatChangeRow(energy, "Change in stored energy (J)", prior.stored, current.stored);
+
+  const label = document.createElement("label"), slider = document.createElement("input");
+  const point = document.createElement("div");
+  label.textContent = "Compare at retained time";
+  // Time zero reports temperature only. Offer recorded power readings, initially the last.
+  slider.type = "range"; slider.min = "1"; slider.max = String(b.length - 1);
+  slider.step = "1"; slider.value = slider.max;
+  label.append(slider); box.append(label, point);
+  const render = () => {
+    const i = Number(slider.value);
+    point.replaceChildren();
+    slider.ariaValueText = b[i][0] + " s";
+    const t = table(point, "At " + slider.ariaValueText, headings);
+    heatChangeRow(t, "Inside power (W)", a[i][1], b[i][1]);
+    heatChangeRow(t, "Outside power (W)", a[i][2], b[i][2]);
+    heatChangeRow(t, "Stored since start (J)", a[i][3], b[i][3]);
+  };
+  slider.addEventListener("input", render);
+  render();
+  note("Positive power flows from inside to outside. Negative storage means cooling. The initial state has no power reading. Changes use unrounded values. Check numerical sensitivity before interpreting small differences between these whole-stack predictions.");
+  const columns = ["inside_w", "outside_w", "stored_change_j"];
+  const csv = [["time_s", ...columns.flatMap(k => ["reference_" + k, "current_" + k, "delta_" + k])].join(",")];
+  for (let i = 0; i < b.length; i++) {
+    const row = [b[i][0]];
+    for (let j = 1; j <= columns.length; j++) {
+      if (i === 0) { row.push("", "", ""); continue; }
+      const delta = b[i][j] - a[i][j];
+      row.push(a[i][j], b[i][j], Number.isFinite(delta) ? delta : "");
+    }
+    csv.push(row.join(","));
+  }
+  link("historyDelta", box, { name: "thermal-history-changes.csv", mime: "text/csv;charset=utf-8", text: csv.join("\r\n") + "\r\n" });
+}
+function retainHistory(entry) {
+  clear(["historyReference"]);
+  historyReference = entry;
+  const files = $("historyReferenceFiles");
+  files.replaceChildren();
+  $("historyReference").hidden = !entry;
+  $("historyReferenceLabel").textContent = "";
+  if (entry) {
+    const q = entry.conditions;
+    $("historyReferenceLabel").textContent = entry.stack +
+      `. ${q.area_m2} m², inside ${q.inside_c} °C, outside ${q.outside_c} °C. Films ${q.inside_resistance_m2_k_w} and ${q.outside_resistance_m2_k_w} m² K/W. ` +
+      `Start at ${q.initial_temperature_c} °C. ${q.cells_per_layer} cells per layer, ${q.steps} steps of ${q.step_seconds} s, recording interval ${q.record_every} step${q.record_every === 1 ? "" : "s"}.`;
+    link("historyReference", files, { name: "thermal-history-reference-replay.json", mime: "application/json", text: entry.frozen });
+  }
+  compareHistories();
+}
+$("historyKeep").onclick = () => {
+  if (currentHistory && !$("historyKeep").hidden) retainHistory(currentHistory);
+};
+$("historyForget").onclick = () => retainHistory(null);
 function thermalHistoryResult(parent, r, refinements) {
   const profile = document.createElement("div");
   parent.append(profile);
@@ -7255,6 +7380,11 @@ function show(op, msg, request) {
         next: "Review the prepared selection's capabilities, then assign it to the pattern above." } : r;
     s.summary.textContent = text(summary);
     for (const f of msg.files) {
+      if (op === "thermalHistory" && f.name === "thermal-history-replay.json") {
+        currentHistory = historySample(r);
+        compareHistories();
+        if (!currentHistory) $("historyDifference").textContent = "To compare histories, use fixed film resistances on both runs. This run uses exterior exchange.";
+      }
       if (op === "thermalSteady" && f.name === "thermal-steady-replay.json") {
         const q = r.request;
         steadyHistory = { frozen: f.text, report: r, storage, inspectedLayers: msg.inspectedLayers,
@@ -11856,6 +11986,19 @@ for (const [op, prefix] of [["thermalSteady", "steadyCheck"], ["thermalHistory",
   });
 }
 $("steadyAdd").onclick = () => addSteadyLayer();
+$("steadyReverse").onclick = () => {
+  const layers = activeSteadyLayers();
+  if (pending || !layers || layers.length < 2) return;
+  // Contact i precedes layer i. On reversal it follows that same layer.
+  const reversed = layers.slice().reverse().map(({ selection }, i) => {
+    const next = steadyRow(JSON.parse(selection), selection, i);
+    if (i) next.contact.value = layers[layers.length - i].contact.value;
+    return next;
+  });
+  layers.splice(0, layers.length, ...reversed);
+  showSteadyLayers();
+  invalidate(["thermalSteady"], true);
+};
 $("steadyUndo").onclick = () => {
   activeSteadyLayers()?.pop();
   showSteadyLayers();
@@ -12180,6 +12323,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
   sender.postMessage({ type: `${handoffType}-ready`, token: roundToken }, roundOrigin);
 } else roundToken = null;
 window.addEventListener("pagehide", () => { clearPhotoEvidence(); clearRoundSources(); resetGuidedFit(); ++savedStudyRead;
+  retainHistory(null);
   ++benchObservationRead;
   pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave", "rollOptionsDraft", "stagedInterfaces"]); });
 start();

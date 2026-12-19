@@ -53,6 +53,45 @@ sensitivity. They cannot establish physical accuracy or predict comfort.
 If a refinement exceeds a solver limit, the original run remains available.
 Download each successful report and its frozen replay separately.
 
+## Compare two layer orders over time
+
+1. After the example above, choose **Keep as heating and cooling reference**.
+   Choose **Keep as heat flow reference** on the steady run, then **Edit a copy
+   under reference conditions**. The two references are independent.
+2. Choose **Reverse layers with the same contacts**. The innermost material
+   becomes the outermost. Each scalar contact stays between its original pair.
+   Check that those values still apply to the facing surfaces. This operation
+   changes the stacking order only.
+3. Recalculate steady heat flow, then run the history again with the same
+   starting temperature, time settings and cells per layer. Read the energy
+   totals and move **Compare at retained time** to see the two boundary powers
+   and the energy stored since the start. Positive power points outwards.
+
+| Inside → outside | Steady power | Energy entering from inside over 10 s | Energy leaving to outside over 10 s | Stored energy change |
+|---|---:|---:|---:|---:|
+| Aralite → Nomex III-Defender | 47.909 W | 844.61 J | 257.50 J | +587.11 J |
+| Nomex III-Defender → Aralite | 47.903 W | 1006.10 J | 216.54 J | +789.56 J |
+
+The model predicts **202.46 J more stored energy** in the reversed stack,
+despite nearly equal steady powers. Changes use unrounded values. Starting both
+runs at 50 °C instead gives −3671.09 J and −3486.00 J respectively. Both stacks
+lose energy. The property fits are group estimates. These examples establish
+neither the behaviour of a particular specimen nor a garment comfort rating.
+
+Only fixed-film runs with matching area, reservoirs, films, initial temperature,
+time settings, retained times and cells per layer can be compared. Cell indices
+can refer to different depths across stacks. The comparison therefore reports
+whole-stack quantities. Save `thermal-history-changes.csv` alongside
+`thermal-history-reference-replay.json` and `thermal-history-replay.json`.
+Changes are current minus reference. The CSV leaves readings at time zero blank
+because the initial sample contains temperatures only.
+
+To return later, open either frozen replay or a dry `thermal-history-report.json`
+from the workbench or CLI. **Run dry heating / cooling history** recalculates
+from the embedded replay, including its source locks and estimate policy, and
+ignores the saved result values. Keep the first run again before opening the
+second. The reference lasts until replaced, forgotten or the page closes.
+
 ## Compare a sensor with a cell centre
 
 Before running the history, open **Plan an independent temperature check**. Use the
