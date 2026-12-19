@@ -947,7 +947,7 @@ test('bench scale readings retain measured areas, raw precision and roles in bot
     assert.equal(b.openBenchObservations(partial,'observations').fields.MassRows,incomplete);
     assert.throws(()=>save(incomplete),/net mass/);
     assert.throws(()=>save(raw,true,{MassCheck:'0.5'}),/either/);
-    for(const bad of ['D,fit,100,100,2','Z,fit,1e-244,1e-244,2','Z,fit,100,100,-1',
+    for(const bad of ['D,fit,100,100,2','m01_CHECK,check,100,100,2','Z,fit,1e-244,1e-244,2','Z,fit,100,100,-1',
       'Z,check,0,100,2','Z,fit,1cm,100,2','Z,fit,100,99','Z_CHECK,FIT,100,100,2']){
       assert.throws(()=>save(raw+'\n'+bad,false),undefined,bad);
     }
@@ -986,6 +986,15 @@ test('compiled WASM bench scale checks independent squares, invalidates old resu
     const mass=ok.result.report.diagnostics.mass;
     assert.equal(mass.fit_count,3);assert.equal(mass.check_count,1);assert.ok(Math.abs(mass.value-.210)<1e-15);
     assert.equal(ok.files.find(f=>f.name==='bench-observations-input.json').text,saved);
+    for(const unit of ['g/m2','kg/m2']){
+      const doc=JSON.parse(saved),factor=unit==='g/m2'?1e6:1e3;
+      doc.mass.unit=unit;doc.mass.instrument_sigma=factor*1e-6;
+      doc.mass.fit_values=[2.1,2.11,2.09].map(g=>g*factor/10000);
+      doc.mass.check_values=[2.079*factor/9900];
+      assert.doesNotThrow(()=>ftx.material_bench_ingest(JSON.stringify(doc)));
+      doc.conditioning.notes.scale_id_role_width_mm_length_mm_mass_g=raw.replace('2.079','20.79');
+      assert.throws(()=>ftx.material_bench_ingest(JSON.stringify(doc)),/weighed square D disagrees/);
+    }
     assert.ok(e.selection.value);
     weigh(raw.replace('2.079','3.0'));
     assert.equal(e.benchObservedConsent.checked,false);assert.equal(e.selection.value,'');

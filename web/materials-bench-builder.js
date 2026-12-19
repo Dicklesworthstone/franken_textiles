@@ -127,11 +127,15 @@ const MASS_NOTE = "scale_id_role_width_mm_length_mm_mass_g";
 export function benchScaleReadings(raw, unit, complete = false) {
   const factor = unit === "g/m2" ? 1e6 : unit === "kg/m2" ? 1e3 : null;
   if (!factor) throw Error("Use g/m2 or kg/m2 for areal mass.");
-  const ids = new Set(), fit_values = [], check_values = [];
+  const ids = new Set(), numbers = new Set(), fit_values = [], check_values = [];
   const samples = table(raw, [5], "Weighed squares").map(([id, role, w, h, g]) => {
     identity(id, "a square ID");
-    if (ids.has(id)) throw Error("Each mass square needs a unique ID across FIT and CHECK.");
+    const printed = /^M(\d{2,})_(FIT|CHECK)$/i.exec(id);
+    if (ids.has(id) || (printed && numbers.has(printed[1]))) {
+      throw Error("Each mass square needs a unique ID across FIT and CHECK.");
+    }
     ids.add(id);
+    if (printed) numbers.add(printed[1]);
     const part = partition(role);
     if (/_(FIT|CHECK)$/i.test(id) && !id.toLowerCase().endsWith("_" + part)) {
       throw Error("Keep the FIT or CHECK assignment printed on each square.");

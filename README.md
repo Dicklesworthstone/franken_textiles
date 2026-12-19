@@ -809,15 +809,16 @@ roles and strip directions. To resume later, open `bench-cut-observations.json` 
 Set aside the two mass squares marked CHECK. Under **Weighed squares**, keep one row per cut.
 Measure each square’s actual width and length in mm, tare the scale and enter net grams.
 For example, the synthetic row `M01_FIT, FIT, 100, 100, 2.10` gives 210 g/m².
-The recorder divides grams by the measured area in mm² and multiplies by 1,000,000 for g/m²
-or 1,000 for kg/m². Enter the instrument uncertainty in that **areal** unit. The recorder
+The recorder multiplies grams by 1,000,000 for g/m² or 1,000 for kg/m², then divides by
+the measured area in mm². Enter the instrument uncertainty in that **areal** unit. The recorder
 does not estimate it from scale resolution or nominal cut dimensions. If you already have
 areal readings, clear the square rows to enter the FIT and CHECK lists directly.
 
 Saving keeps the square rows in `conditioning.notes.scale_id_role_width_mm_length_mm_mass_g`
 and the converted readings in the two ordinary mass arrays. The recorder checks their agreement
-when reopening. A blank measurement leaves a null entry in the draft. The native tools consume
-the arrays and treat the notes as metadata. Keep the original observations with your results.
+when reopening. A blank measurement leaves a null entry in the draft. The CLI and browser also
+check the rows when ingesting a file. Keep each numbered square in its printed role and use
+it only once. Keep the original observations with your results.
 
 Measure actual width and free gauge on each strip. Repeat its row for each additional load.
 Enter the actual conditions, uncertainties, readings and independent CHECK
