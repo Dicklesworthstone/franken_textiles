@@ -1193,12 +1193,13 @@ test('steady heat keeps the original selection, refuses missing boundaries and d
 test('independent thermal checks require a bounded plan before dispatch and retire superseded work',async()=>{
   const p=await pageModule(),e=p.e;
   e.historyCheckEnabled.checked=true;
-  const fields={Specimen:"synthetic stack",Method:"fixed sensor",Count:"3",Limit:"1",Width:"0.25",Cell:"8",Steps:"5 20"};
+  const fields={Specimen:"synthetic stack",Method:"fixed sensor",Count:"3",Limit:"1",Width:"0.25",Cell:"8",Steps:"5 20",Quantity:"cell_centre_temperature"};
   p.select('thermalRequest','{"schema":"ftx-thermal-transient/1"}');
   for(const [key,value] of Object.entries(fields))e['historyCheck'+key].value=value;
   const worker=p.current(),before=worker.messages.length;
   for(const [key,bad] of [['Specimen',' '],['Method',''],['Count','51'],['Count','1.2'],['Limit','-1'],
-    ['Width','1e999'],['Width','-0.1'],['Limit','1e-999'],['Cell','0'],['Steps','5 5'],['Steps','7 2'],['Steps','1.5']]){
+    ['Width','1e999'],['Width','-0.1'],['Limit','1e-999'],['Cell','0'],['Steps','5 5'],['Steps','7 2'],['Steps','1.5'],
+    ['Steps','0'],['Quantity','inside_to_outside_power']]){
     const input=e['historyCheck'+key];input.value=bad;
     await e.thermalHistory.onclick();
     assert.equal(worker.messages.length,before,key+' '+bad);
@@ -1399,12 +1400,67 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
     for(const trial of unmatched.numerical_sensitivity.axes)assert.equal(trial.sensor_delta_c[19],null);
     assert.deepEqual(unmatched.trials.map(t=>t.status),['unavailable','missing','unavailable']);
     assert.equal(unmatched.all_within_limit,false);
+    const sensor=e.historyCheckQuantity;
+    e.historyCheckCell.value='';e.historyCheckSteps.value='5 6 19 20';
+    const cooling={...input,area_m2:4,inside_c:20,outside_c:35};
+    p.select('thermalRequest',JSON.stringify(cooling));
+    let saved;
+    for(const face of ['inside','outside']){
+      const key=face+'_heat_w';
+      sensor.value=key;sensor.handlers.change();
+      assert.equal(e.historyCheckCellField.hidden,true);
+      assert.equal(e.historyCheckLimit.value,'');assert.equal(e.historyCheckWidth.value,'');
+      assert.equal(e.historyCheckWidthUnit.textContent,'W');assert.equal(p.live.size,0);
+      e.historyCheckWidth.value='0.25';
+      const power=await run('thermalHistory','historyCheck'),targets=power.plan.targets;
+      assert.equal(power.plan.plan.unit,'W');assert.equal(power.plan.plan.quantity,key);
+      assert.equal(Object.hasOwn(power.plan.plan,'cell'),false);
+      assert.deepEqual(targets.map(t=>[t.face,t.area_m2,t.prediction,t.reason]),[
+        [face,4,power.report.trace[1][key],null],[face,4,null,'Step not recorded'],
+        [face,4,power.report.trace.at(-1)[key],null],[face,4,null,'Beyond duration']]);
+      assert.ok(targets[0].prediction<0);
+      assert.notEqual(power.report.trace[1].inside_heat_w,power.report.trace[1].outside_heat_w);
+      const rows=power.worksheet.trimEnd().split('\r\n');
+      assert.equal(rows[0],'face,area_m2,step,time_s,repeat,power_W');
+      assert.equal(rows[1],face+',4,5,2.5,1,');assert.equal(rows.at(-1),face+',4,20,10,3,');
+      const table=rows.map((row,i)=>i?row+(i===1?targets[0].prediction:i===2?'-450':'?'):row).join('\n');
+      power.find('Values1').value='1 2 3';
+      for(const bad of [table.replace(face+',',face==='inside'?'outside,':'inside,'),table.replace(',4,5,',',3,5,'),
+          table.replace('power_W','temperature_C'),table.replace(',9.5,',',9,')]){
+        power.paste(bad);assert.match(power.find('ImportStatus').textContent,/Previous entries kept/);
+        assert.equal(power.find('Values1').value,'1 2 3');assert.equal(power.find('Compare').disabled,true);
+      }
+      power.paste(table.replaceAll(',','\t'));power.find('Compare').onclick();
+      const result=await power.download('comparison');
+      assert.equal(result.trials[0].error,0);assert.equal(result.trials[1].observed,-450);
+      assert.equal(result.coverage.missing,10);assert.equal(result.coverage.covered_by_reading_interval,1);
+      assert.equal(result.numerical_sensitivity.face,face);
+      for(const trial of result.numerical_sensitivity.axes){
+        const refined=JSON.parse(power.files.find(f=>f.name==='thermal-'+trial.axis+'-report.json').text);
+        assert.deepEqual(trial.power_delta_w,{5:refined.trace[1][key]-targets[0].prediction,
+          6:null,19:refined.trace.at(-1)[key]-targets[2].prediction,20:null});
+        assert.equal(trial.sensor_delta_c,undefined);
+      }
+      saved=power.plan;
+    }
+    sensor.value='cell_centre_temperature';sensor.handlers.change();
+    assert.equal(e.historyCheckCellField.hidden,false);assert.equal(e.historyCheckLimitUnit.textContent,'°C');
+    assert.equal(p.live.size,0);
     e.historyCheckEnabled.checked=false;
     e.thermalRefine.checked=false;
     const reopen=async data=>{
       p.select('thermalRequest',JSON.stringify(data));e.thermalRequest.handlers.change();
       await e.thermalHistory.onclick();
     };
+    await reopen({...saved,plan:{...saved.plan,unit:'°C'}});
+    assert.match(e.error.textContent,/does not match/);
+    await reopen({...saved,plan:{...saved.plan,quantity:'inside_heat_w'}});
+    p.current().emit(await w.send(p.current().messages.at(-1)));
+    assert.match(visibleText(e.outputs),/Comparison withheld/);assert.equal(h.find('Compare'),undefined);
+    await reopen(saved);
+    p.current().emit(await w.send(p.current().messages.at(-1)));
+    assert.deepEqual(await h.download('prediction'),saved);
+    assert.equal(h.find('Values1').value,'');
     await reopen({...h.plan,plan:{...h.plan.plan,steps:[19,5]}});
     assert.match(e.error.textContent,/increasing steps/);
     await reopen(h.plan);
@@ -3050,6 +3106,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
   assert.equal(new Set(ids).size, ids.length, 'materials.html must not contain duplicate element IDs');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   e.steadyCheckQuantity.value='inside_to_outside_flux';
+  e.historyCheckQuantity.value='cell_centre_temperature';
   for(const id of ['studyPieces','benchTrioPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials','elasticInstances'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
   e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';

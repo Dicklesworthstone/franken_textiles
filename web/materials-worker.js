@@ -541,6 +541,11 @@ function refineThermalHistory(base, files, sensor) {
         if (a.time_seconds !== b.time_seconds || b.temperature_c.length !== a.temperature_c.length * ratio) {
           throw Error("Retained times or cell centres do not align.");
         }
+        if (sensor?.power && requested.has(step)) {
+          const delta = b[sensor.power] - a[sensor.power];
+          if (!Number.isFinite(delta)) throw Error("Power difference is not representable.");
+          changes[step] = delta;
+        }
         for (let j = 0; j < a.temperature_c.length; ++j) {
           // A three-way split keeps the original centre at child 3j + 1.
           const delta = b.temperature_c[j * ratio + (ratio - 1) / 2] - a.temperature_c[j];
@@ -553,7 +558,7 @@ function refineThermalHistory(base, files, sensor) {
       if (!peak || !energy.every(Number.isFinite)) throw Error("No complete finite comparison.");
       files.push(file(`thermal-${axis}-report.json`, raw), file(`thermal-${axis}-replay.json`, run.replay_request_json));
       return { axis, step: run.step_seconds, cells: run.model.cells_per_layer, peak, energy,
-        ...(changes ? { sensor_delta_c: changes } : {}) };
+        ...(changes ? { [sensor.power ? "power_delta_w" : "sensor_delta_c"]: changes } : {}) };
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       return { axis, refusal: String(e.message || e) };

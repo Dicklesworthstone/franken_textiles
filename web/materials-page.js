@@ -4348,6 +4348,16 @@ function couponNumber(raw, label) {
   }
   return n;
 }
+// Use the trace keys directly. Power at one boundary need not equal power at the other.
+function historyPowerFace(quantity) {
+  if (quantity === "inside_heat_w") return "inside";
+  if (quantity === "outside_heat_w") return "outside";
+  return null;
+}
+function couponUnit(quantity) {
+  if (quantity === "cell_centre_temperature") return "°C";
+  return quantity === "inside_to_outside_flux" ? "W/m²" : "W";
+}
 function couponPlan(op, saved = null) {
   const history = op === "thermalHistory", prefix = history ? "historyCheck" : "steadyCheck";
   if (!saved && !$(prefix + "Enabled").checked) return null;
@@ -4362,7 +4372,10 @@ function couponPlan(op, saved = null) {
   if (!specimen || !method || specimen.length > 512 || method.length > 2048) throw Error("Identify the specimen, repeat order and method for the independent check.");
   const repeats = whole(value("Count"), "planned repeats");
   if (repeats > 50) throw Error("Plan at most 50 repeats per observation.");
-  const quantity = history ? "cell_centre_temperature" : value("Quantity");
+  const quantity = value("Quantity"), temperature = quantity === "cell_centre_temperature";
+  if (history && !temperature && !historyPowerFace(quantity)) {
+    throw Error("Choose cell temperature, inside power or outside power for the heating history.");
+  }
   if (!history && !["inside_to_outside_flux", "inside_to_outside_power"].includes(quantity)) {
     throw Error("Choose heat flux or total power for the steady comparison.");
   }
@@ -4370,9 +4383,9 @@ function couponPlan(op, saved = null) {
   const width = value("Width") ? couponNumber(value("Width"), "measurement uncertainty") : null;
   if (limit < 0 || (width !== null && width < 0)) throw Error("Error and uncertainty limits cannot be negative.");
   const plan = { specimen, method, repeats, maximum_absolute_error: limit, reading_half_width: width,
-    quantity, unit: history ? "°C" : quantity === "inside_to_outside_power" ? "W" : "W/m²" };
+    quantity, unit: couponUnit(quantity) };
   if (history) {
-    plan.cell = whole(value("Cell"), "sensor cell");
+    if (temperature) plan.cell = whole(value("Cell"), "sensor cell");
     plan.steps = value("Steps").split(/\s+/).map(raw => whole(raw, "each step"));
     if (plan.steps.length > 64 || plan.steps.some((v, i) => i && v <= plan.steps[i - 1])) {
       throw Error("Choose up to 64 strictly increasing steps, separated by spaces.");
@@ -4416,16 +4429,23 @@ function couponTargets(plan, r) {
     return [{ location: "Steady power", area_m2: r.request.area_m2, prediction: r.power_w }];
   }
   if (!plan.steps) return [{ location: "Steady flux", prediction: r.state.flux_w_m2 }];
-  const index = plan.cell - 1, layer = Math.floor(index / r.model.cells_per_layer);
+  const face = historyPowerFace(plan.quantity);
   return plan.steps.map(step => {
     // The trace includes the initial state, every recorded step and always the final step.
     const at = step === r.steps ? r.trace.length - 1 : step / r.record_every;
     const sample = step <= r.steps && Number.isInteger(at) ? r.trace[at] : null;
-    const prediction = sample?.temperature_c[index] ?? null;
     const time = step * r.step_seconds;
-    const reason = step > r.steps ? "Beyond duration" : !sample ? "Step not recorded" :
-      prediction === null ? "Cell unavailable" : null;
-    return { location: "Step " + step + " · " + (sample?.time_seconds ?? time) + " s · cell " + plan.cell,
+    const location = "Step " + step + " · " + (sample?.time_seconds ?? time) + " s · ";
+    const missing = step > r.steps ? "Beyond duration" : !sample ? "Step not recorded" : null;
+    if (face) {
+      const prediction = sample?.[plan.quantity] ?? null;
+      return { location: location + face + " power", step, time_seconds: Number.isFinite(time) ? time : null,
+        face, area_m2: r.area_m2, prediction, reason: missing ?? (prediction === null ? "Power unavailable" : null) };
+    }
+    const index = plan.cell - 1, layer = Math.floor(index / r.model.cells_per_layer);
+    const prediction = sample?.temperature_c[index] ?? null;
+    const reason = missing ?? (prediction === null ? "Cell unavailable" : null);
+    return { location: location + "cell " + plan.cell,
       step, time_seconds: Number.isFinite(time) ? time : null, layer: r.model.layers[layer] ? layer + 1 : null,
       material_id: r.model.layers[layer]?.authored?.id ?? null, prediction, reason };
   });
@@ -4434,10 +4454,12 @@ function couponTargets(plan, r) {
 // Only the final column is editable. Keep missing repeats and unrecorded steps
 // in their original slots, including when two time points have the same reading.
 function couponWorksheet(plan, targets) {
-  const header = plan.steps ? ["cell", "step", "time_s", "repeat", "temperature_C"] :
+  const face = historyPowerFace(plan.quantity);
+  const header = face ? ["face", "area_m2", "step", "time_s", "repeat", "power_W"] :
+    plan.steps ? ["cell", "step", "time_s", "repeat", "temperature_C"] :
     ["repeat", plan.quantity === "inside_to_outside_power" ? "power_W" : "flux_W_m2"];
   const rows = targets.flatMap(t => Array.from({ length: plan.repeats }, (_, i) =>
-    plan.steps ? [plan.cell, t.step, t.time_seconds ?? "?", i + 1] : [i + 1]));
+    plan.steps ? [...(face ? [face, t.area_m2] : [plan.cell]), t.step, t.time_seconds ?? "?", i + 1] : [i + 1]));
   const csv = [header.join(","), ...rows.map(r => r.join(",") + ",")].join("\r\n") + "\r\n";
   function parse(raw) {
     const lines = raw.replace(/^\uFEFF/, "").replace(/(?:\r\n?|\n)$/, "").split(/\r\n?|\n/);
@@ -4449,7 +4471,7 @@ function couponWorksheet(plan, targets) {
       const row = lines[i + 1].split(separator).map(s => s.trim());
       if (row.length !== header.length) throw Error("Row " + (i + 2) + " needs " + header.length + " columns.");
       expected.forEach((n, j) => {
-        if (n === "?" ? row[j] !== "?" : couponNumber(row[j], header[j] + " at row " + (i + 2)) !== n) {
+        if (typeof n === "string" ? row[j] !== n : couponNumber(row[j], header[j] + " at row " + (i + 2)) !== n) {
           throw Error("Row " + (i + 2) + " needs " + header[j] + " = " + n + ". Keep the original worksheet order.");
         }
       });
@@ -4472,7 +4494,7 @@ function compareCoupon(plan, targets, readings) {
     if (values.length !== plan.repeats) throw Error(location + " needs " + plan.repeats + " entries. Use ? for a missing reading.");
     values.forEach((token, i) => {
       const observed = token === "?" ? null : couponNumber(token, location + ", repeat " + (i + 1));
-      if (plan.steps && observed !== null && observed < -273.15) throw Error("A temperature cannot be below absolute zero.");
+      if (plan.quantity === "cell_centre_temperature" && observed !== null && observed < -273.15) throw Error("A temperature cannot be below absolute zero.");
       const error = observed === null || prediction === null ? null : prediction - observed;
       if (error !== null && !Number.isFinite(error)) throw Error("The difference exceeds the numeric range.");
       const status = observed === null ? "missing" : prediction === null ? "unavailable" :
@@ -4513,9 +4535,12 @@ function couponResult(op, section, request, msg) {
       `Reading intervals use ±${plan.reading_half_width} ${plan.unit} separately.`);
   const method = document.createElement("p"); method.textContent = plan.method;
   box.append(title, method, info);
-  if (plan.quantity === "inside_to_outside_power") {
+  const face = historyPowerFace(plan.quantity);
+  if (face || plan.quantity === "inside_to_outside_power") {
     const area = document.createElement("p");
-    area.textContent = `Total power over ${targets[0].area_m2} m². Check the meter covers this area and enter signed watts.`;
+    const direction = face === "inside" ? "Positive power enters the inside face" :
+      face === "outside" ? "Positive power leaves the outside face" : "Total power";
+    area.textContent = `${direction} over ${targets[0].area_m2} m². Check the meter covers this area and enter signed watts.`;
     box.append(area);
   }
   link(op, box, { name: stem + "-prediction.json", text: text(prediction), mime: "application/json" });
@@ -4530,16 +4555,18 @@ function couponResult(op, section, request, msg) {
   const display = value => String(Number(value.toPrecision(7)));
   let numerical_sensitivity;
   if (plan.steps && msg.refinements) {
-    const axes = msg.refinements.map(({ axis, step, cells, sensor_delta_c, refusal }) =>
-      ({ axis, step_seconds: step, cells_per_layer: cells, sensor_delta_c, refusal }));
-    numerical_sensitivity = { cell: plan.cell, definition: "refined minus original", axes };
+    const key = face ? "power_delta_w" : "sensor_delta_c";
+    const axes = msg.refinements.map(trial => ({ axis: trial.axis, step_seconds: trial.step,
+      cells_per_layer: trial.cells, [key]: trial[key], refusal: trial.refusal }));
+    numerical_sensitivity = { ...(face ? { face } : { cell: plan.cell }), definition: "refined minus original", axes };
     const panel = document.createElement("div");
     panel.className = "thermal-samples"; box.append(panel);
-    const t = table(panel, "Numerical sensitivity at cell " + plan.cell + " · refined minus original (°C)",
+    const at = face ? face + " face" : "cell " + plan.cell;
+    const t = table(panel, "Numerical sensitivity at " + at + " · refined minus original (" + plan.unit + ")",
       ["Step", "Half time step", "Three times the cells"]);
     for (const target of targets) {
       cells(t, [target.step, ...axes.map(trial => {
-        const delta = trial.sensor_delta_c?.[target.step];
+        const delta = trial[key]?.[target.step];
         return trial.refusal ? "Refused" : target.reason || (Number.isFinite(delta) ? display(delta) : "Unavailable");
       })]);
     }
@@ -10319,7 +10346,8 @@ async function execute(op, studio = null, originalCrossing = "") {
       if ($("thermalRefine").checked) {
         msg.refine = true;
         if (pending?.id === id && pending.coupon) {
-          msg.sensor = { cell: pending.coupon.cell, steps: pending.coupon.steps };
+          const { cell, quantity, steps } = pending.coupon;
+          msg.sensor = historyPowerFace(quantity) ? { power: quantity, steps } : { cell, steps };
         }
       }
     }
@@ -12012,15 +12040,20 @@ $("clearBodyFit").onclick = () => {
 };
 $("studyOnBody").addEventListener("change", () => invalidate(["study"], true));
 $("studyBodySource").addEventListener("change", () => invalidate(["scenario", ...(studyUsesBody() ? ["study"] : [])], true));
-$("steadyCheckQuantity").addEventListener("change", () => {
-  const unit = $("steadyCheckQuantity").value === "inside_to_outside_power" ? "W" : "W/m²";
-  for (const key of ["Limit", "Width"]) {
-    $("steadyCheck" + key + "Unit").textContent = unit;
-    $("steadyCheck" + key).value = "";
-  }
-  if ($("steadyCheckEnabled").checked) invalidate(["thermalSteady"], true);
-});
 for (const [op, prefix] of [["thermalSteady", "steadyCheck"], ["thermalHistory", "historyCheck"]]) {
+  $(prefix + "Quantity").addEventListener("change", () => {
+    const quantity = $(prefix + "Quantity").value;
+    const temperature = quantity === "cell_centre_temperature";
+    if (op === "thermalHistory") {
+      $("historyCheckCellField").hidden = $("historyCheckTemperature").hidden = !temperature;
+      $("historyCheckPower").hidden = temperature;
+    }
+    for (const key of ["Limit", "Width"]) {
+      $(prefix + key + "Unit").textContent = couponUnit(quantity);
+      $(prefix + key).value = "";
+    }
+    if ($(prefix + "Enabled").checked) invalidate([op], true);
+  });
   const inputs = ["Enabled", "Specimen", "Method", "Count", "Limit", "Width"];
   if (op === "thermalHistory") inputs.push("Cell", "Steps");
   for (const name of inputs) $(prefix + name).addEventListener(name === "Enabled" ? "change" : "input", () => {

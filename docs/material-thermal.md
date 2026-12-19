@@ -98,7 +98,8 @@ second. The reference lasts until replaced, forgotten or the page closes.
 
 ## Compare a sensor with a cell centre
 
-Before running the history, open **Plan an independent temperature check**. Use the
+Before running the history, open **Plan an independent temperature or power check**.
+Leave **Cell centre temperature** selected. Use the
 [independent reading procedure](steady-conduction.md#compare-independent-readings)
 with absolute error and reading half-width in °C. Match the sensor position to a cell
 centre in the original stack. Cell numbers start at 1 and continue across layers from
@@ -131,6 +132,26 @@ The comparison uses the original time step and cell grid. The final step is alwa
 retained. An unrecorded step, a time beyond the run or a missing cell stays unavailable.
 The workbench never substitutes a nearby temperature or a refined solution. Check
 numerical sensitivity separately before interpreting differences with measurements.
+
+## Compare a power meter with one face
+
+Select **Inside power** or **Outside power** in the same plan. Use the meter's
+signed watts over the modeled area at the end of each chosen step. Positive inside
+power enters the stack. Positive outside power leaves it. Record the meter's
+orientation and timing in the method. An average over the recording interval,
+an energy total in joules or a flux in W/m² cannot be entered directly.
+
+For example, at step 5 (2.5 s) the [two-layer example](../tests/fixtures/materials/nist-7282-transient.json)
+predicts 91.431 W entering and 26.597 W leaving over 1 m². The stack is still
+warming. Choose the face that the meter covers and keep these example values
+for practice only. Time zero has no power reading.
+
+Set the error limit and any reading half-width in watts. Save a separate prediction
+for each face before taking readings. Changing the selection clears both limits and
+the current check. The power worksheet keeps `face,area_m2,step,time_s,repeat,power_W`
+in that order. Enter only the last column. The workbench rejects a different face
+or area and leaves unrecorded steps unavailable. With sensitivity enabled, each
+`power_delta_w` gives refined minus original power at the same face and elapsed time.
 
 ## Browser and shared Rust API
 
