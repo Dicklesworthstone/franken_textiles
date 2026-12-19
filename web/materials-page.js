@@ -60,6 +60,7 @@ let calibratedPair = null;
 let sewingPreviewSource = null;
 let selectedStockRequest = null;
 let benchObservationSource = null, benchObservationRead = 0;
+let benchPhotoTransfer = null, benchPhotoReport = null;
 let benchGeneratedTemplates = [];
 const benchTrioFiles = { woven_linen: "benchLinen", bovine_leather: "benchLeather", performance_knit: "benchKnit" };
 let benchTrioCandidates = null;
@@ -1018,8 +1019,10 @@ function benchObservationControls() {
   $("benchOpenSource").disabled = !form || !has("benchObservationSource");
   $("benchSaveObservations").disabled = !form || !benchObservationSource;
   const photoDisabled = !form || !benchObservationSource || !!pending;
-  $("benchPhotoFile").disabled = $("benchPhotoConsent").disabled = photoDisabled;
-  $("benchPhotoApply").disabled = photoDisabled || !has("benchPhotoFile") || !$("benchPhotoConsent").checked;
+  $("benchPhotoFile").disabled = $("benchPhotoOpen").disabled = photoDisabled;
+  $("benchPhotoClear").disabled = !benchPhotoTransfer && !benchPhotoReport;
+  $("benchPhotoConsent").disabled = photoDisabled || !(benchPhotoReport || has("benchPhotoFile"));
+  $("benchPhotoApply").disabled = $("benchPhotoConsent").disabled || !$("benchPhotoConsent").checked;
   $("benchPhotoUndo").disabled = photoDisabled || !benchObservationSource?.photos.length;
   for (const [key] of BENCH_FIELDS) $("bench" + key).disabled = !form || !benchObservationSource;
   $("benchMassRows").disabled = !form || !benchObservationSource ||
@@ -1117,16 +1120,29 @@ function benchObservationIdentity(d) {
     `Evidence classes by channel · ${["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"].map(k => `${k} (${d[k].evidence})`).join(", ")}. ` +
     (pair ? "Partner slip readings in degrees." : `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`);
 }
-function showBenchPhotos() {
+function clearBenchPhotoReturn() {
+  if (benchPhotoTransfer) benchPhotoTransfer.target.postMessage(
+    {type:"ftx-materials-photo-cancelled",token:benchPhotoTransfer.token},new URL(import.meta.url).origin);
+  benchPhotoTransfer = benchPhotoReport = null;
+  clear(["benchPhoto"]);
+  $("benchPhotoLinks").replaceChildren();
+  $("benchPhotoReturn").textContent = "";
   $("benchPhotoConsent").checked = false;
-  $("benchPhotoFile").value = "";
   $("benchPhotoError").textContent = "";
+  ++benchObservationRead;
+}
+function benchPhotoDistances(p) {
+  return `loaded gauge ${p.gauge_mm} mm (σ ${p.gauge_sigma_mm} mm)` +
+    (p.width_mm == null ? "" : ` · width ${p.width_mm} mm (σ ${p.width_sigma_mm} mm)`);
+}
+function showBenchPhotos() {
+  clearBenchPhotoReturn();
+  $("benchPhotoFile").value = "";
   const box = $("benchPhotoStatus");
   box.replaceChildren();
   for (const p of benchObservationSource.photos) {
     const line = document.createElement("p");
-    line.textContent = `${p.id} · ${p.load_n} N · photo ${p.image_sha256.slice(0,12)} · loaded gauge ${p.gauge_mm} mm (σ ${p.gauge_sigma_mm} mm)` +
-      (p.width_mm == null ? "" : ` · width ${p.width_mm} mm (σ ${p.width_sigma_mm} mm)`);
+    line.textContent = `${p.id} · ${p.load_n} N · photo ${p.image_sha256.slice(0,12)} · ${benchPhotoDistances(p)}`;
     box.append(line);
   }
 }
@@ -1137,7 +1153,7 @@ async function benchFileText(file) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 async function fillBenchPhoto(undo) {
-  const file = $("benchPhotoFile").files[0];
+  const file = benchPhotoReport ?? $("benchPhotoFile").files[0];
   if (!benchObservationSource || pending || (!undo && (!file || !$("benchPhotoConsent").checked))) return;
   const rev = ++benchObservationRead;
   try {
@@ -11829,11 +11845,8 @@ for (const key of ["RollWidth","RollGap","RollMargin","Finite","StockId","StockL
   $("kit" + key).addEventListener(event, () => invalidate(["benchKit"], true));
 }
 $("benchOpenSource").onclick = loadBenchObservations;
-$("benchPhotoFile").addEventListener("change", () => {
-  $("benchPhotoConsent").checked = false;
-  $("benchPhotoError").textContent = "";
-  ++benchObservationRead; controls();
-});
+$("benchPhotoFile").addEventListener("change", () => { clearBenchPhotoReturn(); controls(); });
+$("benchPhotoClear").onclick = () => { clearBenchPhotoReturn(); controls(); };
 $("benchPhotoConsent").addEventListener("change", () => { ++benchObservationRead; controls(); });
 $("benchPhotoApply").onclick = () => fillBenchPhoto(false);
 $("benchPhotoUndo").onclick = () => fillBenchPhoto(true);
@@ -11874,16 +11887,16 @@ $("benchSaveObservations").onclick = () => {
     $("benchObservationSaveStatus").textContent = "Saved current readings. Blank fields remain incomplete; native ingestion has not qualified this record.";
   } catch (e) { error(String(e.message || e)); }
 };
-$("benchObservationMode").addEventListener("change", () => invalidateBenchObservations());
+$("benchObservationMode").addEventListener("change", () => { clearBenchPhotoReturn(); invalidateBenchObservations(); });
 $("benchIngestRequest").addEventListener("change", () => {
-  $("benchObservationMode").value = "file"; invalidateBenchObservations();
+  $("benchObservationMode").value = "file"; clearBenchPhotoReturn(); invalidateBenchObservations();
 });
 for (const id of ["benchObservationSource", "benchOpenKind"]) $(id).addEventListener("change", () => {
   ++benchObservationRead; controls();
 });
 for (const [key] of BENCH_FIELDS) for (const event of ["input", "change"]) {
   $("bench" + key).addEventListener(event, () => {
-    if (key === "StripRows") $("benchPhotoConsent").checked = false;
+    if (key === "StripRows") clearBenchPhotoReturn();
     invalidateBenchObservations();
   });
 }
@@ -11957,23 +11970,65 @@ function clearPhotoEvidence() {
   cancelPhotoReturn(); photoEvidence = null; photoProblem = null;
   clear(["photoEvidence"]); $("photoEvidenceFiles").replaceChildren(); $("photoEvidenceNote").hidden = true;
 }
-$("openPhoto").onclick = () => {
-  if (photoTransfer && !photoTransfer.target.closed) { error("Finish or close the current photo tab before opening another."); return; }
+function openPhotoTab(current, strip = false) {
+  if (current && !current.target.closed) { error("Finish or close the current photo tab before opening another."); return; }
   const token = Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
   const url = new URL("photo.html",import.meta.url); url.searchParams.set("materialsReturn",token);
+  if (strip) url.searchParams.set("strip","1");
   const target = window.open(url.href,"_blank");
   if (!target) { error("Photo popup blocked. Open the photo tool and add its downloaded photo-measurements.json instead."); return; }
-  clearPhotoEvidence(); photoTransfer = {target,token}; supplementalChanged(true);
+  return {target,token};
+}
+$("benchPhotoOpen").onclick = () => {
+  const transfer = openPhotoTab(benchPhotoTransfer, true);
+  if (!transfer) return;
+  clearBenchPhotoReturn();
+  $("benchPhotoFile").value = "";
+  benchPhotoTransfer = transfer;
+  $("benchPhotoReturn").textContent = "Waiting for the loaded strip distances. Choose Return to strip recorder in the photo tab.";
+  controls();
+};
+$("openPhoto").onclick = () => {
+  const transfer = openPhotoTab(photoTransfer);
+  if (!transfer) return;
+  clearPhotoEvidence(); photoTransfer = transfer; supplementalChanged(true);
   $("photoEvidenceNote").hidden = false;
   $("photoEvidenceNote").textContent = "Waiting for the photo tool. Return current records there, then review the same-wearer confirmation here. Clear additional measurements cancels this return.";
 };
+async function receiveBenchPhoto(transfer, records, origin) {
+  if (transfer.reading) return;
+  transfer.reading = true;
+  try {
+    if (!(records instanceof Blob)) throw Error("Strip photo return cancelled.");
+    const text = await benchFileText(records);
+    if (benchPhotoTransfer !== transfer) return;
+    const reading = benchStripPhoto(benchObservationSource.document, $("benchStripRows").value, JSON.parse(text), {preview:true});
+    link("benchPhoto",$("benchPhotoLinks"),{name:"photo-measurements.json",bytes:records,mime:"application/json"});
+    $("benchPhotoReturn").textContent = `${reading.id} · ${reading.load_n} N · ${benchPhotoDistances(reading)}. Review the report before filling this row.`;
+    $("benchPhotoConsent").checked = false;
+    benchPhotoTransfer = null;
+    benchPhotoReport = records;
+    transfer.target.postMessage({type:"ftx-materials-photo-received",token:transfer.token},origin);
+  } catch (e) {
+    if (benchPhotoTransfer !== transfer) return;
+    clearBenchPhotoReturn();
+    $("benchPhotoError").textContent = e.message + " Existing readings kept.";
+  }
+  controls();
+}
 window.addEventListener("message",event=>{
-  const transfer = photoTransfer, m = event.data, origin = new URL(import.meta.url).origin;
+  // The receiving tab owns the destination. No strip report enters wearer evidence.
+  const strip = benchPhotoTransfer && event.source === benchPhotoTransfer.target;
+  const transfer = strip ? benchPhotoTransfer : photoTransfer, m = event.data, origin = new URL(import.meta.url).origin;
   if (!transfer || event.origin !== origin || event.source !== transfer.target || m?.token !== transfer.token) return;
   if (m.type === "ftx-photo-records-offer" && !transfer.offered) {
     transfer.offered = true; transfer.target.postMessage({type:"ftx-photo-records-ready",token:transfer.token},origin); return;
   }
   if (m.type !== "ftx-photo-records-cancelled" && !(m.type === "ftx-photo-records" && transfer.offered)) return;
+  if (strip) {
+    if (m.type === "ftx-photo-records-cancelled") { clearBenchPhotoReturn(); controls(); return; }
+    return receiveBenchPhoto(transfer, m.records, origin);
+  }
   photoTransfer = null; supplementalChanged(true);
   if (m.type === "ftx-photo-records-cancelled" || !(m.records instanceof Blob) || m.records.size > 16*1024*1024) {
     photoProblem = "Photo return refused or changed. Clear additional measurements, then measure again or add a downloaded file.";
@@ -12450,6 +12505,6 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
 } else roundToken = null;
 window.addEventListener("pagehide", () => { clearPhotoEvidence(); clearRoundSources(); resetGuidedFit(); ++savedStudyRead;
   retainHistory(null);
-  ++benchObservationRead;
+  clearBenchPhotoReturn();
   pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave", "rollOptionsDraft", "stagedInterfaces"]); });
 start();

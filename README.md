@@ -834,14 +834,17 @@ two columns empty. For example, a row in millimetres might read
 `S0_FIT, 0, 50, 150, FIT, 2, ,`.
 
 1. Take a separate photo at each load. Keep a scale sheet in the same plane as the
-   marks. Check the scale with a known span and review the uncertainty in the
-   [Photo Workbench](web/photo.html?sample=blank).
+   marks. Under **Fill a load station from a scaled photo**, choose **Measure in
+   Photo Workbench**. Check the scale with a known span and review the uncertainty.
 2. Name the distance between the loaded gauge marks `S0_FIT_2N_gauge`. Optionally
    name the transverse span at mid-gauge `S0_FIT_2N_width`. Substitute your strip
    ID and load, for example `S45_CHECK_2.5N_gauge`. Include only that station in
    `photo-measurements.json`. Keep the original image and report locally.
-3. Open **Fill a load station from a scaled photo**. Choose the report, review
-   the estimate policy and click **Fill matching row**. A 151 mm loaded gauge
+3. Choose **Return to strip recorder** in the photo tab. This sends the measurement
+   report to the originating draft and leaves wearer measurements alone. If popups
+   are blocked, open the [Photo Workbench](web/photo.html?sample=blank) separately
+   and load the saved report in the recorder. Review the matching station and
+   estimate policy, then click **Fill matching row**. A 151 mm loaded gauge
    gives 1 mm extension for the example above. The recorder converts distances
    to the record's unit, mm or m. A repeated image, ambiguous load, scale warning,
    nonzero depth offset or occupied reading prevents the import.

@@ -267,7 +267,7 @@ function checkStripPhotos(doc, rows = doc.membrane_strips.strips) {
   return photos;
 }
 
-export function benchStripPhoto(doc, rawRows, report) {
+export function benchStripPhoto(doc, rawRows, report, {preview = false} = {}) {
   const order = [], rows = strips(rawRows, false, order), series = doc.membrane_strips;
   const photos = checkStripPhotos(doc, rows);
   let changed;
@@ -300,6 +300,7 @@ export function benchStripPhoto(doc, rawRows, report) {
     const {cut, station, extension, width:after} = photoStation(photoIndex(rows), p, series.length_unit);
     if (photos.some(s => s.image_sha256 === p.image_sha256)) throw Error("This photo already supplies a strip station.");
     if (station.extension !== null || station.mid_width_after != null) throw Error("Use a row with blank extension and width after loading.");
+    if (preview) return {...p, id:cut.id};
     changed = station;
     station.extension = extension;
     if (after !== null) station.mid_width_after = after;

@@ -3341,6 +3341,63 @@ function offerMaterialPhoto(p,records) {
   const send=data=>p.windowEvents.message({origin:'https://unit.invalid',source:popup.target,data:{token,...data}});
   send({type:'ftx-photo-records-offer'});send({type:'ftx-photo-records',records});return {popup,token,send};
 }
+test('bench photo return previews one pending station separately from wearer evidence and requires fresh consent',async()=>{
+  const p=await pageModule(),e=p.e;
+  await openBenchRecord(p);
+  const row='S0_FIT,0,50,150,FIT,2,,';
+  e.benchStripRows.value=row;e.benchStripRows.handlers.input();
+  e.benchPhotoOpen.onclick();e.benchPhotoOpen.onclick();assert.equal(p.popups.length,1);
+  const popup=p.popups[0],query=new URL(popup.url).searchParams,token=query.get('materialsReturn');
+  assert.equal(query.get('strip'),'1');assert.equal(query.size,2);
+  const records=new Blob([JSON.stringify({schema:'fabric-measurements/1',
+    records:[{name:'s0_fit_2n_gauge',value_mm:151,sigma_mm:0.4,provenance:'PHOTO_ESTIMATED',sigma_terms_mm:{depth_offset:0}}],
+    photo:{schema:'fabric-photo-scale/1',ok:true,image_input:{sha256:'b'.repeat(64)},measurement_options:{depth_offset_mm:0},warnings:[]}})]);
+  const send=(type,extra={})=>p.windowEvents.message({origin:'https://unit.invalid',source:popup.target,data:{type,token,records},...extra});
+  send('ftx-photo-records');
+  for(const bad of [{origin:'https://foreign.invalid'},{source:{}},{data:{type:'ftx-photo-records-offer',token:'wrong'}}]){
+    send('ftx-photo-records-offer',bad);
+  }
+  assert.equal(popup.messages.length,0);
+  e.openPhoto.onclick();
+  send('ftx-photo-records-offer');
+  const wearer=offerMaterialPhoto(p,new Blob(['{"records":[]}']));
+  assert.equal(e.photoEvidenceFiles.children.length,1);
+  const evidence=e.photoEvidenceFiles.children[0].href;
+  e.supplementalConsent.checked=true;
+  await send('ftx-photo-records');
+  assert.deepEqual(popup.messages.map(m=>m.data.type),['ftx-photo-records-ready','ftx-materials-photo-received']);
+  assert.equal(wearer.popup.messages.length,2);
+  assert.equal(e.benchStripRows.value,row);assert.equal(e.benchPhotoApply.disabled,true);
+  assert.match(e.benchPhotoReturn.textContent,/S0_FIT .*2 N .*151 mm .*σ 0\.4 mm/);
+  const url=e.benchPhotoLinks.children[0].href;
+  assert.equal(await p.blobs.get(url).text(),await records.text());
+  await send('ftx-photo-records');assert.equal(e.benchPhotoLinks.children.length,1);
+  e.benchPhotoConsent.checked=true;e.benchPhotoConsent.handlers.change();await e.benchPhotoApply.onclick();
+  assert.match(e.benchStripRows.value,/, 1, $/);assert.equal(p.live.has(url),false);
+  assert.equal(e.supplementalConsent.checked,true);assert.ok(p.live.has(evidence));
+});
+test('bench photo return refuses invalid data and cannot repopulate a replaced draft or overtake a file',async()=>{
+  const p=await pageModule(),e=p.e;await openBenchRecord(p);
+  for(const invalid of [new Blob(['{}']),new Blob(['{']),new Blob([new Uint8Array(4194305)])]){
+    e.benchPhotoOpen.onclick();
+    const {popup}=offerMaterialPhoto(p,invalid);
+    await new Promise(r=>setImmediate(r));
+    assert.match(e.benchPhotoError.textContent,/kept/);assert.equal(e.benchPhotoApply.disabled,true);
+    assert.equal(popup.messages.at(-1).data.type,'ftx-materials-photo-cancelled');
+  }
+  for(const stop of [()=>e.benchPhotoClear.onclick(),()=>e.benchPhotoFile.handlers.change(),()=>openBenchRecord(p),
+    ()=>e.benchStripRows.handlers.input(),()=>p.windowEvents.pagehide()]){
+    e.benchPhotoOpen.onclick();
+    const slow=deferred(),records=new Blob(['{}']);records.arrayBuffer=()=>slow.promise;
+    const {popup}=offerMaterialPhoto(p,records);
+    await stop();slow.resolve(utf8Buffer('{'));
+    await new Promise(r=>setImmediate(r));
+    assert.equal(popup.messages.at(-1).data.type,'ftx-materials-photo-cancelled');
+    assert.equal(e.benchPhotoError.textContent,'');assert.equal(e.benchPhotoLinks.children.length,0);
+  }
+  p.window.open=()=>null;e.benchPhotoOpen.onclick();
+  assert.match(e.error.textContent,/popup blocked/);
+});
 test('material photo return preserves the active session and exact records behind fresh wearer consent',async()=>{
   const p=await pageModule();await p.load();await p.inspect('cloth');await p.bind();p.select('measurements');p.select('fit');
   const model=new Blob([new Uint8Array([1])]);p.e.body.files=[model];p.e.body.handlers.change();

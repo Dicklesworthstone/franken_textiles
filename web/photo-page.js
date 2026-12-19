@@ -13,8 +13,17 @@ const sectionSources = {width:null,depth:null}, sectionUrls = [];
 const materialsOrigin = new URL(import.meta.url).origin;
 let materialsToken = new URL(window.location.href).searchParams.get("materialsReturn");
 let materialsTarget = materialsToken && /^[0-9a-f]{32}$/.test(materialsToken) && materialsOrigin !== "null" ? window.opener : null;
+const stripReturn = !!materialsTarget && new URL(window.location.href).searchParams.get("strip") === "1";
 $("returnMaterials").hidden = !materialsTarget;
-$("sectionMaterials").hidden = !materialsTarget;
+$("sectionMaterials").hidden = !materialsTarget || stripReturn;
+if (stripReturn) {
+  $("returnMaterials").textContent = "Return to strip recorder";
+  $("openWorkbench").hidden = true;
+  $("name").value = "";
+  $("name").placeholder = "S0_FIT_2N_gauge";
+  $("evidenceInstructions").textContent = "Check the strip ID, load, gauge and optional width. Save the report with your original image. " +
+    "Returning the distances for review leaves the station unchanged until you confirm the estimate in the recorder.";
+}
 let cameraWorker = null, cameraTicket = 0, cameraBusy = false, cameraResult = null, generatedCalibration = null;
 const cameraUrls = [];
 let cameraViewInputs = [];
@@ -2845,7 +2854,9 @@ async function run(op, sampleDefaults=false) {
             link($("sourceDownloads"),capture,"photo-capture.json","application/json",sourceUrls);
             if(calibration) link($("sourceDownloads"),calibration,"photo-calibration.json","application/json",sourceUrls);
           }
-          status(scale.ok?"Review the detected sheet, then choose point pairs.":"Reference rejected; no measurement calibration available.");
+          status(!scale.ok ? "Reference rejected; no measurement calibration available." : stripReturn ?
+            "Review the sheet. Use your strip ID and load, for example S0_FIT_2N_gauge and optionally S0_FIT_2N_width." :
+            "Review the detected sheet, then choose point pairs.");
           if (sampleDefaults && scale.ok && file === examplePhoto) {
             $("name").value="chalk_span";
             $("points").value=JSON.stringify({chalk_span:[[879,245],[879,525]]});
@@ -3332,7 +3343,7 @@ function openWorkbench(records,kind,notify,filename) {
   notify("Workbench opened. Choose primary measurements and confirm the same wearer before checking.");
 }
 function returnMaterials(records,kind,notify) {
-  if(busy || cameraBusy || sectionBusy || !records || !materialsTarget) return;
+  if(busy || cameraBusy || sectionBusy || !records || !materialsTarget || (stripReturn && kind!=="photo")) return;
   if(materialsTarget.closed) {notify("Material Workbench closed. Download the records instead.");return;}
   if(workbenchTransfer && !workbenchTransfer.target.closed) {notify("Finish the pending Workbench handoff first.");return;}
   workbenchTransfer={target:materialsTarget,token:materialsToken,records,kind};
@@ -3372,8 +3383,10 @@ window.addEventListener("message",event=>{
     ["ftx-materials-photo-cancelled","ftx-materials-photo-received"].includes(m.type)) {
     if(workbenchTransfer?.target===materialsTarget) workbenchTransfer=null;
     materialsTarget=null;materialsToken=null;window.opener=null;controls();
-    status(m.type==="ftx-materials-photo-received" ? "Photo records received by Material Workbench. Review them there and confirm the same wearer." :
-      "Material Workbench cancelled this return. Reopen the photo tool there or download the current records.");return;
+    status(m.type==="ftx-materials-photo-cancelled" ?
+      "Material Workbench cancelled this return. Reopen the photo tool there or download the current records." :
+      stripReturn ? "Distances received. Review and fill the matching row in the strip recorder." :
+      "Photo records received by Material Workbench. Review them there and confirm the same wearer.");return;
   }
   const transfer=workbenchTransfer,origin=new URL(import.meta.url).origin;
   if(!transfer || event.origin!==origin || event.source!==transfer.target ||

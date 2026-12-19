@@ -126,7 +126,7 @@ class Element {
     fillRect(...args){mark('fill',args);},fillText(...args){(element.labels ||= []).push(args);mark('label',args);}};}
 }
 const file=(text,name='source.json')=>{const bytes=new TextEncoder().encode(text);return {name,size:bytes.length,arrayBuffer:async()=>bytes.buffer};};
-async function photoPage({decode,materialsToken=null}={}) {
+async function photoPage({decode,materialsToken=null,strip=false}={}) {
   const e=Object.fromEntries([...read('photo.html').matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
   for(const id of ['photo','sheet','calibration','cameraInput','cameraSheet','cameraImages','cameraDirectory','cameraNoise'])e[id].type='file';
   for(const id of ['pointFile','optionsFile','draftFile','sectionWidthFile','sectionDepthFile','triangulationInput','triangulationNoise','triangulationLensNoise','triangulationSheetNoise','triangulationReferenceScaleNoise','bodyFitModel','bodyFitInput','bodyFitSaved','bodyFitReviewImage','bodyPointsImage','bodyMaskFile','bodyCaptureImages','bodyCaptureCalibration','bodyCaptureSheet'])if(e[id])e[id].type='file';e.points.type='textarea';
@@ -150,7 +150,7 @@ async function photoPage({decode,materialsToken=null}={}) {
     createImageBitmap:decode || (async()=>bitmap()),
     document:{getElementById:id=>{assert.ok(e[id],`missing photo control ${id}`);return e[id];},createElement:()=>new Element()},
     crypto:{getRandomValues:a=>a.fill(7)},
-    window:{opener,location:{href:'https://unit.invalid/photo.html'+(materialsToken?'?materialsReturn='+materialsToken:'')},addEventListener:(name,fn)=>{windowEvents[name]=fn;},open:url=>{
+    window:{opener,location:{href:'https://unit.invalid/photo.html'+(materialsToken?'?materialsReturn='+materialsToken:'')+(strip?'&strip=1':'')},addEventListener:(name,fn)=>{windowEvents[name]=fn;},open:url=>{
       const messages=[],target={closed:false,postMessage:(data,origin)=>messages.push({data,origin})};
       popups.push({url,target,messages});return target;
     }},
@@ -198,6 +198,19 @@ test('photo records handoff transfers only the current exact measurement snapsho
   assert.equal(stale.messages[0].data.type,'ftx-photo-records-cancelled');
 });
 
+test('photo strip returns use the originating recorder and omit wearer and girth instructions',async()=>{
+  const token='ab'.repeat(16),p=await photoPage({materialsToken:token,strip:true}),e=p.e;
+  assert.equal(e.returnMaterials.textContent,'Return to strip recorder');
+  assert.equal(e.openWorkbench.hidden,true);assert.equal(e.sectionMaterials.hidden,true);
+  p.select();await p.analyze();assert.match(e.status.textContent,/S0_FIT_2N_gauge/);
+  await p.measure();e.returnMaterials.onclick();
+  for(const type of ['ftx-photo-records-ready','ftx-materials-photo-received']){
+    p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,data:{type,token}});
+  }
+  assert.equal(await p.openerMessages[1].data.records.text(),e.report.textContent);
+  assert.match(e.status.textContent,/strip recorder/);assert.doesNotMatch(e.status.textContent,/wearer/);
+  assert.equal(e.returnMaterials.disabled,true);
+});
 test('photo material return offers only a current exact snapshot to its initiating session',async()=>{
   const token='ab'.repeat(16),p=await photoPage({materialsToken:token});assert.equal(p.e.returnMaterials.hidden,false);assert.equal(p.e.returnMaterials.disabled,true);
   p.select();await p.analyze();await p.measure();const raw=p.e.report.textContent;p.e.returnMaterials.onclick();
