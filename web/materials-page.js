@@ -1274,6 +1274,7 @@ function cells(t, values) {
   const row = document.createElement("tr");
   for (const value of values) { const td = document.createElement("td"); td.textContent = value; row.append(td); }
   t.append(row);
+  return row;
 }
 function benchKitResult({comparison:parent, links}, kit, files) {
   if (kit.layoutRefusal || kit.layout) {
@@ -4173,6 +4174,25 @@ function useSteadySelection() {
     invalidate(["thermalSteady"], true);
   }
 }
+// Wintherm imports retain per-run counts as JSON in a text condition. The
+// optional annotation never sets a temperature limit or changes a selection.
+function thermalReadingCounts(series) {
+  const raw = series.conditions?.reading_counts_by_temperature;
+  if (typeof raw !== "string") return null;
+  let counts;
+  try { counts = JSON.parse(raw); } catch { return null; }
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return null;
+  const byTemp = new Map();
+  for (const [key, n] of Object.entries(counts)) {
+    // Python can retain "-0.0" for a reading just below zero.
+    const temp = Number(key);
+    if (!/^-?\d+(?:\.0)?$/.test(key) || !Number.isSafeInteger(temp) || byTemp.has(temp) ||
+        !Number.isSafeInteger(n) || n < 1) return null;
+    byTemp.set(temp, n);
+  }
+  if (byTemp.size !== series.points.length || series.points.some(p => !byTemp.has(p.temperature_c))) return null;
+  return byTemp;
+}
 function thermalSources(parent, material, capabilities) {
   const response = material?.thermal_response;
   const properties = material?.properties, resistance = properties?.thermal_resistance;
@@ -4198,6 +4218,11 @@ function thermalSources(parent, material, capabilities) {
     }
   }
   if (properties.thickness?.conditions?.gauge_scope) note(properties.thickness.conditions.gauge_scope);
+  const plate = properties.thickness?.conditions;
+  if (plate?.geometry_sha256 && plate.ply_count && plate.pressure_pa && plate.lot && plate.replicate) {
+    const plies = plate.ply_count === "1" ? "1 ply" : plate.ply_count + " plies";
+    note(`Plate test · ${plies} · ${plate.pressure_pa} Pa · lot ${plate.lot} · replicate ${plate.replicate}`);
+  }
   for (const [key, title] of [["thermal_resistance", "Sheet resistance"], ["thickness", "Thickness"],
     ["reported_thickness", "Reported gauge thickness"], ["areal_density", "Mass per area"],
     ["thermal_conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
@@ -4207,6 +4232,13 @@ function thermalSources(parent, material, capabilities) {
   }
   if (!response && !properties.specific_heat) note("Specific heat unavailable.");
   const seriesFields = response ? [["conductivity", "Conductivity"], ["specific_heat", "Specific heat"]] : [];
+  const storage = capabilities?.transient_thermal;
+  const interval = storage?.ready && Array.isArray(storage.value) ? storage.value : null;
+  const revision = selectionRead;
+  const canEvaluate = temp => interval && temp >= interval[0] && temp <= interval[1];
+  if (seriesFields.some(([key]) => response[key]?.points?.some(p => canEvaluate(p.temperature_c)))) {
+    note(`Choose a linked temperature to calculate resistance and heat capacity. Both are available from ${interval[0]} to ${interval[1]} °C. One property may require interpolation.`);
+  }
   for (const [key, title] of seriesFields) {
     const series = response[key];
     if (!series) {
@@ -4217,12 +4249,28 @@ function thermalSources(parent, material, capabilities) {
     if (series.polynomial) {
       note(heading + " · fitted law from " + series.polynomial.domain_c.join(" to ") + " °C.");
     } else {
-      const t = table(panel, heading, ["°C", "Mean", "Reported SD"]);
+      const counts = thermalReadingCounts(series);
+      const t = table(panel, heading, ["°C", "Mean", "Reported SD", ...(counts ? ["Readings"] : [])]);
       for (const point of series.points) {
-        cells(t, [metric(point.temperature_c), metric(point.mean),
-          point.standard_deviation == null ? "Unreported" : metric(point.standard_deviation)]);
+        const temp = point.temperature_c;
+        const row = cells(t, [metric(temp), metric(point.mean),
+          point.standard_deviation == null ? "Unreported" : metric(point.standard_deviation),
+          ...(counts ? [counts.get(temp)] : [])]);
+        if (canEvaluate(temp)) {
+          const link = document.createElement("a");
+          link.textContent = metric(temp);
+          link.href = "#thermalPointTemperature";
+          link.ariaLabel = `Evaluate at ${temp} °C`;
+          link.onclick = event => {
+            if (revision !== selectionRead || !inspected || pending || !ready) return event.preventDefault();
+            $("thermalPointTemperature").value = String(temp);
+            void execute("thermalPoint");
+          };
+          row.children[0].replaceChildren(link);
+        }
       }
-      note("SD describes reported variation. A displayed zero can reflect rounding.");
+      if (counts) note("Readings include all observations at each temperature in one run. A single reading has no sample standard deviation.");
+      else note("SD describes reported variation. A displayed zero can reflect rounding.");
     }
     note(series.method);
     if (series.conditions?.variability) note(series.conditions.variability);

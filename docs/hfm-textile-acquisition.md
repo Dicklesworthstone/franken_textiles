@@ -64,7 +64,17 @@ The wildcard here matches one file. Both commands accept an imported selection o
 the frozen selection downloaded after evaluation. They honor its estimate consent
 and check any stored digest. Combining `--selection` with `--allow-estimates` refuses.
 
-In the Material Workbench, load that selection, enter **30 °C** and evaluate.
+In the Material Workbench, load that selection and choose **Inspect sources & capabilities**.
+The plate test lists the lot, replicate, ply count and pressure. In each table,
+**Readings** counts observations within one run at the nominal temperature. This
+example has two conductivity readings at 15 °C and one specific heat reading at
+30 °C. A single reading has no sample standard deviation.
+
+Choose **30 °C** in the specific heat table to evaluate the layer directly. You
+can also enter a temperature manually. The links follow the engine's common
+temperature interval and the selection's estimate policy. The 10 °C and 65 °C
+rows remain visible for review outside the 15–50 °C overlap. The two FSRI
+cotton runs below support steady heat only, so neither offers these links.
 Check **Start a one-layer history**. For a synthetic heating run use area **0.04 m²**,
 inside/outside **40 / 20 °C**, inside/outside film resistances **0.1 / 0.2 m² K/W**,
 one cell, four 1 s steps and record every step. Change the inside temperature

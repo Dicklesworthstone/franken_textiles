@@ -1474,16 +1474,38 @@ const server = http.createServer((req, res) => {
     await page.uncheck('#historyCheckEnabled');await page.setViewportSize({width:1280,height:900});
     await page.fill('#query','cotton'); assert.equal(await run('search'), '');
     assert.ok(await page.locator('#catalog option').count() > 0);
+    // Only the common temperature interval can supply a heat-storage evaluation.
+    const thermalPanel=page.locator('#thermalSources');
+    const points=thermalPanel.locator('a[href="#thermalPointTemperature"]');
+    const sample=load('synthetic-variable-thermal.json').layers[0];
+    const {conductivity,specific_heat}=sample.record.thermal_response;
+    specific_heat.points[0].temperature_c=10;
+    specific_heat.points[1].temperature_c=50;
+    conductivity.conditions={reading_counts_by_temperature:'broken annotation'};
+    await page.fill('#selection',JSON.stringify({...sample,allow_estimates:false}));
+    assert.equal(await run('inspect'),'');
+    assert.equal(await points.count(),0);
+    const sampleFile=write('thermal-source.json',sample);
+    const exact=JSON.stringify(sample);
+    await page.fill('#selection',exact);assert.equal(await run('inspect'),'');
+    assert.deepEqual(await points.allTextContents(),['10','50']);
+    assert.equal(await thermalPanel.locator('th',{hasText:'Readings'}).count(),0);
+    await points.first().click();
+    await page.locator('a[download="thermal-point-report.json"]').waitFor();
+    assert.equal(await download('thermal-point-source-selection.json'),exact);
+    assert.deepEqual(JSON.parse(await download('thermal-point-report.json')),
+      JSON.parse(invoke('thermal-at','--selection',sampleFile,'10')));
     await page.fill('#selection', JSON.stringify({id:'fsri/hfm/cotton-sheet/dry/220330-r1',allow_estimates:true}));
+    assert.equal(await page.locator('a[download="thermal-point-report.json"]').count(),0);
     assert.equal(await run('inspect'), '');
     const caps = await page.locator('#capabilities').textContent();
     assert.match(caps, /steady conductionCoefficient inputs available/);
     assert.match(caps, /specific_heat|areal_density|characterization/);
-    const thermalPanel=page.locator('#thermalSources');
+    assert.equal(await points.count(),0);
     assert.match(await thermalPanel.innerText(),/Specific heat unavailable/);
     assert.match(await thermalPanel.innerText(),/Within-run sample SD/);
     assert.deepEqual(await thermalPanel.locator('table tr').nth(1).locator('td').allTextContents(),
-      ['15','0.022633333333333335','0.00027300793639257695']);
+      ['15','0.022633333333333335','0.00027300793639257695','3']);
     await page.setViewportSize({width:390,height:844});
     // Both the source and the comparison can be taller than the phone viewport.
     const capturePhonePanel=async (panel,filename)=>{
@@ -1527,7 +1549,7 @@ const server = http.createServer((req, res) => {
     const layer=await download('thermal-steady-layer-1.json');
     assert.ok(dry.frozen.includes(layer));
     assert.deepEqual(await dryBox.locator('table tr').nth(1).locator('td').allTextContents(),
-      ['15','0.022633333333333335','0.00027300793639257695']);
+      ['15','0.022633333333333335','0.00027300793639257695','3']);
     await page.click('#steadyKeep');
     assert.equal(await download('thermal-reference-replay.json'),dry.frozen);
     await page.selectOption('#steadySource','fsri/hfm/cotton-sheet/wet/220318-r1');
@@ -1537,6 +1559,7 @@ const server = http.createServer((req, res) => {
     const reference=await openLayer('#steadyReference'),current=await openLayer('#thermalSteadyResult');
     assert.match(await reference.innerText(),/Dry_Conductivity_220330_R1/);
     assert.match(await current.innerText(),/220318_R1/);
+    assert.deepEqual(await current.locator('.thermal-sources td:nth-child(4)').allTextContents(),['3','3']);
     assert.equal(await download('thermal-reference-layer-1.json'),layer);
     assert.ok(wet.frozen.includes(await download('thermal-steady-layer-1.json')));
     assert.equal(await page.inputValue('#selection'),editor);

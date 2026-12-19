@@ -30,6 +30,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 .thermal-sources,#steadyDifference{container-type:inline-size}
 .thermal-sources table,#steadyDifference table{font-variant-numeric:tabular-nums}
 .thermal-sources td,#steadyDifference td{min-width:0}
+.thermal-sources td a{display:inline-block;min-width:44px;line-height:44px;font-weight:600}
+.thermal-sources td a::after{content:" °C"}
 #steadyDifference td:last-child{font-weight:700;color:var(--action)}
 @container(max-width:440px){
   :is(.thermal-sources,#steadyDifference) :is(table,caption,tbody){display:block}
@@ -37,9 +39,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
   :is(.thermal-sources,#steadyDifference) tr:has(td){display:grid;gap:4px 8px;border-top:1px solid var(--edge);padding:8px 0}
   :is(.thermal-sources,#steadyDifference) td{padding:0;border:0}
   :is(.thermal-sources,#steadyDifference) td::before{color:var(--secondary);font-size:.85em;font-weight:400}
-  .thermal-sources td:first-child::after{content:" °C"}
+  .thermal-sources td:first-child:not(:has(a))::after{content:" °C"}
   .thermal-sources td:nth-child(2)::before{content:"Mean · "}
   .thermal-sources td:nth-child(3)::before{content:"Reported SD · "}
+  .thermal-sources td:nth-child(4)::before{content:"Readings · "}
   #steadyDifference tr:has(td){grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr))}
   #steadyDifference td:first-child{grid-column:1/-1;font-weight:600}
   #steadyDifference td::before{display:block}
