@@ -376,6 +376,7 @@ function controls() {
   $("guidedFitClear").disabled = !guidedFitPoints.length;
   for (const button of guidedFitButtons) button.disabled = !source || !authoredFit;
   for (const el of commands) el.disabled = !ready || !!pending;
+  $("loadedInsulation").disabled = $("search").disabled;
   for (const section of sections.values()) {
     for (const button of section.adoptions) button.disabled = !ready || !!pending ||
       (typeof button.screenSelection === "string" && (!source || studyCandidates.length >= 7 || hasStudySelection(button.screenSelection)));
@@ -725,6 +726,8 @@ function controls() {
   $("steadyForm").hidden = steady === "file" || comparing;
   $("steadyFile").hidden = steady !== "file";
   $("steadySelection").hidden = steady !== "selection";
+  $("steadySelection").textContent = inspected ? $("steadyInspected").textContent + ". Uses the selection’s estimate policy." :
+    "Uses the exact selection above, including its estimate policy.";
   $("steadyStack").hidden = steady !== "stack" && !comparing;
   const canAdd = ready && !pending && !!inspected && !!layers;
   $("steadyAdd").disabled = !canAdd || layers.length >= 256;
@@ -4172,7 +4175,8 @@ function useSteadySelection() {
 }
 function thermalSources(parent, material, capabilities) {
   const response = material?.thermal_response;
-  if (!material || (!response && capabilities)) return;
+  const properties = material?.properties, resistance = properties?.thermal_resistance;
+  if (!properties || (!response && capabilities && !resistance && !properties.thermal_conductivity)) return;
   const panel = document.createElement("div");
   if (capabilities) panel.id = "thermalSources";
   panel.className = "comparison thermal-sources";
@@ -4181,18 +4185,32 @@ function thermalSources(parent, material, capabilities) {
     const p = document.createElement("p"); p.textContent = value; panel.append(p);
   };
   if (response) note(`${response.specimen} · ${response.conditioning}`);
-  const thickness = material.properties.thickness;
-  if (thickness) note(`Thickness ${thickness.value} ${thickness.unit} · ${thickness.evidence}. ${thickness.conditions?.gauge_scope || ""}`);
-  for (const [key, title] of [["thermal_resistance", "Sheet resistance"], ["areal_density", "Mass per area"],
-    ["thermal_conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
-    const q = material.properties[key];
-    if (q) detail(panel, `${title} · ${q.value} ${q.unit} · ${q.evidence}`, { observation: q, source: material.sources[q.source] });
+  else {
+    note(material.name || material.id);
+    const conditions = resistance?.conditions;
+    if (conditions?.measurement_force_n) {
+      note(`Applied force · ${conditions.measurement_force_n} N` +
+        (conditions.loaded_contact_area ? `. Contact area · ${conditions.loaded_contact_area}` : ""));
+    }
+    if (capabilities?.steady_conduction?.ready) {
+      note(resistance ? "Steady heat uses the sheet resistance directly." :
+        "Steady heat uses the thickness and conductivity together.");
+    }
   }
-  if (!response) return;
-  for (const [key, title] of [["conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
+  if (properties.thickness?.conditions?.gauge_scope) note(properties.thickness.conditions.gauge_scope);
+  for (const [key, title] of [["thermal_resistance", "Sheet resistance"], ["thickness", "Thickness"],
+    ["reported_thickness", "Reported gauge thickness"], ["areal_density", "Mass per area"],
+    ["thermal_conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
+    const q = properties[key];
+    if (q) detail(panel, `${title} · ${Number(q.value.toPrecision(12))} ${q.unit} · ${q.evidence}`,
+      { observation: q, source: material.sources[q.source] });
+  }
+  if (!response && !properties.specific_heat) note("Specific heat unavailable.");
+  const seriesFields = response ? [["conductivity", "Conductivity"], ["specific_heat", "Specific heat"]] : [];
+  for (const [key, title] of seriesFields) {
     const series = response[key];
     if (!series) {
-      if (!material.properties[key === "conductivity" ? "thermal_conductivity" : key]) note(title + " unavailable.");
+      if (!properties[key === "conductivity" ? "thermal_conductivity" : key]) note(title + " unavailable.");
       continue;
     }
     const heading = `${title} · ${series.unit} · ${series.evidence}`;
@@ -10782,6 +10800,10 @@ $("sewPreviewOperation").addEventListener("change", () => {
 });
 $("cancel").onclick = () => { cancelPhotoReturn(); if (patternTransfer) patternTransfer.payload = null;
   clear(["sewPreview"]); start(); $("status").textContent = "Cancelled; reloading local engine."; };
+$("loadedInsulation").onclick = () => {
+  $("query").value = "rogale";
+  return execute("catalog");
+};
 $("catalog").onchange = () => {
   if (!$("catalog").value) return;
   invalidateThermalSelection();
