@@ -1409,11 +1409,13 @@ function benchIngestResult(parent, report) {
     const display = value => metric(Number(value.toPrecision(10)));
     const verdict = width.max_abs_error == null ? "No declared limit · diagnostic only" :
       `Within the declared ${width.max_abs_error} ${unit} limit`;
+    const labels = ["Cut", "Station", "Load (N)", `Observed (${unit})`, `Predicted (${unit})`, `Predicted − observed (${unit})`];
     const readings = table(parent, `Held-out strip widths · ${width.readings.length} of ${d.membrane.check_stations} CHECK loads · ${verdict}` +
-      ` · RMS ${display(width.rms_error)} ${unit} · peak ${display(width.peak_abs_error)} ${unit} · Full precision in the report`,
-      ["Cut", "Station", "Load (N)", `Observed (${unit})`, `Predicted (${unit})`, `Predicted − observed (${unit})`]);
+      ` · RMS ${display(width.rms_error)} ${unit} · peak ${display(width.peak_abs_error)} ${unit} · Full precision in the report`, labels);
+    readings.className = "strip-widths";
     for (const item of width.readings) {
-      cells(readings, [item.id, item.station, metric(item.load_n), metric(item.observed), display(item.predicted), display(item.error)]);
+      const row = cells(readings, [item.id, item.station, metric(item.load_n), metric(item.observed), display(item.predicted), display(item.error)]);
+      labels.forEach((label, i) => { row.children[i].title = label; });
     }
   }
   for (const channel of [d.friction_skin, d.friction_self, ...d.unlike_friction]) {
