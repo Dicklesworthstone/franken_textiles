@@ -444,6 +444,12 @@ slider. Choose **Mark pin pair** to keep that position. **Mark quarters of A** a
 evenly spaced marks on A and finds their partners on B. The two sides can reach a notch at
 different fractions of their lengths. Follow the dots even when the walk reverses side B.
 
+Choose **Mark paired notches** to add the pattern’s own matches. Notch numbers follow
+sewing order and correspond to the intervals in the seam check. You can combine them
+with quarter marks or individual pins. The button appears only when each authored
+notch pair can be located at one shared split in the checked export. Nearby marks may
+merge in that export. Always check the paper pattern before pinning.
+
 Read the bold distances from the start. Each interval gives the lengths since the previous
 mark and which side has more cloth to distribute. This raw difference includes intentional
 ease or gathers. The seam verdict above accounts for the specified ratio separately.

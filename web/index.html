@@ -115,7 +115,7 @@ th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line
 .sewing figure, .sewing li { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .sewing input[type=number] { box-sizing: border-box; min-width: 0; padding: 3px; text-align: center; font: inherit; }
 .sewing output { display: block; font-size: .93em; }
-.sewing .pinError { color: #982e0a; }
+.sewing .pinError { color: var(--bad, #982e0a); }
 .sewing .pinTools { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
 .sewing button { font: inherit; padding: .4rem .6rem; }
 .sewing ol { margin: .45rem 0; padding: 0; list-style: none; }
@@ -1220,8 +1220,15 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       Match the ends and each numbered notch. A positive residual means extra length on A after allowing for the ratio.
       A zero total can hide misplaced ease between notches.</p>${seams}${corners}`;
   }
-  // Spec 03 §7.11. Use the exported split curves and their actual pairings. A split
-  // may be an edge boundary, a polyline vertex or a notch, so never infer notch marks.
+  // Spec 01 §8.3. Use the native instance mapping, including folded halves
+  // inside mirrored copies. A piece id can itself end in ".L".
+  function notchSources({pattern, targets}) {
+    const pieces = new Map(JSON.parse(pattern).pieces.map(p => [p.id, p.notches || []]));
+    return new Map(targets.instances.map(({id, piece}) =>
+      [id, {mirrored: id === piece + ".L", marks: pieces.get(piece)}]));
+  }
+  // Spec 03 §7.11. A split can be an edge boundary or polyline vertex.
+  // Never infer a notch from the split alone.
   function showStitches(host, sewing, seam, reverse, index) {
     // A queued toggle can arrive after the user has changed cuts.
     if (!host.isConnected || cutRound?.sewing !== sewing) return;
@@ -1266,6 +1273,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
 
     const measured = ["piecewise", "none"].includes(seam.notch_match) &&
       [seam.len_a_mm, seam.len_b_mm].every(mm => Number.isFinite(mm) && mm > 0);
+    const count = seam.notch_match === "piecewise" ? (seam.notch_segments_mm?.length || 1) - 1 : 0;
     function drawing({panel, edges, ref}, letter, backwards, mm) {
       const p = pattern.panels[panel];
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -1286,7 +1294,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const outline = "M" + curves[0][0] + curves.map(segment).join("") + "Z";
       const path = edges.map(i => backwards ? curves[i].slice().reverse() : curves[i]);
       const [x,y] = path[0][0], [u,v] = path.at(-1).at(-1);
-      return `<figure><b>${letter} · ${esc(ref)}</b>
+      // Keep only the edge's range of subpaths and authored arclength fraction
+      // in the worksheet. The path list already runs in sewing order.
+      const marks = [], source = count && cutRound.notches?.get(ref.split("/", 1)[0]);
+      if (source) {
+        const names = edges.map(i => meta.edge_map[panel][i]);
+        for (let start = 0, end; start < names.length; start = end) {
+          const name = names[start], stem = name.replace(/\.[RL]$/, "");
+          end = start + 1;
+          while (names[end] === name) end++;
+          const flip = (name.endsWith(".L") !== source.mirrored) !== backwards;
+          for (const {edge, s} of source.marks) {
+            if (edge === stem && Number.isFinite(s)) marks.push([start, end, flip ? 1-s : s]);
+          }
+        }
+      }
+      return `<figure data-marks="${JSON.stringify(marks)}"><b>${letter} · ${esc(ref)}</b>
         <svg viewBox="${view.join(" ")}" role="img" aria-label="${letter} sewing line from dot to square">
           <path fill="white" stroke="#897f70" stroke-width="${r/3}" d="${outline}"/>
           <g fill="none" stroke="currentColor" stroke-width="${r}" stroke-linecap="round">
@@ -1305,6 +1328,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       The rings show approximate positions. Match the paper notches.</small>
       ${measured ? `<div class="pinTools"><button type="button">Mark pin pair</button>
         <button type="button" class="quarters">Mark quarters of A</button>
+        ${count ? `<button type="button" class="notchPins" data-count="${count}" hidden>Mark paired notches</button>` : ""}
         <span class="pinError" role="alert"></span></div>
         <small>Measure along either sewing line from its dot. The other ring follows the paired curves.
         White dots mark pins. Distances are approximate. Extra length is the difference since the previous mark,
@@ -1324,7 +1348,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         return {path, start, length};
       });
       const field = figure.querySelector("input");
-      return {parts, total, field, mm: Number(field?.max), out: figure.querySelector("output"),
+      return {parts, total, field, mm: Number(field?.max), marks: JSON.parse(figure.dataset.marks), out: figure.querySelector("output"),
         ring: figure.querySelector("circle:last-child")};
     });
     if (sides.some(s => s.parts.some(p => !(p.length > 0) || !Number.isFinite(p.length)))) {
@@ -1357,12 +1381,39 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const label = ([a,b]) => `A ${fixed(a)} · B ${fixed(b)} mm`;
     state ??= {position: slider.valueAsNumber, pins: slider.dataset.pins ? slider.dataset.pins.split(",").map(Number) : []};
     const quarterMarks = [250, 500, 750];
-    function occupied(pos) {
-      const pair = distances(at(pos)).map(fixed);
-      // Both marks must be distinguishable on the printed ruler.
-      return [0, ...state.pins, 1000].some(mark =>
-        distances(at(mark)).some((mm, j) => fixed(mm) === pair[j]));
+    const notchButton = box.querySelector(".notchPins");
+    // The exporter can merge nearby splits. Require a unique split within
+    // 0.05 mm on BOTH sides and the full count checked by the validator.
+    function matchedNotches() {
+      if (!notchButton) return [];
+      const matches = sides.map(({parts, total, marks}) => {
+        const splits = [];
+        for (const [start, end, fraction] of marks) {
+          const first = parts[start].start, last = parts[end]?.start ?? total;
+          const distance = first + (last-first) * fraction;
+          if (distance <= total * 1e-4 || distance >= total * (1-1e-4)) continue;
+          const i = parts.findIndex(p => p.start >= distance - 0.005); // SVG units are cm
+          if (i <= 0 || parts[i].start > distance + 0.005 ||
+              (parts[i+1]?.start ?? total) <= distance + 0.005) return [];
+          splits.push(i);
+        }
+        return splits.sort((a,b) => a-b);
+      });
+      const [a,b] = matches;
+      if (a.length !== Number(notchButton.dataset.count) || b.length !== a.length ||
+          a.some((v,i) => v !== b[i] || v === a[i-1])) return [];
+      return a.map(i => sides[0].parts[i].start / sides[0].total * 1000);
     }
+    const notches = matchedNotches();
+    const notchNumbers = new Map(notches.map((pos,i) => [label(distances(at(pos))), i+1]));
+    if (notchButton) notchButton.hidden = !notches.length;
+    // Avoid remeasuring every previous mark during a drag or a batch of notches.
+    // Both marks must be distinguishable at the printed precision.
+    const taken = sides.map(() => new Set());
+    function remember(pos) {
+      distances(at(pos)).forEach((mm,j) => taken[j].add(fixed(mm)));
+    }
+    const occupied = pos => distances(at(pos)).some((mm,j) => taken[j].has(fixed(mm)));
     // The layout and seam walk can both show the same seam from this cut.
     state.views ??= new Map();
     function update(position, marksChanged = false, editing = null) {
@@ -1398,7 +1449,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           remove.onclick = () => { state.pins.splice(i, 1); update(state.position, true); };
           item.append(remove);
         }
-        title.textContent = (position === 1000 ? "Finish" : "Pin " + (i + 1)) + " · " + label(mm);
+        const notch = notchNumbers.get(label(mm));
+        title.textContent = (position === 1000 ? "Finish" : "Pin " + (i + 1)) +
+          (notch ? " · notch " + notch : "") + " · " + label(mm);
         const extra = span[0] - span[1];
         gap.textContent = (i ? "Interval" : "From start") + " · " + label(span) +
           (Math.abs(extra) >= 0.05 ? ` · ${extra > 0 ? "A" : "B"} extra ${fixed(Math.abs(extra))} mm` : "");
@@ -1420,9 +1473,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       });
       if (add) {
         error.textContent = "";
+        if (marksChanged) {
+          taken.forEach(set => set.clear());
+          [0, ...state.pins, 1000].forEach(remember);
+          chart();
+        }
         add.disabled = occupied(state.position);
         quarters.disabled = quarterMarks.every(occupied);
-        if (marksChanged) chart();
+        if (notchButton) notchButton.disabled = notches.every(occupied);
       }
     });
     slider.oninput = () => update(slider.valueAsNumber);
@@ -1431,6 +1489,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         const value = side.field.valueAsNumber;
         if (!Number.isFinite(value) || value < 0 || value > side.mm) {
           side.field.setAttribute("aria-invalid", "true"); add.disabled = quarters.disabled = true;
+          if (notchButton) notchButton.disabled = true;
           error.textContent = `Enter a distance from 0 to ${side.mm} mm. The rings still show the last valid pair.`;
           return;
         }
@@ -1438,12 +1497,17 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         update(fractionAt(sides[0], point) * 1000, false, side.field);
       };
       function mark(positions) {
-        for (const pos of positions) if (!occupied(pos)) state.pins.push(pos);
+        for (const pos of positions) {
+          if (occupied(pos)) continue;
+          remember(pos);
+          state.pins.push(pos);
+        }
         state.pins.sort((a,b) => a-b);
         update(state.position, true);
       }
       add.onclick = () => mark([state.position]);
       quarters.onclick = () => mark(quarterMarks);
+      if (notchButton) notchButton.onclick = () => mark(notches);
     }
     update(state.position, true);
   }
@@ -3691,6 +3755,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [],
         seams: msg.res.validation?.seams, reverseB: msg.reverseB, sewing: msg.sewing, walks: new Map() } : null;
       if (cutRound?.sewing) {
+        if (msg.alterationSources && cutRound.seams?.some(s => s.notch_match === "piecewise")) {
+          cutRound.notches = notchSources(msg.alterationSources);
+        }
         const articles = $("resSeams").querySelectorAll("article");
         const {seams, reverseB, sewing} = cutRound;
         seams?.forEach((s, i) => {

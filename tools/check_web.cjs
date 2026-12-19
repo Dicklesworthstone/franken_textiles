@@ -375,6 +375,13 @@ async function directAlterations(browser, origin) {
     await armWalk.getByRole("button",{name:"Remove pin 2"}).click();
     assert.equal((await pinTitles(guide)).length,3);
     await armWalk.locator("summary").click();
+    // The mirrored cap and the left half of the unfolded back both reverse.
+    const leftBack=drafted.locator("#resSeams article").filter({hasText:"armhole_b_L"}).first();
+    await leftBack.locator("summary").click();
+    await leftBack.getByRole("button",{name:"Mark paired notches"}).click();
+    assert.equal((await pinTitles(leftBack))[0],"Pin 1 · notch 1 · A 68.8 · B 65.8 mm");
+    await leftBack.getByRole("button",{name:"Remove pin 1"}).click();
+    await leftBack.locator("summary").click();
     assert.ok(await highlight());
     const sleevePlacement=turned.markers[0].placements.find(p=>p.instance==="sleeve.R");
     assert.ok(await drafted.$eval("#rollPreview",async(img,grain)=>{
@@ -835,6 +842,10 @@ async function directAlterations(browser, origin) {
     // Walk from either side. A whole-length percentage on B would give 31.9 mm.
     const capFields=walk(manual).locator("input[type=number]");
     const addPin=pinButton(walk(manual));
+    const paired = box => box.getByRole("button",{name:"Mark paired notches"});
+    await paired(walk(manual)).click();
+    assert.equal((await pinTitles(walk(manual)))[0],"Pin 1 · notch 1 · A 33.3 · B 57.4 mm");
+    await walk(manual).getByRole("button",{name:"Remove pin 1"}).click();
     await capFields.first().fill("33.3");
     assert.ok(Math.abs(Number(await capFields.last().inputValue())-127.5*0.45)<0.1);
     await addPin.click();assert.ok(await addPin.isDisabled());
@@ -846,7 +857,8 @@ async function directAlterations(browser, origin) {
     await addPin.click();
     const marks=await pinTitles(walk(manual));
     assert.match(marks[0],/^Pin 1 · A 16\.[67] · B 28\.7 mm$/);
-    assert.match(marks[1],/^Pin 2 · A 33\.3 · B 57\.[34] mm$/);
+    assert.equal(marks[1],"Pin 2 · notch 1 · A 33.3 · B 57.4 mm");
+    assert.ok(await paired(walk(manual)).isDisabled());
     assert.equal(marks[2],"Finish · A 133.2 · B 127.5 mm");
     assert.match(await walk(manual).locator("ol").innerText(),/B extra .*A extra /s);
     for (const value of ["128","-1",""]) {
@@ -886,6 +898,9 @@ async function directAlterations(browser, origin) {
     assert.equal((await pinTitles(walk(savedWalk))).length,4);
     assert.equal(await walk(savedWalk).locator("circle.pin").count(),6);
     await walk(savedWalk).getByRole("button",{name:"Remove pin 3"}).click();
+    assert.deepEqual(await pinTitles(walk(savedWalk)),marks);
+    await walk(savedWalk).getByRole("button",{name:"Remove pin 2"}).click();
+    await paired(walk(savedWalk)).click();
     assert.deepEqual(await pinTitles(walk(savedWalk)),marks);
     await savedWalk.close();
     await walkedSheet.emulateMedia({media:"print"});
@@ -928,6 +943,29 @@ async function directAlterations(browser, origin) {
     await side.locator("summary").click();
     await side.locator("input[type=range]").fill("600");
     assert.deepEqual(await side.locator("svg").evaluateAll(s=>s.map(v=>v.querySelectorAll("g path").length)),[3,3]);
+    assert.equal(await paired(side).count(),0,"extra edge splits are not notches");
+    // Two forward pairs in source order. The close variant merges in the
+    // export, so a single split cannot stand in for both validated notches.
+    const twoPairs = async (a,b) => {
+      const seam=input.pattern.seams.find(s=>s.id==="armhole_f_R");
+      let source=pattern.replace(JSON.stringify(seam),JSON.stringify({...seam,reverse:false}));
+      for(const [id,s] of [["sleeve",a],["front",b]]) {
+        const original=input.pattern.pieces.find(p=>p.id===id).notches[0];
+        const extra={...original,id:"second_"+id,s};
+        source=source.replace(JSON.stringify(original),JSON.stringify(original)+","+JSON.stringify(extra));
+      }
+      await round(manual,source);
+      await walk(manual).locator("summary").click();
+      await walk(manual).locator(".sewing svg").first().waitFor();
+      assert.equal(await walk(manual).locator(".intervals span").count(),3);
+    };
+    await twoPairs(0.75,0.85);
+    await paired(walk(manual)).click();
+    assert.deepEqual((await pinTitles(walk(manual))).slice(0,2),[
+      "Pin 1 · notch 1 · A 59.9 · B 70.1 mm","Pin 2 · notch 2 · A 99.9 · B 108.4 mm"]);
+    await twoPairs(0.4501,0.5501);
+    assert.equal(await paired(walk(manual)).count(),0);
+    console.log("PASS paired notch pins follow folded and mirrored edges, forward pairs and export merging");
     const simulatedSleeve=JSON.stringify(input.pattern.pieces.find(p=>p.id==="sleeve"));
     await round(manual,pattern.replace(simulatedSleeve,'{"sim":false,'+simulatedSleeve.slice(1)));
     await manual.locator("#walkDetails").evaluate(d=>d.open=true);
