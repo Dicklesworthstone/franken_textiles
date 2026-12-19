@@ -53,6 +53,17 @@ summary { color: var(--accent); cursor: pointer; font-weight: 600; }
 #section input[type=number] { width: 6em; padding: 4px; font: inherit; }
 #section input[type=range] { flex-basis: 120px; }
 #profile { display: block; margin: auto; width: 100%; height: 216px; }
+#shifts { border-block: 1px solid var(--line); margin: 8px 0; padding: 6px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#shifts .controls { margin: 4px 0; gap: 6px; }
+#shifts select { min-width: 0; max-width: 100%; }
+#shifts p { font-size: 14px; margin: 4px 0; }
+#shifts button { font-size: 14px; padding: 5px 8px; }
+#shiftValue { color: var(--accent); }
+#shiftScale:not([hidden]) { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#shiftScale i { flex: 1; height: 10px; border-radius: 4px; background: linear-gradient(to right,#293d83,#129998,#ffe074,#ef5226); }
+@media (max-width: 440px) { #shiftValue { font-size: 14px; } }
+#shiftPlot { display: block; width: 100%; height: 60px; cursor: crosshair; }
+#shiftPlot[hidden] { display: none; }
 #section:has(#scan[aria-expanded=true]) #profile { height: 138px; }
 #pair[hidden] ~ #pairHelp { display: none; }
 #heightScan { border-top: 1px solid var(--line); padding-top: 8px; font-variant-numeric: tabular-nums; }
@@ -158,6 +169,33 @@ main:has(#showReference:checked) #referenceFlags { display: none; }
       <span id="referenceStatus" role="status" class="mut">Choose the other fold_viewer.html on this device.</span>
       <label><input id="showPlane" type="checkbox" checked> Trace height on garment</label>
     </div>
+    <div id="shifts" hidden>
+      <p id="shiftStatus" class="mut"></p>
+      <div id="shiftControls" hidden>
+        <div class="controls">
+          <label for="shiftPanel">Compare movement</label>
+          <select id="shiftPanel"></select>
+        </div>
+        <strong id="shiftValue"></strong>
+        <svg id="shiftPlot" viewBox="0 0 480 60" preserveAspectRatio="none" role="img"
+             aria-label="Peak vertex separation in mm across physical samples">
+          <path id="shiftArea" fill="var(--accent)" opacity=".12"/>
+          <path id="shiftLine" fill="none" stroke="var(--accent)" stroke-width="2"/>
+          <path id="shiftCursor" stroke="#c25598" stroke-width="3"/>
+        </svg>
+        <div class="controls">
+          <button type="button" id="shiftPeak">Show largest change</button>
+          <button type="button" id="shiftFinal">Final drape</button>
+          <button type="button" id="saveShifts">Download movement CSV</button>
+          <label><input type="checkbox" id="markShift" checked> Mark peak</label>
+          <label><input type="radio" name="colour" id="shadeShift" value="movement"> Colour by distance</label>
+        </div>
+        <div id="shiftScale" hidden><span>0 mm</span><i></i><span id="shiftLimit"></span></div>
+        <p id="shiftPoint"></p>
+        <p class="mut">Blue marks the current vertex and pink its reference, visible through the cloth.
+          Distances include seam copies. The height section below always uses the final drapes.</p>
+      </div>
+    </div>
     <svg id="profile" role="img" aria-label="Top view of body and cloth at the selected height, front at bottom"></svg>
     <div id="rulers" role="status"></div>
     <div id="pair" hidden>
@@ -209,7 +247,12 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const D = /*__FOLD_DATA__*/null;
 const $ = (id) => document.getElementById(id);
-const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const bytes = s => {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+  const raw = atob(s), buffer = new Uint8Array(raw.length);
+  for (let i=0; i<raw.length; i++) buffer[i] = raw.charCodeAt(i);
+  return buffer;
+};
 // Keep the original controls, before rendering adds a canvas, SVG paths or
 // filenames. Never copy live DOM or a previous comparison into a new file.
 const blank = document.documentElement.cloneNode(true);
@@ -242,8 +285,7 @@ function referenceMesh(data) {
   if (vertices > 100000 || triangles.length > 100000*16) {
     throw new Error("Comparison supports up to 100,000 cloth vertices and 100,000 triangles.");
   }
-  // Each xyz float32 or uint32 triple takes 16 base64 characters. Decode
-  // only the last physical frame, independent of the other cut's topology.
+  // The height section only needs the last frame, regardless of topology.
   const last = positions_f32.slice(-vertices*16);
   const final = new Float32Array(bytes(last).buffer);
   const faces = new Uint32Array(bytes(triangles).buffer);
@@ -276,7 +318,161 @@ function referenceMesh(data) {
     snapshot.panels = source.panels;
     snapshot.positions = data.positions.slice(0,vertices*8);
   }
-  return {final,faces,report,seam,strain,geometry:surface(final,faces),snapshot,source};
+  const movement = matchedCloth(data,source,faces,low,high,final);
+  return {final,faces,report,seam,strain,geometry:surface(final,faces),snapshot,source,movement};
+}
+
+// Same form alone is enough for a section, but a vertex number only has
+// meaning across runs with the same mesh, boundary mapping and sewn start.
+function matchedCloth(data,source,faces,low,high,final) {
+  const a = D.contact_replay, b = data.contact_replay, stride = D.vertices*16;
+  const count = D.frames-a.first_physical, other = data.frames-b.first_physical;
+  if (other < 2 || count < 2) return {reason:"Open both original recordings to compare movement. A saved comparison keeps only the final reference frame."};
+  if (!source || D.vertices !== data.vertices || D.triangles !== data.triangles ||
+      JSON.stringify(panelSource(D,faces)?.panels) !== JSON.stringify(source.panels)) {
+    return {reason:"Panel or mesh mapping differs or is missing. Compare the final sections below."};
+  }
+  if (a.positions_f32.slice(0,stride) !== b.positions_f32.slice(0,stride)) {
+    return {reason:"The sewn starting positions differ. Compare the final sections below."};
+  }
+  // Matching sample numbers say nothing about elapsed time. A thinned
+  // recording can omit different steps, so only compare the endpoints.
+  const full = count === other && D.frames === D.source_frames && data.frames === data.source_frames &&
+    [D,data].every(d => Array.isArray(d.phase) && d.phase.length === d.frames) &&
+    D.phase.slice(a.first_physical).every((phase,i) => phase === data.phase[b.first_physical+i] &&
+      (i === 0 ? phase === "Sewn starting position" : phase === "Sewn (no gravity yet)" || phase === "Draped under gravity"));
+  const points = full ? new Float32Array(bytes(b.positions_f32).buffer) : final;
+  if (!points.every((v,i) => Number.isFinite(v) && v >= low[i%3] && v <= high[i%3])) {
+    return {reason:"The reference contains an invalid physical sample. Only its verified final section is shown."};
+  }
+  return {points,full,count:full ? count : 1};
+}
+
+function panelShift(points,other,start,end) {
+  let squared = 0, peak = -1, vertex;
+  for (let v=start; v<end; v++) {
+    const i = 3*v, x = points[i]-other[i], y = points[i+1]-other[i+1], z = points[i+2]-other[i+2];
+    const d = x*x + y*y + z*z;
+    squared += d;
+    if (d > peak) { peak = d; vertex = v; }
+  }
+  return {peak:1000*Math.sqrt(peak), vertex, rms:1000*Math.sqrt(squared/(end-start))};
+}
+
+function movementView(scene,mesh,solved,section,pause,setFrame) {
+  const {points,full,count} = mesh.movement, stride = 3*D.vertices;
+  const first = D.frames-count, {panels,owner} = mesh.source;
+  const groups = [{instance:"Whole garment",start:0,end:D.vertices}, ...panels];
+  const pick = $("shiftPanel"), plot = $("shiftPlot"), endButton = $("shiftFinal"), shade = $("shadeShift");
+  $("shiftStatus").textContent = full
+    ? "Matched by physical sample number from the same sewn start. Step durations may differ."
+    : "Final drapes only. The recordings differ in length or phases, or omit frames.";
+  pick.replaceChildren(...groups.map((p,i) => new Option(p.instance,i)));
+  const sample = (array,i) => array.subarray(array.length-(count-i)*stride,array.length-(count-i-1)*stride);
+  const measure = (i,p) => panelShift(sample(solved,i),sample(points,i),p.start,p.end);
+  const markers = new THREE.BufferGeometry();
+  markers.setAttribute("position",new THREE.BufferAttribute(new Float32Array(6),3));
+  markers.setAttribute("color",new THREE.Float32BufferAttribute(
+    [0x1182d9,0xc25598].flatMap(c => new THREE.Color(c).toArray()),3));
+  const style = {depthTest:false,depthWrite:false,vertexColors:true,transparent:true};
+  const dots = new THREE.Points(markers,new THREE.PointsMaterial({...style,size:10,sizeAttenuation:false}));
+  const line = new THREE.Line(markers,new THREE.LineBasicMaterial(style));
+  dots.frustumCulled = line.frustumCulled = false;
+  dots.renderOrder = 4; line.renderOrder = 3;
+  scene.add(dots,line);
+  const palette = [0x293d83,0x129998,0xffe074,0xef5226].map(c => new THREE.Color(c));
+  const colours = new THREE.BufferAttribute(new Float32Array(stride),3);
+  const ink = new THREE.Color();
+  // One scale per selection across the whole recording, even when scrubbing.
+  function paint(i) {
+    const a = sample(solved,i), b = sample(points,i), {start,end} = groups[pick.selectedIndex];
+    const top = series[largest].peak;
+    colours.array.fill(0.38);
+    for (let j=3*start; j<3*end; j+=3) {
+      const t = top ? 3000*Math.hypot(a[j]-b[j],a[j+1]-b[j+1],a[j+2]-b[j+2])/top : 0;
+      const k = Math.min(2,Math.floor(t));
+      ink.lerpColors(palette[k],palette[k+1],t-k).toArray(colours.array,j);
+    }
+    colours.needsUpdate = true;
+    return colours;
+  }
+  const x = i => 2+476*i/(count-1);
+  let series, largest, current;
+  function show(frame) {
+    current = frame;
+    const i = frame-first, row = series[i];
+    endButton.disabled = frame === D.frames-1;
+    dots.visible = line.visible = !!(section.open && row?.peak && $("markShift").checked);
+    $("shiftCursor").setAttribute("d",row && full ? "M"+x(i)+" 0v60" : "");
+    $("shiftValue").textContent = row ?
+      (full ? (i ? "Step "+i+" of "+(count-1) : "Sewn start") : "Final") + " · Peak "+row.peak.toFixed(3)+" mm · RMS "+row.rms.toFixed(3)+" mm"
+      : full ? "Choose a physical sample on the graph." : "Return to the final drape to compare.";
+    $("shiftPoint").textContent = !row ? "" : row.peak ?
+      panels[owner[row.vertex]].instance+" · vertex "+row.vertex : "All corresponding vertices coincide.";
+    if (dots.visible) {
+      const j = 3*row.vertex, attr = markers.attributes.position;
+      for (const [index,array] of [solved,points].entries()) {
+        const v = sample(array,i);
+        attr.setXYZ(index,v[j],v[j+2],-v[j+1]);
+      }
+      attr.needsUpdate = true;
+    }
+    $("shiftScale").hidden = !shade.checked || !row || !series[largest].peak;
+    if (shade.checked && row) return paint(i);
+  }
+  function select() {
+    const group = groups[pick.selectedIndex];
+    series = Array.from({length:count},(_,i) => measure(i,group));
+    largest = series.reduce((k,r,i) => r.peak > series[k].peak ? i : k,0);
+    const top = series[largest].peak;
+    $("shiftPeak").hidden = !full || !top;
+    $("shiftLimit").textContent = top.toFixed(3)+" mm";
+    $("shiftPeak").textContent = "Go to peak · "+top.toFixed(3)+" mm at step "+largest;
+    plot.toggleAttribute("hidden",!full);
+    if (full) {
+      const path = "M"+series.map((r,i) => x(i)+","+(57-54*r.peak/(top||1))).join(" L");
+      $("shiftLine").setAttribute("d",path);
+      $("shiftArea").setAttribute("d",path+" V60 H2 Z");
+    }
+    if (current !== undefined) setFrame(current);
+  }
+  function jump(i) { pause(); setFrame(first+i); }
+  plot.onclick = e => {
+    const rect = plot.getBoundingClientRect();
+    const fraction = ((e.clientX-rect.left)*480/rect.width-2)/476;
+    jump(Math.round(Math.max(0,Math.min(1,fraction))*(count-1)));
+  };
+  pick.onchange = select;
+  $("markShift").onchange = () => setFrame(current);
+  shade.onchange = () => { pause(); setFrame(current < first ? D.frames-1 : current); };
+  $("shiftPeak").onclick = () => jump(largest);
+  endButton.onclick = () => jump(count-1);
+  $("saveShifts").onclick = () => {
+    const csv = ["physical_sample,phase,instance,vertex_count,max_distance_mm,peak_vertex_0_based,rms_distance_mm"];
+    for (let i=0; i<count; i++) {
+      const phase = !full ? "final" : i === 0 ? "start" : D.phase[first+i].startsWith("Sewn") ? "sew" : "drape";
+      for (const p of groups) {
+        const {peak,vertex,rms} = measure(i,p);
+        const name = p === groups[0] ? "all" : p.instance;
+        const safe = name.replace(/^[\s\u0000-\u001f]*[=+@-]/,"'$&").replaceAll('"','""');
+        csv.push([full ? i : "",phase,'"'+safe+'"',p.end-p.start,peak,vertex,rms].join(","));
+      }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv.join("\r\n")+"\r\n"],{type:"text/csv"}));
+    link.download = "panel-movement.csv";
+    link.click();
+    const url = link.href;
+    setTimeout(() => URL.revokeObjectURL(url),30000);
+  };
+  select();
+  return {show,dispose() {
+    scene.remove(dots,line);
+    markers.dispose(); dots.material.dispose(); line.material.dispose();
+    pick.replaceChildren();
+    pick.onchange = plot.onclick = shade.onchange = $("markShift").onchange = $("shiftPeak").onclick =
+      endButton.onclick = $("saveShifts").onclick = null;
+  }};
 }
 
 // Recorded positions use z up. The display uses y up and faces the viewer.
@@ -549,7 +745,7 @@ try {
   const scene = new THREE.Scene();
   scene.add(cloth);
   scene.add(wire);
-  let body = null, sectionLine = null, initialSection = null, reference = null, restorePair;
+  let body = null, sectionLine = null, initialSection = null, reference = null, restorePair, movement;
   const showReference = $("showReference");
   const plain = $("plain"), swatch = $("clothColour"), finish = $("finish");
   if (D.body.vertices) {
@@ -669,11 +865,17 @@ try {
         setTimeout(() => URL.revokeObjectURL(link.href),30000);
       };
       function clearReference(loading = false) {
+        movement?.dispose();
+        movement = null;
+        $("shifts").hidden = $("shiftControls").hidden = true;
+        $("shiftValue").textContent = $("shiftPoint").textContent = $("shiftStatus").textContent = "";
+        for (const id of ["shiftLine","shiftArea","shiftCursor"]) $(id).removeAttribute("d");
         reference?.geometry.dispose();
         reference = null;
         rows = null;
         if (!loading) fileInput.value = "";
         $("forget").hidden = !loading;
+        if ($("shadeShift").checked) { seamChoice.checked = true; setFrame(frame); }
         if (showReference.checked) { showReference.checked = false; setFrame(frame); }
         flags.open = false;
         flags.querySelector("summary").textContent = flags.querySelector("div").textContent = "";
@@ -693,7 +895,12 @@ try {
         verdict(flags,"Reference",reference.report);
         status.textContent = "Reference · " + name;
         $("forget").hidden = false;
+        $("shifts").hidden = false;
+        $("shiftControls").hidden = !!mesh.movement.reason;
+        if (mesh.movement.reason) $("shiftStatus").textContent = mesh.movement.reason;
+        else movement = movementView(scene,mesh,solved,section,pause,setFrame);
         if (section.open) { pause(); setFrame(F-1); }
+        else movement?.show(frame);
         redrawSection();
       }
       fileInput.onchange = async () => {
@@ -851,7 +1058,11 @@ try {
       section.hidden = Math.max(floor,hem) >= Math.min(top,neck);
       section.ontoggle = () => {
         if (section.open) { pause(); setFrame(F-1); }
-        else if (showReference.checked) { showReference.checked = false; setFrame(frame); }
+        else {
+          showReference.checked = false;
+          if ($("shadeShift").checked) seamChoice.checked = true;
+          setFrame(frame);
+        }
         redrawSection();
       };
       level.oninput = redrawSection;
@@ -1152,7 +1363,8 @@ try {
       clothMat.needsUpdate = true;
     }
     clothMat.color.set(plain.checked ? swatch.value : 0xffffff);
-    active.setAttribute("color", strainChoice.checked ? strain : other ? other.seam : seamColour);
+    const shade = movement?.show(frame);
+    active.setAttribute("color", shade || (strainChoice.checked ? strain : other ? other.seam : seamColour));
     const o = frame * V * 3;
     const physical = solved && frame >= contact.first_physical;
     const start = physical ? (frame - contact.first_physical) * V * 3 : 0;

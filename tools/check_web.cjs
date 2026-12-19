@@ -1589,6 +1589,65 @@ async function generatedReferences(browser, origin, expectedDir) {
   } finally { await context.close(); }
 }
 
+async function checkPanelMovement(page,record,reference) {
+  const {vertices,frames,contact_replay:replay,panels} = record;
+  const n = frames-replay.first_physical;
+  if (!panels || n < 2) {
+    check(!await page.isVisible("#shiftControls"), "unmapped or final-only cloth has no vertex pairing");
+    return;
+  }
+  check(await page.isVisible("#shiftControls") && /coincide/.test(await page.textContent("#shiftPoint")),
+    "identical cloth has zero displacement");
+  const full = frames === record.source_frames;
+  const current = Buffer.from(replay.positions_f32,"base64");
+  const panel = panels.at(-1), j = panel.start;
+  const load = async (name,xyz,fields={}) => {
+    const other = {...record,...fields, contact_replay:{...replay,positions_f32:xyz.toString("base64")}};
+    await reference.setInputFiles({name,mimeType:"text/html",
+      buffer:Buffer.from("\nconst D = "+JSON.stringify(other)+";\nconst $ = ")});
+    await page.waitForFunction(f=>document.querySelector("#referenceStatus").textContent.endsWith(f),name);
+  };
+  // Move just one vertex toward the middle of the admitted x range.
+  const moved = Buffer.from(current), offset = (vertices*(n-1)+j)*12;
+  const x = moved.readFloatLE(offset), middle = (record.lo[0]+record.hi[0])/2;
+  moved.writeFloatLE(x+(x>middle ? -1 : 1)*Math.min(.003,(record.hi[0]-record.lo[0])/4),offset);
+  const mm = Math.abs(moved.readFloatLE(offset)-x)*1000;
+  await load("one-vertex.html",moved);
+  await page.selectOption("#shiftPanel",{label:panel.instance});
+  await page.check("#shadeShift");
+  check(mm>0 && (await page.textContent("#shiftPoint"))===panel.instance+" · vertex "+j &&
+    (await page.textContent("#shiftValue")).includes("Peak "+mm.toFixed(3)+" mm · RMS "+(mm/Math.sqrt(panel.end-panel.start)).toFixed(3)+" mm"),
+    "a known single-vertex change locates the right physical panel and uses its own RMS denominator");
+  const download = page.waitForEvent("download");
+  await page.click("#saveShifts");
+  const lines = fs.readFileSync(await (await download).path(),"utf8").trimEnd().split("\r\n");
+  check(lines.length===1+(full?n:1)*(panels.length+1) && Math.abs(Number(lines.at(-1).split(",").at(-3))-mm)<1e-10,
+    "movement download retains all panels and the unrounded peak");
+  if (full) {
+    await page.locator("#frame").press("Home");
+    check(!await page.isVisible("#shiftScale") && !await page.textContent("#shiftPoint"),
+      "presentation frames have no movement measurement");
+    await page.click("#shiftPeak");
+    check(await page.isVisible("#shiftScale") && (await page.textContent("#phase")).startsWith("Draped"),
+      "peak navigation restores the changed frame and scale");
+    if (n>2) {
+      const corrupt = Buffer.from(current);
+      corrupt.writeFloatLE(NaN,vertices*12);
+      await load("bad-interior.html",corrupt);
+      check(!await page.isVisible("#shiftControls") && await page.isVisible("#pair") && !await page.isChecked("#shadeShift"),
+        "invalid intermediate coordinates retire the movement overlay and leave the verified section");
+    }
+    await load("thinned.html",moved,{source_frames:frames+1});
+    check(await page.isVisible("#shiftControls") && !await page.isVisible("#shiftPlot") &&
+      !await page.isVisible("#shiftPeak"),"a thinned recording only compares endpoints");
+  }
+  const different = Buffer.from(current);
+  different[0] ^= 1;
+  await load("different-start.html",different);
+  check(!await page.isVisible("#saveShifts") && await page.isVisible("#pair") && !await page.textContent("#shiftPoint"),
+    "changing one sewn coordinate withdraws the previous comparison without losing the height check");
+}
+
 async function offlineViewer(browser, file) {
   const html = fs.readFileSync(file, "utf8");
   const imports = JSON.parse(html.split('<script type="importmap">')[1].split('</script>')[0]).imports;
@@ -1682,6 +1741,7 @@ async function offlineViewer(browser, file) {
       const values = await pair.locator("td").allTextContents();
       check(values.slice(0,2).every((v,i) => v === values[i+2] && values[i+4] === (v === "—" ? "—" : "0.0")),
         "the same recording gives zero change wherever both surfaces cross the plane");
+      if (await page.locator("#shifts").count()) await checkPanelMovement(page,record,reference);
       const scan = page.locator("#scan"), choice = page.locator("#heightChoice");
       if (await scan.getAttribute("aria-expanded") !== "true") await scan.click();
       async function gapRows() {
@@ -1716,6 +1776,7 @@ async function offlineViewer(browser, file) {
       await reference.setInputFiles({name:"private-filename.html", mimeType:"text/html",
         buffer:Buffer.from("\nconst D = " + JSON.stringify(record) + ";\nconst $ = ")});
       await pair.waitFor({timeout:10000});
+      if (record.panels) check(!await page.isVisible("#shiftControls"),"a different panel map prevents vertex comparison");
       await page.check("#showReference");
       check(/Reference/.test(await page.textContent("#phase")), "the reference can be inspected in 3D");
       const armLabels = "left arm 20°, right arm 80°";
@@ -1742,6 +1803,7 @@ async function offlineViewer(browser, file) {
         "the flat diagram retains only the other garment's initial board");
       await page.goto(pathToFileURL(copy).href);
       await pair.waitFor({timeout:15000});
+      check(!await page.isVisible("#shiftControls"),"a saved final reference cannot masquerade as a complete replay");
       check(await choice.isVisible(), "the saved comparison recomputes the open height profile from its two final meshes");
       require("node:assert/strict").deepEqual(await gapRows(),[header,...rows]);
       check(!saved.includes("private-filename.html") && !await page.evaluate(() => window.openedOther) &&
@@ -2334,6 +2396,17 @@ async function offlineViewer(browser, file) {
       assert.equal(await material.isVisible("#error"),false,await material.textContent("#error"));
       const materialReport = JSON.parse(await materialBytes("sim_report.json"));
       assert.deepEqual(materialReport.body,report.body);
+      const embedded = material.frameLocator("#viewer");
+      await embedded.locator('body[data-ready="1"]').waitFor();
+      assert.equal(await material.locator("#viewer").evaluate(el => el.contentDocument),null);
+      await embedded.locator("#section summary").click();
+      await embedded.locator("#scan").click();
+      const gapFile = material.waitForEvent("download");
+      await embedded.locator("#saveHeights").click();
+      const gaps = await gapFile;
+      assert.equal(gaps.suggestedFilename(),"simulated-centreline-gaps.csv");
+      assert.equal(await gaps.failure(),null);
+      check(true,"material viewer exports local gaps while isolated from the parent document");
       assert.ok((await materialBytes("body_fit.json")).equals(raw));
       const materialNative = spawnSync(ftx,["drape","bound-pattern.json","--measurements","measurements.json","--fit","fit_spec.json",
         "--body-fit","body_fit.json","--arm-deg","50","--self-contact-mm","2","--model",model,"--out","material-native"],

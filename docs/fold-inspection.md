@@ -1,5 +1,32 @@
 # Inspect a completed native fold-up
 
+## Find where two drapes diverge
+
+Open a `fold_viewer.html` locally, expand **Measure a cross-section or compare saved drapes**
+and choose **Compare with a saved viewer**. Select the other original viewer. For a material
+check, keep the pattern, fitted body, pose, mesh and solver settings fixed. Change one material
+input and retain both simulation reports, including any starting repairs and gating flags.
+
+**Compare movement** appears when both recordings contain physical samples with identical
+body geometry, triangle indices, named panel boundaries and sewn starting coordinates.
+Select the whole garment or a panel. The graph tracks the largest distance between corresponding
+vertices. Click it to inspect a sample or use **Go to peak**. Blue and pink mark the two
+positions of that vertex, even on the far side of the garment. Turn off **Mark peak** to
+hide them. **Colour by distance** uses a fixed scale over the selected panel's recording.
+Grey cloth lies outside the selection.
+
+**Download movement CSV** gives peak and root mean square distances in millimetres for the
+garment and every panel. Vertex indices are zero-based across the garment. Each output vertex
+counts once, including both copies of a welded seam. Sample zero is the sewn start. Later
+samples match by step and phase. Check the two time steps in the reports before interpreting
+them as the same elapsed time. If either viewer omits frames or the schedules have different
+phase sequences, only the final drapes are compared and the CSV sample number is blank.
+
+The height section always compares final shapes on the same body. It remains available for
+different cuts and meshes. **Save comparison** includes only the final reference drape and
+its panel diagram. Reopen the original reference to recover movement. Keep these files private.
+The distances describe simulation sensitivity. Verify physical fit with a muslin.
+
 ## Start with independent left and right arm poses
 
 The ordinary drape, placement preview, chest-band qualification and simulated round accept a
