@@ -26,6 +26,7 @@ let comparisonLayers = null;
 let source = null, inspected = null, bound = null, drape = null;
 let patternTransfer = null;
 let preparedBy = null;
+let pressureSource = null;
 let originSource = null;
 const originDomainFields = [["originWarpMin", "originWarpMax"], ["originWeftMin", "originWeftMax"], ["originShearMin", "originShearMax"]];
 const originRationaleFields = ["originReference", "originAccessedOn", "originNote"];
@@ -249,7 +250,7 @@ const guidedRequired = [
 let studyCandidateSequence = 0;
 const outfitTargets = new Map();
 const sections = new Map();
-const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "thermalSteady", "thermalPoint", "thermalHistory", "sew", "sewPreview", ...exchangeOps];
+const linkedResults = ["benchKit", "benchCheckDesign", "benchIngest", "pressure", "thermalSteady", "thermalPoint", "thermalHistory", "sew", "sewPreview", ...exchangeOps];
 for (const op of operations) {
   const section = document.createElement("div"); section.hidden = true;
   const title = document.createElement("h3"); title.textContent = ({ screen: "Source-qualified screening",
@@ -280,8 +281,9 @@ for (const op of operations) {
   } else section.append(title, summary, comparison, links);
   if (linkedResults.includes(op)) {
     section.id = op + "Result";
-    const back = document.createElement("a"); back.href = op === "thermalSteady" ? "#steadySource" : "#" + op;
+    const back = document.createElement("a"); back.href = op === "thermalSteady" ? "#steadySource" : op === "pressure" ? "#compressionRequest" : "#" + op;
     back.textContent = exchangeOps.includes(op) ? "Back to drape exchange controls" :
+      op === "pressure" ? "Back to compression controls" :
       op === "thermalSteady" ? "Back to steady heat controls" :
       op.startsWith("thermal") ? "Back to temperature controls" :
       op.startsWith("sew") ? "Back to sewing controls" : "Back to bench controls";
@@ -696,6 +698,10 @@ function controls() {
   $("linearizeOrigin").disabled ||= !originSource?.allowEstimates || !$("originEstimates").checked ||
     [...originDomainFields.flat(), ...originRationaleFields].some(id => !$(id).value.trim());
   $("pressure").disabled ||= !has("compressionRequest");
+  $("pressureTrial").hidden = !pressureSource;
+  $("pressureCustom").hidden = $("pressureChoice").value !== "custom";
+  $("pressureState").hidden = !pressureSource || !inspected || inspected !== pressureSource.selection || sections.get("pressure").section.hidden;
+  $("pressureReturn").hidden = !pressureSource || steadySource() !== "selection";
   $("treatment").disabled ||= !has("treatmentRequest");
   $("useTreatment").disabled = !ready || !!pending || !preparedTreatment;
   $("garmentcode").disabled ||= !has("garmentcodeSource");
@@ -1140,6 +1146,7 @@ function start() {
     const request = pending, op = request.op; pending = null;
     if (msg.type === "error") {
       error(msg.message); $("status").textContent = `${op} refused; no current result published.`;
+      if (op === "pressure") $("pressureError").textContent = msg.message;
       const settings = request.garmentInputs?.drapeSettings;
       // The refusal code also covers cloth against the body. Only cloth pairs can use this repair.
       if (op === "fold" && !msg.fatal && settings?.self_contact_mm > 0 && !settings.start_self_repulsion &&
@@ -4156,6 +4163,13 @@ function originRequest() {
   return `{"schema":"ftx-wang2011-linearization/1","material":${originSource.selectionJson},` +
     `"green_strain_domain":${JSON.stringify(domain)},"approximation_source":${JSON.stringify({ reference, accessed_on, note })}}`;
 }
+function useSteadySelection() {
+  if (steadySource() !== "selection") {
+    $("steadySource").value = "selection";
+    $("steadyConsent").checked = false;
+    invalidate(["thermalSteady"], true);
+  }
+}
 function thermalSources(parent, material, capabilities) {
   const response = material?.thermal_response;
   if (!material || (!response && capabilities)) return;
@@ -4201,13 +4215,7 @@ function thermalSources(parent, material, capabilities) {
   if (capabilities?.steady_conduction?.ready) {
     const use = document.createElement("a");
     use.href = "#steadySource"; use.textContent = "Use this selection for steady heat flow";
-    use.onclick = () => {
-      if (steadySource() !== "selection") {
-        $("steadySource").value = "selection";
-        $("steadyConsent").checked = false;
-        invalidate(["thermalSteady"], true);
-      }
-    };
+    use.onclick = useSteadySelection;
     panel.append(use);
   }
 }
@@ -4562,6 +4570,11 @@ const steadyBoundary = [
   ["InsideFilm", "inside_resistance_m2_k_w", "inside film"],
   ["OutsideFilm", "outside_resistance_m2_k_w", "outside film"]
 ];
+function steadyLayerLabel(layer) {
+  const state = layer.record?.structure, thickness = layer.record?.properties?.thickness;
+  if (state?.compression_model !== "pressure_conditioned_scalar/1" || state.compression_pressure_pa == null || !thickness) return layer.id;
+  return `${layer.id} (${state.compression_pressure_pa} Pa · ${thickness.value} ${thickness.unit})`;
+}
 function steadyComparison() {
   const box = $("steadyDifference"), keep = $("steadyKeep");
   clear(["steadyDelta"]);
@@ -4591,7 +4604,7 @@ function steadyComparison() {
   }
   const describe = (name, run) => {
     const { layers, interface_resistance_m2_k_w: contacts } = run.request;
-    note(name + " · " + layers.map(l => l.id).join(" → ") +
+    note(name + " · " + layers.map(steadyLayerLabel).join(" → ") +
       (contacts.length ? " · contacts " + contacts.join(", ") + " m² K/W" : ""));
     detail(box, name + " sources and bounds", {
       request_sha256: run.request_sha256, layers: layers.map(l => ({
@@ -4638,7 +4651,7 @@ function frozenLayerSources(parent, key, layers, inspected) {
     const source = inspected?.[i]?.source;
     if (!source) return;
     const box = document.createElement("details"), title = document.createElement("summary");
-    title.textContent = `Layer ${i + 1} sources · ${layer.id} · estimates ${layer.allow_estimates ? "allowed" : "excluded"}`;
+    title.textContent = `Layer ${i + 1} sources · ${steadyLayerLabel(layer)} · estimates ${layer.allow_estimates ? "allowed" : "excluded"}`;
     box.className = "frozen-layer";
     box.append(title); parent.append(box);
     const prefix = key === "steadyReference" ? "reference" : "steady";
@@ -4931,6 +4944,35 @@ function thermalHistoryResult(parent, r, refinements) {
     } : {}),
     comfort_claim: r.comfort_claim, empirical_validation_claim: r.empirical_validation_claim,
     scope: "Dry one-dimensional layers with prescribed boundaries; no garment comfort, moisture or transient seam storage." };
+}
+function pressureResult(r, files) {
+  const { input, pressure_range_pa: [low, high], material: { properties } } = r;
+  if (!pressureSource) {
+    // Always retarget the validated original, never the incomplete conditioned record.
+    pressureSource = { raw: files.find(f => f.name === "compression-request.json").text };
+    $("pressureSpecimen").textContent = `${input.specimen} · ${input.loading_branch}`;
+    $("pressureBasis").textContent = `${input.conditioning}. ${low}–${high} Pa. ` +
+      (input.allow_estimates ? "The file allows interpolation between samples." : "Exact sample pressures only.");
+    const choices = $("pressureChoice");
+    choices.replaceChildren();
+    const add = (value, label) => {
+      const option = document.createElement("option");
+      option.value = value; option.textContent = label; choices.append(option);
+    };
+    add("original", `${input.pressure_pa} Pa · original request`);
+    input.samples.forEach((sample, i) => add(steadyNumber(sample.pressure_pa), `${sample.pressure_pa} Pa · sample ${i + 1}`));
+    if (input.allow_estimates) add("custom", "Enter a pressure within the range");
+    choices.value = "original";
+    $("pressureTarget").min = low; $("pressureTarget").max = high; $("pressureTarget").value = "";
+  }
+  pressureSource.selection = r.selection_json;
+  $("pressureStatus").textContent = `${input.pressure_pa} Pa · ` +
+    (r.interpolated ? `interpolated between ${r.bracket_pa.join(" and ")} Pa` : "exact sample pressure");
+  const describe = q => `${q.value} ${q.unit} · ${q.evidence}`;
+  $("pressureThickness").textContent = "Thickness · " + describe(properties.thickness);
+  $("pressureTransport").textContent = properties.thermal_resistance ? "Sheet resistance · " + describe(properties.thermal_resistance) :
+    properties.thermal_conductivity ? "Conductivity · " + describe(properties.thermal_conductivity) : "No qualified thermal transport.";
+  $("pressureHeat").hidden = !r.inspection.capabilities.steady_conduction?.ready;
 }
 function compressionHistoryResult(parent, r) {
   const controlled = r.schema === "ftx-compressed-thermal-history-report/3";
@@ -7019,6 +7061,7 @@ function show(op, msg, request) {
       }
     }
     const s = sections.get(op); s.section.hidden = false;
+    if (op === "pressure" && r.schema === "ftx-material-compression-report/1") pressureResult(r, msg.files);
     if (op === "benchIngest" && r.benchInterface) {
       const next = document.createElement("a");
       next.href = "#calibratedInterfaceSummary";
@@ -7148,7 +7191,7 @@ function show(op, msg, request) {
       if (op === "thermalSteady" && f.name === "thermal-steady-replay.json") {
         const q = r.request;
         steadyHistory = { frozen: f.text, report: r, storage, inspectedLayers: msg.inspectedLayers,
-          description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
+          description: `${q.layers.map(steadyLayerLabel).join(" → ")}. ` +
           `${q.area_m2} m², inside ${q.inside_c} °C, outside ${q.outside_c} °C.` };
         steadyComparison();
       }
@@ -10002,6 +10045,7 @@ async function runSavedStudy() {
 }
 async function execute(op, studio = null, originalCrossing = "") {
   if (!ready || pending) return;
+  if (op === "pressure") withdrawPressure();
   if (op === "bind") clear(["bind", ...boundOperations]);
   else if (op === "benchTrio") clear(["benchTrio", "study", "scenario"]);
   else if (op === "fold") {
@@ -10076,7 +10120,11 @@ async function execute(op, studio = null, originalCrossing = "") {
     }
     else if (op === "pressure") {
       msg.compressionLayer = $("compressionLayer").value;
-      msg.compressionRequest = await read("compressionRequest");
+      msg.compressionRequest = pressureSource?.raw ?? await read("compressionRequest");
+      if (pressureSource && $("pressureChoice").value !== "original") {
+        msg.pressurePa = $("pressureChoice").value === "custom" ?
+          finiteField("pressureTarget", "target pressure in Pa") : finiteField("pressureChoice", "sample pressure in Pa");
+      }
     }
     else if (op === "treatment") {
       msg.pattern = bound?.pattern_json || sourceText;
@@ -10278,6 +10326,7 @@ async function execute(op, studio = null, originalCrossing = "") {
   } catch (e) {
     if (pending?.id !== id) return;
     pending = null; error(String(e.message || e)); $("status").textContent = `${op} refused.`; controls();
+    if (op === "pressure") $("pressureError").textContent = $("error").textContent;
   }
 }
 for (const el of commands) el.onclick = () => execute(el.dataset.command);
@@ -11530,11 +11579,28 @@ $("saveRollOptions").onclick = () => {
     link("rollOptionsDraft", $("rollOptionsFiles"), { name: "roll-options.json", text, mime: "application/json" });
   } catch (e) { error(String(e.message || e)); }
 };
+function withdrawPressure() {
+  $("pressureError").textContent = "";
+  if (preparedBy !== "pressure" && $("selection").value !== pressureSource?.selection) return;
+  $("selection").value = "";
+  invalidateThermalSelection();
+  resetOriginSource();
+  ++selectionRead; preparedBy = null; inspected = null;
+  $("detail").textContent = ""; $("capabilities").replaceChildren();
+}
+$("pressureHeat").onclick = useSteadySelection;
+for (const id of ["compressionRequest", "compressionLayer", "pressureChoice", "pressureTarget"]) {
+  $(id).addEventListener(id === "compressionLayer" || id === "pressureTarget" ? "input" : "change", () => {
+    withdrawPressure();
+    if (id === "compressionRequest" || id === "compressionLayer") pressureSource = null;
+    invalidate(["pressure"]);
+  });
+}
 const recoveryInputs = ["recoveryTolerance", "recoveryZero", ...[1,2,3,4].flatMap(i => ["recoveryName" + i, "recoveryTimes" + i])];
-for (const [id, operation] of [["compressionRequest", "pressure"], ["compressionLayer", "pressure"], ["calibrationRequest", "calibrate"],
+for (const [id, operation] of [["calibrationRequest", "calibrate"],
   ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"],
   ["compareRecovery", "calibrate"], ["recoveryChoice", "calibrate"], ...recoveryInputs.map(id => [id, "calibrate"])]) {
-  $(id).addEventListener(id === "compressionLayer" || recoveryInputs.includes(id) ? "input" : "change", () => {
+  $(id).addEventListener(recoveryInputs.includes(id) ? "input" : "change", () => {
     if (recoveryInputs.includes(id) || ["calibrationRequest", "calibrationMode", "compareRecovery"].includes(id)) $("recoveryChoice").value = "";
     if (preparedBy === operation) {
       if (operation === "calibrate") {

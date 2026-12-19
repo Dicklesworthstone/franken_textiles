@@ -47,7 +47,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
   #steadyDifference td:nth-child(3)::before{content:"Current"}
   #steadyDifference td:nth-child(4)::before{content:"Change"}
 }
-#steadyReference,#steadyDifference{margin:14px 0;border-left:3px solid var(--action);padding:10px 12px;background:var(--inset)}
+#steadyReference,#steadyDifference,#pressureState{margin:14px 0;border-left:3px solid var(--action);padding:10px 12px;background:var(--inset)}
+#pressureTrial,#pressureState{overflow-wrap:anywhere}
+#pressureState p{margin:4px 0;font-variant-numeric:tabular-nums}
+#pressureError{color:#a32222;overflow-wrap:anywhere}
+#pressureError:empty{display:none}
 #steadyDifference:empty{display:none}
 #steadyReference .links{display:flex;flex-wrap:wrap;gap:8px}
 #thermalHistoryResult .thermal-samples td{white-space:nowrap;min-width:7em}
@@ -160,6 +164,7 @@ small,.note{color:#425c66}#error{color:#a32222}#status{font-weight:600}table{wid
 <section id="materialCatalog"><h2>1. Inspect materials</h2>
 <a href="#benchKitPreset">Plan a swatch test or record measurements</a>
 <a href="#steadySource">Calculate steady heat flow through a sample</a>
+<a href="#compressionRequest">Try a different pressure on a characterized sample</a>
 <div class="wb-example-row"><p class="wb-sample">Studio example · Softened linen on a bolero</p><button type="button" id="loadMaterialExample">Restore linen example</button></div>
 <label>Search the built-in catalog <input id="query" type="search" placeholder="linen, wool, leather, knit…"></label>
 <button id="search" data-command="catalog">Search</button>
@@ -241,6 +246,7 @@ This flat stack does not infer gaps, compression or wearer coverage.</p>
 </div>
 <div id="steadyForm">
 <p id="steadySelection" class="note">Uses the exact selection above, including its estimate policy.</p>
+<a id="pressureReturn" href="#pressureChoice" hidden>Try another pressure on this specimen</a>
 <div id="steadyExample" hidden>
 <label><input id="steadyConsent" type="checkbox"> <span id="steadyConsentText"></span></label>
 <p class="note" id="steadyExampleNote"></p>
@@ -349,7 +355,22 @@ comfort, moisture transport or seam heat storage.</p>
 <h3>Compression and heat histories</h3>
 <label>Source-qualified pressure, stack or compression/heat history JSON <input id="compressionRequest" type="file" accept=".json,application/json"></label>
 <label>Final stack layer ID to inspect and assign (leave empty only for single-material pressure conditioning) <input id="compressionLayer" type="text" maxlength="4096" placeholder="outer"></label>
+<fieldset id="pressureTrial" hidden>
+<legend>Same specimen at another pressure</legend>
+<strong id="pressureSpecimen"></strong>
+<p id="pressureBasis" class="note"></p>
+<label>Prescribed pressure <select id="pressureChoice"></select></label>
+<label id="pressureCustom" hidden>Target (Pa) <input id="pressureTarget" type="number" step="any" required></label>
+</fieldset>
 <button id="pressure" data-command="pressure" disabled>Prepare compression or run heat history</button>
+<p id="pressureError" role="alert"></p>
+<div id="pressureState" aria-live="polite" hidden>
+<strong id="pressureStatus"></strong>
+<p id="pressureThickness"></p>
+<p id="pressureTransport"></p>
+<a id="pressureHeat" href="#steadySource">Use this pressure for steady heat flow</a>
+</div>
+<a id="pressureReview" href="#pressureResult" hidden>Review the report and download the exact request and selections</a>
 <p class="note">The request supplies its exact specimen, loading branch, pressure observations and target pressure in pascals.
 Interpolation requires explicit consent. Properties without pressure qualification remain unavailable.
 Alternatively, <code>ftx-compression-stack/1</code> supplies layer branches, a known initial pressure, clearance and fixed reference area:

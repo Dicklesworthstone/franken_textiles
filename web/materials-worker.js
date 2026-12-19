@@ -423,6 +423,27 @@ function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool 
     archetypes, fit_claim: false, empirical_validation_claim: false, hardware_execution_authorized: false } };
 }
 
+// The input has already passed JSON.parse. Change only the root number, leaving
+// nested pressure observations, source strings and number spellings intact.
+function atPressure(raw, target) {
+  if (!Number.isFinite(target) || target < 0) throw Error("Supply a finite, nonnegative pressure in Pa.");
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "{" || raw[i] === "[") depth++;
+    else if (raw[i] === "}" || raw[i] === "]") depth--;
+    else if (raw[i] === '"') {
+      const start = i;
+      while (++i < raw.length && raw[i] !== '"') if (raw[i] === "\\") i++;
+      if (depth !== 1 || json(raw.slice(start, i + 1)) !== "pressure_pa") continue;
+      const field = /^\s*:\s*([-+.0-9eE]+)/.exec(raw.slice(i + 1));
+      if (!field) continue;
+      const end = i + 1 + field[0].length;
+      return raw.slice(0, end - field[1].length) + (Object.is(target, -0) ? "-0.0" : String(target)) + raw.slice(end);
+    }
+  }
+  throw Error("The original request needs a numeric pressure_pa target.");
+}
+
 function inspectSteadyLayers(replay, layers) {
   // Inspect the exact frozen selections. Re-encoding via JS would lose signed
   // zero and can change a source digest. Only scan Rust's compact replay.
@@ -704,6 +725,9 @@ self.onmessage = async ({ data: msg }) => {
       }
       case "pressure": {
         const schema = json(msg.compressionRequest).schema;
+        if (msg.pressurePa !== undefined && schema !== "ftx-material-compression/1") {
+          throw Error("Choose another pressure only for a single material.");
+        }
         const history = ["ftx-compressed-thermal-history/1", "ftx-compressed-thermal-history/2", "ftx-compressed-thermal-history/3"].includes(schema);
         if (history || schema === "ftx-compression-stack/1") {
           if (typeof msg.compressionLayer !== "string" || !msg.compressionLayer.trim()) throw Error("Name the stack layer to inspect and assign; no layer is selected automatically.");
@@ -725,12 +749,13 @@ self.onmessage = async ({ data: msg }) => {
           break;
         }
         if (msg.compressionLayer) throw Error("A layer ID is only valid for a compression stack or heat history.");
-        raw = ftx.material_pressure_condition(msg.compressionRequest); result = json(raw);
+        const request = msg.pressurePa === undefined ? msg.compressionRequest : atPressure(msg.compressionRequest, msg.pressurePa);
+        raw = ftx.material_pressure_condition(request); result = json(raw);
         if (typeof result.selection_json !== "string") throw Error("Rebuild web/pkg: missing pressure-conditioned selection bridge.");
         result.inspection = json(ftx.material_inspect(result.selection_json));
         files = [file("pressure-conditioned-material.json", raw),
           file("pressure-conditioned-selection.json", result.selection_json),
-          file("compression-request.json", msg.compressionRequest)];
+          file("compression-request.json", request)];
         break;
       }
       case "calibrate": {
