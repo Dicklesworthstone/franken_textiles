@@ -3194,6 +3194,137 @@ mod tests {
     }
 
     #[test]
+    fn photo_stations_bind_the_load_readings_and_estimate_class() {
+        for (unit, mm) in [("mm", 1.0), ("m", 1000.0)] {
+            let mut obs = sample_observations();
+            let mut cut = obs.membrane_strips.strips[0].clone();
+            cut.id = "S0_CHECK".into();
+            cut.partition = Partition::Check;
+            cut.stations.truncate(1);
+            cut.stations[0].extension = 2.25;
+            cut.stations[0].mid_width_after = Some(49.835);
+            let photo = serde_json::json!({
+                "id":cut.id, "strip":"s0_check", "direction":0, "role":"check", "unit":unit,
+                "free_gauge":150.0/mm, "free_width":50.0/mm, "load_n":cut.stations[0].load_n,
+                "gauge_mm":152.25, "gauge_sigma_mm":0.4, "width_mm":49.835, "width_sigma_mm":0.1,
+                "provenance":"PHOTO_ESTIMATED", "image_sha256":"a".repeat(64)
+            });
+            obs.membrane_strips.strips.push(cut);
+            obs.membrane_strips.length_unit = unit.into();
+            obs.membrane_strips.length_sigma /= mm;
+            for s in &mut obs.membrane_strips.strips {
+                s.gauge /= mm;
+                s.width /= mm;
+                for st in &mut s.stations {
+                    st.extension /= mm;
+                    st.mid_width_after = st.mid_width_after.map(|w| w / mm);
+                }
+            }
+            let key = "strip_photo_stations";
+            obs.conditioning
+                .notes
+                .insert(key.into(), format!("[{photo}]"));
+            obs.synthetic_lab_only = false;
+            assert!(ingest_bench_observations(&obs).is_err());
+            obs.membrane_strips.evidence = Evidence::Estimate;
+            assert!(ingest_bench_observations(&obs).is_err());
+            obs.allow_estimate_output = true;
+            let report = ingest_bench_observations(&obs).unwrap();
+            assert!(!report.real_specimen_qualified);
+            assert_eq!(
+                report.material.properties["warp_stiffness"].evidence,
+                Evidence::Estimate
+            );
+            for (field, bad) in [
+                ("width_mm", "49.7"),
+                ("role", "\"fit\""),
+                ("image_sha256", "\"bad\""),
+                ("load_n", "3"),
+                ("gauge_sigma_mm", "0"),
+                ("width_sigma_mm", "null"),
+                ("gauge_mm", "152.2"),
+                ("free_width", "49.0"),
+                ("strip", "\"other\""),
+            ] {
+                let mut changed = photo.clone();
+                changed[field] = serde_json::from_str(bad).unwrap();
+                obs.conditioning
+                    .notes
+                    .insert(key.into(), format!("[{changed}]"));
+                assert!(ingest_bench_observations(&obs).is_err(), "{field}");
+            }
+            for bad in ["[]".into(), "invalid".into(), format!("[{photo},{photo}]")] {
+                obs.conditioning.notes.insert(key.into(), bad);
+                assert!(ingest_bench_observations(&obs).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn printed_cut_ids_keep_their_direction_test_and_partition() {
+        let mut obs = sample_observations();
+        obs.bending.samples[0].id = "B0_FIT".into();
+        obs.membrane_strips.strips[3].id = "s45_check".into();
+        assert!(ingest_bench_observations(&obs).is_ok());
+        for id in ["B45_CHECK", "S0_CHECK", "S45_FIT"] {
+            obs.membrane_strips.strips[3].id = id.into();
+            assert!(ingest_bench_observations(&obs).is_err());
+        }
+        obs.membrane_strips.strips[3].id = "lab_FIT".into();
+        assert!(ingest_bench_observations(&obs).is_ok());
+        for id in ["b0_fit", "B90_FIT", "S0_FIT", "b0_check"] {
+            obs.bending.samples[1].id = id.into();
+            assert!(ingest_bench_observations(&obs).is_err());
+        }
+    }
+
+    #[test]
+    fn independent_widths_use_the_transformed_compliance_and_never_tune_the_fit() {
+        let mut obs = sample_observations();
+        obs.synthetic_lab_only = false;
+        let prior = ingest_bench_observations(&obs).unwrap();
+        assert!(prior.real_specimen_qualified);
+        assert!(prior.diagnostics.membrane.width_check.is_none());
+        obs.membrane_strips.max_check_abs_width = Some(0.2);
+        assert!(ingest_bench_observations(&obs).is_err());
+        // The effective 45° Poisson ratio is 1469/3031 for the sample compliance.
+        let bias = 50.0 * (1.0 - 0.03 * 1469.0 / 3031.0);
+        obs.membrane_strips.strips[3].stations[0].mid_width_after = Some(bias);
+        for (i, observed) in [(0, 49.735), (1, 49.97625)] {
+            let mut cut = obs.membrane_strips.strips[i].clone();
+            cut.partition = Partition::Check;
+            cut.id = format!("axis_{i}");
+            cut.stations.truncate(1);
+            cut.stations[0].mid_width_after = Some(observed);
+            obs.membrane_strips.strips.push(cut);
+        }
+        let report = ingest_bench_observations(&obs).unwrap();
+        assert!(report.real_specimen_qualified);
+        let widths = report.diagnostics.membrane.width_check.unwrap();
+        assert_eq!(widths.readings.len(), 3);
+        assert!((widths.readings[0].error).abs() < 1e-12);
+        assert!((widths.readings[1].error - 0.1).abs() < 1e-12);
+        assert!((widths.readings[2].error + 0.1).abs() < 1e-12);
+        assert!((widths.rms_error - det::sqrt(0.02 / 3.0)).abs() < 1e-12);
+        obs.membrane_strips.strips[4].stations[0].mid_width_after = Some(30.0);
+        let bad = ingest_bench_observations(&obs).unwrap_err();
+        assert!(bad.message.contains("axis_0 station 1"));
+        obs.membrane_strips.max_check_abs_width = None;
+        let diagnostic = ingest_bench_observations(&obs).unwrap();
+        assert!(!diagnostic.real_specimen_qualified);
+        let m = diagnostic.diagnostics.membrane;
+        assert_eq!(
+            m.poisson_warp_weft,
+            prior.diagnostics.membrane.poisson_warp_weft
+        );
+        assert_eq!(
+            m.shear_stiffness_n_m,
+            prior.diagnostics.membrane.shear_stiffness_n_m
+        );
+        assert!((m.width_check.unwrap().peak_abs_error - 19.835).abs() < 1e-12);
+    }
+
+    #[test]
     fn held_out_coupons_need_distinct_ids_valid_widths_and_a_calendar_date() {
         let mut obs = sample_observations();
         obs.bending.samples[5].id = " w1 ".into();
