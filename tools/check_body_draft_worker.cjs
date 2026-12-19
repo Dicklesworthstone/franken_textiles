@@ -38,6 +38,10 @@ function worker({ missingBinding = false } = {}) {
     },
     run_on_body() { throw Error('stale accepted-only binding must not be used'); },
     alteration_targets: () => '{}',
+    alter_pattern(source, operation) {
+      if (operation === 'refuse') throw Error('unreachable operation');
+      return JSON.stringify({ pattern_json: source, why: 'Trial', targets: {} });
+    },
     inspect_body(...args) { calls.push({ method: 'inspect_body', args }); return '{}'; },
   };
   if (missingBinding) delete bindings.run_on_selected_body;
@@ -117,6 +121,24 @@ test('existing and altered pattern text reaches selected-body checking without J
   assert.equal(w.calls[0].args[1], existing);
 });
 
+test('refused and superseded edits retain the checked body and garment until a new round', async () => {
+  const w = await loaded();
+  await w.send(draft());
+  const check = { type: 'inspectBody', request: 4, round: 2, body: 1 };
+  const fold = { type: 'fold', request: 5, round: 2, body: 1, armDeg: -1 };
+  for (const operation of ['refuse', 'superseded']) {
+    const edit = await w.send({ type: 'alter', request: 3, round: 2, operation });
+    if (operation === 'refuse') assert.match(edit.message, /unreachable operation/);
+    else assert.equal(edit.type, 'altered');
+    assert.equal((await w.send(check)).type, 'bodyChecked');
+    // Invalid angle reaches the garment-specific checks without running a solver.
+    assert.match((await w.send(fold)).message, /arm angle/);
+  }
+  await w.send(draft({ request: 6 }));
+  assert.match((await w.send(check)).message, /round or body changed/);
+  assert.match((await w.send(fold)).message, /garment or body changed/);
+});
+
 test('a refused replacement withdraws the earlier garment and body-check source', async () => {
   const w = await loaded();
   assert.equal((await w.send(draft())).type, 'result');
@@ -142,13 +164,13 @@ test('the model picker is disabled until the engine is ready and after a fatal e
   const end = page.indexOf('  function bodyFitSummary', start);
   assert.equal(start >= 0 && end > start, true);
   const update = new Function('$', 'ready', 'dead', 'program', 'editedPattern', 'folding',
-    'bodyChecking', 'bodyLoaded', 'bodyFitReady', 'bodyFitText', 'foldable', 'bodyCheckable',
+    'bodyChecking', 'bodyLoaded', 'bodyFitReady', 'bodyFitText', 'foldable', 'bodyCheckable', 'readingSection',
     page.slice(start, end) + '\nfoldButton();\nreturn [$("bodyFile").disabled,$("draftFromBody").disabled];');
   for (const [ready, dead, disabled] of [[false, false, true], [true, false, false], [true, true, true]]) {
     const elements = {};
     const element = id => elements[id] ??= { checked: false };
     for (const [program, edited] of [['fez', null], ['audit', null], ['fez', 'altered pattern']]) {
-      assert.deepEqual(update(element, ready, dead, program, edited, false, false, false, true, null, false, false), [disabled, disabled]);
+      assert.deepEqual(update(element, ready, dead, program, edited, false, false, false, true, null, false, false, false), [disabled, disabled]);
     }
   }
 });

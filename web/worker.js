@@ -560,7 +560,8 @@ onmessage = async (ev) => {
     if (msg.type === "alter") {
       if (!alterationRound || msg.round !== alterationRound.request) throw Error("The alteration source changed; run a current round first.");
       if (typeof msg.operation !== "string") throw Error("The alteration must be an explicit operation JSON.");
-      docs = null; bodyRound = null;
+      // The page can discard this reply. Only a replacement run retires the
+      // checked garment and measurements, including after a refused operation.
       const current = alterationRound;
       const result = JSON.parse(ftx.alter_pattern(current.pattern, msg.operation, msg.source));
       if (typeof result.pattern_json !== "string" || typeof result.why !== "string" || !result.targets) {
