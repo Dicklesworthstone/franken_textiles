@@ -20,6 +20,33 @@ supplier specifications are not independently measured. Estimates require explic
 absent property, not zero; a misspelled material identifier never falls back to a cotton-like default.
 The catalog supports additional attributes without pretending that every consumer understands them.
 
+## Bench strips and independent widths
+
+In `ftx-bench-observations/1`, the printed kit labels B and S followed by 0, 45 or 90
+and the suffix _FIT or _CHECK identify one cantilever or weighted cut, direction and
+partition. Match these labels case insensitively. Other IDs retain their own spelling.
+The recorder's optional `conditioning.notes.strip_photo_stations` is a JSON string
+containing the loaded distances in mm, conditional uncertainties, image SHA-256 and
+station identities. Each entry must reproduce exactly one load on the named cut, including
+the original dimensions, unit, orientation, role, extension and optional transverse width.
+An image or station can occur only once. These observations require estimated strip evidence
+and explicit estimate admission. The retained record allows a consistency check. It cannot
+authenticate the photograph or establish the origin of an unannotated file.
+
+The small-strain uniaxial model in the bench kit predicts loaded width
+`w = w0 (1 − νθ ΔL / L0)` at the observed extension. The transverse ratios are ν12 at
+0°, ν12 E2/E1 at 90° and E45/(2 G12) − 1 at 45°. For a bias cut, rotating the
+orthotropic compliance gives axial and transverse compliances (A + 1/G12)/4 and
+(A − 1/G12)/4 respectively, with A = 1/E1 + 1/E2 − 2ν12/E1. All coefficients come
+from FIT. The independent force residual cannot detect a wrong CHECK width at fixed extension.
+
+Report supplied CHECK widths, predictions, signed prediction minus observation, RMS and
+peak absolute errors in `membrane_strips.length_unit`. An optional positive
+`max_check_abs_width` requires widths at every CHECK station and rejects errors above
+that limit. With CHECK widths but no declared limit, report the residuals and withhold
+real-specimen qualification. A legacy force-only check has no width verdict. A width
+comparison tests the stated linear law only and does not establish garment fit.
+
 ## Mechanical consumer vocabulary
 
 | Property key | Unit | Meaning |
