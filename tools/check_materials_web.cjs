@@ -1467,12 +1467,33 @@ const server = http.createServer((req, res) => {
       return {result,frozen};
     };
     const dry=await solveSteady('dry-reference');
+    const editor=await page.inputValue('#selection');
+    const openLayer=async root=>{
+      const box=page.locator(root+' .frozen-layer').first();
+      await box.locator(':scope > summary').click();
+      await box.locator('.thermal-sources').waitFor();
+      assert.equal(await box.locator('a[href="#steadySource"]').count(),0);
+      assert.ok(await box.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      return box;
+    };
+    const dryBox=await openLayer('#thermalSteadyResult');
+    const layer=await download('thermal-steady-layer-1.json');
+    assert.ok(dry.frozen.includes(layer));
+    assert.deepEqual(await dryBox.locator('table tr').nth(1).locator('td').allTextContents(),
+      ['15','0.022633333333333335','0.00027300793639257695']);
     await page.click('#steadyKeep');
     assert.equal(await download('thermal-reference-replay.json'),dry.frozen);
     await page.selectOption('#steadySource','fsri/hfm/cotton-sheet/wet/220318-r1');
     assert.ok(await page.isDisabled('#thermalSteady'));
     await page.check('#steadyConsent');
     const wet=await solveSteady('as-received'),diff=page.locator('#steadyDifference');
+    const reference=await openLayer('#steadyReference'),current=await openLayer('#thermalSteadyResult');
+    assert.match(await reference.innerText(),/Dry_Conductivity_220330_R1/);
+    assert.match(await current.innerText(),/220318_R1/);
+    assert.equal(await download('thermal-reference-layer-1.json'),layer);
+    assert.ok(wet.frozen.includes(await download('thermal-steady-layer-1.json')));
+    assert.equal(await page.inputValue('#selection'),editor);
+    assert.equal(await page.locator('#thermalSources').count(),1);
     assert.equal(await diff.locator('tr').count(),5);
     const flux=await diff.locator('tr').nth(1).locator('td').allTextContents();
     assert.equal(Number(flux[3]),Number((wet.result.state.flux_w_m2-dry.result.state.flux_w_m2).toPrecision(7)));
@@ -1499,6 +1520,7 @@ const server = http.createServer((req, res) => {
     assert.equal(await download('thermal-steady-changes.csv'),changes);
     fs.writeFileSync(path.join(work,'thermal-steady-changes.csv'),changes,{flag:'wx'});
     await page.click('#steadyForget');
+    assert.equal(await page.locator('#steadyReference .frozen-layer').count(),0);
     assert.equal(await diff.locator('tr').count(),0);
     assert.equal(await page.locator('a[download="thermal-reference-replay.json"]').count(),0);
     assert.equal(await download('thermal-steady-replay.json'),wet.frozen);
@@ -1506,6 +1528,8 @@ const server = http.createServer((req, res) => {
     await page.selectOption('#steadySource','nist');
     await page.click('#steadyFill');await page.check('#steadyConsent');
     const nist=await solveSteady('nist-stack');
+    assert.match(await (await openLayer('#thermalSteadyResult')).innerText(),/fitted law/);
+    assert.ok(nist.frozen.includes(await download('thermal-steady-layer-2.json')));
     await page.click('#thermalSteadyResult a[href="#thermalFromSteady"]');
     assert.ok(await page.isChecked('#thermalFromSteady'));
     assert.match(await page.innerText('#thermalStackInfo'),/20 to 70 °C/);

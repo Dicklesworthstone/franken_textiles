@@ -423,7 +423,7 @@ function benchTrio({ pattern, benchInputs, benchPieces = [], benchInterfacePool 
     archetypes, fit_claim: false, empirical_validation_claim: false, hardware_execution_authorized: false } };
 }
 
-function steadyHeatStorage(replay, layers) {
+function inspectSteadyLayers(replay, layers) {
   // Inspect the exact frozen selections. Re-encoding via JS would lose signed
   // zero and can change a source digest. Only scan Rust's compact replay.
   const marker = '"layers":[', offset = replay.indexOf(marker), cache = new Map();
@@ -445,9 +445,9 @@ function steadyHeatStorage(replay, layers) {
       const { selection, capabilities } = json(ftx.material_inspect(source));
       if (selection.expected_sha256 !== layer.expected_sha256 || selection.id !== layer.id ||
           selection.allow_estimates !== layer.allow_estimates) return null;
-      const storage = capabilities.transient_thermal;
-      cache.set(source, storage);
-      return storage;
+      const checked = { source, storage: capabilities.transient_thermal };
+      cache.set(source, checked);
+      return checked;
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       return null; // An unavailable inspection must leave the steady evidence usable.
@@ -579,7 +579,7 @@ self.onmessage = async ({ data: msg }) => {
         }
       }
     }
-    let result, files = [], viewer = null, picture = null, raw, reportText = null, refinements, heatStorage;
+    let result, files = [], viewer = null, picture = null, raw, reportText = null, refinements, inspectedLayers;
     switch (msg.type) {
       case "garmentcode": {
         if (typeof ftx.import_garmentcode !== "function") throw Error("Rebuild web/pkg: missing GarmentCode import engine.");
@@ -632,7 +632,7 @@ self.onmessage = async ({ data: msg }) => {
             !result.request_sha256) throw Error("Rebuild web/pkg: incomplete frozen steady heat result.");
         const replay = raw.slice(start + key.length, end);
         if (json(replay).schema !== "ftx-thermal-steady/1") throw Error("Missing steady heat replay.");
-        heatStorage = steadyHeatStorage(replay, result.request.layers);
+        inspectedLayers = inspectSteadyLayers(replay, result.request.layers);
         files = [file("thermal-steady-report.json", raw), file("thermal-steady-request.json", msg.steadyRequest),
           file("thermal-steady-replay.json", replay)];
         break;
@@ -1657,7 +1657,7 @@ self.onmessage = async ({ data: msg }) => {
       { pattern: msg.pattern, fit: msg.fit, measurements: msg.measurements } : null;
     postMessage({ type: "result", request: msg.request, op: msg.type, result, files, viewer, picture, reportText,
       ...(refinements ? { refinements } : {}),
-      ...(heatStorage ? { heatStorage } : {}),
+      ...(inspectedLayers ? { inspectedLayers } : {}),
       ...(evaluatedInputs ? { evaluatedInputs } : {}) },
       files.filter(f => f.bytes).map(f => f.bytes.buffer));
   } catch (e) {

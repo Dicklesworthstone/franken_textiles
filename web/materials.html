@@ -26,19 +26,20 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;b
 #benchPairSurface{width:100%}
 #boundSummary .comparison th{overflow-wrap:anywhere}
 #boundSummary .comparison td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums}
-#thermalSources,#steadyDifference{container-type:inline-size}
-#thermalSources table,#steadyDifference table{font-variant-numeric:tabular-nums}
-#thermalSources td,#steadyDifference td{min-width:0}
+.frozen-layer{overflow-wrap:anywhere}
+.thermal-sources,#steadyDifference{container-type:inline-size}
+.thermal-sources table,#steadyDifference table{font-variant-numeric:tabular-nums}
+.thermal-sources td,#steadyDifference td{min-width:0}
 #steadyDifference td:last-child{font-weight:700;color:var(--action)}
 @container(max-width:440px){
-  :is(#thermalSources,#steadyDifference) :is(table,caption,tbody){display:block}
-  :is(#thermalSources,#steadyDifference) tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-  :is(#thermalSources,#steadyDifference) tr:has(td){display:grid;gap:4px 8px;border-top:1px solid var(--edge);padding:8px 0}
-  :is(#thermalSources,#steadyDifference) td{padding:0;border:0}
-  :is(#thermalSources,#steadyDifference) td::before{color:var(--secondary);font-size:.85em;font-weight:400}
-  #thermalSources td:first-child::after{content:" °C"}
-  #thermalSources td:nth-child(2)::before{content:"Mean · "}
-  #thermalSources td:nth-child(3)::before{content:"Reported SD · "}
+  :is(.thermal-sources,#steadyDifference) :is(table,caption,tbody){display:block}
+  :is(.thermal-sources,#steadyDifference) tr:has(th){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  :is(.thermal-sources,#steadyDifference) tr:has(td){display:grid;gap:4px 8px;border-top:1px solid var(--edge);padding:8px 0}
+  :is(.thermal-sources,#steadyDifference) td{padding:0;border:0}
+  :is(.thermal-sources,#steadyDifference) td::before{color:var(--secondary);font-size:.85em;font-weight:400}
+  .thermal-sources td:first-child::after{content:" °C"}
+  .thermal-sources td:nth-child(2)::before{content:"Mean · "}
+  .thermal-sources td:nth-child(3)::before{content:"Reported SD · "}
   #steadyDifference tr:has(td){grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr))}
   #steadyDifference td:first-child{grid-column:1/-1;font-weight:600}
   #steadyDifference td::before{display:block}
@@ -207,6 +208,7 @@ To compare samples, keep the first result as a reference and calculate the next 
 <strong>Reference for steady heat flow</strong>
 <p id="steadyReferenceLabel"></p>
 <div class="links" id="steadyReferenceFiles"></div>
+<div id="steadyReferenceSources"></div>
 <button id="steadyRestore" type="button">Use reference area, temperatures and films</button>
 <button id="steadyForget" type="button">Forget reference</button>
 </div>

@@ -38,6 +38,15 @@ Choose **Open a stack request, frozen replay or saved prediction** and load `the
 to repeat a calculation. This mode also accepts a complete multilayer request with
 interfaces and its own boundary conditions. It ignores the selection editor.
 
+Open **Layer 1 sources** in the result or kept reference to review the specimen,
+conditioning and thermal observations. Layers run from inside to outside. For example,
+keep the dry sample as a reference and open the corresponding layer on the wet run
+to compare the instrument readings. Each panel stays with its own calculation.
+To reuse a single layer, download its `thermal-steady-layer-1.json` or
+`thermal-reference-layer-1.json` and open it under **Edit or import the source selection**.
+The file preserves the material digest and estimate policy. Use the full replay
+to retain the layer order, contacts and boundary conditions.
+
 The steady result checks heat storage for each frozen layer under its own estimate policy.
 If all layers qualify, choose **Use this stack for a heating or cooling history**. Enter
 one starting temperature shared by every layer. The workbench shows the overlap of the

@@ -4144,18 +4144,25 @@ function originRequest() {
   return `{"schema":"ftx-wang2011-linearization/1","material":${originSource.selectionJson},` +
     `"green_strain_domain":${JSON.stringify(domain)},"approximation_source":${JSON.stringify({ reference, accessed_on, note })}}`;
 }
-function thermalSources(parent, snapshot, capabilities) {
-  const material = snapshot?.authored, response = material?.thermal_response;
-  if (!response) return;
+function thermalSources(parent, material, capabilities) {
+  const response = material?.thermal_response;
+  if (!material || (!response && capabilities)) return;
   const panel = document.createElement("div");
-  panel.id = "thermalSources"; panel.className = "comparison";
+  if (capabilities) panel.id = "thermalSources";
+  panel.className = "comparison thermal-sources";
   parent.append(panel);
   const note = value => {
     const p = document.createElement("p"); p.textContent = value; panel.append(p);
   };
-  note(`${response.specimen} · ${response.conditioning}`);
+  if (response) note(`${response.specimen} · ${response.conditioning}`);
   const thickness = material.properties.thickness;
   if (thickness) note(`Thickness ${thickness.value} ${thickness.unit} · ${thickness.evidence}. ${thickness.conditions?.gauge_scope || ""}`);
+  for (const [key, title] of [["thermal_resistance", "Sheet resistance"], ["areal_density", "Mass per area"],
+    ["thermal_conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
+    const q = material.properties[key];
+    if (q) detail(panel, `${title} · ${q.value} ${q.unit} · ${q.evidence}`, { observation: q, source: material.sources[q.source] });
+  }
+  if (!response) return;
   for (const [key, title] of [["conductivity", "Conductivity"], ["specific_heat", "Specific heat"]]) {
     const series = response[key];
     if (!series) {
@@ -4179,7 +4186,7 @@ function thermalSources(parent, snapshot, capabilities) {
       source: material.sources[series.source], conditions: series.conditions
     });
   }
-  if (capabilities.steady_conduction?.ready) {
+  if (capabilities?.steady_conduction?.ready) {
     const use = document.createElement("a");
     use.href = "#steadySource"; use.textContent = "Use this selection for steady heat flow";
     use.onclick = () => {
@@ -4218,7 +4225,7 @@ function inspectResult(r, selectionJson) {
     row.append(a, b); table.append(row);
   }
   $("capabilities").append(table);
-  thermalSources($("capabilities"), r.snapshot, r.capabilities);
+  thermalSources($("capabilities"), r.snapshot?.authored, r.capabilities);
 }
 function originResult(parent, r) {
   const domain = table(parent, "Authored approximation domain", ["Green strain component", "Lower", "Upper"]);
@@ -4596,16 +4603,34 @@ function steadyComparison() {
   link("steadyDelta", box, { name: "thermal-steady-changes.csv", mime: "text/csv;charset=utf-8", text: csv.join("\r\n") + "\r\n" });
   note("Positive flux goes from inside to outside. Changes use unrounded predictions. They describe the complete samples, including contacts and conditioning. They do not isolate moisture effects or establish comfort.");
 }
+function frozenLayerSources(parent, key, layers, inspected) {
+  layers.forEach((layer, i) => {
+    const source = inspected?.[i]?.source;
+    if (!source) return;
+    const box = document.createElement("details"), title = document.createElement("summary");
+    title.textContent = `Layer ${i + 1} sources · ${layer.id} · estimates ${layer.allow_estimates ? "allowed" : "excluded"}`;
+    box.className = "frozen-layer";
+    box.append(title); parent.append(box);
+    const prefix = key === "steadyReference" ? "reference" : "steady";
+    link(key, box, { name: `thermal-${prefix}-layer-${i + 1}.json`, mime: "application/json", text: source });
+    let shown = false;
+    box.addEventListener("toggle", () => {
+      if (box.open && !shown) { thermalSources(box, layer.record); shown = true; }
+    });
+  });
+}
 function retainSteady(entry) {
   clear(["steadyReference"]);
   steadyReference = entry;
   const files = $("steadyReferenceFiles"), label = $("steadyReferenceLabel");
   files.replaceChildren(); label.textContent = "";
+  $("steadyReferenceSources").replaceChildren();
   $("steadyReference").hidden = !entry;
   if (entry) {
     const q = entry.report.request;
     label.textContent = entry.description + ` Films inside and outside · ${q.inside_resistance_m2_k_w} and ${q.outside_resistance_m2_k_w} m² K/W.`;
     link("steadyReference", files, { name: "thermal-reference-replay.json", mime: "application/json", text: entry.frozen });
+    frozenLayerSources($("steadyReferenceSources"), "steadyReference", q.layers, entry.inspectedLayers);
   }
   steadyComparison();
 }
@@ -4618,11 +4643,11 @@ $("steadyRestore").onclick = () => {
   for (const [id, field] of steadyBoundary) $("steady" + id).value = String(steadyReference.report.request[field]);
   invalidate(["thermalSteady"], true);
 };
-function stackHeatStorage(layers, capabilities) {
+function stackHeatStorage(layers, inspected) {
   let low = -Infinity, high = Infinity;
   const missing = [];
   const rows = layers.map((layer, i) => {
-    const check = capabilities?.[i], interval = check?.value;
+    const check = inspected?.[i]?.storage, interval = check?.value;
     const name = `Layer ${i + 1} · ${layer.id}`;
     if (check?.ready === true) {
       if (interval === null) return [name, "Constant model. No source interval reported."];
@@ -4647,7 +4672,7 @@ function stackHeatStorage(layers, capabilities) {
   return { rows, ready: true, range: [low, high], message: low === high ?
     `The only common starting temperature is ${low} °C.` : `Common starting range is ${low} to ${high} °C.` };
 }
-function thermalSteadyResult(parent, r, storage) {
+function thermalSteadyResult(parent, r, storage, inspected) {
   const { request, state } = r;
   const range = values => Array.isArray(values) ? values.map(metric).join(" to ") : "Unavailable";
   const flow = table(parent, "Positive values mean heat flows from inside to outside", ["Quantity", "Calculated value"]);
@@ -4680,6 +4705,7 @@ function thermalSteadyResult(parent, r, storage) {
   parent.append(scope);
   if (r.exterior_exchange) detail(parent, "Outside convection and radiation", r.exterior_exchange);
   if (r.microclimate_convection) detail(parent, "Estimated microclimate convection", r.microclimate_convection);
+  frozenLayerSources(parent, "thermalSteady", request.layers, inspected);
   detail(parent, "Frozen layers, sources, interfaces and boundary conditions", request);
   const checks = table(parent, "Heat storage for a heating or cooling history", ["Layer", "Starting range or issue"]);
   for (const row of storage.rows) cells(checks, row);
@@ -6974,7 +7000,7 @@ function show(op, msg, request) {
       [{ key: "Current bound pattern", cutting_job: { status: "available", result: r } }], false);
     if (request.coupon) couponResult(op, s, request, msg);
     const foldElasticHold = op === "fold" ? elasticHoldWindowSummary(r) : null;
-    const storage = op === "thermalSteady" ? stackHeatStorage(r.request.layers, msg.heatStorage) : null;
+    const storage = op === "thermalSteady" ? stackHeatStorage(r.request.layers, msg.inspectedLayers) : null;
     const summary = ["screen", "study", "scenario"].includes(op) ? comparison(op, r) :
       op === "benchKit" && Array.isArray(r.swatches) ? benchKitResult(s, r, msg.files) :
       op === "benchCheckDesign" && Array.isArray(r.recommended_additions) ? benchDesignResult(s.comparison, r) :
@@ -7059,7 +7085,7 @@ function show(op, msg, request) {
       op === "sew" ? sewingResult(s.comparison, r) :
       op === "treatment" ? treatmentResult(s.comparison, r) :
       op === "vapor" ? vaporResult(s.comparison, r) :
-      op === "thermalSteady" ? thermalSteadyResult(s.comparison, r, storage) :
+      op === "thermalSteady" ? thermalSteadyResult(s.comparison, r, storage, msg.inspectedLayers) :
       op === "thermalPoint" ? thermalPointResult(s.comparison, r) :
       op === "thermalHistory" ? thermalHistoryResult(s.comparison, r, msg.refinements) :
       op === "vaporSurface" ? vaporSurfaceResult(s.comparison, r) :
@@ -7084,7 +7110,8 @@ function show(op, msg, request) {
     for (const f of msg.files) {
       if (op === "thermalSteady" && f.name === "thermal-steady-replay.json") {
         const q = r.request;
-        steadyHistory = { frozen: f.text, report: r, storage, description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
+        steadyHistory = { frozen: f.text, report: r, storage, inspectedLayers: msg.inspectedLayers,
+          description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
           `${q.area_m2} m², inside ${q.inside_c} °C, outside ${q.outside_c} °C.` };
         steadyComparison();
       }

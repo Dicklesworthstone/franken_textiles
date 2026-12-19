@@ -1390,6 +1390,14 @@ test('compiled WASM steady heat solves both FSRI runs without storage, preserves
       assert.equal(await download('request'),msg.steadyRequest);
       const raw=await download('report'),frozen=await download('replay');
       assert.ok(raw.includes(frozen));assert.equal(ftx.thermal_steady(frozen),raw);
+      for(const [i,layer] of out.result.request.layers.entries()){
+        const selection=await download('layer-'+(i+1));
+        assert.ok(frozen.includes(selection));
+        assert.deepEqual(JSON.parse(selection),plain(layer));
+        const inspected=JSON.parse(ftx.material_inspect(selection));
+        assert.equal(inspected.snapshot.sha256,layer.expected_sha256);
+        assert.equal(inspected.snapshot.allow_estimates,layer.allow_estimates);
+      }
       assert.equal(require('node:crypto').createHash('sha256').update(frozen).digest('hex'),out.result.request_sha256);
       assert.ok(visibleText(s).includes(String(out.result.power_w)));
       return {result:out.result,frozen,raw,display:visibleText(s)};
@@ -1492,9 +1500,15 @@ test('compiled WASM steady heat keeps one exact reference, compares layer stacks
     const first=await solve(single);assert.equal(first.type,'result',first.message);
     e.steadyKeep.onclick();
     const original=e.steadyReferenceFiles.children[0].href;
+    const originalLayer=descendants(e.steadyReferenceSources).find(n=>n.download==='thermal-reference-layer-1.json').href;
+    assert.deepEqual(JSON.parse(await p.blobs.get(originalLayer).text()),plain(first.result.request.layers[0]));
     assert.equal(await p.blobs.get(original).text(),first.files.find(f=>f.name==='thermal-steady-replay.json').text);
     const pair={...single,layers:[...single.layers,...single.layers],interface_resistance_m2_k_w:[0.1]};
     const second=await solve(pair);assert.equal(second.type,'result',second.message);
+    assert.ok(p.live.has(originalLayer));
+    const layerUrls=descendants(section(p,'Steady heat flow through the sample')).filter(n=>n.download?.startsWith('thermal-steady-layer-'));
+    assert.deepEqual(layerUrls.map(n=>n.download),['thermal-steady-layer-1.json','thermal-steady-layer-2.json']);
+    for(const item of layerUrls)assert.equal(await p.blobs.get(item.href).text(),await p.blobs.get(originalLayer).text());
     const text=visibleText(e.steadyDifference);
     assert.match(text,/contacts 0.1/);
     const delta=second.result.state.flux_w_m2-first.result.state.flux_w_m2;
@@ -1503,6 +1517,7 @@ test('compiled WASM steady heat keeps one exact reference, compares layer stacks
     const csv=descendants(e.steadyDifference).find(n=>n.download==='thermal-steady-changes.csv');
     assert.ok((await p.blobs.get(csv.href).text()).includes(','+delta+','));
     e.steadyKeep.onclick();assert.equal(p.live.has(original),false);
+    assert.equal(p.live.has(originalLayer),false);
     assert.equal(p.live.has(csv.href),false);
     const replacement=e.steadyReferenceFiles.children[0].href;
     for(const field of ['area_m2','inside_c','outside_c','inside_resistance_m2_k_w','outside_resistance_m2_k_w']){
@@ -1515,6 +1530,7 @@ test('compiled WASM steady heat keeps one exact reference, compares layer stacks
     assert.equal((await solve({...single,area_m2:0})).type,'error');
     assert.equal(visibleText(e.steadyDifference),'');assert.equal(p.live.has(replacement),true);
     e.steadyForget.onclick();assert.equal(p.live.size,0);
+    assert.equal(e.steadyReferenceSources.children.length,0);
   });
 test('compiled WASM steady heating carries the exact solved stack into a transient and keeps failed storage independent',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
@@ -1624,6 +1640,10 @@ test('compiled WASM steady heating carries the exact solved stack into a transie
     };
     const cold=sheet([10,30]);
     const split=await stack(cold,sheet([40,60]));
+    const exact=descendants(section(p,'Steady heat flow through the sample')).find(n=>n.download==='thermal-steady-layer-1.json');
+    const saved=await p.blobs.get(exact.href).text();
+    assert.ok(split.includes(saved));
+    assert.equal(JSON.parse(ftx.material_inspect(saved)).snapshot.sha256,JSON.parse(split).layers[0].expected_sha256);
     assert.ok(Object.is(JSON.parse(split).layers[0].record.thermal_response.specific_heat.polynomial.coefficients[1],-0));
     assert.equal(shortcut(),undefined);assert.match(e.thermalStackInfo.textContent,/no common starting temperature/);
     await stack(cold,sheet([25,60]));
@@ -1636,7 +1656,7 @@ test('compiled WASM steady heating carries the exact solved stack into a transie
       return JSON.stringify(inspection);
     }}});
     const checked=await stale.send({type:'thermalSteady',steadyRequest:frozen});
-    assert.deepEqual(plain(checked.heatStorage),[null,null]);
+    assert.deepEqual(plain(checked.inspectedLayers),[null,null]);
     assert.equal(checked.files.find(f=>f.name==='thermal-steady-replay.json').text,frozen);
   });
 test('compiled WASM thermal history refines identical times and centres and retains the independent budget refusal',
