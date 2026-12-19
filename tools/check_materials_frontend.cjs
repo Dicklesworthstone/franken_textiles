@@ -1283,6 +1283,50 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
     assert.deepEqual(await flux.download('prediction'),flux.plan);
     assert.equal(flux.find('Values1').value,'');
     e.steadyRequest.handlers.change();
+    const quantity=e.steadyCheckQuantity;
+    quantity.value='inside_to_outside_power';quantity.handlers.change();
+    assert.equal(e.steadyCheckLimit.value,'');assert.equal(e.steadyCheckWidth.value,'');
+    assert.equal(e.steadyCheckLimitUnit.textContent,'W');
+    e.steadyCheckWidth.value='0.25';
+    const reversed={...JSON.parse(fixture('fsri-steady-conduction')),inside_c:20,outside_c:60};
+    p.select('steadyRequest',JSON.stringify(reversed));e.steadyRequest.handlers.change();
+    const power=await run('thermalSteady','steadyCheck'),watts=power.report.power_w;
+    assert.ok(watts<0);
+    assert.deepEqual(power.plan.targets,[{location:'Steady power',area_m2:0.01,prediction:watts}]);
+    assert.equal(power.plan.plan.unit,'W');
+    assert.equal(power.worksheet,"repeat,power_W\r\n1,\r\n2,\r\n3,\r\n");
+    power.paste("repeat,flux_W_m2\n1,1\n2,2\n3,3");
+    assert.match(power.find('ImportStatus').textContent,/header and units/);
+    power.paste("repeat\tpower_W\n1\t"+(watts+0.125)+"\n2\t"+(watts-2)+"\n3\t?");
+    power.find('Compare').onclick();
+    assert.deepEqual((await power.download('comparison')).trials.map(t=>[t.error,t.status,t.covered]),
+      [[-0.125,'within',true],[2,'outside',false],[null,'missing',null]]);
+    quantity.value='inside_to_outside_flux';quantity.handlers.change();
+    assert.equal(e.steadyCheckWidthUnit.textContent,'W/m²');assert.equal(p.live.size,0);
+    assert.equal(e.steadyCheckLimit.value,'');assert.equal(e.steadyCheckWidth.value,'');
+    e.steadyCheckEnabled.checked=false;
+    const reload=async saved=>{
+      p.select('steadyRequest',JSON.stringify(saved));e.steadyRequest.handlers.change();
+      const worker=p.current(),sent=worker.messages.length;
+      await e.thermalSteady.onclick();
+      if(worker.messages.length>sent)worker.emit(await w.send(worker.messages.at(-1)));
+    };
+    for(const patch of [{quantity:'unknown'},{unit:'W/m²'},{quantity:'inside_to_outside_flux'}]){
+      await reload({...power.plan,plan:{...power.plan.plan,...patch}});
+      assert.match(e.error.textContent,/heat flux or total power|does not match/);
+      assert.equal(power.find('Values1'),undefined);
+    }
+    await reload({...power.plan,targets:[{...power.plan.targets[0],area_m2:1}]});
+    assert.match(visibleText(e.outputs),/Comparison withheld/);
+    assert.equal(power.find('Values1'),undefined);
+    await reload(power.plan);
+    assert.deepEqual(await power.download('prediction'),power.plan);
+    assert.equal(power.find('Values1').value,'');
+    quantity.value='inside_to_outside_power';quantity.handlers.change();
+    p.select('steadyRequest',JSON.stringify({...reversed,outside_c:20}));e.steadyRequest.handlers.change();
+    const balanced=await run('thermalSteady','steadyCheck');
+    assert.equal(balanced.plan.targets[0].prediction,0);
+    e.steadyCheckEnabled.checked=false;e.steadyRequest.handlers.change();
     const input=JSON.parse(fixture('nist-7282-transient'));input.steps=19;
     p.select('thermalRequest',JSON.stringify(input));
     e.historyCheckCell.value='8';e.historyCheckSteps.value='5 6 19 20';
@@ -3005,6 +3049,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
   const ids = [...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'materials.html must not contain duplicate element IDs');
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
+  e.steadyCheckQuantity.value='inside_to_outside_flux';
   for(const id of ['studyPieces','benchTrioPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials','elasticInstances'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
   e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';

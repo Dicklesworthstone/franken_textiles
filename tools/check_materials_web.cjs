@@ -1535,7 +1535,28 @@ const server = http.createServer((req, res) => {
       }
       return {result,frozen};
     };
+    await page.click('#steadyCheck summary');await page.check('#steadyCheckEnabled');
+    await page.selectOption('#steadyCheckQuantity','inside_to_outside_power');
+    for(const [field,value] of Object.entries({Specimen:'Dry sheet practice',Method:'Synthetic meter readings',
+      Count:'3',Limit:'0.2',Width:'0.1'}))await page.fill('#steadyCheck'+field,value);
+    const meter=await solveSteady('meter-power');
+    const prediction=JSON.parse(await download('thermal-steady-prediction.json'));
+    assert.equal(prediction.plan.unit,'W');
+    assert.deepEqual(prediction.targets,[{location:'Steady power',area_m2:0.01,prediction:meter.result.power_w}]);
+    assert.equal(await download('thermal-steady-readings.csv'),'repeat,power_W\r\n1,\r\n2,\r\n3,\r\n');
+    await page.click('#thermalSteadyResult .coupon-check summary');
+    await page.fill('#steadyCheckTable','repeat,power_W\n1,9.54\n2,9.1\n3,?');
+    await page.click('#steadyCheckApply');await page.click('#steadyCheckCompare');
+    const check=JSON.parse(await download('thermal-steady-comparison.json'));
+    assert.deepEqual(check.trials.map(t=>t.status),['within','outside','missing']);
+    assert.equal(check.independent_readings_declared,false);
+    await page.selectOption('#steadyCheckQuantity','inside_to_outside_flux');
+    assert.equal(await page.inputValue('#steadyCheckLimit'),'');
+    assert.equal(await page.inputValue('#steadyCheckWidth'),'');
+    assert.equal(await page.locator('a[download="thermal-steady-comparison.json"]').count(),0);
+    await page.uncheck('#steadyCheckEnabled');
     const dry=await solveSteady('dry-reference');
+    assert.equal(dry.frozen,meter.frozen);
     const editor=await page.inputValue('#selection');
     const openLayer=async root=>{
       const box=page.locator(root+' .frozen-layer').first();

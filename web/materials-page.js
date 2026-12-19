@@ -4362,11 +4362,15 @@ function couponPlan(op, saved = null) {
   if (!specimen || !method || specimen.length > 512 || method.length > 2048) throw Error("Identify the specimen, repeat order and method for the independent check.");
   const repeats = whole(value("Count"), "planned repeats");
   if (repeats > 50) throw Error("Plan at most 50 repeats per observation.");
+  const quantity = history ? "cell_centre_temperature" : value("Quantity");
+  if (!history && !["inside_to_outside_flux", "inside_to_outside_power"].includes(quantity)) {
+    throw Error("Choose heat flux or total power for the steady comparison.");
+  }
   const limit = couponNumber(value("Limit"), "maximum absolute error");
   const width = value("Width") ? couponNumber(value("Width"), "measurement uncertainty") : null;
   if (limit < 0 || (width !== null && width < 0)) throw Error("Error and uncertainty limits cannot be negative.");
   const plan = { specimen, method, repeats, maximum_absolute_error: limit, reading_half_width: width,
-    quantity: history ? "cell_centre_temperature" : "inside_to_outside_flux", unit: history ? "°C" : "W/m²" };
+    quantity, unit: history ? "°C" : quantity === "inside_to_outside_power" ? "W" : "W/m²" };
   if (history) {
     plan.cell = whole(value("Cell"), "sensor cell");
     plan.steps = value("Steps").split(/\s+/).map(raw => whole(raw, "each step"));
@@ -4399,7 +4403,7 @@ async function thermalFile(id, request) {
       saved.targets.length > 64 || (p.steps !== undefined && (!Array.isArray(p.steps) || p.steps.length > 64))) {
     throw Error("Choose the original thermal prediction download.");
   }
-  request.coupon = couponPlan(request.op, { Specimen: p.specimen, Method: p.method, Count: p.repeats,
+  request.coupon = couponPlan(request.op, { Specimen: p.specimen, Method: p.method, Count: p.repeats, Quantity: p.quantity,
     Limit: p.maximum_absolute_error, Width: p.reading_half_width, Cell: p.cell, Steps: p.steps?.join(" ") });
   if (JSON.stringify(request.coupon) !== JSON.stringify(p)) throw Error("The prediction plan does not match this calculation.");
   request.savedPrediction = saved;
@@ -4407,6 +4411,10 @@ async function thermalFile(id, request) {
 }
 
 function couponTargets(plan, r) {
+  if (plan.quantity === "inside_to_outside_power") {
+    // The steady engine owns both the unrounded power and the modeled area.
+    return [{ location: "Steady power", area_m2: r.request.area_m2, prediction: r.power_w }];
+  }
   if (!plan.steps) return [{ location: "Steady flux", prediction: r.state.flux_w_m2 }];
   const index = plan.cell - 1, layer = Math.floor(index / r.model.cells_per_layer);
   return plan.steps.map(step => {
@@ -4426,7 +4434,8 @@ function couponTargets(plan, r) {
 // Only the final column is editable. Keep missing repeats and unrecorded steps
 // in their original slots, including when two time points have the same reading.
 function couponWorksheet(plan, targets) {
-  const header = plan.steps ? ["cell", "step", "time_s", "repeat", "temperature_C"] : ["repeat", "flux_W_m2"];
+  const header = plan.steps ? ["cell", "step", "time_s", "repeat", "temperature_C"] :
+    ["repeat", plan.quantity === "inside_to_outside_power" ? "power_W" : "flux_W_m2"];
   const rows = targets.flatMap(t => Array.from({ length: plan.repeats }, (_, i) =>
     plan.steps ? [plan.cell, t.step, t.time_seconds ?? "?", i + 1] : [i + 1]));
   const csv = [header.join(","), ...rows.map(r => r.join(",") + ",")].join("\r\n") + "\r\n";
@@ -4504,6 +4513,11 @@ function couponResult(op, section, request, msg) {
       `Reading intervals use ±${plan.reading_half_width} ${plan.unit} separately.`);
   const method = document.createElement("p"); method.textContent = plan.method;
   box.append(title, method, info);
+  if (plan.quantity === "inside_to_outside_power") {
+    const area = document.createElement("p");
+    area.textContent = `Total power over ${targets[0].area_m2} m². Check the meter covers this area and enter signed watts.`;
+    box.append(area);
+  }
   link(op, box, { name: stem + "-prediction.json", text: text(prediction), mime: "application/json" });
   const feedback = document.createElement("p"), results = document.createElement("div");
   feedback.id = prefix + "Status"; feedback.role = "status";
@@ -11998,6 +12012,14 @@ $("clearBodyFit").onclick = () => {
 };
 $("studyOnBody").addEventListener("change", () => invalidate(["study"], true));
 $("studyBodySource").addEventListener("change", () => invalidate(["scenario", ...(studyUsesBody() ? ["study"] : [])], true));
+$("steadyCheckQuantity").addEventListener("change", () => {
+  const unit = $("steadyCheckQuantity").value === "inside_to_outside_power" ? "W" : "W/m²";
+  for (const key of ["Limit", "Width"]) {
+    $("steadyCheck" + key + "Unit").textContent = unit;
+    $("steadyCheck" + key).value = "";
+  }
+  if ($("steadyCheckEnabled").checked) invalidate(["thermalSteady"], true);
+});
 for (const [op, prefix] of [["thermalSteady", "steadyCheck"], ["thermalHistory", "historyCheck"]]) {
   const inputs = ["Enabled", "Specimen", "Method", "Count", "Limit", "Width"];
   if (op === "thermalHistory") inputs.push("Cell", "Steps");

@@ -106,11 +106,20 @@ together. The CSV includes both request hashes and differences computed before d
 
 ## Compare independent readings
 
-Before calculating, open **Plan an independent heat flux check** and enable the comparison.
+Before calculating, open **Plan an independent heat flux or power check** and enable the comparison.
 Identify the specimen, lot, repeat order and test method. Record the conditioning, plate load,
 contacts, direction and source of any uncertainty in the method field. Reserve the observations
-independently of material selection and model tuning. Choose the repeat count and maximum
-absolute error in W/m². Leave the reading uncertainty blank when it is unknown.
+independently of material selection and model tuning.
+
+Choose **Heat flux (W/m²)** for readings per unit area or **Total power (W)** for a meter
+that reports watts through the sample. For power, enter the actual metered area in the
+steady calculation. Check it against the instrument setup. The footprint used to measure
+mass can include material outside the metered area. The prediction stores the modeled
+area and uses the solver's signed power directly. Positive values mean heat flows from
+inside to outside for either quantity.
+
+Choose the repeat count and maximum absolute error in the selected units. Leave the
+reading uncertainty blank when it is unknown. Switching quantity clears both limits.
 
 Calculate and save `thermal-steady-prediction.json` **before** looking at the readings.
 This includes the plan, prediction and exact frozen solver input. To resume in another tab,
@@ -139,7 +148,7 @@ that download. Changing the plan or stack clears the reading fields. Use the sep
 
 After saving the prediction, expand **Use a spreadsheet** and download
 `thermal-steady-readings.csv`. The worksheet has one row per planned repeat. Fill only the
-last column with signed flux in W/m². For the three-repeat practice check the table is
+last column with signed values in the selected units. For the flux example above, use
 
 ```csv
 repeat,flux_W_m2
@@ -147,6 +156,20 @@ repeat,flux_W_m2
 2,950
 3,?
 ```
+
+For a power check on the same 0.01 m² example the prediction is about 9.53919 W.
+Try a 0.2 W error limit, a 0.1 W reading half-width and these synthetic readings.
+Keep the independent-readings checkbox off.
+
+```csv
+repeat,power_W
+1,9.54
+2,9.1
+3,?
+```
+
+The first reading meets the limit, the second misses it and the last is missing.
+A worksheet with a flux header cannot supply power readings, or vice versa.
 
 Open the filled UTF-8 CSV or TSV file (up to 512 KiB), or paste the table including its
 header. Use plain decimal numbers with a decimal point and no grouping marks, quotes or

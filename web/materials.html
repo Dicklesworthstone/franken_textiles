@@ -271,16 +271,22 @@ This flat stack does not infer gaps, compression or wearer coverage.</p>
 <label id="steadyFile" hidden>Steady stack or replay JSON (<code>ftx-thermal-steady/1</code>) or <code>thermal-steady-prediction.json</code>
 <input id="steadyRequest" type="file" accept=".json,application/json">
 The file supplies every layer, interface and boundary condition, independently of the selection editor.</label>
-<details id="steadyCheck"><summary>Plan an independent heat flux check</summary>
+<details id="steadyCheck"><summary>Plan an independent heat flux or power check</summary>
 <label><input id="steadyCheckEnabled" type="checkbox"> Compare readings on this run</label>
-<p>Reserve independent readings before calculating. Use signed flux in W/m², positive from inside to outside.
-Keep the same specimen, area, contacts, plate pressures and temperatures. Enter readings in the result.</p>
+<label>Quantity reported by the meter
+<select id="steadyCheckQuantity">
+<option value="inside_to_outside_flux">Heat flux (W/m²)</option>
+<option value="inside_to_outside_power">Total power (W)</option>
+</select></label>
+<p>Reserve independent readings before calculating. Positive means heat travels from inside to outside.
+Keep the same specimen, contacts, plate pressures and temperatures. For power, set the calculation area to
+the metered area. This may differ from the footprint used to weigh the specimen.</p>
 <label>Specimen, lot and replicate order <input id="steadyCheckSpecimen" type="text" maxlength="512"></label>
 <label>Test method, conditioning, instrument and uncertainty basis <textarea id="steadyCheckMethod" rows="2" maxlength="2048"></textarea></label>
 <div class="study-fields">
 <label>Planned repeats (1–50) <input id="steadyCheckCount" type="text" inputmode="numeric"></label>
-<label>Maximum absolute error (W/m²) <input id="steadyCheckLimit" type="text" inputmode="decimal"></label>
-<label>Reading uncertainty ± (W/m², blank if unknown) <input id="steadyCheckWidth" type="text" inputmode="decimal"></label>
+<label>Maximum absolute error (<span id="steadyCheckLimitUnit">W/m²</span>) <input id="steadyCheckLimit" type="text" inputmode="decimal"></label>
+<label>Reading uncertainty ± (<span id="steadyCheckWidthUnit">W/m²</span>, blank if unknown) <input id="steadyCheckWidth" type="text" inputmode="decimal"></label>
 </div>
 <p class="note">Save the prediction before comparing. Changing the plan or calculation removes the current check and readings.</p>
 </details>
