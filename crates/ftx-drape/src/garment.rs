@@ -399,20 +399,37 @@ impl GarmentMesh {
         {
             return Err(invalid());
         }
-        let mut spokes = BTreeMap::new();
-        for f in self.faces.iter().filter(|f| f.contains(&vertex)) {
-            for &v in f {
-                if v != vertex {
-                    *spokes.entry(v).or_insert(0) += 1;
-                }
+        let mut rim = BTreeMap::new();
+        for f in &self.faces {
+            let Some(i) = f.iter().position(|&v| v == vertex) else {
+                continue;
+            };
+            if rim.insert(f[(i + 1) % 3], f[(i + 2) % 3]).is_some() {
+                return Err(invalid());
             }
         }
-        if spokes.len() < 3 || spokes.values().any(|&n| n != 2) {
+        let neighbours: Vec<_> = rim.keys().copied().collect();
+        if neighbours.len() < 3 {
+            return Err(invalid());
+        }
+        // Walk one closed CCW rim, starting at its lowest original index.
+        // On even fans alternate the two-ring diagonals. Adjacent diagonals
+        // then share a point on their common spoke instead of passing across
+        // one another when the cloth folds about that spoke.
+        let alternate = levels == 2 && neighbours.len().is_multiple_of(2);
+        let mut inward = BTreeSet::new();
+        let mut current = neighbours[0];
+        for i in 0..neighbours.len() {
+            if alternate && i % 2 == 0 {
+                inward.insert(current);
+            }
+            current = rim.remove(&current).ok_or_else(invalid)?;
+        }
+        if current != neighbours[0] {
             return Err(invalid());
         }
         let owner = self.owner[vertex];
         let insert_at = self.inst_range[owner].1;
-        let neighbours: Vec<_> = spokes.into_keys().collect();
         let count = levels * neighbours.len();
         let patch = FanRefinement {
             vertex,
@@ -472,11 +489,17 @@ impl GarmentMesh {
             let (mut a, mut b) = (f[(i + 1) % 3], f[(i + 2) % 3]);
             let ia = patch.neighbours.binary_search(&a).unwrap();
             let ib = patch.neighbours.binary_search(&b).unwrap();
+            let inward_a = inward.contains(&a);
             for level in 0..levels {
                 let base = insert_at + level * patch.neighbours.len();
                 let (u, v) = (base + ia, base + ib);
-                // The shorter diagonal splits the trapezoid without reversing the public side.
-                if (x[u] - x[b]).norm2() <= (x[a] - x[v]).norm2() {
+                // Keep the shorter rest diagonal for a single ring or an odd cycle.
+                let split_at_u = if alternate {
+                    inward_a
+                } else {
+                    (x[u] - x[b]).norm2() <= (x[a] - x[v]).norm2()
+                };
+                if split_at_u {
                     self.faces.extend([[u, a, b], [u, b, v]]);
                 } else {
                     self.faces.extend([[u, a, v], [a, b, v]]);
@@ -3163,6 +3186,59 @@ mod tests {
         seam["gather_relief_mm"] = json!("deep");
         let refusal = build_garment(&pattern(seam), 20.0).unwrap_err();
         assert_eq!(refusal.code, RefusalCode::InvalidDocument);
+    }
+
+    #[test]
+    fn two_ring_diagonals_clear_a_folded_pair_of_sectors() {
+        use crate::distance::{Closest, edge_edge_closest, squared_distance_f64};
+
+        // Two 12 mm equilateral sectors folded about the shared spoke from
+        // the origin to B. The outer diagonals approach inside both edges.
+        let h = 0.006 * 3.0_f64.sqrt();
+        let (sin, cos) = ftx_core::det::sin_cos(137.0_f64.to_radians());
+        let a = Vec3::new(0.006, h, 0.);
+        let b = Vec3::new(0.012, 0., 0.);
+        let c = Vec3::new(0.006, -h * cos, h * sin);
+        let separation = |ratio: f64| {
+            let (u, v) = (b * ratio, c * ratio);
+            let (_, kind) = edge_edge_closest(a, u, b, v);
+            assert_eq!(kind, Closest::LineLine);
+            squared_distance_f64([a, u, b, v], kind).sqrt()
+        };
+        assert!(separation(0.75) < 0.002);
+        assert!(separation(FanRefinement::OUTER) > 0.002);
+    }
+
+    #[test]
+    fn two_ring_diagonals_meet_on_every_shared_spoke_of_a_hex_fan() {
+        let pat = Pattern::new(json!({
+            "schema":"fabric-pattern/1","units":"mm",
+            "pieces":[rect("A",120.,120.)],"seams":[]
+        }));
+        let mut g = build_garment(&pat, 12.).unwrap();
+        let centre = (0..g.verts2d.len())
+            .find(|i| {
+                !g.index.values().any(|edge| edge.contains(i))
+                    && g.faces.iter().filter(|f| f.contains(i)).count() == 6
+            })
+            .unwrap();
+        let patch = g.refine_fan(centre, 2).unwrap();
+        let mut outer = patch.neighbours;
+        for start in [patch.insert_at, patch.insert_at + 6] {
+            let inner = start..start + 6;
+            for &v in &outer {
+                // The spoke itself plus either both diagonals or neither.
+                let ends: BTreeSet<_> = g
+                    .faces
+                    .iter()
+                    .filter(|f| f.contains(&v))
+                    .flatten()
+                    .filter(|i| inner.contains(i))
+                    .collect();
+                assert!(matches!(ends.len(), 1 | 3));
+            }
+            outer = inner.collect();
+        }
     }
 
     #[test]

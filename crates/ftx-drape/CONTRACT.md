@@ -527,10 +527,18 @@ Three quiet samples can span different durations and do not certify force balanc
 For local mesh sensitivity, use `--refine-vertex V` on the seated example. Choose
 one zero-based interior vertex in the **original unwelded garment**, using the
 standing mesh map and OBJ. The default bisects each edge from V to a neighbour.
-`--refine-levels 2` instead puts points at 3/4 and 3/8 of the way from V.
-This gives the inner triangles more clearance than repeated bisection.
-The two fractions are part of the checkpoint identity. The rim and seam
-samples stay fixed. Boundary, welded and crease vertices refuse.
+`--refine-levels 2` puts the outer ring at 0.7405361848863923 of the way
+from V and the inner ring halfway to that ring. For equilateral sectors
+this balances the smaller triangle heights measured perpendicular to the
+diagonals in both rings. With an even number of neighbours, the diagonals
+alternate around the rim so that the two next to a fold meet on its spoke.
+An odd cycle or a single ring keeps the shorter flat diagonal in each
+sector. Folded edges still have to clear the full contact offset. The rim and
+seam samples stay fixed. Boundary, welded and crease vertices refuse.
+
+Both fractions and the faces are part of the checkpoint identity. If a
+two-ring trial used a different layout, restart from the coarse checkpoint.
+Single-ring and unrefined checkpoints keep their original identities.
 
 `run::restart_refined_from_cache` first admits the original standing state.
 The fine model uses the same flat panels and material assignment. The new rest
