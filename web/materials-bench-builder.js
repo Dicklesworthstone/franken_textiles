@@ -149,12 +149,25 @@ export function benchScaleReadings(raw, unit, complete = false) {
   }
   return {samples, fit_values, check_values};
 }
+// Only labels printed by the kit encode a direction and an independent role.
+// Preserve the spelling and case sensitivity of user-defined specimen IDs.
+function cutKey(id, group, angle, part) {
+  const label = /^([BS])(0|45|90)_(FIT|CHECK)$/i.exec(id);
+  if (!label) return id;
+  if (label[1].toUpperCase() !== group || Number(label[2]) !== angle || label[3].toLowerCase() !== part) {
+    throw Error(`Keep the test, direction and FIT or CHECK role printed on ${id}.`);
+  }
+  return id.toUpperCase();
+}
 function bending(raw, complete) {
   const ids = new Set();
   const samples = table(raw, [4], "Cantilever table").map(([id, angle, overhang, part]) => {
     identity(id, "a cantilever sample ID");
-    if (ids.has(id)) throw Error("Cantilever sample IDs must be unique."); ids.add(id);
-    return { id, direction_deg: direction(angle), overhang: number(overhang, "overhang", complete, true), partition: partition(part) };
+    const sample = { id, direction_deg: direction(angle), overhang: number(overhang, "overhang", complete, true), partition: partition(part) };
+    const key = cutKey(id, "B", sample.direction_deg, sample.partition);
+    if (ids.has(key)) throw Error("Cantilever sample IDs must be unique.");
+    ids.add(key);
+    return sample;
   });
   if (complete && (!samples.some(s => s.partition === "check") ||
       samples.filter(s => s.partition === "fit").length < 3 ||
@@ -163,21 +176,23 @@ function bending(raw, complete) {
   }
   return samples;
 }
-function strips(raw, complete) {
+function strips(raw, complete, lineOrder) {
   const records = new Map();
   for (const [id, angle, width, gauge, part, load, extension, midWidth] of table(raw, [7, 8], "Strip table")) {
     identity(id, "a strip ID");
     const record = { id, orientation_deg: direction(angle), width: number(width, "strip width", complete, true),
       gauge: number(gauge, "strip gauge length", complete, true), partition: partition(part) };
-    const previous = records.get(id);
+    const key = cutKey(id, "S", record.orientation_deg, record.partition);
+    const previous = records.get(key);
     if (previous && Object.keys(record).some(key => record[key] !== previous[key])) {
-      throw Error(`Strip ${id}: every station must retain the same direction, dimensions and FIT/CHECK role.`);
+      throw Error(`Strip ${id}: every station must retain the same ID, direction, dimensions and FIT/CHECK role.`);
     }
-    if (!previous) records.set(id, { ...record, stations: [] });
+    if (!previous) records.set(key, { ...record, stations: [] });
     const station = { load_n: number(load, "strip load in newtons", complete, true),
       extension: number(extension, "strip extension", complete, true) };
     if (midWidth?.trim()) station.mid_width_after = number(midWidth, "measured mid-gauge width", true, true);
-    records.get(id).stations.push(station);
+    records.get(key).stations.push(station);
+    lineOrder?.push(station);
   }
   const result = [...records.values()];
   if (complete && (![0, 45, 90].every(angle => result.some(s => s.partition === "fit" && s.orientation_deg === angle)) ||
@@ -194,6 +209,119 @@ function display(value, kind) {
   if (kind === "strips") return value.flatMap(s => s.stations.map(st =>
     [s.id, s.orientation_deg, s.width, s.gauge, s.partition, st.load_n, st.extension, st.mid_width_after ?? ""].join(", "))).join("\n");
   return String(value);
+}
+
+// A photo supplies loaded distances only. The free dimensions, load and partition
+// belong to the cut and must already be present in the observation table.
+const PHOTO_NOTE = "strip_photo_stations";
+const positive = v => Number.isFinite(v) && v > 0;
+function photoIndex(rows) {
+  const cuts = new Map();
+  for (const cut of rows) {
+    // Match the measurement catalogue's spelling rules. Ambiguous aliases cannot select a cut.
+    const name = cut.id.toLowerCase().replace(/[ -]/g, "_");
+    cuts.set(name, cuts.has(name) ? null : cut);
+  }
+  return cuts;
+}
+function photoStation(cuts, p, unit) {
+  const cut = cuts.get(p.strip), stations = cut?.stations.filter(s => s.load_n === p.load_n);
+  if (!cut || stations.length !== 1 || !positive(p.load_n) ||
+      !positive(cut.width) || !positive(cut.gauge)) {
+    throw Error("Enter exactly one matching strip and load, including original width and gauge length.");
+  }
+  const mm = unit === "m" ? 1000 : 1;
+  // Native distances normally have 0.1 mm resolution. Subtract those ticks
+  // exactly when both readings are on that grid, preserving finer free gauges.
+  const loaded = p.gauge_mm * 10, free = cut.gauge * (mm * 10);
+  const extension = Number.isSafeInteger(loaded) && Number.isSafeInteger(free) ?
+    (loaded - free) / (mm * 10) : (p.gauge_mm - cut.gauge * mm) / mm;
+  const width = p.width_mm == null ? null : p.width_mm / mm;
+  if (!positive(p.gauge_mm) || !positive(p.gauge_sigma_mm) || !positive(extension) || extension >= cut.gauge ||
+      (width === null ? p.width_sigma_mm != null : !positive(p.width_mm) || !positive(p.width_sigma_mm) ||
+        !positive(width) || width >= 1.5 * cut.width)) {
+    throw Error("Check the loaded gauge, width and uncertainty. Extension must be positive and less than the free gauge.");
+  }
+  return {cut, station:stations[0], extension, width};
+}
+function checkStripPhotos(doc, rows = doc.membrane_strips.strips) {
+  const raw = doc.conditioning.notes?.[PHOTO_NOTE];
+  if (raw === undefined) return [];
+  const photos = JSON.parse(raw), series = doc.membrane_strips;
+  if (!Array.isArray(photos) || !photos.length || photos.length > 4096 ||
+      series.evidence !== "estimate" || doc.allow_estimate_output !== true) {
+    throw Error("Photo-derived strips must retain their estimate classification and consent.");
+  }
+  const seen = new Set(), cuts = photoIndex(rows);
+  for (const p of photos) {
+    const {cut, station, extension, width} = photoStation(cuts, p, series.length_unit);
+    if (p.provenance !== "PHOTO_ESTIMATED" || typeof p.image_sha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(p.image_sha256) || seen.has(p.image_sha256) || seen.has(station) ||
+        p.id !== cut.id || p.direction !== cut.orientation_deg || p.role !== cut.partition ||
+        p.unit !== series.length_unit || p.free_gauge !== cut.gauge || p.free_width !== cut.width ||
+        station.extension !== extension || (station.mid_width_after ?? null) !== width) {
+      throw Error("A strip row disagrees with its photo. Restore the row or undo the photo before editing it.");
+    }
+    seen.add(p.image_sha256); seen.add(station);
+  }
+  return photos;
+}
+
+export function benchStripPhoto(doc, rawRows, report) {
+  const order = [], rows = strips(rawRows, false, order), series = doc.membrane_strips;
+  const photos = checkStripPhotos(doc, rows);
+  let changed;
+  if (report === undefined) {
+    const last = photos.pop();
+    if (!last) throw Error("No strip photo to undo.");
+    const {station} = photoStation(photoIndex(rows), last, series.length_unit);
+    changed = station;
+    station.extension = null;
+    delete station.mid_width_after;
+  } else {
+    object(report, "strip photo measurements");
+    const {photo, records} = report;
+    if (report.schema !== "fabric-measurements/1" || photo?.schema !== "fabric-photo-scale/1" ||
+        photo.ok !== true || typeof photo.image_input?.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(photo.image_input.sha256) ||
+        photo.measurement_options?.depth_offset_mm !== 0 || photo.warnings?.length ||
+        !Array.isArray(records) || ![1,2].includes(records.length) ||
+        !records.every(r => typeof r?.name === "string" && r.provenance === "PHOTO_ESTIMATED" && r.sigma_terms_mm?.depth_offset === 0 &&
+          positive(r.value_mm) && positive(r.sigma_mm))) {
+      throw Error("Use a scaled strip photograph with zero depth offset, no scale warnings and one or two estimated distances.");
+    }
+    const gauge = records.find(r => r.name?.endsWith("_gauge"));
+    const match = /^(.+)_([0-9]+(?:\.[0-9]+)?)n_gauge$/.exec(gauge?.name);
+    const width = records.find(r => r.name === gauge?.name?.replace(/_gauge$/, "_width"));
+    if (!match || (records.length === 2 && !width)) {
+      throw Error("Name the loaded distances with the strip ID and load, e.g. S0_FIT_2N_gauge and optionally S0_FIT_2N_width.");
+    }
+    const p = {strip:match[1], load_n:Number(match[2]), provenance:gauge.provenance, image_sha256:photo.image_input.sha256,
+      gauge_mm:gauge.value_mm, gauge_sigma_mm:gauge.sigma_mm, width_mm:width?.value_mm, width_sigma_mm:width?.sigma_mm};
+    const {cut, station, extension, width:after} = photoStation(photoIndex(rows), p, series.length_unit);
+    if (photos.some(s => s.image_sha256 === p.image_sha256)) throw Error("This photo already supplies a strip station.");
+    if (station.extension !== null || station.mid_width_after != null) throw Error("Use a row with blank extension and width after loading.");
+    changed = station;
+    station.extension = extension;
+    if (after !== null) station.mid_width_after = after;
+    photos.push({...p, id:cut.id, direction:cut.orientation_deg, role:cut.partition,
+      unit:series.length_unit, free_width:cut.width, free_gauge:cut.gauge});
+  }
+  // The parser groups stations by strip. Preserve the user's original order,
+  // spelling, decimal precision and unrelated lines when filling the two cells.
+  let i = 0;
+  const updated = rawRows.replace(/[^\n]+/g, line => {
+    if (!line.trim() || order[i++] !== changed) return line;
+    const prefix = line.match(/^(?:[^,\t]*[,\t]){6}/)[0];
+    const sep = prefix.endsWith("\t") ? "\t" : ", ";
+    return prefix + (sep === "\t" ? "" : " ") + (changed.extension ?? "") + sep + (changed.mid_width_after ?? "");
+  });
+  doc.conditioning.notes ??= {};
+  if (photos.length) doc.conditioning.notes[PHOTO_NOTE] = JSON.stringify(photos);
+  else delete doc.conditioning.notes[PHOTO_NOTE];
+  // Undo removes the reading only. It cannot promote an existing series to measured.
+  series.evidence = "estimate";
+  doc.allow_estimate_output = true;
+  return {rows:updated, photos};
 }
 
 // An ID alone cannot identify the tested revision. Older files and multi-pair
@@ -290,7 +418,10 @@ export function openBenchObservations(raw, mode = "template") {
     }
     fields.MassFit = fields.MassCheck = "";
   }
-  return { raw, document, fields, partner };
+  for (const s of document.bending.samples) cutKey(s.id, "B", s.direction_deg, s.partition);
+  for (const s of document.membrane_strips.strips) cutKey(s.id, "S", s.orientation_deg, s.partition);
+  const photos = checkStripPhotos(document);
+  return { raw, document, fields, partner, photos };
 }
 export function buildBenchObservations(source, fields, { complete = true, confirmed = false } = {}) {
   if (!source?.document) throw Error("Load an observation template first.");
@@ -331,6 +462,7 @@ export function buildBenchObservations(source, fields, { complete = true, confir
     // An unchanged recorded field retains optional values and original nested metadata exactly.
     if (raw !== source.fields[key] || (massList && source.fields.MassRows)) set(doc, path, value);
   }
+  checkStripPhotos(doc);
   const text = JSON.stringify(doc, null, 2) + "\n";
   if (new TextEncoder().encode(text).byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("The observation record exceeds 4 MiB.");
   return text;

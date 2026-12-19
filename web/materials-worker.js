@@ -1000,7 +1000,9 @@ self.onmessage = async ({ data: msg }) => {
         result = json(raw);
         files = [file("bench-ingest-report.json", raw), file("bench-observations-input.json", msg.benchRequest)];
         if (typeof result.selection_json === "string") {
-          files.push(file(result.report?.synthetic_lab_only ? "bench-synthetic-selection.json" : "bench-measured-selection.json", result.selection_json));
+          const kind = result.report?.synthetic_lab_only ? "synthetic" :
+            result.report?.real_specimen_qualified === true ? "measured" : "unqualified";
+          files.push(file(`bench-${kind}-selection.json`, result.selection_json));
         }
         if (msg.benchPartner !== undefined) {
           result.benchInterface = benchContact(msg, result.report);

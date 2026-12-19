@@ -814,9 +814,31 @@ The pair uses the mean tangent of the FIT angles. CHECK readings only test that 
 <textarea id="benchStripRows" rows="8" spellcheck="false"></textarea></label>
 <p class="note">Repeat a strip ID for its successive load stations, preserving its direction, original dimensions and FIT/CHECK role.
 Supply 0°, 90° and 45° FIT strips and an independent CHECK strip. At least one axial FIT station needs an actual mid-gauge width reading.
-Leave the final column empty when width was not measured. No force, extension or width is calculated by this form.</p></fieldset>
+Leave the final column empty when width was not measured.</p>
+<details id="benchStripPhoto"><summary>Fill a load station from a scaled photo</summary>
+<ol>
+<li>Enter the cut ID, direction, original width, free gauge, role and measured load. Leave the final two columns empty.
+For example, in mm use <code>S0_FIT, 0, 50, 150, FIT, 2, ,</code>.</li>
+<li>Photograph that strip with a scale sheet in the same plane. In the
+<a href="photo.html?sample=blank" target="_blank" rel="noopener">Photo Workbench</a>, measure the loaded distance between
+the gauge marks as <code>S0_FIT_2N_gauge</code> and optionally the width across the middle as
+<code>S0_FIT_2N_width</code>. Substitute your ID and load in newtons. Use a separate photo per load.</li>
+<li>Check the scale and uncertainty. Save <code>photo-measurements.json</code> and keep it with the original photo.
+The recorder subtracts the free gauge and converts lengths to this record’s units.</li>
+</ol>
+<label>Strip photo measurements <input type="file" id="benchPhotoFile" accept=".json,application/json"></label>
+<label><input id="benchPhotoConsent" type="checkbox"> I checked the strip, load and scale. Allow estimated output for this record,
+including other estimated channels.</label>
+<button id="benchPhotoApply" type="button" disabled>Fill matching row</button>
+<button id="benchPhotoUndo" type="button" disabled>Undo last photo reading</button>
+<p class="note">Photo readings make the strip series an estimate. Undo clears the reading and keeps the estimate classification.
+Review the common length uncertainty above. The photo uncertainties cover only the loaded distances.</p>
+<p id="benchPhotoError" role="alert"></p>
+</details>
+<div id="benchPhotoStatus" role="status"></div>
+</fieldset>
 <p class="note">Scalar reading lists accept commas, spaces or newlines. Keep FIT and held-out CHECK readings independent.
-The source's material identity, composition, construction and evidence classes are retained. Unlinked and multi-partner
+The source's material identity, composition and construction are retained. Unlinked and multi-partner
 series stay unchanged. Use the complete-file workflow to edit those series.</p>
 <label><input id="benchObservedConsent" type="checkbox"> I checked the data origin, units, uncertainty and independent CHECK limits. Stack thickness represents an unloaded stack.</label>
 <button id="benchSaveObservations" type="button" disabled>Save current observations / incomplete draft</button>

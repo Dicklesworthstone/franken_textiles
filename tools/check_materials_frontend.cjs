@@ -736,6 +736,124 @@ async function openBenchRecord(p,record=benchObservationFixture(),kind='observat
   await p.e.benchOpenSource.onclick();
 }
 
+test('bench recorder keeps printed cantilever and strip directions and held-out roles on edit and reopen',async()=>{
+  const b=await benchBuilder(),source=b.openBenchObservations(JSON.stringify(benchObservationFixture()));
+  const save=(BendingRows,StripRows)=>b.buildBenchObservations(source,{...source.fields,BendingRows,StripRows},{complete:false});
+  const bend='B45_CHECK,45,,CHECK',strip='S0_FIT,0,50,150,FIT,2,,';
+  for(const bad of ['B45_CHECK,45,,fit','b45_check,0,,check','S45_CHECK,45,,check',bend+'\n'+bend.toLowerCase()]){
+    assert.throws(()=>save(bad,strip),/printed|unique/);
+  }
+  for(const bad of ['S0_FIT,0,50,150,CHECK,2,,','s0_fit,90,50,150,FIT,2,,','B0_FIT,0,50,150,FIT,2,,',
+    strip+'\n'+strip.toLowerCase()]){
+    assert.throws(()=>save(bend,bad),/printed|same ID/);
+  }
+  const draft=save(bend+'\ncustom_FIT,90,,CHECK',strip+'\nS0_FIT,0,50,150,FIT,3,,');
+  const {document}=b.openBenchObservations(draft,'observations');
+  assert.equal(document.membrane_strips.strips[0].stations.length,2);
+  assert.equal(document.bending.samples[1].partition,'check');
+  for(const change of [d=>d.bending.samples[0].partition='fit',d=>d.membrane_strips.strips[0].orientation_deg=90]){
+    const edited=JSON.parse(draft);change(edited);
+    assert.throws(()=>b.openBenchObservations(JSON.stringify(edited),'observations'),/printed/);
+  }
+});
+
+test('bench strip photos match one cut and load, preserve estimates and reject changes to a retained reading',async()=>{
+  const b=await benchBuilder(),doc=benchObservationFixture();
+  doc.membrane_strips.length_unit='m';
+  const gauge={name:'s45_check_2.5n_gauge',value_mm:151,sigma_mm:0.4,provenance:'PHOTO_ESTIMATED',sigma_terms_mm:{depth_offset:0}};
+  const report={schema:'fabric-measurements/1',records:[gauge],photo:{schema:'fabric-photo-scale/1',ok:true,
+    image_input:{sha256:'a'.repeat(64)},measurement_options:{depth_offset_mm:0},warnings:[]}};
+  const row='S45_CHECK, 45, 0.05, 0.15, CHECK, 2.5, ,';
+  const initial=JSON.stringify(doc);
+  for(const bad of [row.replace('2.5','2'),row.replace('45,','0,'),row.replace(', CHECK,',', FIT,'),
+      row.replace('0.15',''),row+'0.049',row.replace('2.5, ,','2.5, 0.001,'),row+'\n'+row,
+      row+'\n'+row.replace('S45_CHECK','s45-check')]){
+    assert.throws(()=>b.benchStripPhoto(doc,bad,report));
+  }
+  for(const alter of [r=>r.photo.ok=false,r=>r.photo.warnings.push('scale warning'),r=>r.photo.image_input.sha256='bad',
+      r=>r.photo.measurement_options.depth_offset_mm=2,r=>r.records[0].sigma_terms_mm.depth_offset=2,
+      r=>r.records[0].sigma_mm=0,r=>r.records[0].provenance='DIRECT',r=>r.records[0].name='chest_width',
+      r=>r.records[0].value_mm=150,r=>r.records[0].value_mm=300,r=>r.records.push({...gauge,name:'another_width'})]){
+    const bad=structuredClone(report);alter(bad);
+    assert.throws(()=>b.benchStripPhoto(doc,row,bad));
+  }
+  assert.equal(JSON.stringify(doc),initial);
+  const filled=b.benchStripPhoto(doc,row,report);
+  assert.match(filled.rows,/2.5, 0\.001, $/);
+  assert.equal(doc.membrane_strips.evidence,'estimate');assert.equal(doc.allow_estimate_output,true);
+  assert.equal(doc.mass.evidence,'measured');
+  const other=filled.rows+'\n'+row.replace('2.5','3');
+  assert.throws(()=>b.benchStripPhoto(doc,other,{...report,records:[{...gauge,name:'s45_check_3n_gauge'}]}),/already/);
+  doc.membrane_strips.strips=[{id:'S45_CHECK',orientation_deg:45,partition:'check',gauge:0.15,width:0.05,
+    stations:[{load_n:2.5,extension:0.001}]}];
+  const opened=b.openBenchObservations(JSON.stringify(doc),'observations');
+  assert.equal(opened.photos[0].gauge_sigma_mm,0.4);
+  assert.throws(()=>b.buildBenchObservations(opened,{...opened.fields,StripRows:filled.rows.replace('0.001','0.002')},
+    {complete:false}),/disagrees/);
+  for(const edit of [d=>d.membrane_strips.evidence='measured',d=>d.allow_estimate_output=false,
+    d=>d.membrane_strips.strips[0].partition='fit',d=>d.membrane_strips.strips[0].gauge=0.1]){
+    const bad=structuredClone(doc);edit(bad);
+    assert.throws(()=>b.openBenchObservations(JSON.stringify(bad),'observations'));
+  }
+  assert.throws(()=>b.benchStripPhoto(doc,filled.rows,null));
+  const undone=b.benchStripPhoto(doc,filled.rows);
+  assert.equal(undone.rows.trimEnd(),row);assert.equal(undone.photos.length,0);
+  assert.equal(doc.membrane_strips.evidence,'estimate');
+  const before='other, 0, 0.0500, 0.1500, FIT, 4, 0.00300,\n\n';
+  const after='\nother, 0, 0.0500, 0.1500, FIT, 2, 0.00150,';
+  const tsv=row.replaceAll(', ','\t').replaceAll(',','\t');
+  assert.equal(b.benchStripPhoto(doc,before+tsv+after,report).rows,before+tsv.slice(0,-1)+'0.001\t'+after);
+});
+
+test('compiled WASM bench strip photo reaches the frozen material with its uncertainty and no measured promotion',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=path.resolve(process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg'));
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const photo=new ftx.WebPhoto(fs.readFileSync(path.join(__dirname,'../tests/fixtures/photo/plain-letter-exif6.jpg')),'letter');
+    let report;
+    try{
+      report=photo.measure(JSON.stringify({S0_FIT_2N_gauge:[[30,400],[332,400]],S0_FIT_2N_width:[[182,350],[182,449.8]]}),
+        '{"click_px":0.1,"bootstrap":32,"seed":0}');
+    }finally{photo.free();}
+    const p=await pageModule(),e=p.e,w=await workerModule({bindings:ftx}),fixture=benchObservationFixture();
+    const series=fixture.membrane_strips;
+    series.strips[0].id='S0_FIT';series.length_sigma=0.5;
+    series.strips[0].stations[0]={load_n:2,extension:null};
+    await openBenchRecord(p,fixture);
+    const choose=()=>{
+      p.select('benchPhotoFile',report);e.benchPhotoFile.handlers.change();
+      assert.equal(e.benchPhotoApply.disabled,true);
+      e.benchPhotoConsent.checked=true;e.benchPhotoConsent.handlers.change();
+      assert.equal(e.benchPhotoApply.disabled,false);
+    };
+    choose();const slow=deferred(),original=e.benchStripRows.value;
+    e.benchPhotoFile.files=[{size:200,arrayBuffer:()=>slow.promise}];
+    const late=e.benchPhotoApply.onclick();e.benchStripRows.handlers.input();slow.resolve(utf8Buffer(report));await late;
+    assert.equal(e.benchStripRows.value,original);assert.equal(e.benchPhotoUndo.disabled,true);
+    e.benchSaveObservations.onclick();const before=e.benchObservationFiles.children[0].href;
+    choose();await e.benchPhotoApply.onclick();
+    assert.equal(p.live.has(before),false);assert.equal(e.benchObservedConsent.checked,false);
+    assert.match(e.benchStripRows.value,/S0_FIT, 0, 50, 150, fit, 2, 1, 49.9/);
+    assert.match(visibleText(e.benchPhotoStatus),/loaded gauge 151 mm .*width 49.9 mm/);
+    e.benchSaveObservations.onclick();const draft=JSON.parse(await p.blobs.get(e.benchObservationFiles.children[0].href).text());
+    assert.equal(draft.membrane_strips.evidence,'estimate');assert.equal(draft.allow_estimate_output,true);
+    const note=JSON.parse(draft.conditioning.notes.strip_photo_stations)[0];
+    assert.equal(note.image_sha256,JSON.parse(report).photo.image_input.sha256);
+    assert.deepEqual([note.gauge_sigma_mm,note.width_sigma_mm],[0.4,0.1]);
+    await openBenchRecord(p,draft);
+    assert.equal(e.benchPhotoUndo.disabled,false);
+    e.benchObservedConsent.checked=true;e.benchObservedConsent.handlers.change();await e.benchIngest.onclick();
+    const response=await w.send(p.current().messages.at(-1));
+    assert.equal(response.type,'result',response.message);p.current().emit(response);
+    assert.equal(response.result.report.real_specimen_qualified,false);
+    assert.equal(response.result.report.material.properties.warp_stiffness.evidence,'estimate');
+    assert.ok(e.selection.value);
+    await e.benchPhotoUndo.onclick();
+    assert.equal(e.selection.value,'');assert.equal(e.benchStripRows.value,original);
+    assert.equal(e.benchPhotoConsent.checked,false);assert.equal(e.benchPhotoUndo.disabled,true);
+  });
+
 test('bench scale readings retain measured areas, raw precision and roles in both supported units',async()=>{
   const b=await benchBuilder();
   for(const unit of ['g/m2','kg/m2']){
@@ -964,6 +1082,16 @@ test('bench observation builder retains source evidence optional fields and full
   }
 });
 
+test('bench selection download distinguishes synthetic, unqualified and measured results',async()=>{
+  for(const [synthetic_lab_only,real_specimen_qualified,kind] of [
+    [true,false,'synthetic'],[false,false,'unqualified'],[false,true,'measured']]){
+    const w=await workerModule({bindings:{default:async()=>{},material_bench_ingest:()=>JSON.stringify({
+      report:{synthetic_lab_only,real_specimen_qualified},selection_json:'{}'})}});
+    const out=await w.send({type:'benchIngest',benchRequest:'{}',request:1});
+    assert.equal(out.type,'result',out.message);
+    assert.deepEqual(plain(out.files.filter(f=>f.name.endsWith('-selection.json')).map(f=>f.name)),['bench-'+kind+'-selection.json']);
+  }
+});
 test('bench observation page reopens exact records and sends the authored observations through the native ingestion seam',async()=>{
   const p=await pageModule(),fixture=benchObservationFixture();await openBenchRecord(p,fixture);
   assert.equal(p.e.benchLot.value,fixture.conditioning.lot_id);assert.match(p.e.benchObservationIdentity.textContent,/Synthetic-lab/);

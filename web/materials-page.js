@@ -10,7 +10,7 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
 import { BENCH_FIELDS, KIT_FIELDS, MAX_BENCH_OBSERVATION_BYTES, buildBenchKitRequest, openBenchObservations,
-  buildBenchObservations, benchCutDraft, benchScaleReadings, attachBenchPartner, detachBlankPartner } from "./materials-bench-builder.js";
+  buildBenchObservations, benchCutDraft, benchScaleReadings, benchStripPhoto, attachBenchPartner, detachBlankPartner } from "./materials-bench-builder.js";
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
@@ -1017,6 +1017,10 @@ function benchObservationControls() {
     "Start a blank record with this lot and surfaces" : "Start a blank record from this kit";
   $("benchOpenSource").disabled = !form || !has("benchObservationSource");
   $("benchSaveObservations").disabled = !form || !benchObservationSource;
+  const photoDisabled = !form || !benchObservationSource || !!pending;
+  $("benchPhotoFile").disabled = $("benchPhotoConsent").disabled = photoDisabled;
+  $("benchPhotoApply").disabled = photoDisabled || !has("benchPhotoFile") || !$("benchPhotoConsent").checked;
+  $("benchPhotoUndo").disabled = photoDisabled || !benchObservationSource?.photos.length;
   for (const [key] of BENCH_FIELDS) $("bench" + key).disabled = !form || !benchObservationSource;
   $("benchMassRows").disabled = !form || !benchObservationSource ||
     !!($("benchMassFit").value.trim() || $("benchMassCheck").value.trim());
@@ -1089,6 +1093,7 @@ function installBenchObservations(next) {
   previewBenchScale();
   $("benchObservationMode").value = "form";
   $("benchAdmitPair").checked = false;
+  showBenchPhotos();
   const d = next.document;
   benchObservationIdentity(d);
   $("benchObservationUnits").textContent = `Retained units: mass ${d.mass.unit}; stack height ${d.thickness.unit}; ` +
@@ -1112,16 +1117,50 @@ function benchObservationIdentity(d) {
     `Evidence classes by channel · ${["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"].map(k => `${k} (${d[k].evidence})`).join(", ")}. ` +
     (pair ? "Partner slip readings in degrees." : `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`);
 }
+function showBenchPhotos() {
+  $("benchPhotoConsent").checked = false;
+  $("benchPhotoFile").value = "";
+  $("benchPhotoError").textContent = "";
+  const box = $("benchPhotoStatus");
+  box.replaceChildren();
+  for (const p of benchObservationSource.photos) {
+    const line = document.createElement("p");
+    line.textContent = `${p.id} · ${p.load_n} N · photo ${p.image_sha256.slice(0,12)} · loaded gauge ${p.gauge_mm} mm (σ ${p.gauge_sigma_mm} mm)` +
+      (p.width_mm == null ? "" : ` · width ${p.width_mm} mm (σ ${p.width_sigma_mm} mm)`);
+    box.append(line);
+  }
+}
+async function benchFileText(file) {
+  if (file.size > MAX_BENCH_OBSERVATION_BYTES) throw Error("Bench observations are limited to 4 MiB.");
+  const bytes = await file.arrayBuffer();
+  if (bytes.byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("Bench observations are limited to 4 MiB.");
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+async function fillBenchPhoto(undo) {
+  const file = $("benchPhotoFile").files[0];
+  if (!benchObservationSource || pending || (!undo && (!file || !$("benchPhotoConsent").checked))) return;
+  const rev = ++benchObservationRead;
+  try {
+    const report = undo ? undefined : JSON.parse(await benchFileText(file));
+    if (rev !== benchObservationRead || pending) return;
+    const {document:doc} = benchObservationSource;
+    const result = benchStripPhoto(doc, $("benchStripRows").value, report);
+    benchObservationSource.photos = result.photos;
+    $("benchStripRows").value = result.rows;
+    showBenchPhotos();
+    benchObservationIdentity(doc);
+    invalidateBenchObservations();
+  } catch (e) {
+    if (rev === benchObservationRead) $("benchPhotoError").textContent = e.message + " Existing readings kept.";
+  }
+}
 async function loadBenchObservations() {
   const file = $("benchObservationSource").files[0], kind = $("benchOpenKind").value || "template";
   if (!file) return;
   const rev = ++benchObservationRead;
   try {
-    if (file.size > MAX_BENCH_OBSERVATION_BYTES) throw Error("Bench observations are limited to 4 MiB.");
-    const bytes = await file.arrayBuffer();
+    const raw = await benchFileText(file);
     if (rev !== benchObservationRead) return;
-    if (bytes.byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("Bench observations are limited to 4 MiB.");
-    const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     const next = openBenchObservations(raw, kind);
     if (rev === benchObservationRead) installBenchObservations(next);
   } catch (e) { if (rev === benchObservationRead) { error(String(e.message || e)); controls(); } }
@@ -1338,7 +1377,8 @@ function benchDesignResult(parent, report) {
 function benchIngestResult(parent, report) {
   const d = report.diagnostics, material = report.material;
   const checks = table(parent, report.synthetic_lab_only ? "Synthetic practice run · no physical qualification" :
-    `${material.name} · lot ${material.structure.lot_id} · held-out errors`,
+    `${material.name} · lot ${material.structure.lot_id} · held-out errors` +
+    (report.real_specimen_qualified ? "" : " · no physical qualification"),
     ["Test", "FIT", "CHECK", "Error measure", "RMS", "Peak"]);
   const row = (label, channel, measure, rms, peak) => cells(checks, [label,
     channel.fit_count ?? channel.fit_stations, channel.check_count ?? channel.check_stations, measure, metric(rms), metric(peak)]);
@@ -11789,6 +11829,14 @@ for (const key of ["RollWidth","RollGap","RollMargin","Finite","StockId","StockL
   $("kit" + key).addEventListener(event, () => invalidate(["benchKit"], true));
 }
 $("benchOpenSource").onclick = loadBenchObservations;
+$("benchPhotoFile").addEventListener("change", () => {
+  $("benchPhotoConsent").checked = false;
+  $("benchPhotoError").textContent = "";
+  ++benchObservationRead; controls();
+});
+$("benchPhotoConsent").addEventListener("change", () => { ++benchObservationRead; controls(); });
+$("benchPhotoApply").onclick = () => fillBenchPhoto(false);
+$("benchPhotoUndo").onclick = () => fillBenchPhoto(true);
 $("benchAttachPartner").onclick = () => {
   try {
     attachBenchPartner(benchObservationSource, inspected);
@@ -11834,7 +11882,10 @@ for (const id of ["benchObservationSource", "benchOpenKind"]) $(id).addEventList
   ++benchObservationRead; controls();
 });
 for (const [key] of BENCH_FIELDS) for (const event of ["input", "change"]) {
-  $("bench" + key).addEventListener(event, () => invalidateBenchObservations());
+  $("bench" + key).addEventListener(event, () => {
+    if (key === "StripRows") $("benchPhotoConsent").checked = false;
+    invalidateBenchObservations();
+  });
 }
 for (const event of ["input", "change"]) $("benchMassRows").addEventListener(event, () => {
   invalidateBenchObservations();

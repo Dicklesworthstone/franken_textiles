@@ -822,7 +822,42 @@ the arrays and treat the notes as metadata. Keep the original observations with 
 Measure actual width and free gauge on each strip. Repeat its row for each additional load.
 Enter the actual conditions, uncertainties, readings and independent CHECK
 limits. Mark practice data as synthetic before saving. Review the reported errors and compare the
-recorded counts and dimensions against your plan. Passing ingestion alone cannot establish garment fit.
+recorded counts and dimensions against your plan. For printed cantilever and strip IDs
+such as `B45_CHECK` and `S0_FIT`, the recorder checks the test, direction and FIT or CHECK
+role against the label, including when reopening a draft. Passing ingestion alone cannot establish garment fit.
+
+### Measure a loaded strip from a photo
+
+In **Directional weighted-strip observations**, enter the cut ID, direction, measured
+original width, free gauge length, role and applied load in newtons. Leave the final
+two columns empty. For example, a row in millimetres might read
+`S0_FIT, 0, 50, 150, FIT, 2, ,`.
+
+1. Take a separate photo at each load. Keep a scale sheet in the same plane as the
+   marks. Check the scale with a known span and review the uncertainty in the
+   [Photo Workbench](web/photo.html?sample=blank).
+2. Name the distance between the loaded gauge marks `S0_FIT_2N_gauge`. Optionally
+   name the transverse span at mid-gauge `S0_FIT_2N_width`. Substitute your strip
+   ID and load, for example `S45_CHECK_2.5N_gauge`. Include only that station in
+   `photo-measurements.json`. Keep the original image and report locally.
+3. Open **Fill a load station from a scaled photo**. Choose the report, review
+   the estimate policy and click **Fill matching row**. A 151 mm loaded gauge
+   gives 1 mm extension for the example above. The recorder converts distances
+   to the record's unit, mm or m. A repeated image, ambiguous load, scale warning,
+   nonzero depth offset or occupied reading prevents the import.
+
+The loaded distances and their conditional uncertainties appear below the table.
+Assess the common length uncertainty separately, including the free gauge and
+other sources of error. The recorder keeps the image digest, distances, uncertainties
+and station identity in `conditioning.notes.strip_photo_stations` in the observation
+file. Reopening a draft checks that the rows still agree. Use **Undo last photo
+reading** before correcting that row. The native reducer consumes the station
+values and treats these notes as metadata.
+
+Using a photo marks the entire strip series as an estimate and enables estimated
+output for this record. Undo keeps that classification. Keep a separate draft for
+direct instrument readings. A non-practice result without physical qualification
+downloads as `bench-unqualified-selection.json`.
 
 ### Test two fabrics in contact
 
