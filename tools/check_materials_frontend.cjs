@@ -1466,6 +1466,44 @@ test('compiled WASM steady heat solves both FSRI runs without storage, preserves
     assert.deepEqual(JSON.parse((await run()).frozen).interface_resistance_m2_k_w,[]);
     e.steadyUndo.onclick();assert.equal(e.thermalSteady.disabled,true);
   });
+test('steady heat uses the six measured insulation resistances with estimates off and preserves source limitations',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    const w=await workerModule({bindings:ftx}),p=await pageModule(),e=p.e;
+    const run=async button=>{
+      await button.onclick();const response=await w.send(p.current().messages.at(-1));
+      assert.equal(response.type,'result',response.message);p.current().emit(response);return response.result;
+    };
+    await run(e.loadedInsulation);assert.equal(e.catalog.children.length,6);
+    const link=()=>descendants(e.capabilities).find(n=>n.href==='#steadySource');
+    for(const [key,value] of Object.entries({Area:1,Inside:40,Outside:20,InsideFilm:0,OutsideFilm:0}))e['steady'+key].value=String(value);
+    // Rogale et al., Table 3. These are illustrative boundary conditions.
+    for(const [sample,initial,loaded] of [['m1',0.0172,0.0164],['m2',0.1045,0.0853],['m4',0.2229,0.1095]]){
+      for(const [force,r] of [[0.95,initial],[9.5,loaded]]){
+        const id='zagreb/rogale-2023/'+sample+'/force-'+force+'n';
+        assert.ok(e.catalog.children.some(option=>option.value===id));
+        e.catalog.value=id;e.catalog.onchange();assert.equal(link(),undefined);
+        const inspected=await run(e.inspect),shown=visibleText(e.capabilities);
+        assert.ok(shown.includes('Applied force · '+force+' N'));assert.match(shown,/cannot be converted to pressure/);
+        assert.ok(shown.includes('Sheet resistance · '+r+' m2*K/W · measured'));
+        assert.match(shown,force===9.5?/Thickness · .* mm · estimate/:/Thickness · .* mm · measured/);
+        assert.match(shown,/Specific heat unavailable/);
+        e.steadySource.value='nist';e.steadySource.handlers.change();link().onclick();
+        assert.equal(e.steadySource.value,'selection');assert.ok(e.steadySelection.textContent.includes(id));
+        const result=await run(e.thermalSteady),layer=result.request.layers[0];
+        assert.equal(layer.expected_sha256,inspected.selection.expected_sha256);
+        assert.equal(layer.allow_estimates,false);assert.ok(Math.abs(result.power_w-20/r)<1e-8);
+        assert.equal(e.thermalFromSteady.disabled,true);
+      }
+    }
+    e.selection.value=JSON.stringify({id:'lupescu/2025/sample-1'});e.selection.handlers.input();
+    await run(e.inspect);
+    assert.match(visibleText(e.capabilities),/Reported gauge thickness/);
+    assert.match(visibleText(e.capabilities),/uses the sheet resistance directly/);
+    assert.doesNotMatch(visibleText(e.capabilities),/Applied force/);
+  });
 test('compiled WASM steady heat keeps one exact reference, compares layer stacks and rejects changed boundaries',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
     const pkg=process.env.FTX_WASM_PKG?path.resolve(process.env.FTX_WASM_PKG):path.join(__dirname,'../web/pkg');

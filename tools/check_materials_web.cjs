@@ -1615,6 +1615,28 @@ const server = http.createServer((req, res) => {
     assert.equal(await page.locator('a[download="thermal-history-report.json"]').count(),0);
     await page.check('#thermalFromFile');
     console.log('PASS: FSRI source readings, same-boundary changes, mismatch withdrawal and exact native replays on a phone.');
+    await page.setViewportSize({width:390,height:844});
+    await page.click('#loadedInsulation');
+    await page.waitForFunction(()=>document.querySelectorAll('#catalog option').length===6 && !document.querySelector('#inspect').disabled);
+    for(const [force,r] of [[0.95,0.2229],[9.5,0.1095]]){
+      const id='zagreb/rogale-2023/m4/force-'+force+'n';
+      await page.selectOption('#catalog',id);
+      assert.equal(await thermalPanel.count(),0);
+      assert.equal(await run('inspect'),'');
+      assert.match(await thermalPanel.innerText(),/cannot be converted to pressure/);
+      assert.ok(await thermalPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await thermalPanel.getByText(/^Sheet resistance ·/).click();
+      assert.match(await thermalPanel.innerText(),/Table 3 Rct/);
+      await thermalPanel.getByRole('link').click();
+      if(force===0.95)for(const [key,value] of Object.entries({Area:1,Inside:40,Outside:20,InsideFilm:0,OutsideFilm:0}))
+        await page.fill('#steady'+key,String(value));
+      const {result}=await solveSteady('quilt-'+force);
+      assert.equal(result.request.layers[0].id,id);assert.equal(result.request.layers[0].allow_estimates,false);
+      assert.ok(Math.abs(result.power_w-20/r)<1e-8);assert.ok(await page.isDisabled('#thermalFromSteady'));
+      if(force===0.95)await page.click('#steadyKeep');
+    }
+    assert.match(await diff.innerText(),/force-0\.95n[\s\S]*force-9\.5n/);
+    await page.click('#steadyForget');await page.setViewportSize({width:1280,height:900});
     await page.setInputFiles('#patternFile', fixture('synthetic-sewing-pattern.json'));
     await page.waitForFunction(() => !document.getElementById('assign').disabled);
     for (const [mode, filename] of [['nonlinear','synthetic-nonlinear-swatch.json'],
