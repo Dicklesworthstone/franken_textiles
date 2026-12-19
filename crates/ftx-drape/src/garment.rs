@@ -339,9 +339,16 @@ pub struct FanRefinement {
     levels: usize,
     insert_at: usize,
     original_vertices: usize,
+    // Part of checkpoint identity. One midpoint keeps its original key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    two_ring_fractions: Option<[f64; 2]>,
 }
 
 impl FanRefinement {
+    fn fractions(&self) -> &[f64] {
+        self.two_ring_fractions.as_ref().map_or(&[0.5], |r| r)
+    }
+
     /// Transfer a piecewise linear field (positions or velocities) without smoothing the fold.
     ///
     /// # Errors
@@ -354,10 +361,10 @@ impl FanRefinement {
             ));
         }
         let mut result = field.to_vec();
-        let extra = (1..=self.levels).flat_map(|level| {
-            self.neighbours.iter().map(move |&v| {
-                field[self.vertex] + (field[v] - field[self.vertex]) / (1 << level) as f64
-            })
+        let extra = self.fractions().iter().flat_map(|&fraction| {
+            self.neighbours
+                .iter()
+                .map(move |&v| field[self.vertex] + (field[v] - field[self.vertex]) * fraction)
         });
         result.splice(self.insert_at..self.insert_at, extra);
         Ok(result)
@@ -365,7 +372,7 @@ impl FanRefinement {
 }
 
 impl GarmentMesh {
-    // Bisect just the spokes. Even a fan touching a sewn edge leaves its entire rim intact.
+    // Split just the spokes. Even a fan touching a sewn edge leaves its entire rim intact.
     pub(crate) fn refine_fan(
         &mut self,
         vertex: usize,
@@ -406,14 +413,17 @@ impl GarmentMesh {
             levels,
             insert_at,
             original_vertices: self.verts2d.len(),
+            // Repeated bisection leaves a 1.5 mm altitude across an inner diagonal on
+            // a regular 12 mm fan. Balance the two strips to keep both above 2 mm.
+            // Actual contact admission still uses the configured physical offsets.
+            two_ring_fractions: (levels == 2).then_some([0.75, 0.375]),
         };
         let shift = |v: usize| if v >= insert_at { v + count } else { v };
         let mut extra = Vec::with_capacity(count);
-        for level in 1..=levels {
+        for &fraction in patch.fractions() {
             for &v in &patch.neighbours {
                 extra.push(
-                    self.verts2d[vertex]
-                        + (self.verts2d[v] - self.verts2d[vertex]) / (1 << level) as f64,
+                    self.verts2d[vertex] + (self.verts2d[v] - self.verts2d[vertex]) * fraction,
                 );
             }
         }
@@ -3189,6 +3199,17 @@ mod tests {
             );
             assert_eq!(fine.faces.len(), g.faces.len() + 2 * extra);
             assert!((area(&g) - area(&fine)).abs() < 1e-9);
+            let centre_point = g.verts2d[centre];
+            for (i, &n) in patch.neighbours.iter().enumerate() {
+                let radius = (g.verts2d[n] - centre_point).norm();
+                let ratio = |j: usize| (fine.verts2d[cut + j] - centre_point).norm() / radius;
+                if levels == 1 {
+                    assert!((ratio(i) - 0.5).abs() < 1e-12);
+                } else {
+                    assert!((ratio(i) - 0.75).abs() < 1e-12);
+                    assert!((ratio(i + patch.neighbours.len()) - 0.375).abs() < 1e-12);
+                }
+            }
             assert!(patch.transfer(&[]).is_err());
             for (p, q) in patch.transfer(&field(&g)).unwrap().iter().zip(field(&fine)) {
                 assert!((*p - q).norm() < 1e-12);

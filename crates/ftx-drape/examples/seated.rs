@@ -13,7 +13,7 @@
 //! --substeps N caps each advance at 1/(48*N) seconds, including during holds.
 //! --newton-tol-m-s V tightens the standing solve's correction threshold.
 //! Both settings persist on restart. Changing either starts a fresh quiet count.
-//! --refine-vertex V [--refine-levels 1|2] bisects the spokes of one interior
+//! --refine-vertex V [--refine-levels 1|2] splits the spokes of one interior
 //! fan at the standing state or a coarse checkpoint. Repeat the same options to resume.
 //! Keep the standing drape's damping unless explicitly overriding its Rayleigh
 //! times with --rayleigh-membrane-s S and/or --rayleigh-bending-s S.
