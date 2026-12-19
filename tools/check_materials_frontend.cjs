@@ -841,6 +841,13 @@ test('compiled WASM bench strip photo reaches the frozen material with its uncer
     const note=JSON.parse(draft.conditioning.notes.strip_photo_stations)[0];
     assert.equal(note.image_sha256,JSON.parse(report).photo.image_input.sha256);
     assert.deepEqual([note.gauge_sigma_mm,note.width_sigma_mm],[0.4,0.1]);
+    // Direct file ingestion bypasses the recorder, so test the compiled boundary too.
+    for(const edit of [d=>{d.membrane_strips.evidence='measured';d.allow_estimate_output=false;},
+      d=>d.conditioning.notes.strip_photo_stations=JSON.stringify([{...note,width_mm:49.8}]),
+      d=>d.conditioning.notes.strip_photo_stations=JSON.stringify([note,note])]){
+      const bad=structuredClone(draft);edit(bad);
+      assert.throws(()=>ftx.material_bench_ingest(JSON.stringify(bad)),/strip_photo|strip photo|strip image/i);
+    }
     await openBenchRecord(p,draft);
     assert.equal(e.benchPhotoUndo.disabled,false);
     e.benchObservedConsent.checked=true;e.benchObservedConsent.handlers.change();await e.benchIngest.onclick();
@@ -852,6 +859,62 @@ test('compiled WASM bench strip photo reaches the frozen material with its uncer
     await e.benchPhotoUndo.onclick();
     assert.equal(e.selection.value,'');assert.equal(e.benchStripRows.value,original);
     assert.equal(e.benchPhotoConsent.checked,false);assert.equal(e.benchPhotoUndo.disabled,true);
+  });
+
+test('bench width limit is optional, positive and retained only for the recorded specimen',async()=>{
+  const b=await benchBuilder(),source=b.openBenchObservations(JSON.stringify(benchObservationFixture()),'observations');
+  const save=value=>b.buildBenchObservations(source,{...source.fields,StripWidthLimit:value},{confirmed:true});
+  assert.equal(Object.hasOwn(JSON.parse(save('')).membrane_strips,'max_check_abs_width'),false);
+  for(const bad of ['0','-1','1mm','1e500'])assert.throws(()=>save(bad),/width limit/);
+  const raw=save('0.11'),back=b.openBenchObservations(raw,'observations');
+  assert.equal(back.fields.StripWidthLimit,'0.11');
+  assert.equal(b.openBenchObservations(raw,'template').fields.StripWidthLimit,'');
+  const cleared=b.buildBenchObservations(back,{...back.fields,StripWidthLimit:''},{complete:false});
+  assert.deepEqual(JSON.parse(cleared),benchObservationFixture());
+});
+
+test('compiled WASM bench checks held-out widths independently of force in both length units',
+  {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{
+    const pkg=path.resolve(process.env.FTX_WASM_PKG||path.join(__dirname,'../web/pkg'));
+    const ftx=await import(require('node:url').pathToFileURL(path.join(pkg,'ftx_wasm.js')).href);
+    ftx.initSync({module:fs.readFileSync(path.join(pkg,'ftx_wasm_bg.wasm'))});
+    for(const [unit,mm] of [['mm',1],['m',1000]]){
+      const p=await pageModule(),e=p.e,w=await workerModule({bindings:ftx});
+      const fixture=benchObservationFixture(),series=fixture.membrane_strips;
+      series.length_unit=unit;series.length_sigma/=mm;
+      const held=series.strips[3].stations;
+      held[0].mid_width_after=49.85;held[1].mid_width_after=49.9;
+      for(const cut of series.strips){
+        cut.width/=mm;cut.gauge/=mm;
+        for(const st of cut.stations){st.extension/=mm;if(st.mid_width_after)st.mid_width_after/=mm;}
+      }
+      await openBenchRecord(p,fixture);
+      const ingest=async limit=>{
+        e.benchStripWidthLimit.value=limit;e.benchStripWidthLimit.handlers.input();
+        assert.equal(e.selection.value,'');assert.equal(e.benchObservedConsent.checked,false);
+        e.benchObservedConsent.checked=true;e.benchObservedConsent.handlers.change();await e.benchIngest.onclick();
+        const result=await w.send(p.current().messages.at(-1));p.current().emit(result);return result;
+      };
+      const result=await ingest(String(0.11/mm));
+      assert.equal(result.type,'result',result.message);
+      const m=result.result.report.diagnostics.membrane,c=m.width_check;
+      assert.ok(m.check_peak_rel_force<1e-12);
+      assert.equal(c.length_unit,unit);assert.equal(c.readings.length,2);
+      assert.ok(Math.abs(c.readings[0].error*mm-0.05)<1e-11);
+      assert.ok(Math.abs(c.readings[1].error*mm+0.1)<1e-11);
+      assert.ok(Math.abs(c.rms_error*mm-Math.sqrt(.00625))<1e-11);
+      const review=()=>visibleText(section(p,'Ingested bench material characterization'));
+      assert.match(review(),/2 of 2 CHECK loads .*Within the declared/);
+      assert.ok(review().includes('Predicted − observed ('+unit+')'));
+      const failed=await ingest(String(0.08/mm));
+      assert.equal(failed.type,'error');assert.match(failed.message,/strip-3 station 2.*max_check_abs_width/);
+      const diagnostic=await ingest('');
+      assert.equal(diagnostic.result.report.diagnostics.membrane.width_check.max_abs_error,null);
+      assert.match(review(),/diagnostic only/);
+      delete held[0].mid_width_after;
+      series.max_check_abs_width=0.11/mm;
+      assert.throws(()=>ftx.material_bench_ingest(JSON.stringify(fixture)),/mid_width_after on every CHECK/);
+    }
   });
 
 test('bench scale readings retain measured areas, raw precision and roles in both supported units',async()=>{
