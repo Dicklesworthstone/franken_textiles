@@ -2,6 +2,12 @@ const $ = id => document.getElementById(id);
 let worker = null, ticket = 0, busy = false, scale = null, bitmap = null, pending = [];
 let examplePhoto = null;
 const activePhoto = () => $("photo").files[0] ?? examplePhoto;
+// The bundled JPEG and its oriented-photo.png remain practice material when reopened under any name.
+const sleeveImages=new Set([
+  "7a32ec8d4f3798f67e4943639e2c3026cfca8311c46b2b27a1790c2b58ac4fd7",
+  "0ce23d58db76f0213bce0c9af19a8597126c8a30577d60f0df6798c7eae92873"
+]);
+const isSleeve=(file,source)=>file===examplePhoto || sleeveImages.has(source?.image_input?.sha256);
 let sourceUrls = [], resultUrls = [], draftUrls = [];
 let ruler = null;
 let candidate = null;
@@ -353,7 +359,7 @@ function finishRuler(report,points) {
     ...(dual?{span,passed:trials.every(t=>t.span!==span || t.passed)}:{})
   }));
   const check={...(dual?{spans:declarations}:declarations[0]),repeats,trials,passed,
-    built_in_example:activePhoto()===examplePhoto,
+    built_in_example:isSleeve(activePhoto(),scale),
     scale:$("scale").textContent,points,options,report};
   link($("rulerDownloads"),JSON.stringify(check,null,2),"photo-ruler-check.json","application/json",rulerUrls);
   $("rulerTable").hidden=false;
@@ -2874,6 +2880,7 @@ async function run(op, sampleDefaults=false) {
           const lens=scale.lens_input ? (scale.intrinsic_uncertainty ? "Verified conditional lens uncertainty included. " : "Supplied lens applied; intrinsic uncertainty is not estimated. ") : "";
           $("summary").textContent=scale.ok ? `${reference}: ${scale.mm_per_px} mm/px. ${lens}${(scale.warnings||[]).join(" ")}`
             : `Reference rejected. ${(scale.warnings||[]).join(" ")}`;
+          if(isSleeve(file,scale)) $("summary").textContent+=" Synthetic sleeve for practice only. Measurement export is disabled.";
           link($("sourceDownloads"),m.scaleText,"photo-scale.json","application/json",sourceUrls);
           link($("sourceDownloads"),m.preview,"oriented-photo.png","image/png",sourceUrls); draw();
           if(charuco) {
@@ -2895,7 +2902,7 @@ async function run(op, sampleDefaults=false) {
           draw();
         } else {
           const result=JSON.parse(m.report); $("report").textContent=m.report; $("result").hidden=false;
-          const example=file===examplePhoto;
+          const example=isSleeve(file,scale) || isSleeve(file,result.photo);
           $("measurementHeading").textContent=example?"Synthetic sleeve example":"Photo-estimated evidence";
           $("exampleNotice").hidden=!example; $("evidenceInstructions").hidden=example;
           if (example) {

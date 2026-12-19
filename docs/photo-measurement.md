@@ -9,8 +9,10 @@ these paths infers body landmarks or establishes fit.
 ## Measure locally in the browser
 
 The built-in synthetic sleeve lets you practice with a 200 mm chalk span. Its readings stay
-in the example, even if you rename the points. Choose a local photo for measurement downloads,
-section estimates or wearer handoffs. Check the source yourself when opening a file.
+in the example, even if you rename the points or reopen an exact copy of the JPEG or its
+downloaded oriented PNG. The page recognizes those files by content. Editing or re-encoding
+an image can change its identity. Check the source yourself and choose your own photo for
+measurement downloads, section estimates or wearer handoffs.
 
 After measuring, **Add records in Pattern Workbench** opens a new local tab with the
 exact current `photo-measurements.json` file. Choose primary tape measurements or a

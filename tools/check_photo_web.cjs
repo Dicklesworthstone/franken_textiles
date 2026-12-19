@@ -1116,11 +1116,17 @@ const server=http.createServer((req,res)=>{
       await page.fill("#points",'{"across_back":[[879,245],[879,525]]}');
       await page.click("#measure"); await page.waitForSelector("#values tr");
       assert.match(await page.textContent("#values"),/across_back/);
-      assert.equal(await page.isVisible("#exampleNotice"),true); await absent();
-      for(const id of ["openWorkbench","returnMaterials","sectionKeepWidth","sectionKeepDepth"])
-        assert.equal(await page.isDisabled("#"+id),true,id);
-      await page.setInputFiles("#photo",path.join(web,"atelier-assets/photo-example-sleeve.jpg"));
+      const practiceOnly=async()=>{
+        assert.equal(await page.isVisible("#exampleNotice"),true); await absent();
+        for(const id of ["openWorkbench","returnMaterials","sectionKeepWidth","sectionKeepDepth"])
+          assert.equal(await page.isDisabled("#"+id),true,id);
+      };
+      await practiceOnly();
+      const oriented=await download("oriented-photo.png");
+      await page.setInputFiles("#photo",{name:"reopened.jpg",mimeType:"image/jpeg",
+        buffer:fs.readFileSync(path.join(web,"atelier-assets/photo-example-sleeve.jpg"))});
       await page.selectOption("#paper","a4"); await action("analyze");
+      assert.match(await page.textContent("#summary"),/practice only/);
       const marks=[[879,245],[879,525]];
       const clickPixel=async(id,[x,y])=>{
         const canvas=page.locator(id);
@@ -1142,9 +1148,12 @@ const server=http.createServer((req,res)=>{
       await refine(marks[0]); await clickPixel("#image",marks[0]);
       await page.keyboard.press("Escape");
       assert.equal(await page.isDisabled("#cancelPoint"),false);
-      await refine(marks[1]); await action("measure");
+      await refine(marks[1]); await page.click("#measure"); await page.waitForSelector("#values tr");
       assert.deepEqual(JSON.parse(await download("photo-points.json")),{chalk_span:marks});
-      assert.equal(JSON.parse(await download("photo-measurements.json")).records[0].value_mm,199.9);
+      assert.equal(JSON.parse(await page.textContent("#report")).records[0].value_mm,199.9);
+      await practiceOnly();
+      await page.setInputFiles("#photo",{name:"second-view.png",mimeType:"image/png",buffer:oriented});
+      await action("analyze"); assert.match(await page.textContent("#summary"),/practice only/);
       await page.click("#clearPoints"); await page.uncheck("#finePlacement");
       await page.check("#rulerRequired"); await page.fill("#depth","75");
       await page.fill("#rulerInstrument","Synthetic software fixture");
@@ -1171,12 +1180,9 @@ const server=http.createServer((req,res)=>{
       const passed=await trial(200,[marks,marks.toReversed()],true);
       assert.deepEqual(JSON.parse(passed.points).ruler_2.points,marks.toReversed());
       assert.equal(passed.passed,true); assert.equal(await page.isDisabled("#sectionKeepWidth"),true);
-      await page.fill("#points",JSON.stringify({chalk_span:marks})); await action("measure");
-      const wearer=JSON.parse(await download("photo-measurements.json"));
-      assert.equal(await page.isVisible("#exampleNotice"),false);
-      assert.equal(await page.isDisabled("#openWorkbench"),false);
-      assert.deepEqual(wearer.records.map(r=>r.name),["chalk_span"]);
-      assert.ok(wearer.records[0].sigma_terms_mm.depth_offset>0);
+      assert.equal(passed.built_in_example,true);
+      await page.fill("#points",JSON.stringify({across_back:marks}));
+      await page.click("#measure"); await page.waitForSelector("#values tr"); await practiceOnly();
       await page.selectOption("#referenceMode","charuco"); await absent();
       assert.equal(await page.locator("#rulerDownloads a").count(),0);
       await page.setInputFiles("#photo",path.join(web,"calibration/calib-sheet-letter.png"));
@@ -1202,7 +1208,14 @@ const server=http.createServer((req,res)=>{
         console.log("Crossed spans (synthetic mm)",result.trials.map(t=>[t.span,t.value_mm,t.error_mm,t.passed]));
       };
       await crossed(60); await page.click("#rulerReset"); await crossed(50.8);
+      await page.fill("#points",JSON.stringify({test_span:vertical})); await action("measure");
+      const separate=JSON.parse(await download("photo-measurements.json"));
+      assert.equal(await page.isVisible("#exampleNotice"),false);
+      assert.equal(await page.isDisabled("#openWorkbench"),false);
+      assert.deepEqual(separate.records.map(r=>r.name),["test_span"]);
+      assert.ok(separate.records[0].sigma_terms_mm.depth_offset>0);
       await page.click("#rulerReset"); await page.uncheck("#rulerSecond");
+      await absent(); assert.equal(await page.isDisabled("#openWorkbench"),true);
       const lens={schema:"ftx-photo-lens/1",lens_id:"synthetic-identity",image_size_px:[2550,3300],rotation_cw_deg:0,
         calibration_evidence:"Synthetic identity for software replay",intrinsics:{focal_px:[3000,3000],principal_px:[1275,1650]}};
       await page.setInputFiles("#calibration",{name:"lens.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(lens))});
