@@ -72,6 +72,7 @@ export const BENCH_FIELDS = [
   ["StripForceSigma", "membrane_strips.force_sigma_n", "positive", "strip-force uncertainty"],
   ["StripLengthSigma", "membrane_strips.length_sigma", "positive", "strip-length uncertainty"],
   ["StripLimit", "membrane_strips.max_check_rel_residual", "positive", "strip CHECK limit"],
+  ["StripWidthLimit", "membrane_strips.max_check_abs_width", "positive", "absolute CHECK width limit"],
   ["StripRows", "membrane_strips.strips", "strips", "directional strip observations"],
 ];
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -445,6 +446,10 @@ export function buildBenchObservations(source, fields, { complete = true, confir
     const massList = key === "MassFit" || key === "MassCheck";
     if (weighed && massList) continue;
     const raw = String(fields[key] ?? ""), trimmed = raw.trim(); let value;
+    if (key === "StripWidthLimit" && !trimmed) {
+      delete doc.membrane_strips.max_check_abs_width;
+      continue;
+    }
     if (kind === "fit" || kind === "check") value = readings(raw, kind, label, complete);
     else if (kind === "bending") value = bending(raw, complete);
     else if (kind === "strips") value = strips(raw, complete);

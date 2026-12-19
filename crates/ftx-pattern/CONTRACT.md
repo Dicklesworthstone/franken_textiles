@@ -1,5 +1,13 @@
 # ftx-pattern contract
 
+**Bench acquisition.** `material_bench_kit::ingest_bench_observations` checks printed cut
+roles and replays retained `strip_photo_stations` from the original gauge and loaded
+distances, preserving estimate admission. FIT stations alone identify the linear law.
+The optional transverse CHECK budget and all width residuals use the strip length
+unit. A declared budget requires complete CHECK coverage. The three directional
+known answers, evidence limits and file semantics are in
+[spec 06](../../docs/spec/06-textile-materials.md#bench-strips-and-independent-widths).
+
 **Shared outline textures.** `knit::draft_outline_panel_with_texture` is the canonical
 outline-plus-overlay path for native and portable clients. Optional `StitchTexture` and
 `TextureZone` inputs preserve rib hems, divided-hem joins and independent upper branch

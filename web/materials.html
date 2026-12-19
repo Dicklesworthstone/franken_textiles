@@ -810,11 +810,16 @@ The pair uses the mean tangent of the FIT angles. CHECK readings only test that 
 <label>Force uncertainty (N) <input id="benchStripForceSigma" type="text" inputmode="decimal"></label>
 <label>Length / width uncertainty (source length unit) <input id="benchStripLengthSigma" type="text" inputmode="decimal"></label>
 <label>Maximum relative CHECK force residual <input id="benchStripLimit" type="text" inputmode="decimal"></label>
+<label>Maximum absolute CHECK width error (optional, source length unit)
+<input id="benchStripWidthLimit" type="text" inputmode="decimal"></label>
 </div><label>One load station per line: strip ID, direction in degrees, original width, original gauge length, FIT or CHECK, load N, extension, measured mid-gauge width (optional)
 <textarea id="benchStripRows" rows="8" spellcheck="false"></textarea></label>
 <p class="note">Repeat a strip ID for its successive load stations, preserving its direction, original dimensions and FIT/CHECK role.
 Supply 0°, 90° and 45° FIT strips and an independent CHECK strip. At least one axial FIT station needs an actual mid-gauge width reading.
 Leave the final column empty when width was not measured.</p>
+<p class="note">To check transverse response, set a width limit before testing and measure the loaded width at every CHECK load.
+Use the same unit as the strip lengths. With CHECK widths and no limit, the report shows the errors and withholds
+real-specimen qualification. Without CHECK widths or a limit, only the force is checked.</p>
 <details id="benchStripPhoto"><summary>Fill a load station from a scaled photo</summary>
 <ol>
 <li>Enter the cut ID, direction, original width, free gauge, role and measured load. Leave the final two columns empty.

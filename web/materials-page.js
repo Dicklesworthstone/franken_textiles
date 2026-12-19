@@ -1403,6 +1403,18 @@ function benchIngestResult(parent, report) {
   }
   row("Bending", d.bending, "Relative overhang", d.bending.check_rms_rel_overhang, d.bending.check_peak_rel_overhang);
   row("Strip stations", d.membrane, "Relative force", d.membrane.check_rms_rel_force, d.membrane.check_peak_rel_force);
+  const width = d.membrane.width_check;
+  if (width) {
+    const unit = width.length_unit;
+    const verdict = width.max_abs_error == null ? "No declared limit · diagnostic only" :
+      `Within the declared ${width.max_abs_error} ${unit} limit`;
+    const readings = table(parent, `Held-out strip widths · ${width.readings.length} of ${d.membrane.check_stations} CHECK loads · ${verdict}` +
+      ` · RMS ${metric(width.rms_error)} ${unit} · peak ${metric(width.peak_abs_error)} ${unit}`,
+      ["Cut", "Station", "Load (N)", `Observed (${unit})`, `Predicted (${unit})`, `Predicted − observed (${unit})`]);
+    for (const item of width.readings) {
+      cells(readings, [item.id, item.station, metric(item.load_n), metric(item.observed), metric(item.predicted), metric(item.error)]);
+    }
+  }
   for (const channel of [d.friction_skin, d.friction_self, ...d.unlike_friction]) {
     row(`${channel.property} · ${channel.counterface}`, channel, "Absolute μ", channel.check_rms_abs_mu, channel.check_peak_abs_mu);
   }

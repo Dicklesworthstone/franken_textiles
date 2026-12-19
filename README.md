@@ -824,7 +824,21 @@ Enter the actual conditions, uncertainties, readings and independent CHECK
 limits. Mark practice data as synthetic before saving. Review the reported errors and compare the
 recorded counts and dimensions against your plan. For printed cantilever and strip IDs
 such as `B45_CHECK` and `S0_FIT`, the recorder checks the test, direction and FIT or CHECK
-role against the label, including when reopening a draft. Passing ingestion alone cannot establish garment fit.
+role against the label, including when reopening a draft. The CLI and the browser also
+check these labels on direct file ingestion. Passing ingestion alone cannot establish garment fit.
+
+### Check transverse contraction independently
+
+Before testing, set **Maximum absolute CHECK width error** in the strip length unit
+(`membrane_strips.max_check_abs_width` in a file). Measure the loaded mid-gauge width
+at every CHECK station. The reducer predicts each width at the observed extension
+from the 0°, 90° and 45° FIT data. A correct force prediction can still miss the width.
+The report lists observations, predictions and signed differences, plus RMS and peak
+absolute errors. A missing reading or an error above the limit stops ingestion.
+
+If you record CHECK widths without declaring a limit, the results are diagnostic
+only and the material stays unqualified. Omit both the CHECK widths and the limit
+to run a force-only check. The transverse FIT measurement is still required.
 
 ### Measure a loaded strip from a photo
 
@@ -854,8 +868,9 @@ Assess the common length uncertainty separately, including the free gauge and
 other sources of error. The recorder keeps the image digest, distances, uncertainties
 and station identity in `conditioning.notes.strip_photo_stations` in the observation
 file. Reopening a draft checks that the rows still agree. Use **Undo last photo
-reading** before correcting that row. The native reducer consumes the station
-values and treats these notes as metadata.
+reading** before correcting that row. The native reducer also checks that retained
+photo entries match the load, dimensions, values and estimate policy. Keep the original
+image for independent review. These checks cannot authenticate a photograph.
 
 Using a photo marks the entire strip series as an estimate and enables estimated
 output for this record. Undo keeps that classification. Keep a separate draft for
