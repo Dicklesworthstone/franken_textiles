@@ -346,6 +346,55 @@ function checkedRound(requestText, selection) {
   return ftx.run_on_selected_body(body, requestText, today, created, fit ?? undefined);
 }
 
+// Read the evidence before freeing the handle. Digesting it can finish later.
+function comparisonInputs(round, result, data, sources) {
+  const {res} = result;
+  if (!sources || !["CONVERGED", "NOT_CONVERGED"].includes(res.basis?.flat)) return;
+  // The native master supplies outlines. Named corners align templates even
+  // when the first corner itself moved.
+  if (res.exports?.pass && res.preview_svg && data.pieces.every(p => p.edges?.length)) {
+    result.paperCorners = data.pieces.map(p => ({
+      id:p.id, vertices:p.edges.map(e => [e.from,p.vertices[e.from]]), first:p.edges[0].from,
+      unfolded:p.edges.find(e => e.id === p.cut?.on_fold)?.to
+    }));
+  }
+  const evidence = res.validation_body ? text(round.file("validation_body.json")) : null;
+  if (!res.validation_body || evidence) return flatIdentity(data, sources, evidence);
+}
+
+function editedPattern(current, operation, source) {
+  if (typeof operation !== "string") throw Error("The alteration must be an explicit operation JSON.");
+  const edit = JSON.parse(ftx.alter_pattern(current.pattern, operation, source));
+  if (typeof edit.pattern_json !== "string" || typeof edit.why !== "string" || !edit.targets) {
+    throw Error("Incomplete alteration result. The source pattern was retained.");
+  }
+  return edit;
+}
+
+// A trial owns only its temporary round. Never publish trial files, replace
+// the comparison cut or make the candidate available to the body or solver.
+function checkEdit(current, msg, edit) {
+  const request = `{"body":${msg.bodyText},"pattern":${edit.pattern_json},"fit_spec":${current.fit}${msg.options}}`;
+  const trial = checkedRound(request, msg);
+  try {
+    const {validation, basis, exports, errors, title, preview_svg, validation_body} = JSON.parse(trial.page());
+    if (errors?.length || !validation) throw Error(errors?.join("\n") || "No flat checks returned.");
+    if (msg.type === "trySeam") return {why:edit.why, validation, basis, exports};
+    const res = {validation, basis, exports, title, preview_svg, validation_body};
+    const result = {why:edit.why, res};
+    const pattern = text(trial.file("pattern.json")), fit = text(trial.file("fit_spec.json"));
+    const measurements = text(trial.file("measurements.json"));
+    if (pattern && fit && measurements) {
+      const data = JSON.parse(pattern);
+      res.garmentcodeReview = data.meta?.import?.status === "REVIEW_REQUIRED";
+      result.identity = comparisonInputs(trial, result, data, {pattern, fit, measurements});
+    }
+    delete res.validation_body;
+    if (!result.paperCorners) delete res.preview_svg;
+    return result;
+  } finally { trial.free(); }
+}
+
 let dead = false; // set when the module traps: its memory and handles can no longer be trusted
 
 onmessage = async (ev) => {
@@ -486,18 +535,7 @@ onmessage = async (ev) => {
           result.reverseB = data.seams.map(s => s.reverse === undefined || truthy(s.reverse));
         }
         // Complete all shared state changes before yielding. A newer request may supersede this result.
-        if (roundSources && ["CONVERGED", "NOT_CONVERGED"].includes(res.basis?.flat)) {
-          const evidence = res.validation_body ? text(round.file("validation_body.json")) : null;
-          if (!res.validation_body || evidence) identity = flatIdentity(data, roundSources, evidence);
-          // The native master supplies the outlines. Named corners let the reader align
-          // two templates even when the first corner itself moved.
-          if (res.exports?.pass && res.preview_svg && data.pieces.every(p => p.edges?.length)) {
-            result.paperCorners = data.pieces.map(p => ({
-              id:p.id, vertices:p.edges.map(e => [e.from,p.vertices[e.from]]), first:p.edges[0].from,
-              unfolded:p.edges.find(e => e.id === p.cut?.on_fold)?.to
-            }));
-          }
-        }
+        identity = comparisonInputs(round, result, data, roundSources);
       } finally { round.free(); }
       // Digest availability only controls comparison. The ordinary checked exports remain usable.
       if (identity) result.flatIdentity = await identity.catch(() => null);
@@ -530,14 +568,7 @@ onmessage = async (ev) => {
       const trials = ["start", "end"].map(end => {
         try {
           const op = JSON.stringify({op:"true-seam", seam:msg.seam, end});
-          const edit = JSON.parse(ftx.alter_pattern(current.pattern, op));
-          const request = `{"body":${msg.bodyText},"pattern":${edit.pattern_json},"fit_spec":${current.fit}${msg.options}}`;
-          const trial = checkedRound(request, msg);
-          try {
-            const {validation, basis, exports, errors} = JSON.parse(trial.page());
-            if (errors?.length || !validation) throw Error(errors?.join("\n") || "No flat checks returned.");
-            return {end, why:edit.why, validation, basis, exports};
-          } finally { trial.free(); }
+          return {end, ...checkEdit(current, msg, editedPattern(current, op))};
         } catch (e) {
           if (e instanceof WebAssembly.RuntimeError) throw e;
           return {end, refusal:String(e.message || e)};
@@ -557,15 +588,16 @@ onmessage = async (ev) => {
       const targets = JSON.parse(ftx.alteration_targets(msg.source));
       return postMessage({ type: "alterSourceReady", request: msg.request, targets });
     }
-    if (msg.type === "alter") {
+    if (msg.type === "alter" || msg.type === "tryAlter") {
       if (!alterationRound || msg.round !== alterationRound.request) throw Error("The alteration source changed; run a current round first.");
-      if (typeof msg.operation !== "string") throw Error("The alteration must be an explicit operation JSON.");
       // The page can discard this reply. Only a replacement run retires the
       // checked garment and measurements, including after a refused operation.
       const current = alterationRound;
-      const result = JSON.parse(ftx.alter_pattern(current.pattern, msg.operation, msg.source));
-      if (typeof result.pattern_json !== "string" || typeof result.why !== "string" || !result.targets) {
-        throw Error("Incomplete alteration result; the source pattern was retained.");
+      const result = editedPattern(current, msg.operation, msg.source);
+      if (msg.type === "tryAlter") {
+        const {identity, ...trial} = checkEdit(current, msg, result);
+        const flatIdentity = await identity?.catch(() => null);
+        return postMessage({type:"alterTrial", request:msg.request, round:current.request, ...trial, flatIdentity});
       }
       return postMessage({ type: "altered", request: msg.request, round: current.request,
         pattern: result.pattern_json, fit: current.fit, why: result.why, targets: result.targets });

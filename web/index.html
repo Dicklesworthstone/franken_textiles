@@ -45,9 +45,10 @@ label { display: block; }
 #printMap text { font: 600 22px sans-serif; fill: #736f67; stroke: #f8f6eb; stroke-width: 6; paint-order: stroke; }
 #printMap text.active { fill: #0c4336; }
 #printMap g { pointer-events: none; }
-#paperCompare { margin: 1em 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
-#paperCompare .row > label { min-width: 0; }
-#paperCompare select { width: 100%; }
+.paperCompare { margin: 1em 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.paperCompare .row > label { min-width: 0; }
+.paperCompare select { width: 100%; }
+#alterTrial { overflow-wrap: anywhere; }
 #paperCompare button { margin-bottom: 8px; }
 #rollForm .row { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,125px),1fr)); }
 #rollForm label { min-width: 0; }
@@ -663,6 +664,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <div id="alterLabelPreviewBox" class="sheet hidden" style="margin-bottom:10px">
       <img id="alterLabelPreview" alt="Pattern pieces with vertex and edge IDs and failing seams highlighted in red">
     </div>
+    <p><label><input type="checkbox" id="keepChecked"> Keep the current cut open while trying changes</label>
+      <small>Choose this before editing to keep using the current downloads, pins and fold. Only Apply replaces the cut.</small></p>
     <p class="row"><label>Operation <select id="alterOperation">
       <option value="slash-spread">Slash and spread</option><option value="move">Move a vertex</option>
       <option value="move-control">Move a curve control</option>
@@ -704,8 +707,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <label>Destination drafted edge <select id="alterTargetEdge"></select></label>
       <small>Copies chord-relative curve character, retaining the destination endpoints. Source and destination edges may have different lengths.</small>
     </div>
-    <p><button id="alterApply" type="button" disabled>Apply alteration and check</button></p>
+    <p class="row"><button id="alterPreview" type="button" disabled>Preview alteration</button>
+      <button id="alterApply" type="button" disabled>Apply alteration and check</button></p>
     <p id="alterStatus" class="mut" aria-live="polite"></p>
+    <div id="alterTrial"></div>
     <p class="mut">An invalid operation keeps the working pattern unchanged. A changed pattern needs a fresh
       drape and material study; passing these checks does not establish physical fit.</p>
   </section>
@@ -2418,7 +2423,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     return pairs;
   }
-  function paperFigure({a,b,pins,changes}, name, sewing) {
+  function paperFigure({a,b,pins,changes}, name, sewing, trial = false) {
     const line = sewing ? 1 : 0;
     const draw = (t,reference) => {
       const [x,y] = t.pin(name);
@@ -2459,22 +2464,25 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const kind = sewing ? "Sewing line" : "Cut line and notches";
     const copy = b.foldMode === "half" ? " · on fold" : b.foldMode === "unfolded" ? " · unfolded" :
       b.mirror === "true" ? " · mirrored pair" : "";
+    const [before,after] = trial ? ["Checked","Trial"] : ["Reference","Current"];
     return `<figure class="paperFigure" style="break-inside:avoid;margin:10px 0;padding:12px;background:#faf7ef;color:#253d38;border:1px solid #c8c5b6;border-radius:8px">
       <figcaption><b>${esc(b.instance)}${copy} · ${kind}</b><br>Both pinned at <b>${esc(name)}</b> ·
         ${changes.length ? "Changed paths · " + changes.join(", ") : "Matching paths"}</figcaption>
-      <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Reference and current paper outlines at the same scale"
+      <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${before} and ${after.toLowerCase()} paper outlines at the same scale"
         style="display:block;width:100%;height:clamp(210px,42vh,380px);max-height:86mm"
         viewBox="${x-pad} ${y-pad} ${w+2*pad} ${h+2*pad}" fill="none" stroke-linejoin="round">
         ${now.svg}${old.svg}${mark}<circle cx="0" cy="0" r="${pad*.25}" fill="#152c45" stroke="white" stroke-width="${pad*.06}"/>
       </svg>
-      <p style="margin:0"><b style="color:#a23f18">– – Reference</b> &nbsp; <b style="color:#00645c">━━ Current</b><br>
-        Current minus reference · outline width ${size(0)} mm · height ${size(1)} mm${shift}<br>
+      <p style="margin:0"><b style="color:#a23f18">– – ${before}</b> &nbsp; <b style="color:#00645c">━━ ${after}</b><br>
+        ${after} minus ${before.toLowerCase()} · outline width ${size(0)} mm · height ${size(1)} mm${shift}<br>
         <span style="font-size:.9em">Both outlines use the same scale. Use the original PDF for cutting.</span></p></figure>`;
   }
-  function showPaper(a,b,out) {
+  function showPaper(a,b,out,trial = false) {
     const pairs = paperPairs(paperTemplates(a.paper),paperTemplates(b.paper));
     const panel = document.createElement("details");
-    panel.id = "paperCompare";
+    const key = trial ? "trialPaper" : "paper";
+    panel.id = key + "Compare";
+    panel.className = "paperCompare";
     out.insertBefore(panel,out.querySelector(".scroll"));
     if (!pairs) {
       panel.innerHTML = "<summary>Paper comparison unavailable</summary>Use matching fold settings and named corners, with passed exports for both cuts.";
@@ -2483,22 +2491,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const changed = pairs.filter(p => p.changes.length);
     panel.open = changed.length > 0;
     panel.innerHTML = `<summary>Compare paper patterns · outline or notch changes on ${changed.length} of ${pairs.length} templates</summary>
-      <div class="row"><label>Template<select id="paperPiece"></select></label>
-        <label>Align at<select id="paperPin"></select></label>
-        <label>Show<select id="paperLine"><option value="cut">Cut line and notches</option><option value="sew">Sewing line</option></select></label></div>
-      <div id="paperView"></div>
-      <label><input type="checkbox" id="paperInclude"> Include this view in the two-cut muslin worksheet</label>
-      <button type="button" id="paperPages">Show print pages for changed templates</button>
+      <div class="row"><label>Template<select id="${key}Piece"></select></label>
+        <label>Align at<select id="${key}Pin"></select></label>
+        <label>Show<select id="${key}Line"><option value="cut">Cut line and notches</option><option value="sew">Sewing line</option></select></label></div>
+      <div id="${key}View"></div>
+      ${trial ? "" : `<label><input type="checkbox" id="paperInclude"> Include this view in the two-cut muslin worksheet</label>
+      <button type="button" id="paperPages">Show print pages for changed templates</button>`}
       <small class="mut" style="display:block">The comparison ignores sheet position and allows 0.002 mm for rounding.
         Recheck grain, internal marks, labels and mating seams before reusing any paper.</small>`;
-    const piece = $("paperPiece"), pin = $("paperPin"), line = $("paperLine"), pages = $("paperPages");
+    const piece = $(key+"Piece"), pin = $(key+"Pin"), line = $(key+"Line"), view = $(key+"View");
     pairs.forEach(({b,changes},i) => piece.add(new Option(b.instance + (changes.length ? " · changed" : ""),i)));
     piece.selectedIndex = changed.length ? pairs.indexOf(changed[0]) : 0;
-    $("paperInclude").parentElement.hidden = $("muslinTools").hidden;
     const paint = () => {
-      if (a !== referenceFlat || b !== currentFlat) return;
-      worksheetFigure = paperFigure(pairs[piece.selectedIndex],pin.value,line.value === "sew");
-      $("paperView").innerHTML = worksheetFigure;
+      if (!panel.isConnected || (!trial && (a !== referenceFlat || b !== currentFlat))) return;
+      const figure = paperFigure(pairs[piece.selectedIndex],pin.value,line.value === "sew",trial);
+      if (!trial) worksheetFigure = figure;
+      view.innerHTML = figure;
     };
     piece.onchange = () => {
       const {a,b,pins,changes} = pairs[piece.selectedIndex];
@@ -2510,6 +2518,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     };
     pin.onchange = line.onchange = paint;
     piece.onchange();
+    if (trial) return;
+    $("paperInclude").parentElement.hidden = $("muslinTools").hidden;
+    const pages = $("paperPages");
     pages.hidden = !changed.length || !selectPrintPieces;
     pages.onclick = () => {
       if (a !== referenceFlat || b !== currentFlat || !selectPrintPieces?.(changed.map(p => p.b.piece))) {
@@ -3060,7 +3071,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (key.startsWith("Waist gap · ") || key.startsWith("Hem height · ")) return mm.toFixed(1);
     return delta ? Number(mm.toFixed(3)) : mm;
   }
-  function compareCuts(a, b, out, heading, note) {
+  function compareCuts(a, b, out, heading, note, trial = false) {
     const changed = changedBasis(a, b);
     if (changed.length) {
       out.textContent = "Cuts cannot be compared. Restore the same " + changed.join(", ") + " or forget the reference.";
@@ -3085,7 +3096,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     const verdict = (key, value) => (key === "Drape gates" && value !== "none") || /^(NOT_READY|NOT_CONVERGED|FAIL|BLOCKED)/.test(value)
       ? `<strong class="FAIL">${esc(value)}</strong>` : esc(value ?? "—");
-    const table = '<div class="scroll"><table class="cut-diff"><tr><th>Check</th><th>Reference</th><th>Current</th><th>Change (mm)</th></tr>';
+    const table = `<div class="scroll"><table class="cut-diff"><tr><th>Check</th><th>${trial ? "Checked" : "Reference"}</th><th>${trial ? "Trial" : "Current"}</th><th>Change (mm)</th></tr>`;
     out.innerHTML = `<h3>${esc(heading)}</h3><p>${esc(note)}</p>`
       + table + Object.keys({...a.checks,...b.checks}).map(k => `<tr><th scope="row">${esc(k)}</th><td>${verdict(k,a.checks[k])}</td><td>${verdict(k,b.checks[k])}</td><td></td></tr>`).join("")
       + changes.join("") + "</table></div>"
@@ -3296,6 +3307,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("alterLabelPreviewDownload").classList.add("hidden");
   }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
+    $("alterTrial").replaceChildren();
     cancelSavedRead();
     resetRemnantSearch();
     clearRoll();
@@ -3373,6 +3385,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const op = $("alterOperation").value || "slash-spread";
     const missingControl = op === "move-control" && !$("alterControl").value;
     $("alterApply").disabled = !ready || dead || !alterationBase || alterationBusy || (op === "transfer-curve" && alterationSourceBusy) || missingControl;
+    $("alterPreview").disabled = $("alterApply").disabled || !alterationBase?.inputs;
+    $("keepChecked").disabled = !trialInputs || alterationBusy;
     $("alterLabelPreviewBtn").disabled = !ready || dead || !alterationBase || alterationBusy || flatPreviewBusy;
     $("alterOperation").value = op;
     $("alterPieceBox").classList.toggle("hidden", op === "true-seam");
@@ -3385,17 +3399,71 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!sources || typeof sources.pattern !== "string" || typeof sources.fit !== "string" || !sources.targets) {
       alterationBase = null; alterationControls(); return;
     }
-    alterationBase = {...sources, request};
+    // Keep a private baseline for comparisons even when a direct edit has
+    // withdrawn public downloads. Replacing any source drops the whole baseline.
+    alterationBase = {...sources, request, inputs:trialInputs, before:currentFlat};
     alterationOptions("alterPiece", sources.targets.pieces.map(p => [p.id,p.id]));
     const seams = sources.targets.seams.map(s => [s.id,`${s.id}: ${s.a} ↔ ${s.b}`]);
     alterationOptions("alterSeam", seams); alterationOptions("alterCapSeams", seams);
     alterationPieceOptions(); alterationSourceOptions(); alterationControls();
     $("alterStatus").textContent = "Operations use this checked pattern; all existing source metadata is retained.";
   }
+  function clearTrial() {
+    alterationRequest = ++nextRequest;
+    $("alterTrial").replaceChildren();
+    if (alterationBusy) {
+      alterationBusy = false;
+      $("go").disabled = !ready || dead;
+    }
+  }
   function alterationEdited() {
     if (!alterationBase) return;
+    if ($("keepChecked").checked && trialInputs) {
+      clearTrial();
+      $("alterStatus").textContent = "The current cut is unchanged. Preview to check these settings.";
+      return;
+    }
     invalidateRound(true, true);
     $("alterStatus").textContent = "Pending alteration: prior checks, exports and drape withdrawn. Apply it, or Draft and check to keep the working pattern.";
+  }
+  $("keepChecked").addEventListener("change", () => {
+    clearTrial();
+    $("alterStatus").textContent = $("keepChecked").checked
+      ? "Downloads, pins and folds will stay on the checked cut until you apply a change."
+      : "Editing a field will withdraw the previous results.";
+  });
+  function showAlterTrial(msg) {
+    const {basis, exports, validation} = msg.res;
+    const before = alterationBase.before, after = flatSnapshot(msg), out = $("alterTrial");
+    $("alterStatus").textContent = "Preview only. " + msg.why + " The working pattern is unchanged.";
+    if (before && after) {
+      compareCuts(before, after, out, "Alteration preview",
+        "Changes are trial minus checked in mm. Check the seam intervals even when the total passes. No drape has been run for this trial.", true);
+      if (!changedBasis(before,after).length) {
+        showPaper(before,after,out,true);
+        const describe = r => r ? `${r.seam} ${r.end} · ${r.angle_sum_deg}° ${r.status}` : "—";
+        for (const [i, corner] of (after.truing || []).entries()) {
+          const old = describe(before.truing?.[i]), now = describe(corner);
+          if (old === now && corner.status === "PASS") continue;
+          const p = document.createElement("p");
+          p.textContent = "Corner · " + old + " → " + now;
+          if (corner.status !== "PASS") p.className = "FAIL";
+          out.append(p);
+        }
+      }
+    } else {
+      out.textContent = "Dimension comparison unavailable. Check both cuts at scale on localhost or HTTPS.";
+    }
+    const summary = document.createElement("p");
+    summary.textContent = "Trial · flat " + basis.flat + " · measurements " + basis.measurements +
+      " · exports " + (exports?.checks ?? "not run") + (msg.res.garmentcodeReview ? " · import review required" : "");
+    if (basis.flat !== "CONVERGED" || !exports?.pass) summary.className = "FAIL";
+    out.prepend(summary);
+    for (const issue of [...(validation.errors || []), ...(exports?.failures || []), ...(exports?.skipped || [])]) {
+      const p = document.createElement("p");
+      p.textContent = issue;
+      summary.after(p);
+    }
   }
   // Only a fresh, local fold of the active draft can offer an endpoint.
   // Never treat the comparison iframe or an imported reference as an editing source.
@@ -3411,6 +3479,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const panel = draft.targets.instances.find(i => i.id === instance);
       if (!target?.vertices.includes(vertex) || !target.edges.includes(edge) ||
           panel?.piece !== piece || !panel.edges.includes(id)) return false;
+      clearTrial();
       $("alterOperation").value = "move";
       $("alterPiece").value = piece;
       alterationPieceOptions();
@@ -3561,18 +3630,27 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("alterStatus").textContent = "Rendering labelled vertex and edge map…";
     worker.postMessage({ type: "flatPreview", request, round: alterationBase.request, labels: true });
   });
-  $("alterApply").addEventListener("click", () => {
+  function requestAlteration(preview) {
     if (!alterationBase || alterationBusy || (alterationSourceBusy && $("alterOperation").value === "transfer-curve") || dead || !ready) return;
-    alterationEdited();
+    if (preview) clearTrial();
+    else alterationEdited();
     try {
       const operation = alterationOperation();
       if (flatPreviewBusy) { flatPreviewRequest = ++nextRequest; flatPreviewBusy = false; }
       alterationBusy = true; alterationControls(); $("go").disabled = true;
-      $("errorBox").classList.add("hidden"); $("alterStatus").textContent = "Checking the alteration…";
-      worker.postMessage({type:"alter",request:alterationRequest,round:alterationBase.request,operation:JSON.stringify(operation),
+      $("errorBox").classList.add("hidden");
+      $("alterStatus").textContent = preview ? "Checking trial dimensions, seams and exports…" : "Checking the alteration…";
+      worker.postMessage({type:preview ? "tryAlter" : "alter",request:alterationRequest,round:alterationBase.request,operation:JSON.stringify(operation),
+        ...(preview ? alterationBase.inputs : {}),
         ...(operation.op === "transfer-curve" ? {source:alterationSource ?? alterationBase.pattern} : {})});
-    } catch (e) { alterationBusy = false; alterationControls(); showError(e.message); }
-  });
+    } catch (e) {
+      alterationBusy = false; alterationControls(); $("go").disabled = dead || !ready;
+      $("alterStatus").textContent = e.message;
+      if (!preview) showError(e.message);
+    }
+  }
+  $("alterApply").addEventListener("click", () => requestAlteration(false));
+  $("alterPreview").addEventListener("click", () => requestAlteration(true));
   $("undoAlter").addEventListener("click", () => {
     if (!previousAlteration || dead) return;
     editedPattern = previousAlteration.pattern; previousAlteration = null;
@@ -3666,6 +3744,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   worker.onmessage = (ev) => {
     const msg = ev.data;
     if (dead) return;
+    if (msg.type === "alterTrial" || (msg.type === "error" && msg.op === "tryAlter" && !msg.fatal)) {
+      if (!alterationBase || msg.request !== alterationRequest) return;
+      alterationBusy = false; alterationControls(); $("go").disabled = !ready;
+      if (msg.type === "error") $("alterStatus").textContent = "Preview refused. " + msg.message + " The working pattern is unchanged.";
+      else if (msg.round === alterationBase.request) showAlterTrial(msg);
+      return;
+    }
     if (msg.type === "seamTrials" || (msg.type === "error" && msg.op === "trySeam" && !msg.fatal)) {
       if (pendingTrial?.request === msg.request) {
         pendingTrial.finish(msg);

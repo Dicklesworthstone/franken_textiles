@@ -74,7 +74,15 @@ async function directAlterations(browser, origin) {
     const Original = Worker;
     window.Worker = class extends Original {
       constructor(...args) {super(...args);this.addEventListener("message", e => {
-        if (e.data.type === "result") window.__lastAlterationSource = e.data.alterationSources?.pattern;
+        if (e.data.type === "result" || e.data.type === "alterTrial") {
+          const {basis,validation,exports}=e.data.res;
+          if(e.data.type==="result") {
+            window.__lastAlterationSource = e.data.alterationSources?.pattern;
+            window.__checkedCut={basis,validation,exports};
+          } else if(window.__holdPreview) {
+            e.stopImmediatePropagation();window.__holdPreview=false;window.__heldPreview={worker:this,data:e.data};
+          } else window.__previewCut={basis,validation,exports};
+        }
         if (e.data.type === "fields") window.__lastFields = e.data;
         if (window.__holdRound && e.data.type === "roundInputs") {
           e.stopImmediatePropagation();window.__heldRound={worker:this,data:e.data};
@@ -457,6 +465,36 @@ async function directAlterations(browser, origin) {
       await drafted.check("#paperInclude");
     };
     await pinSleeve();
+    // A trial has its own paper controls. Keep the selected comparison, its
+    // printable view, pin list and downloads on the checked cut.
+    const keptFigure=await drafted.innerHTML("#paperView");
+    await drafted.check("#keepChecked");
+    await drafted.selectOption("#alterOperation","move");
+    await drafted.selectOption("#alterPiece","front");
+    await drafted.selectOption("#alterVertex","side_hem");
+    await drafted.fill("#alterDy","-12");
+    await drafted.locator("#walkDetails").evaluate(e=>e.open=true);
+    await armWalk.locator("summary").click();
+    await armWalk.locator(".quarters").click();
+    const keptPins=await pinTitles(armWalk);
+    await drafted.click("#alterPreview");
+    await drafted.locator("#trialPaperView svg").waitFor();
+    assert.equal(await drafted.inputValue("#trialPaperPiece"),String(await drafted.locator("#trialPaperPiece option").evaluateAll(opts=>opts.findIndex(o=>o.textContent==="front.R · changed"))));
+    await drafted.selectOption("#trialPaperLine","sew");
+    await drafted.selectOption("#trialPaperPin","side_hem");
+    assert.match(await drafted.innerText("#trialPaperView"),/Sewing line[\s\S]*Trial minus checked/);
+    assert.ok(await drafted.$eval("#alterTrial",el=>el.scrollWidth<=el.clientWidth+1));
+    assert.match(await drafted.innerText("#alterTrial"),/NOT_CONVERGED/);
+    assert.equal(await drafted.innerHTML("#paperView"),keptFigure);
+    assert.ok(await drafted.isChecked("#paperInclude"));
+    assert.deepEqual(await pinTitles(armWalk),keptPins);
+    assert.ok(longZip.equals(await savedZip(drafted)));
+    for (let n=3;n>0;n--) await armWalk.getByRole("button",{name:"Remove pin "+n}).click();
+    await armWalk.locator("summary").click();
+    await drafted.fill("#alterDy","-8");
+    assert.equal(await drafted.locator("#alterTrial tr").count(),0);
+    await drafted.uncheck("#keepChecked");
+    console.log("PASS trial paper, pin and measurement changes stay separate from kept cut, worksheet and ZIP");
     await drafted.click("#paperPages");
     for (const stock of ["LETTER","A4"]) {
       await printTiles(stock,false);
@@ -1004,10 +1042,18 @@ async function directAlterations(browser, origin) {
       for (const [id,value] of Object.entries(choices)) await page.selectOption("#"+id,value);
       for (const [id,value] of Object.entries(values)) await page.fill("#"+id,value);
       assert.equal(await page.isVisible("#results"),false,"Editing withdraws prior round outputs");
+      await page.click("#alterPreview");
+      await page.locator("#alterTrial tr").first().waitFor();
+      assert.equal(await page.isVisible("#results"),false);
+      assert.equal(await page.locator("#resFiles a").count(),0);
+      assert.ok(Buffer.from(await page.evaluate(()=>window.__lastAlterationSource)).equals(originalPattern));
+      const trial=await page.evaluate(()=>window.__previewCut);
       const nativePath = path.join(work,op+".json");
       execFileSync(ftx,["alter",op,path.join(work,"source.json"),...args,"--out",nativePath,"--json"]);
       const native = fs.readFileSync(nativePath);
       await page.click("#alterApply");await settled(page);
+      assert.deepEqual(await page.evaluate(()=>window.__checkedCut),trial,op+": preview agrees with the applied round");
+      assert.equal(await page.locator("#alterTrial tr").count(),0);
       assert.ok((await bytes(page,"#alterDownload")).equals(native),op+": exact native altered pattern");
       assert.match(native.toString(),/18446744073709551615/);assert.match(native.toString(),/"signed_probe": -0\.0/);
       assert.match(native.toString(),/"float_probe": 1\.0/);
@@ -1017,8 +1063,15 @@ async function directAlterations(browser, origin) {
     await page.bringToFront();
     await page.locator("#alterSection").screenshot({path:path.join(work,"alteration-controls.png")});
     const originalDownload = await bytes(page,"#alterDownload");
+    const retainedZip=await savedZip(page);
+    await page.check("#keepChecked");
     await page.selectOption("#alterOperation","cap-ease");await page.selectOption("#alterPiece","sleeve");
     await page.selectOption("#alterCapSeams",["armhole_f_R","armhole_b_R"]);await page.fill("#alterRatio","1000000");
+    await page.click("#alterPreview");
+    await page.locator("#alterStatus").filter({hasText:"Preview refused"}).waitFor();
+    assert.ok(retainedZip.equals(await savedZip(page)));
+    assert.ok((await bytes(page,"#alterDownload")).equals(originalDownload));
+    await page.uncheck("#keepChecked");
     await page.click("#alterApply");await page.waitForFunction(() => !document.getElementById("errorBox").classList.contains("hidden"));
     assert.match(await page.textContent("#alterStatus"),/working pattern is unchanged/);
     assert.ok((await bytes(page,"#alterDownload")).equals(originalDownload));
@@ -1026,6 +1079,10 @@ async function directAlterations(browser, origin) {
     await page.click("#go");await settled(page);
     await page.selectOption("#alterOperation","move");await page.selectOption("#alterPiece","front");await page.selectOption("#alterVertex","side_hem");
     await page.fill("#alterDx","0");await page.fill("#alterDy","-1");
+    await page.evaluate(()=>{window.__holdPreview=true;});await page.click("#alterPreview");
+    await page.waitForFunction(()=>!!window.__heldPreview);await page.fill("#alterDy","-2");
+    await page.evaluate(()=>{const h=window.__heldPreview;window.__heldPreview=null;h.worker.dispatchEvent(new MessageEvent("message",{data:h.data}));});
+    assert.equal(await page.locator("#alterTrial tr").count(),0);
     await page.evaluate(() => {window.__holdAlter=true;});await page.click("#alterApply");
     await page.waitForFunction(() => !!window.__heldAlter);await page.fill("#alterDy","-3");
     await page.evaluate(() => {const h=window.__heldAlter;window.__heldAlter=null;h.worker.dispatchEvent(new MessageEvent("message",{data:h.data}));});
