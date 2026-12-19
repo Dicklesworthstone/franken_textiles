@@ -842,6 +842,17 @@ pub fn restart_from_cache(
     cache: &crate::point_cache::PointCache<'_>,
     mesh_map: &Value,
 ) -> Result<Scene, Refusal> {
+    let (scene, rounds) = cache_start(pattern, body, opts, cache, mesh_map)?;
+    restore_cache_points(scene, rounds, &cache.frame(cache.frames() - 1)?)
+}
+
+fn cache_start(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    cache: &crate::point_cache::PointCache<'_>,
+    mesh_map: &Value,
+) -> Result<(Scene, [usize; 2]), Refusal> {
     let invalid = |message: &str| Refusal::new(RefusalCode::InvalidDocument, message);
     let frames = &mesh_map["frames"];
     let count = ["fold", "zip", "sew", "drape"]
@@ -850,7 +861,7 @@ pub fn restart_from_cache(
     if count != Some(cache.frames() as u64) || frames["drape"].as_u64() == Some(0) {
         return Err(invalid("expected a PC2 with a matching final drape phase"));
     }
-    let (mut scene, rounds) = restart_scene(pattern, body, opts)?;
+    let (scene, rounds) = restart_scene(pattern, body, opts)?;
     let expected = crate::animation::pattern_mesh_map(&scene.mesh);
     if cache.points() != scene.weld.len()
         || expected
@@ -863,9 +874,16 @@ pub fn restart_from_cache(
             "PC2 or mesh map disagrees with the rebuilt garment",
         ));
     }
-    let points = cache.frame(cache.frames() - 1)?;
+    Ok((scene, rounds))
+}
+
+fn restore_cache_points(
+    mut scene: Scene,
+    rounds: [usize; 2],
+    points: &[Vec3],
+) -> Result<Scene, Refusal> {
     let mut state = DrapeState::checkpoint(&mut scene);
-    for (&w, &point) in scene.weld.iter().zip(&points) {
+    for (&w, &point) in scene.weld.iter().zip(points) {
         state.x[w] = point;
     }
     // Every copy of a welded vertex must agree exactly. Averaging could hide
@@ -873,10 +891,13 @@ pub fn restart_from_cache(
     if scene
         .weld
         .iter()
-        .zip(&points)
+        .zip(points)
         .any(|(&w, &p)| state.x[w] != p)
     {
-        return Err(invalid("PC2 final frame separates a welded seam"));
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "PC2 final frame separates a welded seam",
+        ));
     }
     state.v.fill(Vec3::ZERO);
     state.a = None;
@@ -904,19 +925,23 @@ pub fn restart_refined_from_cache(
     vertex: usize,
     levels: usize,
 ) -> Result<(Scene, Scene, crate::garment::FanRefinement), Refusal> {
-    let original = restart_from_cache(pattern, body, opts, cache, mesh_map)?;
+    // Self-contact binds crease offsets once at the original pre-sewing placement.
+    // Rebinding at the gravity frame can change even distant, unrefined contacts.
+    let (initial, rounds) = cache_start(pattern, body, opts, cache, mesh_map)?;
+    let placement = initial.positions();
+    let original = restore_cache_points(initial, rounds, &cache.frame(cache.frames() - 1)?)?;
     let mut mesh = original.mesh.clone();
     let patch = mesh.refine_fan(vertex, levels)?;
     let start = crate::start::StartState {
         wrapped: patch.transfer(&original.start.wrapped)?,
         presewn: patch.transfer(&original.start.presewn)?,
         groups: crate::start::sewing_groups(mesh.verts2d.len(), &mesh.pairs),
-        relaxed: patch.transfer(&original.positions())?,
+        relaxed: patch.transfer(&placement)?,
         relax_iterations: 0,
         block_p95: Vec::new(),
         gather_weights: crate::start::gather_weights(&mesh),
     };
-    let (mut fine, rounds) = restart_with_mesh(pattern, body, opts, Some((mesh, start)))?;
+    let (fine, rounds) = restart_with_mesh(pattern, body, opts, Some((mesh, start)))?;
     let mass = |s: &Scene| s.solver.model.mass.iter().sum::<f64>();
     if fine.positions() != fine.start.relaxed
         || fine.target_thickness != original.target_thickness
@@ -927,13 +952,12 @@ pub fn restart_refined_from_cache(
             "local refinement changed the recorded positions, offset or total mass",
         ));
     }
-    let mut state = DrapeState::checkpoint(&mut fine);
-    state.gravity = original.solver.gravity;
-    state.friction_rounds = original.solver.friction_rounds;
-    if let Some(contact) = &mut state.contact {
-        contact.thickness = fine.target_thickness;
-    }
-    Ok((original, admit_state(fine, rounds, &state)?, patch))
+    let standing = patch.transfer(&original.positions())?;
+    Ok((
+        original,
+        restore_cache_points(fine, rounds, &standing)?,
+        patch,
+    ))
 }
 
 fn restart_scene(
@@ -3220,6 +3244,12 @@ mod self_contact_tests {
             let (coarse, fine, patch) =
                 restart_refined_from_cache(&pat, &body, &opts, &cache, &map, centre, 2).unwrap();
             assert_eq!(coarse.mesh.faces, mesh.faces);
+            let (initial, _) = restart_scene(&pat, &body, &opts).unwrap();
+            assert_eq!(
+                fine.start.relaxed,
+                patch.transfer(&initial.positions()).unwrap()
+            );
+            assert_ne!(fine.start.relaxed, fine.positions());
             assert_eq!(
                 patch.transfer(&coarse.positions()).unwrap(),
                 fine.positions()

@@ -534,7 +534,10 @@ and seam samples stay fixed. Boundary, welded and crease vertices refuse.
 The fine model uses the same flat panels and material assignment. The new rest
 points (mm), standing positions (m) and any coarse checkpoint positions and
 velocities (m/s) interpolate along the original edges. The solver rebuilds the
-element masses, hinges and contact geometry. A transfer starts a new quiet
+element masses, hinges and contact geometry. It binds crease offsets at the
+original pre-sewing placement before restoring and checking the standing frame.
+Rebinding at the settled frame could change clearances outside the patch.
+A transfer starts a new quiet
 count. It preserves the initial piecewise linear surface, but changes lumped
 inertia and can change local bending forces. It does not reproduce a garment
 sewn on the finer mesh from the beginning.

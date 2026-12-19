@@ -193,7 +193,11 @@ impl Contact {
             if d2.sqrt() <= p.thickness {
                 return Err(Refusal::new(
                     RefusalCode::IntersectingStart,
-                    "swept contact starts at a non-positive gap",
+                    format!(
+                        "swept contact starts at a non-positive gap for {pair:?}: distance {} m, required offset {} m",
+                        d2.sqrt(),
+                        p.thickness
+                    ),
                 ));
             }
             let fraction = accd_chord(pair, st.pts, dp, p.thickness, result.fraction);
