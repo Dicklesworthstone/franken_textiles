@@ -193,6 +193,68 @@ class MatchedHfmTests(unittest.TestCase):
             self.assertEqual(m["thermal_response"]["conductivity"]["evidence"], expected)
             self.assertEqual(m["properties"]["thickness"]["evidence"], expected)
 
+    def test_raw_stack_measurements_reach_both_thermal_paths(self):
+        g = load_json(self.geometry)
+        for key in ("pressure_pa", "mass_kg", "area_m2"):
+            g.pop(key)
+        g.update(gross_mass_g=106.7, tare_mass_g=100.7, footprint_length_mm=250,
+                 footprint_width_mm=160, normal_force_n=10, loaded_area_m2=0.02)
+        paired, receipt = self.with_geometry(json.dumps(g).encode())
+        self.assertAlmostEqual(paired["thermal_response"]["specific_heat"]["points"][1]["mean"], 1200)
+        self.run["matched_geometry"] = self.run.pop("matched_capacity")["geometry"]
+        g.pop("capacity_sha256")
+        raw = json.dumps(g).encode()
+        self.run["matched_geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
+        single, unpaired = convert(self.run, self.k, geometry_raw=raw)
+        self.assertNotIn("specific_heat", single["thermal_response"])
+        for m, match in [(paired, receipt["matched_capacity"]), (single, unpaired["matched_geometry"])]:
+            self.assertEqual(match["mass_kg"], 0.006)
+            self.assertEqual(match["area_m2"], 0.04)
+            self.assertEqual(match["areal_density_kg_m2"], 0.15)
+            self.assertEqual(match["pressure_pa"], 500)
+            self.assertNotIn("mass_kg", match["geometry"])
+            self.assertNotIn("area_m2", match["geometry"])
+            observations = [*m["properties"].values(), m["thermal_response"]["conductivity"]]
+            if "specific_heat" in m["thermal_response"]:
+                observations.append(m["thermal_response"]["specific_heat"])
+            for prop in observations:
+                c = prop["conditions"]
+                for key in ("gross_mass_g", "tare_mass_g", "footprint_length_mm", "footprint_width_mm"):
+                    self.assertEqual(float(c[key]), g[key])
+                    self.assertEqual(match["geometry"][key], g[key])
+                self.assertEqual(float(c["mass_kg"]), 0.006)
+                self.assertEqual(float(c["area_m2"]), 0.04)
+                self.assertEqual(float(c["loaded_area_m2"]), 0.02)
+
+    def test_balance_and_rectangular_footprint_are_independent(self):
+        g = load_json(self.geometry)
+        g.pop("mass_kg")
+        for gross, tare, mass in [(6, 0, 0.006), (100.01, 100, 0.00001)]:
+            raw = json.dumps({**g, "gross_mass_g": gross, "tare_mass_g": tare}).encode()
+            with localcontext() as ctx:
+                ctx.prec = 3
+                _, receipt = self.with_geometry(raw)
+            self.assertEqual(receipt["matched_capacity"]["mass_kg"], mass)
+        g.pop("area_m2")
+        g.update(mass_kg=0.006, footprint_length_mm=312.5, footprint_width_mm=128)
+        _, receipt = self.with_geometry(json.dumps(g).encode())
+        self.assertEqual(receipt["matched_capacity"]["area_m2"], 0.04)
+
+    def test_refuse_ambiguous_or_incomplete_raw_stack_measurements(self):
+        g = load_json(self.geometry)
+        g.pop("mass_kg")
+        g.pop("area_m2")
+        g.update(gross_mass_g=16, tare_mass_g=10, footprint_length_mm=200, footprint_width_mm=200)
+        for field in ("gross_mass_g", "tare_mass_g", "footprint_length_mm", "footprint_width_mm"):
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                self.with_geometry(json.dumps({k: v for k, v in g.items() if k != field}).encode())
+        for key, value in [("mass_kg", 0.006), ("area_m2", 0.04), ("areal_density_kg_m2", 0.15),
+                           ("gross_mass_g", 10), ("gross_mass_g", 9), ("tare_mass_g", -1),
+                           ("tare_mass_g", False), ("gross_mass_g", "16"), ("footprint_length_mm", 0),
+                           ("footprint_width_mm", -1), ("footprint_width_mm", 1e308)]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.with_geometry(json.dumps({**g, key: value}).encode())
+
     def test_mean_pressure_uses_loaded_area_and_preserves_original_observations(self):
         g = load_json(self.geometry)
         g.pop("pressure_pa")

@@ -282,7 +282,13 @@ def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: 
     if not isinstance(geometry, dict):
         fail("matched geometry must be a JSON object")
     direct = "areal_density_kg_m2" in geometry
-    mass_fields = ("areal_density_kg_m2",) if direct else ("mass_kg", "area_m2")
+    balance = ("gross_mass_g", "tare_mass_g")
+    rectangle = ("footprint_length_mm", "footprint_width_mm")
+    if direct:
+        mass_fields = ("areal_density_kg_m2",)
+    else:
+        mass_fields = ("mass_kg",) if "mass_kg" in geometry else balance
+        mass_fields += ("area_m2",) if "area_m2" in geometry else rectangle
     # The weighing footprint and the plate's loaded contact area are independent observations.
     load_fields = ("normal_force_n", "loaded_area_m2")
     if "pressure_pa" in geometry:
@@ -314,28 +320,46 @@ def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: 
     # Compare the printed gauges before converting JSON numbers to binary64.
     if geometry["thickness_mm"] != run.thickness_mm:
         fail("geometry does not match the instrument thickness")
+    # Subtract the printed balance readings before rounding to binary64. Keep
+    # the original observations separate from the SI conversions in the receipt.
+    readings = {}
     for key in (*pressure_fields, "thickness_mm", *mass_fields):
         value = geometry[key]
+        if key in balance or key in rectangle:
+            readings[key] = decimal(str(value), key)
+            if key == "tare_mass_g" and readings[key] < 0:
+                fail("tare_mass_g must be nonnegative")
         if isinstance(value, Decimal):
             value = float(value)
-        geometry[key] = finite(value, key, positive=True)
+        geometry[key] = finite(value, key, positive=key != "tare_mass_g")
     evidence = geometry["evidence"]
     if evidence not in ("estimate", "measured"):
         fail("use measured for matched observations or estimate for a synthetic example")
 
     # All quantities describe the complete plate stack. No single-ply or free-loft inference.
+    converted = {}
     if direct:
         areal = geometry["areal_density_kg_m2"]
         method = "Source-reported conditioned mass per area of the complete stack"
     else:
-        areal = finite(geometry["mass_kg"] / geometry["area_m2"], "areal density", positive=True)
         method = "Conditioned specimen mass divided by actual footprint area of the complete stack"
+        if "gross_mass_g" in readings:
+            net = Fraction(readings["gross_mass_g"]) - Fraction(readings["tare_mass_g"] or 0)
+            converted["mass_kg"] = finite(float(net / 1000), "net mass", positive=True)
+            method += ". Net kg from (gross_mass_g - tare_mass_g) / 1000"
+        if "footprint_length_mm" in readings:
+            area = Fraction(readings["footprint_length_mm"]) * Fraction(readings["footprint_width_mm"])
+            converted["area_m2"] = finite(float(area / 1_000_000), "footprint area", positive=True)
+            method += ". Rectangular m² from footprint_length_mm × footprint_width_mm / 1000000"
+        stack = {**geometry, **converted}
+        areal = finite(stack["mass_kg"] / stack["area_m2"], "areal density", positive=True)
     thickness_m = finite(float(run.thickness_mm) * 0.001, "plate thickness in metres", positive=True)
     density = finite(areal / thickness_m, "bulk density", positive=True)
     common = {key: str(geometry[key]) for key in ("specimen", "conditioning", "lot", "replicate",
               "ply_count", *pressure_fields, "direction", *mass_fields, "thickness_mm")}
+    common.update({key: str(value) for key, value in {**readings, **converted}.items()})
     matched = {"geometry": geometry, "geometry_sha256": geometry_hash,
-               "areal_density_kg_m2": areal, "bulk_density_kg_m3": density}
+               "areal_density_kg_m2": areal, "bulk_density_kg_m3": density, **converted}
     gauge = "Full HFM specimen under plate pressure, not unloaded clearance"
     if "pressure_pa" not in geometry:
         pressure = finite(geometry["normal_force_n"] / geometry["loaded_area_m2"],

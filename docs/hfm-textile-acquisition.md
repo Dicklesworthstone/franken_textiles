@@ -65,8 +65,8 @@ Follow the [geometry example](../tests/fixtures/materials/hfm/synthetic-geometry
 and the [matching rules](#matching-and-units) below. The independent geometry
 file names only the conductivity export in `conductivity_sha256`. Omit
 `capacity_sha256`. Identify the complete stack, conditioning, lot, replicate,
-pressure, ply count, direction and exact printed thickness. Include either
-`mass_kg` and `area_m2` together or a source-reported `areal_density_kg_m2`.
+pressure, ply count, direction and exact printed thickness. Include the full
+stack's mass and footprint or a source-reported `areal_density_kg_m2`.
 The geometry file needs its own source, retention note and evidence level.
 
 For example, 6 g over 0.04 m² yields 0.15 kg/m² for the full stack. At a plate
@@ -137,9 +137,34 @@ solver and carry no physical qualification.
   receipt, and shows the basis in the material inspector. A force alone
   cannot establish pressure. A single plate state cannot establish a
   compression or unloading curve.
-* Provide the conditioned full-stack `mass_kg` and actual footprint `area_m2`,
-  or replace both with a directly measured `areal_density_kg_m2`. The importer
-  refuses mixed inputs. A nominal catalog weight cannot stand in for this specimen.
+* Provide the conditioned full-stack mass and the actual footprint used for
+  weighing. Choose one option per row in the table below. A direct measurement
+  of `areal_density_kg_m2` replaces **both** rows. The importer refuses duplicate
+  or partial inputs. A nominal catalog weight cannot stand in for this specimen.
+
+  | Quantity | SI observation | Raw observations |
+  |---|---|---|
+  | Net mass | `mass_kg` | `gross_mass_g` and `tare_mass_g` |
+  | Weighed footprint | `area_m2` | `footprint_length_mm` and `footprint_width_mm` for a rectangle |
+
+  For example, in the [synthetic geometry](../tests/fixtures/materials/hfm/synthetic-geometry.json)
+  replace `mass_kg` and `area_m2` with the following four fields and update the
+  geometry hash in the manifest.
+
+  ```json
+  "gross_mass_g": 106.7,
+  "tare_mass_g": 100.7,
+  "footprint_length_mm": 250,
+  "footprint_width_mm": 160
+  ```
+
+  Weigh the container and specimen together for the gross reading. Use the
+  empty container for the tare, or explicitly enter zero for a zeroed balance.
+  Gross must exceed tare. The importer subtracts the readings before converting
+  grams to kilograms. Both lengths must be positive. For an irregular specimen
+  supply its measured area directly. The receipt keeps the original observations
+  in `geometry` and the converted 0.006 kg and 0.04 m² alongside it. The loaded
+  contact area for pressure and the metered area for power remain separate.
 * Set geometry evidence to `estimate` for synthetic data. Use `measured` only
   for a documented set of matched measurements. Specific heat remains a derived
   estimate either way. The importer divides the full-stack areal density by
