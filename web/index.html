@@ -539,6 +539,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         at either clearance. Check the sewn garment on the wearer to assess fit.</p>
       <p id="pairHint" hidden>Fold each cut once, in either order, with the same local body and settings.
         The reference stays separate from your editable cut. Save both sets of files before changing inputs.</p>
+      <p><label>Load custom fold settings <input id="foldSettingsFile" type="file" accept=".json,application/json"></label><br>
+        <span class="mut">Choose a saved fold-settings.json to restore the controls for either cut. Loading settings clears the current drape. Save your downloads first.</span>
+        <span id="foldSettingsStatus" role="status"></span></p>
       <p class="row"><label><input type="checkbox" id="selfContact" checked> 2 mm cloth clearance</label>
         <label><input type="checkbox" id="twoStart"> compare a second sewing path</label>
         <button id="foldReference" type="button" hidden disabled>Fold reference cut</button>
@@ -745,6 +748,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let foldable = false, bodyLoaded = false, nedoWeightsLoaded = false, folding = false, dead = false;
   let nedoWeightsRequest = 0, nedoWeightsSource = null, materialNedoWeights = false;
   let bodyCheckable = false, bodyChecking = false, bodyCheckRequest = 0, bodyCheckUrls = [];
+  let settingsRead = 0;
   let bodyFitText = null, bodyFitReady = true, bodyFitRead = 0;
   let automaticRound = false;
   let bodyFitToken = patternQuery.get("bodyFitImport"), bodyImportRead = 0, requestBodyImport = null;
@@ -1728,6 +1732,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function finished() { document.body.dataset.runs = String((+document.body.dataset.runs || 0) + 1); }
   function foldButton() {
     $("bodyFile").disabled = !ready || dead;
+    $("foldSettingsFile").disabled = !ready || dead || folding || readingSection || bodyChecking;
     $("draftFromBody").disabled = !ready || dead;
     for (const id of ["timeMaxHalvings", "timeMaxTrials"]) $(id).disabled = !$("splitTimeSteps").checked;
     for (const id of ["drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol"]) $(id).disabled = !$("customDrapeSchedule").checked;
@@ -2352,6 +2357,61 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("drapeRepulsionPeriod").value = String(r.start_self_repulsion?.period ?? 5);
     $("drapeRepulsionMaxChecks").value = String(r.start_self_repulsion?.max_candidate_checks ?? 32000000);
     foldButton();
+  }
+  // A settings file and a checked Materials handoff must both be expressible
+  // by the form. Validate the entire recipe before replacing any control.
+  function checkFoldSettings(s) {
+    const keys = ["self_contact_mm", "two_start", "arm_abduction_deg", "arm_pose", "legs", "leg_fraction",
+      "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose", "max_settle_steps",
+      "time_subdivision", "newton_strategy", "integrator", "step_s", "sew_steps", "drape_steps",
+      "newton_tol_m_s", "elastic_hold_steps", "static_equilibrium", "bending_model", "compression_model",
+      "damping", "adaptive_barrier", "stick_slip", "self_stick_slip", "mesh", "construction", "start_self_repulsion"];
+    if (s?.self_contact_mm === 1 && s.spacing_mm === 24 && s.compression_factor === 0.05) {
+      throw Error("These settings use the Garden study mesh and clearance. Open a checked Garden sundress and use its fixed study buttons.");
+    }
+    if (!s || typeof s !== "object" || Array.isArray(s)) throw Error("Choose a fold-settings.json object.");
+    const unknown = Object.keys(s).find(key => !keys.includes(key));
+    if (unknown !== undefined) throw Error("Unsupported fold setting “" + unknown + "”. Choose a custom fold-settings.json.");
+    if (![0, 2].includes(s.self_contact_mm) || typeof s.two_start !== "boolean" ||
+        !Number.isFinite(s.arm_abduction_deg) || s.arm_abduction_deg < 0 || s.arm_abduction_deg > 180 ||
+        !["standing", "seated", "squat"].includes(s.legs) || !Number.isFinite(s.leg_fraction) ||
+        s.leg_fraction < 0 || s.leg_fraction > 1 ||
+        (s.skinning !== undefined && !["lbs", "dqs"].includes(s.skinning)) ||
+        (s.hand_collider !== undefined && !["convex", "wrist", "palm", "knuckle", "full"].includes(s.hand_collider)) ||
+        (s.foot_collider !== undefined && !["convex", "ankle"].includes(s.foot_collider)) ||
+        (s.hand_pose !== undefined && !["open", "tucked"].includes(s.hand_pose)) ||
+        !Number.isSafeInteger(s.max_settle_steps) || s.max_settle_steps < 0 || s.max_settle_steps > 256)
+      throw Error("Checked drape model or settings are incomplete.");
+    checkedTimeSubdivision(s.time_subdivision);
+    checkedNewtonStrategy(s.newton_strategy);
+    checkedIntegrator(s.integrator);
+    const schedule = checkedDrapeSchedule(s);
+    checkedElasticHoldSteps(s.elastic_hold_steps, schedule?.drape_steps ?? 36);
+    checkedStaticEquilibrium(s.static_equilibrium);
+    checkedThumbPose(s.thumb_pose);
+    checkedArmPose(s.arm_pose);
+    checkedRealismOptions(s);
+  }
+  function setFoldSettings(s) {
+    $("bodyArmDeg").value = String(s.arm_abduction_deg);
+    $("selfContact").checked = s.self_contact_mm === 2;
+    $("twoStart").checked = s.two_start;
+    $("drapeLegs").value = s.legs;
+    $("drapeLegFraction").value = String(s.leg_fraction);
+    $("drapeSkinning").value = s.skinning ?? "lbs";
+    $("drapeHands").value = s.hand_collider ?? "convex";
+    $("drapeFeet").value = s.foot_collider ?? "convex";
+    $("drapeHandPose").value = s.hand_pose ?? "open";
+    $("maxSettleSteps").value = String(s.max_settle_steps);
+    setTimeSubdivision(s.time_subdivision);
+    setNewtonStrategy(s.newton_strategy);
+    setIntegrator(s.integrator);
+    setDrapeSchedule(s);
+    setElasticHoldSteps(s.elastic_hold_steps, s.drape_steps ?? 36);
+    setStaticEquilibrium(s.static_equilibrium);
+    setThumbPose(s.thumb_pose);
+    setArmPose(s.arm_pose);
+    setRealismOptions(s);
   }
   // Only two cuts checked together in this round hold both sets of downloads.
   // Across rounds, a retained fold is a numeric snapshot without wearer files.
@@ -3291,6 +3351,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     materialTransfer = null;
   });
   window.addEventListener("pagehide", () => {
+    clearSettingsRead();
     cancelSavedRead();
     resetRemnantSearch();
     clearRoll();
@@ -3322,6 +3383,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("foldView").classList.add("hidden"); $("foldView").removeAttribute("src");
   }
   function invalidateFold() {
+    clearSettingsRead();
     if (materialTransfer) materialTransfer.files = null;
     foldRequest = ++nextRequest; folding = false;
     dropFold(); dropBodyCheck(); foldButton(); status("");
@@ -4336,6 +4398,32 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     for (const event of ["input", "change"]) $(id).addEventListener(event, () => invalidateRound(false, true));
   }
   $("clearSupplemental").addEventListener("click", () => { clearPhotoImport(); $("supplementalFiles").value = ""; invalidateEvidence(); });
+  function clearSettingsRead() {
+    ++settingsRead;
+    $("foldSettingsStatus").textContent = "";
+  }
+  $("foldSettingsFile").addEventListener("change", async () => {
+    const input = $("foldSettingsFile"), file = input.files[0];
+    if (!file || input.disabled) return;
+    input.value = "";
+    const read = ++settingsRead, fold = foldRequest, note = $("foldSettingsStatus");
+    let settings;
+    try {
+      if (file.size > 64 * 1024) throw Error("Settings exceed 64 KiB. Choose fold-settings.json.");
+      const raw = await readJson({files:[file]}, "fold-settings.json");
+      if (read !== settingsRead || fold !== foldRequest || dead) return;
+      settings = JSON.parse(raw);
+      checkFoldSettings(settings);
+    } catch (error) {
+      if (read === settingsRead && fold === foldRequest && !dead) note.textContent = "Settings unchanged. " + error.message;
+      return;
+    }
+    cancelMaterialImport();
+    invalidateFold();
+    setFoldSettings(settings);
+    note.textContent = "Loaded " + file.name + ". Review the settings before folding." +
+      (settings.newton_strategy?.kind === "nedo" ? " Check that the same local NeDO weights are selected." : "");
+  });
   $("selfContact").addEventListener("change",()=>{cancelMaterialImport();invalidateFold();});
   $("twoStart").addEventListener("change",()=>{cancelMaterialImport();invalidateFold();});
   for (const id of ["drapeIndependentArms", "drapeArmLeft", "drapeArmRight"]) {
@@ -4731,27 +4819,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
             if(!weightsBytes.byteLength || weightsBytes.byteLength>16*1024*1024)throw Error("Checked NeDO weights exceed their input budget.");
           } else if(context.nedoWeights!==undefined)throw Error("Checked inputs without NeDO cannot contain unused weights.");
           if(context.model !== undefined) {
-            const settings=context.drapeSettings;
-            if(!(context.model instanceof Blob) || !context.model.size || context.model.size>256*1024*1024 ||
-                !settings || ![0,2].includes(settings.self_contact_mm) || typeof settings.two_start!=="boolean" ||
-                !Number.isFinite(settings.arm_abduction_deg) || settings.arm_abduction_deg<0 || settings.arm_abduction_deg>180 ||
-                !["standing","seated","squat"].includes(settings.legs) || !Number.isFinite(settings.leg_fraction) ||
-                settings.leg_fraction<0 || settings.leg_fraction>1 ||
-                (settings.skinning !== undefined && !["lbs","dqs"].includes(settings.skinning)) ||
-                (settings.hand_collider !== undefined && !["convex","wrist","palm","knuckle","full"].includes(settings.hand_collider)) ||
-                (settings.foot_collider !== undefined && !["convex","ankle"].includes(settings.foot_collider)) ||
-                (settings.hand_pose !== undefined && !["open","tucked"].includes(settings.hand_pose)) ||
-                !Number.isSafeInteger(settings.max_settle_steps) ||
-                settings.max_settle_steps<0 || settings.max_settle_steps>256)throw Error("Checked drape model or settings are incomplete.");
-            checkedTimeSubdivision(settings.time_subdivision);
-            checkedNewtonStrategy(settings.newton_strategy);
-            checkedIntegrator(settings.integrator);
-            const checkedSchedule=checkedDrapeSchedule(settings);
-            checkedElasticHoldSteps(settings.elastic_hold_steps, checkedSchedule?.drape_steps ?? 36);
-            checkedStaticEquilibrium(settings.static_equilibrium);
-            checkedThumbPose(settings.thumb_pose);
-            checkedArmPose(settings.arm_pose);
-            checkedRealismOptions(settings);
+            if(!(context.model instanceof Blob) || !context.model.size || context.model.size>256*1024*1024)
+              throw Error("Checked drape model or settings are incomplete.");
+            checkFoldSettings(context.drapeSettings);
             if(context.bodyFit !== null && context.bodyFit !== undefined) {
               if(!(context.bodyFit instanceof Blob) || !context.bodyFit.size || context.bodyFit.size>16*1024*1024)throw Error("Accepted body report exceeds 16 MiB.");
               bodyFit=await readJson({files:[context.bodyFit]},"body-fit-report.json");
@@ -4765,21 +4835,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           document.querySelectorAll("input[name=bodyMode]").forEach(el=>{el.checked=el.value==="file";});
           $("measFile").value=$("fitFile").value="";$("supplementalConsent").checked=false;$("bodyFitConsent").checked=false;
           if(modelBytes!==null) {
-            const settings=context.drapeSettings;
             manualBodyModel=null;receivedBodyModel=new Blob([modelBytes]);receivedBodyFit=bodyFit;bodyFitText=bodyFit;bodyFitReady=true;bodyLoaded=false;
             bodyImportProblem=null;materialBodySources=true;++bodyFitRead;const request=bodyRequest=++nextRequest;
-            $("bodyArmDeg").value=String(settings.arm_abduction_deg);$("selfContact").checked=settings.self_contact_mm===2;
-            $("twoStart").checked=settings.two_start;$("drapeLegs").value=settings.legs;
-            $("drapeLegFraction").value=String(settings.leg_fraction);$("drapeSkinning").value=settings.skinning ?? "lbs";$("drapeHands").value=settings.hand_collider ?? "convex";if($("drapeFeet"))$("drapeFeet").value=settings.foot_collider ?? "convex";if($("drapeHandPose"))$("drapeHandPose").value=settings.hand_pose ?? "open";$("maxSettleSteps").value=String(settings.max_settle_steps);
-            setTimeSubdivision(settings.time_subdivision);
-            setNewtonStrategy(settings.newton_strategy);
-            setIntegrator(settings.integrator);
-            setDrapeSchedule(settings);
-            setElasticHoldSteps(settings.elastic_hold_steps, settings.drape_steps ?? 36);
-            setStaticEquilibrium(settings.static_equilibrium);
-            setThumbPose(settings.thumb_pose);
-            setArmPose(settings.arm_pose);
-            setRealismOptions(settings);
+            setFoldSettings(context.drapeSettings);
             showBodyImport();worker.postMessage({type:"clearBody"});worker.postMessage({type:"body",request,bytes:modelBytes},[modelBytes]);
             if(weightsBytes!==null) {
               nedoWeightsSource=new Blob([weightsBytes]);materialNedoWeights=true;$("nedoWeightsFile").value="";

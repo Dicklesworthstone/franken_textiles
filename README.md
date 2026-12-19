@@ -609,6 +609,14 @@ current minus reference in either solve order. **Return to last drape** reopens 
 individual recording that finished last. Earlier viewers let you switch between
 recordings with a camera reset. They do not overlay the cross-sections.
 
+To reuse a custom fold, open a checked pattern and choose **Load custom fold settings**.
+Select the saved `fold-settings.json` from either cut or from Materials. The controls
+are editable before you start the next fold. Loading clears the current drape and its
+downloads. A rejected file leaves them intact. To reproduce a result, use the same
+pattern, measurements, fit contract, material, model and any accepted fit or NeDO
+weights. Settings alone contain none of those sources. The fixed Garden study has its
+own buttons above the custom controls.
+
 **Find a pattern edge.** Tap the cloth in a new fold viewer to pause it, or choose
 an edge by name below the picture. The orange line follows that physical edge on the
 garment and on its flat panel. The dot marks where you tapped. The viewer measures

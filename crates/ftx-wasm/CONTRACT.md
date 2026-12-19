@@ -507,8 +507,15 @@ measurements, fit contract, flat-check body, garment, pieces and seams. Folding 
 current wearer's files. Identical patterns have no second fold. The two results keep
 separate reports, downloads and gates. The viewer can compare another height when no waist
 reading is shared. The worksheet includes a fold only for its matching checked cut and
-keeps the original waist plane. Neither settling nor a
-matching shape establishes physical fit.
+keeps the original waist plane. Neither settling nor a matching shape establishes
+physical fit.
+
+The Pattern Workbench can load a custom `fold-settings.json` of up to 64 KiB before
+selecting the model. Local settings files and checked Materials handoffs share the
+same validation and control restoration. Unsupported fields, incomplete controls
+and invalid nested options refuse before changing any settings. A later edit or
+solve supersedes a pending read. A settings file cannot supply model bytes, weights,
+wearer evidence or consent. Use the dedicated Garden controls for its fixed recipe.
 
 Set `step_s`, `sew_steps`, `drape_steps` and `newton_tol_m_s`
 to reproduce a specific integration schedule and correction tolerance. Each sewing path has a

@@ -754,10 +754,32 @@ async function directAlterations(browser, origin) {
     const again=await worksheet(drafted,"reopened");
     assert.ok(fs.readFileSync(path.join(work,"reopened.html")).equals(fs.readFileSync(path.join(work,"two-cuts.html"))));
     await again.close();
+    const defaults={self_contact_mm:2,two_start:false,arm_abduction_deg:35,legs:"standing",
+      leg_fraction:1,max_settle_steps:0};
+    const customSettings={...defaults,step_s:1/24,sew_steps:12,drape_steps:12,newton_tol_m_s:0.001};
+    const restore=async (settings,expected)=>{
+      await drafted.setInputFiles("#foldSettingsFile",{name:"fold-settings.json",mimeType:"application/json",
+        buffer:Buffer.from(JSON.stringify(settings))});
+      await drafted.locator("#foldSettingsStatus").filter({hasText:expected}).waitFor();
+    };
+    await restore({...defaults,arm_pose:{left_abduction_deg:33,right_abduction_deg:40},
+      skinning:"dqs",legs:"seated",leg_fraction:0.4,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
+    assert.equal(await drafted.inputValue("#drapeArmRight"),"40");
+    assert.ok(await drafted.isDisabled("#bodyArmDeg"));
+    assert.equal(await drafted.inputValue("#drapeSkinning"),"dqs");
+    await restore({...defaults,mesh:{cvt_iterations:100}},/cvt_iterations/);
+    assert.equal(await drafted.inputValue("#drapeLegFraction"),"0.4");
+    await restore({...defaults,bodyFitConsent:true},/Unsupported fold setting/);
+    assert.equal(await drafted.isChecked("#bodyFitConsent"),false);
+    await restore(customSettings,/Loaded/);
+    assert.equal(await drafted.inputValue("#drapeDrapeSteps"),"12");
+    assert.ok(await drafted.isEnabled("#bodyArmDeg") && await drafted.isDisabled("#timeMaxTrials"));
+    assert.equal(await drafted.inputValue("#drapeSkinning"),"lbs");
+    assert.equal(await drafted.inputValue("#drapeLegs"),"standing");
+    assert.ok(await drafted.isDisabled("#foldReference") && longZip.equals(await savedZip(drafted)));
+    console.log("PASS fold settings restore editable controls before body selection and refuse partial or unrelated changes");
     if (model) {
       await drafted.setInputFiles("#bodyFile",model);
-      await drafted.check("#customDrapeSchedule");
-      await drafted.fill("#drapeDrapeSteps","12");
       for (const button of ["#foldGo","#foldReference"]) {
         await drafted.locator(button+":enabled").waitFor({timeout:120000});
         await drafted.click(button);
@@ -767,7 +789,7 @@ async function directAlterations(browser, origin) {
       await drafted.locator("#compareDrapes:enabled").waitFor();
       const settings=prefix=>bytes(drafted,'a[download="'+prefix+'fold-settings.json"]');
       assert.deepEqual(await settings("reference-"),await settings(""));
-      assert.equal(JSON.parse(await settings("")).drape_steps,12);
+      assert.deepEqual(JSON.parse(await settings("")),customSettings);
       const comparison=drafted.locator("#cutComparison tr");
       assert.deepEqual(await comparison.filter({hasText:"Flat check"}).locator("td").allTextContents(),
         ["CONVERGED","NOT_CONVERGED",""]);
@@ -785,6 +807,13 @@ async function directAlterations(browser, origin) {
       assert.doesNotMatch(await both.textContent("#predictedFold"),/No matching fold/);
       await both.close();
       assert.ok(longZip.equals(await savedZip(drafted)));
+      const held=await drafted.getAttribute("#foldView","src");
+      await restore({...defaults,drape_steps:512},/512-step/);
+      assert.equal(await drafted.getAttribute("#foldView","src"),held);
+      await restore(JSON.parse(await settings("reference-")),/Loaded/);
+      assert.equal(await drafted.getAttribute("#foldView","src"),null);
+      assert.equal(await drafted.locator("#foldSummary a, #heldDownloads a").count(),0);
+      assert.ok(await drafted.isEnabled("#foldReference") && longZip.equals(await savedZip(drafted)));
       await drafted.click("#forgetFlat");
       assert.equal(await drafted.isVisible("#foldReference"),false);
       assert.equal(await drafted.locator("#heldDownloads a").count(),0);
