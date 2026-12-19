@@ -275,15 +275,15 @@ areal heat capacity and the common source temperature interval. Download the sou
 temperature-dependent laws refuse extrapolation and missing heat capacity stays unavailable.</p>
 <fieldset><legend>Heating and cooling inputs</legend>
 <label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request, frozen history replay or saved prediction</label>
-<label><input id="thermalFromSteady" type="radio" name="thermalSource"> Use the last steady sample or stack</label>
+<label><input id="thermalFromSteady" type="radio" name="thermalSource" aria-describedby="thermalStackInfo" disabled> Use the last steady sample or stack</label>
+<p id="thermalStackInfo" class="note" aria-live="polite"></p>
 <label><input id="thermalFromPoint" type="radio" name="thermalSource"> Start a one-layer history from this evaluated material</label>
 </fieldset>
 <div id="thermalStackForm" hidden>
-<p id="thermalStackInfo" class="note" aria-live="polite"></p>
 <p class="note">Keeps all layers, contacts and boundary conditions from the <a href="#steadySource">steady calculation</a>.
 Each layer needs heat capacity and mass. Choose a uniform starting temperature within the common range.
 The steady face temperatures do not set the initial state.</p>
-<label>Starting temperature of all layers (°C) <input id="stackInitial" type="number" step="any"></label>
+<label>Starting temperature of all layers (°C) <input id="stackInitial" type="number" step="any" aria-describedby="thermalStackInfo"></label>
 </div>
 <div id="thermalLayerForm" hidden>
 <p id="thermalInitial" class="note" aria-live="polite"></p>

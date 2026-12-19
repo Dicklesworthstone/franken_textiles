@@ -38,10 +38,16 @@ Choose **Open a stack request, frozen replay or saved prediction** and load `the
 to repeat a calculation. This mode also accepts a complete multilayer request with
 interfaces and its own boundary conditions. It ignores the selection editor.
 
-For layers with mass and heat capacity, choose **Use this stack for a heating or cooling history**
-in the steady result. The [two-layer NIST example](material-thermal.md#heat-a-two-layer-sample-in-the-browser)
-walks through the handoff and compares time steps and cell sizes. The conductivity-only FSRI
-examples lack the heat storage data required for a history.
+The steady result checks heat storage for each frozen layer under its own estimate policy.
+If all layers qualify, choose **Use this stack for a heating or cooling history**. Enter
+one starting temperature shared by every layer. The workbench shows the overlap of the
+source intervals and refuses starts outside it. A constant model supplies no interval.
+The solver still checks temperatures throughout the history.
+
+The [two-layer NIST example](material-thermal.md#heat-a-two-layer-sample-in-the-browser)
+allows starts from 20 to 70 °C. The conductivity-only FSRI samples lack the mass per
+area and specific heat needed for storage. Missing evidence or disjoint intervals
+disable the handoff. The steady report, comparison and replay remain available.
 
 ## Compare two samples under the same conditions
 

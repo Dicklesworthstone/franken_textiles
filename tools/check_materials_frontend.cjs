@@ -1404,11 +1404,14 @@ test('compiled WASM steady heat solves both FSRI runs without storage, preserves
       assert.ok(Math.abs(result.power_w-watts)<1e-6);assert.equal(result.storage_required,false);
       assert.match(display,/15 to 65/);assert.match(display,/temperature-dependent conductivity/);
       assert.match(display,/Source bounds unavailable\. Layer 1 ·/);
+      assert.ok(display.includes('Layer 1 · '+id));assert.match(display,/Missing mass per area \(kg\/m²\)/);
+      assert.equal(e.thermalFromSteady.disabled,true);
       assert.ok(display.includes(String(result.state.layer_faces_c[0][0])));
       assert.throws(()=>ftx.thermal_at(JSON.stringify(result.request.layers[0]),30));
       e.steadyInside.handlers.input();assert.equal(e.thermalSteadyReview.hidden,true);assert.equal(p.live.size,0);
       e.steadySource.value='file';e.steadySource.handlers.change();
       p.select('steadyRequest',frozen);e.steadyRequest.handlers.change();assert.equal((await run()).raw,raw);
+      assert.match(e.thermalStackInfo.textContent,/History unavailable for layer 1/);
       const changed=JSON.parse(frozen);changed.layers[0].record.properties.thickness.value*=2;
       for(const input of [changed,{...JSON.parse(frozen),inside_c:100,inside_resistance_m2_k_w:0},
         {...JSON.parse(frozen),layers:[{id,allow_estimates:false}]}]){
@@ -1533,7 +1536,10 @@ test('compiled WASM steady heating carries the exact solved stack into a transie
     assert.equal(e.thermalSteady.disabled,true);
     e.steadyConsent.checked=true;e.steadyConsent.handlers.change();
     const frozen=await solve();
-    descendants(section(p,'Steady heat flow through the sample')).find(n=>n.href==='#thermalFromSteady').onclick();
+    const shortcut=()=>descendants(section(p,'Steady heat flow through the sample')).find(n=>n.href==='#thermalFromSteady');
+    assert.equal(e.thermalFromSteady.disabled,false);
+    assert.match(e.thermalStackInfo.textContent,/Common starting range is 20 to 70 °C/);
+    shortcut().onclick();
     assert.equal(e.thermalStackForm.hidden,false);assert.equal(e.thermalLayerForm.hidden,true);
     assert.match(e.thermalStackInfo.textContent,/aralite.*nomex-iii-defender/);
     const before=p.current().messages.length;await e.thermalHistory.onclick();
@@ -1553,13 +1559,18 @@ test('compiled WASM steady heating carries the exact solved stack into a transie
     assert.ok(visibleText(chart).includes('10 s · layer 2, cell 8 · '+answer.result.trace.at(-1).temperature_c[7]+' °C'));
     e.selection.handlers.input();e.thermalPointTemperature.handlers.input();e.thermalRequest.handlers.change();
     assert.equal(e.thermalHistoryReview.hidden,false);
-    e.stackInitial.value='19';e.stackInitial.handlers.input();
-    assert.equal(e.thermalHistoryReview.hidden,true);assert.equal((await history()).type,'error');
+    for(const outside of ['19','71']){
+      e.stackInitial.value=outside;e.stackInitial.handlers.input();
+      assert.equal(e.thermalHistoryReview.hidden,true);
+      const sent=p.current().messages.length;await e.thermalHistory.onclick();
+      assert.equal(p.current().messages.length,sent);assert.match(e.error.textContent,/20 to 70 °C/);
+    }
     assert.equal(e.thermalSteadyReview.hidden,false);
     e.stackInitial.value='23';e.stackInitial.handlers.input();await e.thermalHistory.onclick();
     const old=p.current(),request=old.messages.at(-1).request;
     e.steadyInside.handlers.input();assert.equal(old.dead,true);
     old.emit({...answer,request});p.ready();
+    assert.equal(e.thermalFromSteady.disabled,true);assert.equal(e.stackInitial.min,'');assert.equal(e.stackInitial.max,'');
     assert.equal(e.thermalHistoryReview.hidden,true);assert.equal(e.thermalHistory.disabled,true);assert.equal(p.live.size,0);
     e.steadySource.value='file';e.steadySource.handlers.change();
     p.select('steadyRequest',frozen);e.steadyRequest.handlers.change();await solve();
@@ -1569,6 +1580,8 @@ test('compiled WASM steady heating carries the exact solved stack into a transie
     sample.schema='ftx-thermal-steady/1';
     p.select('steadyRequest',JSON.stringify(sample).replace('"outside_resistance_m2_k_w":0,','"outside_resistance_m2_k_w":-0.0,'));
     e.steadyRequest.handlers.change();await solve();
+    assert.match(e.thermalStackInfo.textContent,/No source interval reported/);
+    assert.equal(e.stackInitial.min,'');assert.equal(e.stackInitial.max,'');
     e.thermalRefine.checked=true;e.thermalRefine.handlers.change();
     const outside=await history();assert.equal(outside.type,'result',outside.message);
     assert.ok(outside.result.exterior_exchange);
@@ -1579,8 +1592,52 @@ test('compiled WASM steady heating carries the exact solved stack into a transie
     }
     p.select('steadyRequest',fixture('fsri-steady-conduction'));e.steadyRequest.handlers.change();
     assert.equal(e.thermalHistoryReview.hidden,true);await solve();
-    assert.equal((await history()).type,'error');assert.equal(e.thermalSteadyReview.hidden,false);
+    assert.equal(shortcut(),undefined);assert.equal(e.thermalHistory.disabled,true);
+    assert.equal(e.thermalFromSteady.disabled,true);
+    const sent=p.current().messages.length;await e.thermalHistory.onclick();
+    assert.equal(p.current().messages.length,sent);assert.match(e.error.textContent,/History unavailable/);
+    assert.equal(e.thermalSteadyReview.hidden,false);
     assert.equal(e.thermalHistoryReview.hidden,true);
+    const cotton=JSON.parse(fixture('fsri-steady-conduction'));
+    const stack=async(first,second)=>{
+      const source=JSON.stringify({...cotton,layers:[first,second],interface_resistance_m2_k_w:[0.005]})
+        .replace('[1000,0,0,0]','[1000,-0.0,0,0]');
+      p.select('steadyRequest',source);e.steadyRequest.handlers.change();return solve();
+    };
+    await stack({id:'nist/7282/aralite',allow_estimates:true},cotton.layers[0]);
+    assert.equal(shortcut(),undefined);assert.match(e.thermalStackInfo.textContent,/History unavailable for layer 2/);
+    const noHeat=JSON.parse(fixture('synthetic-transient-exterior')).layers[0];
+    delete noHeat.record.properties.specific_heat;
+    await stack(noHeat,cotton.layers[0]);
+    assert.match(e.thermalStackInfo.textContent,/History unavailable for layers 1, 2/);
+    assert.match(visibleText(section(p,'Steady heat flow through the sample')),/Missing specific heat/);
+    // Independent storage domains on constant-resistance sheets. Include punctuation
+    // and signed zero that would break a naive split or JS re-serialization.
+    const sheet=domain_c=>{
+      const layer=JSON.parse(fixture('synthetic-transient-exterior')).layers[0];
+      const {specific_heat:{value,conditions,...evidence},...properties}=layer.record.properties;
+      layer.id=layer.record.id='synthetic-sheet-'+domain_c.join('-');
+      layer.record.name='Synthetic "quoted" }],{\\ sample';
+      layer.record.properties=properties;
+      layer.record.thermal_response={...conditions,specific_heat:{...evidence,polynomial:{domain_c,coefficients:[value,0,0,0]}}};
+      return layer;
+    };
+    const cold=sheet([10,30]);
+    const split=await stack(cold,sheet([40,60]));
+    assert.ok(Object.is(JSON.parse(split).layers[0].record.thermal_response.specific_heat.polynomial.coefficients[1],-0));
+    assert.equal(shortcut(),undefined);assert.match(e.thermalStackInfo.textContent,/no common starting temperature/);
+    await stack(cold,sheet([25,60]));
+    assert.ok(shortcut());assert.match(e.thermalStackInfo.textContent,/25 to 30 °C/);
+    await stack(cold,sheet([30,60]));
+    assert.ok(shortcut());assert.match(e.thermalStackInfo.textContent,/only common starting temperature is 30 °C/);
+    const stale=await workerModule({bindings:{...ftx,material_inspect:source=>{
+      const inspection=JSON.parse(ftx.material_inspect(source));
+      inspection.selection.allow_estimates=false;
+      return JSON.stringify(inspection);
+    }}});
+    const checked=await stale.send({type:'thermalSteady',steadyRequest:frozen});
+    assert.deepEqual(plain(checked.heatStorage),[null,null]);
+    assert.equal(checked.files.find(f=>f.name==='thermal-steady-replay.json').text,frozen);
   });
 test('compiled WASM thermal history refines identical times and centres and retains the independent budget refusal',
   {skip:process.env.FTX_REAL_WASM!=='1'},async()=>{

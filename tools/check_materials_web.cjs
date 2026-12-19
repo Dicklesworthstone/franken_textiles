@@ -1458,6 +1458,12 @@ const server = http.createServer((req, res) => {
       fs.writeFileSync(file,frozen,{flag:'wx'});
       const result=JSON.parse(await download('thermal-steady-report.json'));
       assert.deepEqual(result,JSON.parse(invoke('thermal-steady',file)));
+      if(result.request.layers[0].id.startsWith('fsri/hfm/')){
+        assert.ok(await page.isDisabled('#thermalFromSteady'));
+        assert.equal(await page.locator('#thermalSteadyResult a[href="#thermalFromSteady"]').count(),0);
+        assert.match(await page.innerText('#thermalSteadyResult'),/Missing mass per area \(kg\/m²\)/);
+        assert.match(await page.innerText('#thermalStackInfo'),/History unavailable for layer 1/);
+      }
       return {result,frozen};
     };
     const dry=await solveSteady('dry-reference');
@@ -1497,6 +1503,24 @@ const server = http.createServer((req, res) => {
     assert.equal(await page.locator('a[download="thermal-reference-replay.json"]').count(),0);
     assert.equal(await download('thermal-steady-replay.json'),wet.frozen);
     await page.setViewportSize({width:1280,height:900});
+    await page.selectOption('#steadySource','nist');
+    await page.click('#steadyFill');await page.check('#steadyConsent');
+    const nist=await solveSteady('nist-stack');
+    await page.click('#thermalSteadyResult a[href="#thermalFromSteady"]');
+    assert.ok(await page.isChecked('#thermalFromSteady'));
+    assert.match(await page.innerText('#thermalStackInfo'),/20 to 70 °C/);
+    assert.equal(await page.getAttribute('#stackInitial','min'),'20');
+    assert.equal(await page.getAttribute('#stackInitial','max'),'70');
+    for(const [key,value] of Object.entries({stackInitial:23,layerCells:4,layerStep:0.5,layerSteps:20,layerRecord:5}))
+      await page.fill('#'+key,String(value));
+    assert.equal(await run('thermalHistory'),'');
+    assert.deepEqual(JSON.parse(await download('thermal-history-report.json')),
+      JSON.parse(invoke('thermal-transient',fixture('nist-7282-transient.json'))));
+    assert.equal(await download('thermal-steady-replay.json'),nist.frozen);
+    await page.fill('#steadyArea','2');
+    assert.ok(await page.isDisabled('#thermalFromSteady'));
+    assert.equal(await page.locator('a[download="thermal-history-report.json"]').count(),0);
+    await page.check('#thermalFromFile');
     console.log('PASS: FSRI source readings, same-boundary changes, mismatch withdrawal and exact native replays on a phone.');
     await page.setInputFiles('#patternFile', fixture('synthetic-sewing-pattern.json'));
     await page.waitForFunction(() => !document.getElementById('assign').disabled);

@@ -734,10 +734,15 @@ function controls() {
   $("thermalLayerForm").hidden = !fromPoint;
   $("thermalStackForm").hidden = !fromSteady;
   $("thermalTimeForm").hidden = !fromPoint && !fromSteady;
-  $("thermalStackInfo").textContent = steadyHistory?.description || "Calculate steady heat flow above first.";
+  const storage = steadyHistory?.storage;
+  $("thermalFromSteady").disabled = !storage?.ready;
+  $("thermalStackInfo").textContent = steadyHistory ?
+    steadyHistory.description + " " + storage.message : "Calculate steady heat flow above first.";
+  $("stackInitial").min = storage?.range?.[0] ?? "";
+  $("stackInitial").max = storage?.range?.[1] ?? "";
   $("thermalInitial").textContent = thermalInitial ?
     `Start ${thermalInitial.id} at ${thermalInitial.temperature} °C.` : "Evaluate a material at its starting temperature above.";
-  $("thermalHistory").disabled ||= fromSteady ? !steadyHistory : fromPoint ? !thermalInitial : !has("thermalRequest");
+  $("thermalHistory").disabled ||= fromSteady ? !storage?.ready : fromPoint ? !thermalInitial : !has("thermalRequest");
   microclimateControls();
   $("microclimate").disabled ||= microclimateMode() !== "form" && !has("microclimateRequest");
   viscoControls();
@@ -4613,7 +4618,36 @@ $("steadyRestore").onclick = () => {
   for (const [id, field] of steadyBoundary) $("steady" + id).value = String(steadyReference.report.request[field]);
   invalidate(["thermalSteady"], true);
 };
-function thermalSteadyResult(parent, r) {
+function stackHeatStorage(layers, capabilities) {
+  let low = -Infinity, high = Infinity;
+  const missing = [];
+  const rows = layers.map((layer, i) => {
+    const check = capabilities?.[i], interval = check?.value;
+    const name = `Layer ${i + 1} · ${layer.id}`;
+    if (check?.ready === true) {
+      if (interval === null) return [name, "Constant model. No source interval reported."];
+      if (Array.isArray(interval) && interval.length === 2 && interval.every(Number.isFinite) && interval[0] <= interval[1]) {
+        low = Math.max(low, interval[0]);
+        high = Math.min(high, interval[1]);
+        return [name, `${interval[0]} to ${interval[1]} °C`];
+      }
+    }
+    missing.push(i + 1);
+    const message = check?.refusal?.message || "Could not verify heat storage for this frozen material.";
+    const reason = message.startsWith(layer.id + ": ") ? message.slice(layer.id.length + 2) : message;
+    if (reason === "missing textile property areal_density (kg/m2)") return [name, "Missing mass per area (kg/m²)."];
+    if (reason === "missing textile property specific_heat (J/(kg*K))") return [name, "Missing specific heat (J/(kg·K))."];
+    return [name, reason];
+  });
+  if (missing.length) return { rows, ready: false, message:
+    `History unavailable for ${missing.length === 1 ? "layer" : "layers"} ${missing.join(", ")}. ` +
+    "Check mass per area and specific heat for the same conditioned sample." };
+  if (low > high) return { rows, ready: false, message: "The layers have no common starting temperature." };
+  if (!Number.isFinite(low)) return { rows, ready: true, message: "Constant models. No source interval reported." };
+  return { rows, ready: true, range: [low, high], message: low === high ?
+    `The only common starting temperature is ${low} °C.` : `Common starting range is ${low} to ${high} °C.` };
+}
+function thermalSteadyResult(parent, r, storage) {
   const { request, state } = r;
   const range = values => Array.isArray(values) ? values.map(metric).join(" to ") : "Unavailable";
   const flow = table(parent, "Positive values mean heat flows from inside to outside", ["Quantity", "Calculated value"]);
@@ -4647,13 +4681,20 @@ function thermalSteadyResult(parent, r) {
   if (r.exterior_exchange) detail(parent, "Outside convection and radiation", r.exterior_exchange);
   if (r.microclimate_convection) detail(parent, "Estimated microclimate convection", r.microclimate_convection);
   detail(parent, "Frozen layers, sources, interfaces and boundary conditions", request);
-  const next = document.createElement("a"); next.href = "#thermalFromSteady";
-  next.textContent = "Use this stack for a heating or cooling history";
-  next.onclick = () => {
-    $("thermalFromSteady").checked = true;
-    invalidate(["thermalHistory"], true);
-  };
-  parent.append(next);
+  const checks = table(parent, "Heat storage for a heating or cooling history", ["Layer", "Starting range or issue"]);
+  for (const row of storage.rows) cells(checks, row);
+  const status = document.createElement("p");
+  status.textContent = storage.message;
+  parent.append(status);
+  if (storage.ready) {
+    const next = document.createElement("a"); next.href = "#thermalFromSteady";
+    next.textContent = "Use this stack for a heating or cooling history";
+    next.onclick = () => {
+      $("thermalFromSteady").checked = true;
+      invalidate(["thermalHistory"], true);
+    };
+    parent.append(next);
+  }
   return { schema: r.schema, request_sha256: r.request_sha256, area_m2: request.area_m2,
     inside_c: request.inside_c, outside_c: request.outside_c, model: r.model, exterior_model: r.exterior_model,
     not_simulated: r.not_simulated, comfort_claim: r.comfort_claim, empirical_validation_claim: r.empirical_validation_claim };
@@ -6933,6 +6974,7 @@ function show(op, msg, request) {
       [{ key: "Current bound pattern", cutting_job: { status: "available", result: r } }], false);
     if (request.coupon) couponResult(op, s, request, msg);
     const foldElasticHold = op === "fold" ? elasticHoldWindowSummary(r) : null;
+    const storage = op === "thermalSteady" ? stackHeatStorage(r.request.layers, msg.heatStorage) : null;
     const summary = ["screen", "study", "scenario"].includes(op) ? comparison(op, r) :
       op === "benchKit" && Array.isArray(r.swatches) ? benchKitResult(s, r, msg.files) :
       op === "benchCheckDesign" && Array.isArray(r.recommended_additions) ? benchDesignResult(s.comparison, r) :
@@ -7017,7 +7059,7 @@ function show(op, msg, request) {
       op === "sew" ? sewingResult(s.comparison, r) :
       op === "treatment" ? treatmentResult(s.comparison, r) :
       op === "vapor" ? vaporResult(s.comparison, r) :
-      op === "thermalSteady" ? thermalSteadyResult(s.comparison, r) :
+      op === "thermalSteady" ? thermalSteadyResult(s.comparison, r, storage) :
       op === "thermalPoint" ? thermalPointResult(s.comparison, r) :
       op === "thermalHistory" ? thermalHistoryResult(s.comparison, r, msg.refinements) :
       op === "vaporSurface" ? vaporSurfaceResult(s.comparison, r) :
@@ -7042,7 +7084,7 @@ function show(op, msg, request) {
     for (const f of msg.files) {
       if (op === "thermalSteady" && f.name === "thermal-steady-replay.json") {
         const q = r.request;
-        steadyHistory = { frozen: f.text, report: r, description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
+        steadyHistory = { frozen: f.text, report: r, storage, description: `${q.layers.map(layer => layer.id).join(" → ")}. ` +
           `${q.area_m2} m², inside ${q.inside_c} °C, outside ${q.outside_c} °C.` };
         steadyComparison();
       }
@@ -7286,6 +7328,7 @@ function steadyLayerRequest() {
 function authoredHistoryRequest() {
   const fromSteady = $("thermalFromSteady").checked;
   if (fromSteady && !steadyHistory) throw Error("Calculate steady heat flow first.");
+  if (fromSteady && !steadyHistory.storage.ready) throw Error(steadyHistory.storage.message);
   if (!fromSteady && !thermalInitial) throw Error("Evaluate the selected material at its starting temperature first.");
   const count = (id, label) => {
     const value = finiteField(id, label);
@@ -7298,6 +7341,10 @@ function authoredHistoryRequest() {
     steps: count("layerSteps", "steps"), record_every: count("layerRecord", "recording interval") };
   if (input.step_seconds <= 0) throw Error("Time step must be positive.");
   if (fromSteady) {
+    const { range, message } = steadyHistory.storage;
+    if (range && (input.initial_temperature_c < range[0] || input.initial_temperature_c > range[1])) {
+      throw Error("Starting temperature is outside the supported range. " + message);
+    }
     // The Rust steady replay is a compact, sorted object. Only the schema changes.
     // Preserve every source and boundary byte, even signed zero and nested schema fields.
     const suffix = ',"schema":"ftx-thermal-steady/1"}';
