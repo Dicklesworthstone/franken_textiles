@@ -345,6 +345,13 @@ pub struct FanRefinement {
 }
 
 impl FanRefinement {
+    // In an equilateral sector, the smaller triangle beside a ring at ratio t
+    // has altitude H*t*(1-t)/sqrt(1-t+t²) to its diagonal. Bisecting the
+    // inner fan maximizes this altitude there. Equalizing the two limiting
+    // altitudes gives 11t² - 23t + 11 = 0 for the outer ring. Use the rounded
+    // root in (0,1) on every target, independent of pose and contact offset.
+    const OUTER: f64 = 0.740_536_184_886_392_3;
+
     fn fractions(&self) -> &[f64] {
         self.two_ring_fractions.as_ref().map_or(&[0.5], |r| r)
     }
@@ -413,10 +420,8 @@ impl GarmentMesh {
             levels,
             insert_at,
             original_vertices: self.verts2d.len(),
-            // Repeated bisection leaves a 1.5 mm altitude across an inner diagonal on
-            // a regular 12 mm fan. Balance the two strips to keep both above 2 mm.
-            // Actual contact admission still uses the configured physical offsets.
-            two_ring_fractions: (levels == 2).then_some([0.75, 0.375]),
+            two_ring_fractions: (levels == 2)
+                .then_some([FanRefinement::OUTER, FanRefinement::OUTER * 0.5]),
         };
         let shift = |v: usize| if v >= insert_at { v + count } else { v };
         let mut extra = Vec::with_capacity(count);
@@ -3206,8 +3211,9 @@ mod tests {
                 if levels == 1 {
                     assert!((ratio(i) - 0.5).abs() < 1e-12);
                 } else {
-                    assert!((ratio(i) - 0.75).abs() < 1e-12);
-                    assert!((ratio(i + patch.neighbours.len()) - 0.375).abs() < 1e-12);
+                    let outer = ratio(i);
+                    assert!((11. * outer * outer - 23. * outer + 11.).abs() < 1e-12);
+                    assert!((ratio(i + patch.neighbours.len()) - outer * 0.5).abs() < 1e-12);
                 }
             }
             assert!(patch.transfer(&[]).is_err());
