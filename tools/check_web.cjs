@@ -437,6 +437,7 @@ async function directAlterations(browser, origin) {
     assert.ok(shortZip.equals(await savedZip(drafted)));
     assert.equal(await patternHash(drafted),baseline);
     await drafted.click("#keepFlat");
+    assert.equal(await drafted.isVisible("#foldReference"),false,"one cut cannot be its own drape reference");
     await drafted.click("#styleSection summary");
     const style=JSON.parse(await drafted.inputValue("#style"));
     await drafted.fill("#style",JSON.stringify({...style,sleeve_extra:65}));
@@ -448,6 +449,8 @@ async function directAlterations(browser, origin) {
     await drafted.click("#go");await settled(drafted);
     const flatRows=tab=>tab.locator("#flatComparison tr").evaluateAll(rows=>rows.map(row=>Array.from(row.cells,c=>c.textContent)));
     const rows=await flatRows(drafted),longZip=await savedZip(drafted);
+    assert.ok(await drafted.isVisible("#foldReference") && await drafted.isDisabled("#foldReference"),
+      "the kept short sleeve is available for folding once a model is loaded");
     await printTiles("A4",false);
     assert.equal(await drafted.locator("#printPieces input:checked").count(),0);
     const figure=tab=>tab.locator(".paperFigure");
@@ -677,6 +680,7 @@ async function directAlterations(browser, origin) {
     await drafted.fill("#exLayout","900");
     await drafted.click("#go");await settled(drafted);
     assert.match(await drafted.textContent("#paperCompare summary"),/0 of 3/);
+    assert.equal(await drafted.isVisible("#foldReference"),false,"a different page layout keeps the same pattern");
     await drafted.fill("#exSa","15");
     await drafted.click("#go");await settled(drafted);
     assert.match(await drafted.textContent("#paperCompare summary"),/3 of 3/);
@@ -693,10 +697,14 @@ async function directAlterations(browser, origin) {
     await drafted.fill("#stature","96");await drafted.click("#go");await settled(drafted);
     const changedMeasurements=await savedZip(drafted);
     assert.match(await drafted.textContent("#flatComparison"),/measurements/);
+    assert.equal(await drafted.isVisible("#foldReference"),false);
     assert.equal(await drafted.locator("#paperCompare").count(),0);
     assert.deepEqual(await flatRows(drafted),[]);
     assert.equal(await drafted.isVisible("#saveMuslin"),false);
-    await drafted.click("#forgetFlat");await drafted.fill("#stature","92");
+    await drafted.fill("#stature","92");await drafted.click("#go");await settled(drafted);
+    assert.ok(await drafted.isVisible("#foldReference"),"restoring the original wearer reconnects the kept cut");
+    await drafted.click("#forgetFlat");
+    assert.equal(await drafted.isVisible("#foldReference"),false);
     await drafted.fill("#style",JSON.stringify(style));
     await drafted.check('input[name="bodyMode"][value="tape"]');
     await drafted.waitForFunction(() => window.__lastFields?.program === "zouave_bolero");
@@ -711,7 +719,9 @@ async function directAlterations(browser, origin) {
     await drafted.click("#alterApply");await settled(drafted);
     const walked=(await flatRows(drafted)).find(r=>r[0].includes("side_R · A"));
     assert.ok(walked && Number(walked[3])>0,"moving the side hem lengthens its walked seam");
+    assert.ok(await drafted.isVisible("#foldReference"));
     await drafted.click("#undoAlter");await settled(drafted);
+    assert.equal(await drafted.isVisible("#foldReference"),false);
     assert.equal((await flatRows(drafted)).find(r=>r[0].includes("side_R · A"))[3],"0");
     assert.match(await drafted.textContent("#paperCompare summary"),/0 of 3/);
     await drafted.click("#forgetFlat");
@@ -780,10 +790,12 @@ async function directAlterations(browser, origin) {
       assert.equal(await drafted.locator("#heldDownloads a").count(),0);
       console.log("PASS two saved boleros run the same custom fold with separate predictions, downloads and shared camera");
     }
+    const stillKept=await drafted.isVisible("#flatReference");
     await drafted.selectOption("#alterOperation","move");await drafted.selectOption("#alterPiece","front");
     await drafted.selectOption("#alterVertex","side_hem");await drafted.fill("#alterDy","-1");
     await drafted.click("#alterApply");await settled(drafted);
     assert.notEqual(await patternHash(drafted),currentHash);
+    assert.equal(await drafted.isVisible("#foldReference"),stillKept,"only an unforgotten saved cut follows an edit");
     await drafted.click("#undoAlter");await settled(drafted);
     assert.ok(longZip.equals(await savedZip(drafted)),"a reference read never replaces the worker's editable cut");
     console.log("PASS saved references recheck both cuts, reject a different wearer, reproduce the worksheet and preserve edit and undo");
@@ -2297,6 +2309,10 @@ async function offlineViewer(browser, file) {
         const viewerFile = path.join(dir, "browser_fold_viewer.html");
         fs.writeFileSync(viewerFile, viewer, { flag: "wx" });
         const report = JSON.parse(await bytes("a[download='sim_report.json']"));
+        const defaults = JSON.parse(await bytes("a[download='fold-settings.json']"));
+        check(defaults.self_contact_mm === 2 && defaults.two_start === false && defaults.arm_abduction_deg === 35
+          && defaults.legs === "standing" && defaults.leg_fraction === 1 && defaults.max_settle_steps === 0,
+          `${program} default fold includes its settings`);
         const summary = await page.textContent("#foldSummary");
         check(report.numerical.settled === true && summary.includes(`settled (${report.numerical.consecutive_quiet_steps} quiet steps`)
           && summary.includes("1.500 / 1.5 mm") && summary.includes("2 mm offset, audit passed")
@@ -2482,6 +2498,7 @@ async function offlineViewer(browser, file) {
           await page.click("#styleSection summary");
           await page.fill("#style", JSON.stringify({ ...JSON.parse(originalStyle), sleeve_extra: 65 }));
           check(!await settle("#go", 120000) && !await settle("#foldGo", 900000), "longer sleeve produces a second real drape");
+          check(await page.isVisible("#foldReference"),"a matching numeric reference can be folded again for 3D comparison");
           const longer = JSON.parse(await bytes("a[download='sim_report.json']"));
           await page.locator("#cutComparison").screenshot({ path: path.join(dir, "cut-comparison.png") });
           const rows = await page.locator("#cutComparison tr").evaluateAll(trs => trs.map(tr => Array.from(tr.cells, c => c.textContent)));

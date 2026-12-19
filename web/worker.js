@@ -5,6 +5,7 @@ let ftx = null;
 let body = null; // the parsed body model, kept for every fold-up
 let nedoWeights = null; // validated local .ftxnedo / NEDW bytes, kept in worker memory only
 let docs = null; // the last round's pattern, measurements and fit spec (JSON text)
+let keptCut = null; // only the chosen pattern and comparison digests survive a new round
 let bodyRound = null; // body checking also works when the garment has no fold-up placement
 let alterationRound = null; // exact successfully checked source; an operation never edits it in place
 let rollRound = null; // layout uses a separate width-only binding, never the drape's fabric
@@ -421,8 +422,16 @@ onmessage = async (ev) => {
       const rows = JSON.parse(ftx.form_fields(JSON.stringify(msg.args), clock().today));
       return postMessage({ type: "fields", request: msg.request, rows, program: msg.args.program });
     }
+    if (msg.type === "keepReference") {
+      if (docs?.request !== msg.round || !docs?.basis) return;
+      const pattern = msg.request === docs.request ? docs.pattern
+        : msg.request === docs.reference?.request ? docs.reference.pattern : null;
+      if (pattern) keptCut = { request:msg.request, pattern, basis:docs.basis };
+      return;
+    }
     if (msg.type === "forgetReference") {
       if (docs?.reference?.request === msg.request) delete docs.reference;
+      if (keptCut?.request === msg.request) keptCut = null;
       return;
     }
     if (msg.type === "openRound" || msg.type === "run") {
@@ -534,7 +543,7 @@ onmessage = async (ev) => {
         if (!reference && Array.isArray(data?.seams)) {
           result.reverseB = data.seams.map(s => s.reverse === undefined || truthy(s.reverse));
         }
-        // Complete all shared state changes before yielding. A newer request may supersede this result.
+        // A newer round may supersede this one while the digests are computed.
         identity = comparisonInputs(round, result, data, roundSources);
       } finally { round.free(); }
       // Digest availability only controls comparison. The ordinary checked exports remain usable.
@@ -552,6 +561,14 @@ onmessage = async (ev) => {
         return postMessage({type:"savedReference",request:msg.request,res:{title,basis,validation,garmentcodeReview,
           preview_svg:result.paperCorners ? result.res.preview_svg : null}, paperCorners:result.paperCorners,
           flatIdentity:saved, canDrape:!!slot?.pattern});
+      }
+      if (docs?.request === msg.request && result.flatIdentity) {
+        docs.basis = result.flatIdentity.basis;
+        if (keptCut && keptCut.request === msg.keepRequest && keptCut.pattern !== docs.pattern &&
+            Object.keys(docs.basis).every(key => docs.basis[key] === keptCut.basis[key])) {
+          docs.reference = keptCut;
+          result.referenceRequest = keptCut.request;
+        }
       }
       return postMessage(result, Object.values(result.blobs).map((b) => b.buffer));
     }
@@ -1046,7 +1063,9 @@ onmessage = async (ev) => {
         const viewer = fold.viewer();
         return postMessage({ type: "folded", request: msg.request, referenceRequest: reference, report, reportText, viewer,
           floorMm: report.hem_heights_mm ? displayFloorMm(viewer) : null,
-          settingsText: configured ? JSON.stringify(settings) : null,
+          // The short entry points use the same FoldSettings defaults. Keep
+          // their recipe replayable through fold_up_configured as well.
+          settingsText: JSON.stringify(settings),
           bodyFitText: imported ? msg.bodyFit : null });
       } finally { fold.free(); }
     }

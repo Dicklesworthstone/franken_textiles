@@ -2359,9 +2359,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   let cutRound = null, currentCut = null, referenceCut = null;
   let currentFlat = null, referenceFlat = null;
   let displayedReference = null, readingSection = false;
+  function foldMatchesFlat(fold, flat) {
+    return fold?.flatBasis && fold.flatPattern === flat.pattern &&
+      !changedBasis({basis:fold.flatBasis}, flat).length;
+  }
   function pairedCuts() {
     return referenceFlat?.drapeRound === roundRequest && currentFlat &&
-      (!referenceCut || referenceCut.referenceRequest === referenceFlat.referenceRequest);
+      (!referenceCut || referenceCut.referenceRequest === referenceFlat.referenceRequest ||
+        (referenceCut.referenceRequest == null && foldMatchesFlat(referenceCut, referenceFlat)));
   }
   function dimensionRows(points) {
     const rows = new Map();
@@ -2583,13 +2588,26 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       `Reference ${a.pattern.slice(0, 12)} → current ${b.pattern.slice(0, 12)}. Changes are current minus reference in mm. Notch rows compare residuals in walk order. A positive residual means extra length on A after allowing for the ratio. Physical fit still needs a muslin.`);
     if (!changedBasis(a,b).length) showPaper(a,b,out);
   }
-  $("keepFlat").onclick = () => { cancelSavedRead(); referenceFlat = currentFlat; showFlat(); };
-  $("forgetFlat").onclick = () => {
+  function keepFlat(flat, request) {
+    cancelSavedRead();
+    referenceFlat = flat;
+    if (request != null) {
+      flat.referenceRequest = request;
+      worker.postMessage({type:"keepReference", round:roundRequest, request});
+    }
+    showFlat(); showCuts(); foldButton();
+  }
+  $("keepFlat").onclick = () => keepFlat(currentFlat, foldable ? roundRequest : null);
+  function releaseFlat() {
     if (referenceFlat?.referenceRequest != null) {
       worker.postMessage({type:"forgetReference", request:referenceFlat.referenceRequest});
-      if (displayedReference || referenceCut?.referenceRequest === referenceFlat.referenceRequest) forgetFoldReference();
     }
-    referenceFlat = null; showFlat(); showCuts(); foldButton();
+    referenceFlat = null; showFlat();
+  }
+  $("forgetFlat").onclick = () => {
+    if (displayedReference || (referenceCut?.referenceRequest != null &&
+        referenceCut.referenceRequest === referenceFlat?.referenceRequest)) forgetFoldReference();
+    releaseFlat(); showCuts(); foldButton();
   };
 
   // This function travels with the worksheet. Only fixed code goes in its script element.
@@ -2729,8 +2747,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function worksheetFolds(cuts, names) {
     const folds = cuts.length === 2 ? [referenceCut, currentCut] : [currentCut];
     if (!folds.some(Boolean)) return "";
-    const matches = folds.map((fold, i) => fold?.flatBasis && fold.flatPattern === cuts[i].pattern
-      && !changedBasis({basis:fold.flatBasis}, cuts[i]).length);
+    const matches = folds.map((fold, i) => foldMatchesFlat(fold, cuts[i]));
     if (!matches.some(Boolean)) return "";
     const mismatch = folds.length === 2 && matches.every(Boolean) ? changedBasis(...folds) : [];
     if (mismatch.length) return `<aside><h2>Fold predictions withheld</h2><p>Different ${esc(mismatch.join(", "))}. Check the separate drape reports.</p></aside>`;
@@ -3278,7 +3295,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     resetRemnantSearch();
     clearRoll();
     if (heldFiles || displayedReference) dropFold();
-    referenceFlat = null; showFlat();
+    releaseFlat();
     referenceCut = null; showCuts();
     materialSources = null;
     if (materialTransfer) materialTransfer.files = null;
@@ -3816,11 +3833,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         if (!earlier) savedStatus.textContent = "Could not compare this cut. It has no measurements or seams.";
         else if (changed.length) savedStatus.textContent = "Could not compare cuts. Different " + changed.join(", ") + ".";
         else {
-          if (msg.canDrape && earlier.pattern !== currentFlat.pattern) {
-            earlier.referenceRequest = msg.request;
-            earlier.drapeRound = roundRequest;
-          }
-          cancelSavedRead(); referenceFlat = earlier; showFlat(); showCuts(); foldButton();
+          if (msg.canDrape) earlier.drapeRound = roundRequest;
+          keepFlat(earlier, msg.canDrape ? msg.request : null);
         }
       } else reopenCut(msg, pairedCut?.request === msg.request ? pairedCut.earlier : null);
       return;
@@ -3879,7 +3893,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           articles[i].append(details);
         });
       }
-      currentFlat = flatSnapshot(msg); showFlat();
+      currentFlat = flatSnapshot(msg);
+      if (msg.referenceRequest != null && referenceFlat?.referenceRequest === msg.referenceRequest) {
+        referenceFlat.drapeRound = msg.request;
+      }
+      showFlat();
       materialSources = msg.roundSources && !msg.res.errors && msg.res.zip &&
         ["pattern", "measurements", "fit"].every(id => typeof msg.roundSources[id] === "string")
         ? Object.fromEntries(["pattern", "measurements", "fit"].map(id =>
@@ -4403,7 +4421,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         draftOnBody: true, body: bodyRequest, bodyFit: bodyFitText, bodyFitConsent: $("bodyFitConsent").checked
       } : {};
       trialInputs = {bodyText, options, ...selection};
-      worker.postMessage({ type: "run", request, req, sa, ...selection });
+      worker.postMessage({ type: "run", request, req, sa, keepRequest:referenceFlat?.referenceRequest, ...selection });
     } catch (e) {
       if (request !== roundRequest || dead) return;
       $("go").disabled = false; showError(e.message); finished();

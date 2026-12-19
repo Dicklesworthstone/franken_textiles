@@ -500,9 +500,11 @@ It passes the current round and selected body to this same configured fold, leav
 controls intact. The 24 mm mesh, 1 mm self-contact, full hands, synthetic 0.05 compression
 factor, principal model, construction multipliers and repelling start are study choices.
 The resulting settings and report are downloadable. Both the ordinary fold controls and
-the fixed study can run a compatible saved reference. The worker retains only its pattern
-for folding, reuses the current measurements and fit contract after byte equality checks,
-and requires matching flat-check body, garment, pieces and seams. The two results keep
+the fixed study can run a compatible saved or in-tab reference. The worker keeps its
+pattern and comparison digests in memory until forgotten or the page closes. A new
+round can use the pattern only with the same reference ID and matching digests of the
+measurements, fit contract, flat-check body, garment, pieces and seams. Folding uses the
+current wearer's files. Identical patterns have no second fold. The two results keep
 separate reports, downloads and gates. The viewer can compare another height when no waist
 reading is shared. The worksheet includes a fold only for its matching checked cut and
 keeps the original waist plane. Neither settling nor a

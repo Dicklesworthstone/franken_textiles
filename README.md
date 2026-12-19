@@ -582,18 +582,24 @@ mesh vertices. Record zero for contact with the base and leave hidden edges blan
 missing body reference or below-base prediction supplies no measurement target. Treat gated or
 unsettled predictions as provisional.
 
-To fold two saved patterns, open the revised ZIP and select the original under
-**Compare with a saved cut**. Both cuts need drape placements, the same garment pieces
+To fold both cuts side by side, choose **Keep this flat pattern to compare cuts**
+before editing. Change the pattern and check again. For two saved patterns, open the
+revised ZIP and select the original under **Compare with a saved cut** instead.
+Both cuts need drape placements, the same garment pieces
 and seams, identical measurements and fit targets, and the same flat-check body. Load
 the local body model, choose the fold settings once and run **Fold reference cut** and
-**Fold current cut** in either order. Only the current cut is editable.
+**Fold current cut** in either order. Only the current cut is editable. For example,
+keep a checked bolero, change `sleeve_extra` from 15 to 65 mm and check again.
+Undoing the change hides the second fold button. **Forget flat reference** releases
+the saved pattern. An independently kept fold stays available until you forget it.
 
 For the fixed Garden sundress study, **Compare both cuts in workbench** opens the pair
 from the fitting room. Choose **Drape reference cut** and **Drape current cut** to use
 the study settings. For tape fitting, include age when redrafting.
 
 The workbench keeps both sets of downloads for the active pair. Save them before
-editing inputs, forgetting a cut or leaving the page. Reference filenames start with
+editing inputs, forgetting a cut or leaving the page. Each fold includes
+`fold-settings.json`, even with the default settings. Reference filenames start with
 `reference-`. With matching fold settings and body, choose **Compare cuts in 3D**.
 The viewer starts at the fitted waist when the cuts share a reading there. Otherwise
 it starts midway up the current garment. This exploratory section leaves the worksheet
