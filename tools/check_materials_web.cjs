@@ -1485,7 +1485,15 @@ const server = http.createServer((req, res) => {
     assert.deepEqual(await thermalPanel.locator('table tr').nth(1).locator('td').allTextContents(),
       ['15','0.022633333333333335','0.00027300793639257695']);
     await page.setViewportSize({width:390,height:844});
-    await thermalPanel.screenshot({path:path.join(work,'cotton-source.png')});
+    // Both the source and the comparison can be taller than the phone viewport.
+    const capturePhonePanel=async (panel,filename)=>{
+      const height=await panel.evaluate(el=>Math.ceil(el.getBoundingClientRect().height));
+      await page.setViewportSize({width:390,height:Math.max(844,height+2)});
+      await panel.evaluate(el=>el.scrollIntoView({behavior:'instant',block:'start'}));
+      await page.screenshot({path:path.join(work,filename),clip:await panel.boundingBox()});
+      await page.setViewportSize({width:390,height:844});
+    };
+    await capturePhonePanel(thermalPanel,'cotton-source.png');
     await page.selectOption('#steadySource','nist');
     await thermalPanel.getByRole('link').click();
     assert.equal(await page.inputValue('#steadySource'),'selection');
@@ -1547,12 +1555,7 @@ const server = http.createServer((req, res) => {
       const range=document.createRange();range.selectNodeContents(cell);
       return range.getClientRects().length===1;
     })), 'the numeric changes remain on one line at phone width');
-    // The complete layer comparison can be taller than the phone viewport.
-    const height=await diff.evaluate(el=>Math.ceil(el.getBoundingClientRect().height));
-    await page.setViewportSize({width:390,height:Math.max(844,height+2)});
-    await diff.evaluate(el=>el.scrollIntoView({behavior:'instant',block:'start'}));
-    await page.screenshot({path:path.join(work,'cotton-difference.png'),clip:await diff.boundingBox()});
-    await page.setViewportSize({width:390,height:844});
+    await capturePhonePanel(diff,'cotton-difference.png');
     await page.fill('#steadyArea','0.02');
     assert.equal(await diff.locator('tr').count(),0);
     assert.equal(await page.locator('a[download="thermal-steady-changes.csv"]').count(),0);
@@ -1626,7 +1629,8 @@ const server = http.createServer((req, res) => {
       assert.match(await thermalPanel.innerText(),/cannot be converted to pressure/);
       assert.ok(await thermalPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await thermalPanel.getByText(/^Sheet resistance ·/).click();
-      assert.match(await thermalPanel.innerText(),/Table 3 Rct/);
+      // Source text is formatted lazily on the details toggle event.
+      await thermalPanel.locator('details[open] pre').filter({hasText:'Table 3 Rct'}).waitFor();
       await thermalPanel.getByRole('link').click();
       if(force===0.95)for(const [key,value] of Object.entries({Area:1,Inside:40,Outside:20,InsideFilm:0,OutsideFilm:0}))
         await page.fill('#steady'+key,String(value));
