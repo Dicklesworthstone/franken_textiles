@@ -163,13 +163,29 @@ sh tools/build_web.sh
 python3 -m http.server -d web 8000
 ```
 
-Open `http://localhost:8000/materials.html`. In **Prepare a compressed material state**, load the
-characterization JSON and choose **Prepare material at the requested pressure**. Review the reported
-domain, interpolation, omissions and capability checks, then assign the inspected selection to the
-pattern default or a source piece and choose **Freeze selections & bind**. The worker calls the same
-Rust function through `material_pressure_condition(request_json)` and downloads the original request,
-complete report and exact `pressure-conditioned-selection.json`. It retains the Rust selection text
-through assignment and binding.
+Open `http://localhost:8000/materials.html?blank=1#compressionRequest`. To compare the synthetic
+sheet at two pressures, use the [example request](../tests/fixtures/materials/synthetic-compression.json).
+
+1. Under **Compression and heat histories**, load the request, leave the layer ID empty and choose
+   **Prepare compression or run heat history**. The file starts at 250 Pa. Check the specimen, branch,
+   supported range, interpolation bracket and evidence beside the resulting values.
+2. Select **0 Pa** and prepare again. Choose **Use this pressure for steady heat flow**. Enter 1 m²,
+   40 °C inside, 20 °C outside and zero for both films. Calculate steady heat flow and keep the result
+   as a reference. The synthetic sheet gives 40 W/m².
+3. Choose **Try another pressure on this specimen**, select **500 Pa** and prepare again. Repeat the
+   calculation without changing the boundary conditions. The comparison shows both pressure states,
+   the original thickness units and a change of +40 W/m².
+
+Each trial starts from the same validated file. Only the top-level `pressure_pa` number changes.
+Select **original request** to recover the exact uploaded text. Intermediate pressures require
+`allow_estimates: true` in the file. The engine refuses extrapolation. These controls apply to a
+single material. A stack or heat history retains its own pressure or displacement schedule.
+
+The worker calls `material_pressure_condition(request_json)`. The review link provides each trial's
+`compression-request.json`, complete report and exact `pressure-conditioned-selection.json`.
+Download them before changing the target. A kept steady reference retains its own frozen replay.
+To use the state on a pattern, review the discarded properties and capability checks, assign the
+selection to the default or a source piece and choose **Freeze selections & bind**.
 
 The current sewing planner requires qualified **uncompressed** stack thickness. It refuses every
 pressure-conditioned selection, including one prepared at an observed 0 Pa knot, rather than using
