@@ -321,6 +321,38 @@ test('known span keeps every signed residual separate and blocks evidence if any
   e.click.value='2'; e.click.handlers.input();
   assert.equal(e.rulerDownloads.children.length,0); assert.equal(e.measure.disabled,true); assert.equal(e.openWorkbench.disabled,true);
 });
+test('two spans freeze separate limits, refuse reuse in reverse and never average away a failed mark',async()=>{
+  const p=await rulerPage(), {e}=p;
+  e.rulerSecond.checked=true; e.rulerSecond.handlers.change();
+  assert.equal(e.rulerSecondFields.hidden,false);
+  e.rulerInstrumentB.value='Synthetic cross marks'; e.rulerLengthB.value='120'; e.rulerLimitB.value='0.01';
+  e.rulerStart.onclick(); assert.equal(e.rulerStart.disabled,false);
+  e.rulerLimitB.value='0.2'; await p.start();
+  assert.match(e.rulerStatus.textContent,/Span B.*1 of 2/);
+  for(const id of ['rulerSecond','rulerInstrumentB','rulerLimit','rulerLengthB','rulerRepeats','measure'])
+    assert.equal(e[id].disabled,true,id);
+  p.click(431); p.click(31); assert.match(e.rulerStatus.textContent,/repeat span A/);
+  e.rulerCancelMark.onclick(); assert.match(e.rulerStatus.textContent,/first/);
+  p.click(50); p.click(290); p.click(51); await p.click(291);
+  const w=p.current(), m=w.messages[0];
+  const pairs=JSON.parse(m.points);
+  assert.deepEqual(pairs.ruler_b_1,{points:[[50,40],[290,40]],depth_offset_mm:0});
+  const values={ruler_1:200.1,ruler_2:199.9,ruler_b_1:119.8,ruler_b_2:120.3};
+  const records=Object.entries(values).map(([name,value_mm])=>({name,value_mm,sigma_mm:5})).reverse();
+  await w.emit({type:'result',request:m.request,scaleText:e.scale.textContent,report:JSON.stringify({records})});
+  const result=JSON.parse(await p.urls.get(e.rulerDownloads.children[0].href).text());
+  assert.deepEqual(result.spans.map(s=>[s.span,s.known_mm,s.max_error_mm,s.passed]),[['A',200,0.1,true],['B',120,0.2,false]]);
+  assert.deepEqual(result.trials.map(t=>[t.span,t.repeat,t.error_mm,t.passed]),
+    [['A',1,0.1,true],['A',2,-0.1,true],['B',1,-0.2,true],['B',2,0.3,false]]);
+  assert.equal(result.passed,false); assert.match(e.rulerStatus.textContent,/span B/i);
+  for(const id of ['measure','openWorkbench','returnMaterials','sectionKeepWidth','sectionKeepDepth'])
+    assert.equal(e[id].disabled,true,id);
+  e.rulerReset.onclick(); e.rulerSecond.checked=false; e.rulerSecond.handlers.change();
+  assert.equal(e.rulerSecondFields.hidden,true); assert.equal(e.rulerDownloads.children.length,0);
+  await p.start(); await p.reply(p.current(),[200,200]);
+  const single=JSON.parse(await p.urls.get(e.rulerDownloads.children[0].href).text());
+  assert.equal(single.known_mm,200); assert.equal(single.spans,undefined); assert.equal(single.passed,true);
+});
 test('ruler checks cannot survive cancellation, omitted repeats, changed calibration or imported settings',async()=>{
   const p=await rulerPage(), {e}=p;
   await p.start(); const stale=p.current(); e.cancel.onclick(); await p.reply(stale,[200,200]);

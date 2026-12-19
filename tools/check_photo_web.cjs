@@ -1148,17 +1148,17 @@ const server=http.createServer((req,res)=>{
       await page.click("#clearPoints"); await page.uncheck("#finePlacement");
       await page.check("#rulerRequired"); await page.fill("#depth","75");
       await page.fill("#rulerInstrument","Synthetic software fixture");
-      const trial=async(length,marks,precise=false)=>{
+      const trial=async(length,marks,precise=false,second=[])=>{
         await page.setChecked("#finePlacement",precise);
         await page.fill("#rulerLength",String(length)); await page.fill("#rulerLimit","4");
         await page.fill("#rulerRepeats",String(marks.length));
         await page.click("#rulerStart");
-        for(const point of marks.flat()) await (precise?refine(point):clickPixel("#image",point));
+        for(const point of [...marks,...second].flat()) await (precise?refine(point):clickPixel("#image",point));
         await page.waitForFunction(()=>document.querySelector("#rulerDownloads a") || document.getElementById("error").textContent);
         assert.equal(await page.textContent("#error"),"");
         const result=JSON.parse(await download("photo-ruler-check.json"));
         assert.equal(result.scale,await page.textContent("#scale"));
-        assert.equal(result.trials.length,marks.length);
+        assert.equal(result.trials.length,marks.length+second.length);
         for(const r of JSON.parse(result.report).records) assert.equal(r.sigma_terms_mm.depth_offset,0);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
         assert.equal(await page.locator("#rulerTable").evaluate(t=>t.parentElement.scrollWidth<=t.parentElement.clientWidth),true);
@@ -1184,6 +1184,25 @@ const server=http.createServer((req,res)=>{
       await action("analyze"); assert.equal(await page.isDisabled("#measure"),true);
       const board=await trial(50.8,[[[1100,1400],[1100,2000]]]);
       assert.equal(board.passed,true); assert.equal(JSON.parse(board.scale).reference,"charuco");
+      await page.click("#rulerReset"); await page.check("#rulerSecond");
+      await page.fill("#rulerInstrumentB","Synthetic horizontal span");
+      await page.fill("#rulerLimitB","0.5");
+      // The clicks are exact pixels. Lengths use the detected board homography, including its residual.
+      const vertical=[[1100,1400],[1100,2000]], horizontal=[[1000,1700],[1600,1700]];
+      const crossed=async expected=>{
+        await page.fill("#rulerLengthB",String(expected));
+        const result=await trial(50.8,[vertical],true,[horizontal]);
+        const pairs=JSON.parse(result.points);
+        assert.deepEqual(pairs.ruler_1.points,vertical);
+        assert.deepEqual(pairs.ruler_b_1.points,horizontal);
+        assert.ok(result.trials.every(t=>Math.abs(t.value_mm-50.8)<=0.5));
+        assert.deepEqual(result.spans.map(s=>s.passed),[true,expected===50.8]);
+        assert.equal(result.passed,expected===50.8);
+        assert.equal(await page.isDisabled("#measure"),!result.passed);
+        console.log("Crossed spans (synthetic mm)",result.trials.map(t=>[t.span,t.value_mm,t.error_mm,t.passed]));
+      };
+      await crossed(60); await page.click("#rulerReset"); await crossed(50.8);
+      await page.click("#rulerReset"); await page.uncheck("#rulerSecond");
       const lens={schema:"ftx-photo-lens/1",lens_id:"synthetic-identity",image_size_px:[2550,3300],rotation_cw_deg:0,
         calibration_evidence:"Synthetic identity for software replay",intrinsics:{focal_px:[3000,3000],principal_px:[1275,1650]}};
       await page.setInputFiles("#calibration",{name:"lens.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(lens))});

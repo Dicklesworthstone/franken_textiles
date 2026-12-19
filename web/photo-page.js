@@ -207,9 +207,12 @@ function controls() {
   $("analyze").disabled=busy || cameraBusy || sectionBusy || !activePhoto() || (charuco && !$("sheet").files.length);
   const canMeasure=!busy && !cameraBusy && !sectionBusy && scale?.ok===true && !pending.length && !candidate;
   $("rulerFields").hidden=!$("rulerRequired").checked;
+  $("rulerSecondFields").hidden=!$("rulerSecond").checked;
   $("rulerStart").disabled=!canMeasure || !!ruler;
   $("rulerReset").disabled=!ruler;
-  for(const id of ["rulerInstrument","rulerLength","rulerLimit","rulerRepeats"]) $(id).disabled=!!ruler;
+  $("rulerCancelMark").disabled=!pickingRuler() || ruler.clicks.length%2===0 || !!candidate;
+  for(const id of ["rulerInstrument","rulerLength","rulerLimit","rulerRepeats","rulerSecond",
+    "rulerInstrumentB","rulerLengthB","rulerLimitB"]) $(id).disabled=!!ruler;
   $("measure").disabled=!canMeasure || (!!$("rulerRequired").checked && !ruler?.passed);
   $("openWorkbench").disabled=busy || cameraBusy || sectionBusy || photoRecords===null;
   $("returnMaterials").disabled=busy || cameraBusy || sectionBusy || photoRecords===null || !materialsTarget;
@@ -284,61 +287,80 @@ function clearRuler() {
   $("rulerStatus").textContent="Set the check before marking the endpoints.";
   draw();
 }
+function pickingRuler() {
+  return ruler && ruler.clicks.length<2*ruler.targets.length;
+}
+function rulerLabel() {
+  const {span,repeat}=ruler.targets[Math.floor(ruler.clicks.length/2)];
+  return (ruler.spans.length>1?`Span ${span} · `:"")+`Repeat ${repeat} of ${ruler.repeats}`;
+}
 function promptRuler() {
-  const n=ruler.clicks.length;
-  $("rulerStatus").textContent=`Repeat ${1+Math.floor(n/2)} of ${ruler.repeats}. Click the ${n%2?"second":"first"} reference mark on the photo.`;
+  $("rulerStatus").textContent=`${rulerLabel()}. Click the ${ruler.clicks.length%2?"second":"first"} reference mark on the photo.`;
+  controls();
 }
 function startRuler() {
   if(!$("rulerRequired").checked || $("rulerStart").disabled) return;
-  const instrument=$("rulerInstrument").value.trim(), repeats=Number($("rulerRepeats").value);
+  const repeats=Number($("rulerRepeats").value);
   // Rust reports lengths to tenths of a millimetre. Compare integer ticks at inclusive limits.
   const ticks=id=>Number($(id).value)*10;
-  const known=ticks("rulerLength"), limit=ticks("rulerLimit");
-  if(!instrument || ![known,limit].every(n=>Number.isSafeInteger(n) && n>0) ||
-    !Number.isInteger(repeats) || repeats<1 || repeats>10) {
-    $("rulerStatus").textContent="Describe the instrument and marks, enter positive lengths in 0.1 mm steps and choose 1 to 10 repeats.";
+  const spans=($("rulerSecond").checked?["","B"]:[""]).map(suffix=>({
+    span:suffix||"A",instrument:$("rulerInstrument"+suffix).value.trim(),
+    known:ticks("rulerLength"+suffix),limit:ticks("rulerLimit"+suffix)
+  }));
+  if(spans.some(s=>!s.instrument || ![s.known,s.limit].every(n=>Number.isSafeInteger(n) && n>0)) ||
+     !Number.isInteger(repeats) || repeats<1 || repeats>10) {
+    $("rulerStatus").textContent="Describe the instrument and marks for each span, enter positive lengths in 0.1 mm steps and choose 1 to 10 repeats.";
     return;
   }
+  const targets=spans.flatMap(s=>Array.from({length:repeats},(_,i)=>({
+    ...s,repeat:i+1,name:(s.span==="A"?"ruler_":"ruler_b_")+(i+1)
+  })));
   withdraw();
-  ruler={instrument,known,limit,repeats,options:options(),clicks:[],passed:false};
-  promptRuler(); controls();
+  ruler={spans,targets,repeats,options:options(),clicks:[],passed:false};
+  draw(); promptRuler();
 }
 function rulerPoints() {
   const pairs={};
-  for(let i=0;i<ruler.repeats;i++) {
+  for(const [i,{name}] of ruler.targets.entries()) {
     // The independent span lies on the sheet plane even if the wearer does not.
-    pairs[`ruler_${i+1}`]={points:ruler.clicks.slice(i*2,i*2+2),depth_offset_mm:0};
+    pairs[name]={points:ruler.clicks.slice(i*2,i*2+2),depth_offset_mm:0};
   }
   return JSON.stringify(pairs);
 }
 function finishRuler(report,points) {
   const {records}=JSON.parse(report);
-  const {instrument,known,limit,repeats,options}=ruler;
-  const trials=Object.keys(JSON.parse(points)).map(name=>{
+  const {spans,targets,repeats,options}=ruler, dual=spans.length>1;
+  const trials=targets.map(({name,known,limit,span,repeat})=>{
     const r=records.find(row=>row.name===name), ticks=r?.value_mm*10;
-    if(records.length!==repeats || !Number.isFinite(r?.value_mm) || !Number.isSafeInteger(ticks) || ticks<=0 ||
+    if(records.length!==targets.length || !Number.isFinite(r?.value_mm) || !Number.isSafeInteger(ticks) || ticks<=0 ||
       !Number.isFinite(r.sigma_mm) || r.sigma_mm<0) throw Error("Incomplete known-length measurement. Check the marks and try again.");
     const delta=ticks-known;
-    return {name,value_mm:r.value_mm,error_mm:delta/10,absolute_error_mm:Math.abs(delta)/10,
+    return {name,...(dual?{span,repeat}:{}),value_mm:r.value_mm,error_mm:delta/10,absolute_error_mm:Math.abs(delta)/10,
       conditional_sigma_mm:r.sigma_mm,passed:Math.abs(delta)<=limit};
   });
   const passed=trials.every(t=>t.passed);
   for(const [i,t] of trials.entries()) {
     const row=document.createElement("tr");
-    for(const v of [i+1,t.value_mm,t.error_mm,t.absolute_error_mm,t.conditional_sigma_mm,t.passed?"Pass":"Fail"]) {
+    const label=dual?`${t.span} · ${t.repeat}`:i+1;
+    for(const v of [label,t.value_mm,t.error_mm,t.absolute_error_mm,t.conditional_sigma_mm,t.passed?"Pass":"Fail"]) {
       const cell=document.createElement("td"); cell.textContent=String(v); row.append(cell);
     }
     $("rulerRows").append(row);
   }
   // Retain exact inputs and native output, including any u64 bootstrap seed.
-  const check={instrument,known_mm:known/10,max_error_mm:limit/10,repeats,trials,passed,
+  const declarations=spans.map(({instrument,known,limit,span})=>({
+    instrument,known_mm:known/10,max_error_mm:limit/10,
+    ...(dual?{span,passed:trials.every(t=>t.span!==span || t.passed)}:{})
+  }));
+  const check={...(dual?{spans:declarations}:declarations[0]),repeats,trials,passed,
     built_in_example:activePhoto()===examplePhoto,
     scale:$("scale").textContent,points,options,report};
   link($("rulerDownloads"),JSON.stringify(check,null,2),"photo-ruler-check.json","application/json",rulerUrls);
   $("rulerTable").hidden=false;
   ruler.running=false; ruler.passed=passed;
+  const failure=dual?"Failed span "+declarations.filter(s=>!s.passed).map(s=>s.span).join(" and "):"Check failed";
   $("rulerStatus").textContent=passed?"All repeats passed. Measure the named pairs separately.":
-    "Check failed. Save this trial and review the reference and capture before using this photo.";
+    failure+". Save this trial and review the reference and capture before using this photo.";
   status($("rulerStatus").textContent);
 }
 function draw() {
@@ -355,7 +377,9 @@ function draw() {
     c.beginPath(); c.arc(p[0]+.5,p[1]+.5,Math.max(4,canvas.width/250),0,2*Math.PI); c.stroke();
   }
   let pairs=[];
-  try { pairs=Object.values(pointPairs()).map(p=>Array.isArray(p)?p:p?.points).filter(Array.isArray); } catch {}
+  if(!pickingRuler()) {
+    try { pairs=Object.values(pointPairs()).map(p=>Array.isArray(p)?p:p?.points).filter(Array.isArray); } catch {}
+  }
   const valid=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
   c.save(); c.setLineDash([canvas.width/130,canvas.width/210]);
   for(const pair of pairs) if(pair.length===2 && pair.every(valid)) {
@@ -370,9 +394,10 @@ function draw() {
   // Hide previous picks during the next repeat so they do not guide it.
   if(ruler) {
     const clicks=ruler.clicks;
-    const start=clicks.length===2*ruler.repeats?0:clicks.length-clicks.length%2;
-    c.strokeStyle="#d955ff"; c.lineWidth=Math.max(2,canvas.width/350);
+    const start=pickingRuler()?clicks.length-clicks.length%2:0;
+    c.lineWidth=Math.max(2,canvas.width/350);
     for(let i=start;i<clicks.length;i++) {
+      c.strokeStyle=ruler.targets[Math.floor(i/2)].span==="A"?"#d955ff":"#82ef5b";
       const [x,y]=clicks[i];
       c.beginPath(); c.arc(x+.5,y+.5,Math.max(5,canvas.width/140),0,2*Math.PI); c.stroke();
       if(i%2) {
@@ -2902,7 +2927,12 @@ async function run(op, sampleDefaults=false) {
 }
 $("analyze").onclick=()=>run("analyze"); $("measure").onclick=()=>run("measure");
 $("rulerRequired").addEventListener("change",()=>{clearRuler(); withdraw(); status("Check preference changed. Measure again.");});
+$("rulerSecond").addEventListener("change",controls);
 $("rulerStart").onclick=startRuler;
+$("rulerCancelMark").onclick=()=>{
+  if($("rulerCancelMark").disabled) return;
+  ruler.clicks.pop(); draw(); promptRuler();
+};
 $("rulerReset").onclick=()=>{clearRuler(); withdraw(); status("Known-length check cleared. Mark the reference again.");};
 async function openSleeveSample() {
   withdraw(true);
@@ -3299,9 +3329,6 @@ $("removePair").onclick=()=>{
     status("Point pair removed; review the remaining pairs and measure again.");
   } catch(error) {$("error").textContent=error.message;}
 };
-function pickingRuler() {
-  return ruler && ruler.clicks.length<2*ruler.repeats;
-}
 function canvasPoint(canvas,e) {
   const box=canvas.getBoundingClientRect();
   return [(e.clientX-box.left)*canvas.width/box.width-.5,(e.clientY-box.top)*canvas.height/box.height-.5];
@@ -3362,7 +3389,7 @@ $("image").onclick=e=>{
   previewPoint(...point.map(Math.round));
   if(!candidate) return;
   $("pointTarget").textContent=pickingRuler()?
-    `Reference mark ${1+ruler.clicks.length%2} · repeat ${1+Math.floor(ruler.clicks.length/2)}`:
+    `${rulerLabel()} · mark ${1+ruler.clicks.length%2}`:
     `${name} · point ${pending.length+1} of 2`;
   picker.showModal(); controls();
 };
@@ -3371,11 +3398,22 @@ function placePoint(point) {
   if(point.some((v,i)=>!Number.isFinite(v)||v<0||v>[bitmap.width,bitmap.height][i]-1)) return;
   if(pickingRuler()) {
     const clicks=ruler.clicks;
-    if(clicks.length%2 && clicks.at(-1).every((v,i)=>v===point[i])) {
-      $("rulerStatus").textContent="Choose a different second mark."; return;
+    if(clicks.length%2) {
+      const first=clicks.at(-1), same=(a,b)=>a[0]===b[0] && a[1]===b[1];
+      if(same(first,point)) {
+        $("rulerStatus").textContent=rulerLabel()+". Choose a different second mark."; return;
+      }
+      // Repeats of one span may coincide. B must not reuse A, even in reverse.
+      if(clicks.length>2*ruler.repeats) {
+        for(let i=0;i<2*ruler.repeats;i+=2) {
+          if((same(first,clicks[i]) && same(point,clicks[i+1])) || (same(first,clicks[i+1]) && same(point,clicks[i]))) {
+            $("rulerStatus").textContent=rulerLabel()+". These marks repeat span A. Choose a separate span."; return;
+          }
+        }
+      }
     }
     clicks.push(point); draw();
-    if(clicks.length===2*ruler.repeats) return run("ruler");
+    if(!pickingRuler()) return run("ruler");
     promptRuler(); return;
   }
   if(!name) {$("error").textContent="Choose a measurement name first."; return;}

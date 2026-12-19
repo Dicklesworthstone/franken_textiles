@@ -194,8 +194,18 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
     <label>Instrument and marks <input id="rulerInstrument" placeholder="Steel rule, 0 to 150 mm" maxlength="160"></label>
     <label>Known length (mm) <input id="rulerLength" type="number" min="0.1" step="0.1"></label>
     <label>Maximum absolute error (mm) <input id="rulerLimit" type="number" min="0.1" step="0.1"></label>
-    <label>Repeats on this image <input id="rulerRepeats" type="number" min="1" max="10" value="1"></label>
-    <p><button id="rulerStart">Mark check endpoints</button> <button id="rulerReset" disabled>Reset check</button></p>
+    <p><label><input id="rulerSecond" type="checkbox"> Check a second span on this photo</label></p>
+    <div id="rulerSecondFields" hidden>
+      <p>The first span is A. Choose different marks for B, ideally across the other direction
+        or in another part of the same plane. Both spans must pass.</p>
+      <label>B · Instrument and marks <input id="rulerInstrumentB" placeholder="Crosswise rule, 0 to 100 mm" maxlength="160"></label>
+      <label>B · Known length (mm) <input id="rulerLengthB" type="number" min="0.1" step="0.1"></label>
+      <label>B · Maximum absolute error (mm) <input id="rulerLimitB" type="number" min="0.1" step="0.1"></label>
+    </div>
+    <label>Repeats per span <input id="rulerRepeats" type="number" min="1" max="10" value="1"></label>
+    <p><button id="rulerStart">Mark check endpoints</button>
+      <button id="rulerCancelMark" disabled>Cancel first mark</button>
+      <button id="rulerReset" disabled>Reset check</button></p>
     <div style="overflow-x:auto">
       <table id="rulerTable" hidden>
         <thead><tr><th>Repeat</th><th>Length (mm)</th><th>Signed error (mm)</th><th>Absolute error (mm)</th><th>Conditional σ (mm)</th><th>Result</th></tr></thead>

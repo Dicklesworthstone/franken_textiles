@@ -71,6 +71,13 @@ count and error budget. After analysis, enable **Require a known-length check**.
 known distance and maximum absolute error in 0.1 mm steps. Choose **Mark check endpoints**
 and click both marks for each repeat. The page hides previous clicks between repeats.
 
+Enable **Check a second span on this photo** to check another direction or location.
+Describe both spans and set each error limit before starting. Mark all repeats of A
+(purple), then B (green). **Cancel first mark** restarts the current pair. Reusing
+exactly the same two pixels as A, even in reverse, is refused. Only you can verify
+that the physical marks are independent. A check along one axis can miss an error
+on the other, and both spans can miss a depth error.
+
 Every reported length must be within the inclusive limit. Signed error is the reported length
 minus the known length. Conditional σ describes the camera and click assumptions, and never
 widens the limit. Rust uses the same calibration and measurement settings, with zero depth
@@ -78,7 +85,9 @@ offset for the coplanar ruler. Wearer points keep their own offsets. The ruler n
 the scale or enters the named pairs.
 
 Save **photo-ruler-check.json** privately for each trial, including failures. It contains
-the declaration, per-repeat errors, exact scale, points, options and native report. A failed
+the declaration, per-repeat errors, exact scale, points, options and native report.
+For two spans, `spans` lists each declaration and verdict, and each trial identifies
+its `span` and `repeat`. The two sets of errors are never averaged. A failed
 check blocks measuring the current photo while the option is enabled. Changing the source,
 calibration or settings requires a fresh check. A saved annotation draft carries no pass.
 Previously saved files and retained section sources remain separate snapshots. Repeated
