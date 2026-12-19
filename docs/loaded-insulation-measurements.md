@@ -69,6 +69,23 @@ does not require the derived thickness. Reading or consuming compressed thicknes
 explicit estimate consent. Frozen selections retain the force, original observations,
 derivation, citation and selection hash for offline replay.
 
+### Compare the two loads in the browser
+
+1. In the [local material workbench](browser-material-workbench.md), choose **Find insulation
+   tested at two loads**. Select M4 at 0.95 N and choose **Inspect sources & capabilities**.
+   Open **Sheet resistance** to review the measurement method and **Thickness** for the separate
+   thickness evidence. Leave estimates off.
+2. Choose **Use this selection for steady heat flow**. For a numerical example, set the area to
+   1 m², the inside and outside reservoirs to 40 °C and 20 °C, and both films to zero. Calculate
+   steady heat flow and keep it as a reference.
+3. Select M4 at 9.5 N, inspect it, follow the same link and calculate again. Keep the five boundary
+   inputs unchanged. The expected fluxes are about 89.73 and 182.65 W/m² respectively, using
+   20 K divided by each measured resistance. Download the comparison and both frozen requests.
+
+The example area scales the predicted power. It supplies no information about the instrument's
+loaded area. Each selection represents one reported state. The workbench keeps heating histories
+unavailable because the study records lack specific heat.
+
 The 9.5 N states carry `compression_model: "fixed_force_observation/1"`. The common sewing
 gate therefore refuses their loaded thickness as uncompressed stack clearance, including
 when estimate consent is enabled. This marker adds no pressure value or pressure law and
