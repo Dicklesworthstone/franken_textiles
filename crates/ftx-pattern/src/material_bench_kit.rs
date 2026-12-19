@@ -3271,6 +3271,39 @@ mod tests {
     }
 
     #[test]
+    fn retained_scale_rows_reproduce_the_independent_areal_masses() {
+        let rows = "M01_FIT,fit,100,100,2.100\r\nD\tCHECK\t99\t100\t2.079\n\nB,fit,101,100,2.121\nC,fit,100,100,2.12";
+        for (unit, factor) in [("g/m2", 1e6), ("kg/m2", 1e3)] {
+            let mut obs = sample_observations();
+            obs.mass.unit = unit.into();
+            obs.mass.instrument_sigma = factor * 1e-6;
+            obs.mass.fit_values = vec![
+                2.1 * factor / 10000.0,
+                2.121 * factor / 10100.0,
+                2.12 * factor / 10000.0,
+            ];
+            obs.mass.check_values = vec![2.079 * factor / 9900.0];
+            let key = "scale_id_role_width_mm_length_mm_mass_g";
+            obs.conditioning.notes.insert(key.into(), rows.into());
+            assert!(ingest_bench_observations(&obs).is_ok());
+            for bad in [
+                rows.replace("2.079", "20.79"),
+                rows.replace("99", "100"),
+                rows.replace("2.121", "NaN"),
+                rows.replace("D\t", "m01_CHECK\t"),
+                rows.replace("D\t", "B\t"),
+                rows.replace("M01_FIT", "M01_CHECK"),
+                rows.replace("B,fit", "B,check"),
+                rows.replace("C,fit,100,100,2.12", ""),
+                format!("{rows}\nE,check,100,100,2.10"),
+            ] {
+                obs.conditioning.notes.insert(key.into(), bad);
+                assert!(ingest_bench_observations(&obs).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn photo_stations_bind_the_load_readings_and_estimate_class() {
         for (unit, mm) in [("mm", 1.0), ("m", 1000.0)] {
             let mut obs = sample_observations();
