@@ -905,6 +905,7 @@ test('compiled WASM bench checks held-out widths independently of force in both 
       assert.ok(Math.abs(c.rms_error*mm-Math.sqrt(.00625))<1e-11);
       const review=()=>visibleText(section(p,'Ingested bench material characterization'));
       assert.match(review(),/2 of 2 CHECK loads .*Within the declared/);
+      assert.ok(review().includes('peak '+0.1/mm+' '+unit+' · Full precision in the report'));
       assert.ok(review().includes('Predicted − observed ('+unit+')'));
       const failed=await ingest(String(0.08/mm));
       assert.equal(failed.type,'error');assert.match(failed.message,/strip-3 station 2.*max_check_abs_width/);
