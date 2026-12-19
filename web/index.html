@@ -112,9 +112,19 @@ th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line
 .sewing svg { display: block; width: 100%; }
 .sewing input { display: block; width: 100%; margin: 0; height: 32px; accent-color: var(--accent); }
 .sewing label { display: block; margin-top: .4rem; text-align: center; }
+.sewing figure, .sewing li { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sewing input[type=number] { box-sizing: border-box; min-width: 0; padding: 3px; text-align: center; font: inherit; }
+.sewing output { display: block; font-size: .93em; }
+.sewing .pinError { color: #982e0a; }
+.sewing .pinTools { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
+.sewing button { font: inherit; padding: .4rem .6rem; }
+.sewing ol { margin: .45rem 0; padding: 0; list-style: none; }
+.sewing li { display: flow-root; padding: .4rem 0; border-top: 1px solid #b7c5bb; break-inside: avoid; }
+.sewing li button { float: right; margin-left: .25rem; }
+.sewing li small { display: block; }
 @media print {
   .sewing { max-width: 94mm; font-size: 9pt; }
-  .sewing input { display: none; }
+  .sewing input, .sewing figure label, .sewing button, .sewing .pinTools { display: none; }
 }
 </style>
 <style>
@@ -483,7 +493,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <div id="muslinTools" hidden>
       <button id="saveMuslin" type="button">Download muslin worksheet</button>
       <small class="mut">Open this private HTML file offline or print it. It includes the seam walk and any finished dimensions and ease.
-        Open the sewing lines you want to take with you under Seam walk and truing.
+        It keeps your pinned seams and any other sewing lines left open under Seam walk and truing.
         Fold the same cut first to include drape warnings and hem or band predictions.
         Save the round ZIP and labelled piece map alongside it.</small>
     </div>
@@ -1089,7 +1099,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
             " mm longer before accounting for the target ratio.";
         }
         walk.append(guide);
-        if (cutRound.sewing) showStitches(walk, cutRound.sewing, s, direction);
+        if (cutRound.sewing) showStitches(walk, cutRound.sewing, s, direction, i);
         if (a === b) {
           key.textContent = "Both edges are on " + name(p) + " (gold).";
         } else if (index < 0) {
@@ -1212,16 +1222,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   // Spec 03 §7.11. Use the exported split curves and their actual pairings. A split
   // may be an edge boundary, a polyline vertex or a notch, so never infer notch marks.
-  function showStitches(host, sewing, seam, reverse) {
+  function showStitches(host, sewing, seam, reverse, index) {
+    // A queued toggle can arrive after the user has changed cuts.
+    if (!host.isConnected || cutRound?.sewing !== sewing) return;
     const box = document.createElement("div");
     box.className = "sewing";
-    const drawing = sewingLines(sewing, seam, reverse);
+    const state = cutRound.walks.get(index) || { position: 0, pins: [] };
+    const drawing = sewingLines(sewing, seam, reverse, state);
     if (drawing) box.innerHTML = drawing;
     else box.textContent = "No complete stitch pair in this export. Walk the named edges on paper.";
     host.append(box);
-    if (drawing) linkRings(box);
+    if (drawing) {
+      cutRound.walks.set(index, state);
+      linkRings(box, state);
+    }
   }
-  function sewingLines({pattern, fabric_pattern_export: meta}, seam, reverse, position = 0) {
+  function sewingLines({pattern, fabric_pattern_export: meta}, seam, reverse, {position, pins}) {
     if (reverse == null || meta.warnings.some(w => w.startsWith("seam " + seam.seam + ": "))) return;
     function side(ref) {
       const slash = ref.indexOf("/");
@@ -1248,7 +1264,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         && (faces === "right_wrong") === !reverse;
     })) return;
 
-    function drawing({panel, edges, ref}, letter, backwards) {
+    const measured = ["piecewise", "none"].includes(seam.notch_match) &&
+      [seam.len_a_mm, seam.len_b_mm].every(mm => Number.isFinite(mm) && mm > 0);
+    function drawing({panel, edges, ref}, letter, backwards, mm) {
       const p = pattern.panels[panel];
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
       const curves = p.edges.map(e => {
@@ -1277,33 +1295,157 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           <circle fill="currentColor" cx="${x}" cy="${y}" r="${r*1.45}"/>
           <rect fill="white" stroke="currentColor" stroke-width="${r*.65}" x="${u-r}" y="${v-r}" width="${2*r}" height="${2*r}"/>
           <circle fill="none" stroke="#252319" stroke-width="${r*.5}" r="${2.2*r}" cx="${x}" cy="${y}"/>
-        </svg></figure>`;
+        </svg>${measured ? `<label>${letter} from dot (mm)
+          <input type="number" min="0" max="${mm}" step="any" autocomplete="off"></label><output></output>` : ""}</figure>`;
     }
-    return `<div>${drawing(a, "A", false)}${drawing(b, "B", reverse)}</div>
+    return `<div>${drawing(a, "A", false, seam.len_a_mm)}${drawing(b, "B", reverse, seam.len_b_mm)}</div>
       <label><b>Walk both sides</b> · ● Start together → □ Finish together
-        <input type="range" value="${position}" min="0" max="1000" aria-label="Walk both sides of ${esc(seam.seam)}"></label>
+        <input type="range" value="${position}" min="0" max="1000" step="any" data-pins="${pins.join(",")}" aria-label="Walk both sides of ${esc(seam.seam)}"></label>
       <small>Pattern orientation, without allowances. Each piece is sized to its box.
-      The rings show approximate positions. Match the paper notches.</small>`;
+      The rings show approximate positions. Match the paper notches.</small>
+      ${measured ? `<div class="pinTools"><button type="button">Mark pin pair</button>
+        <button type="button" class="quarters">Mark quarters of A</button>
+        <span class="pinError" role="alert"></span></div>
+        <small>Measure along either sewing line from its dot. The other ring follows the paired curves.
+        White dots mark pins. Distances are approximate. Extra length is the difference since the previous mark,
+        before allowing for ease.</small>
+        <ol aria-label="Pin pairs from the start"></ol>` :
+        "<p>Pin distances unavailable. Check the seam lengths and notch pairing.</p>"}`;
   }
   // Also runs in the self-contained worksheet, using just the two visible sets of curves.
-  function linkRings(box) {
-    const [left, right] = Array.from(box.querySelectorAll("svg"), svg =>
-      Array.from(svg.querySelectorAll("g path"), path => ({path, length: path.getTotalLength()})));
-    const total = left.reduce((sum, e) => sum + e.length, 0);
-    const slider = box.querySelector("input");
-    slider.oninput = () => {
-      slider.defaultValue = slider.value;
-      slider.setAttribute("aria-valuetext", (slider.valueAsNumber / 10) + "% along A");
-      let distance = total * slider.valueAsNumber / 1000, i = 0;
-      while (i < left.length-1 && distance > left[i].length) distance -= left[i++].length;
-      const fraction = left[i].length ? distance / left[i].length : 0;
-      box.querySelectorAll("circle:last-child").forEach((ring, j) => {
-        const {path, length} = (j ? right : left)[i];
-        const {x,y} = path.getPointAtLength(length * fraction);
-        ring.setAttribute("cx", x); ring.setAttribute("cy", y);
+  function linkRings(box, state) {
+    const slider = box.querySelector("input[type=range]"), list = box.querySelector("ol");
+    const add = box.querySelector(".pinTools button"), quarters = box.querySelector(".quarters"), error = box.querySelector(".pinError");
+    const sides = Array.from(box.querySelectorAll("figure"), figure => {
+      let total = 0;
+      const parts = Array.from(figure.querySelectorAll("g path"), path => {
+        const start = total, length = path.getTotalLength();
+        total += length;
+        return {path, start, length};
       });
-    };
-    slider.oninput();
+      const field = figure.querySelector("input");
+      return {parts, total, field, mm: Number(field?.max), out: figure.querySelector("output"),
+        ring: figure.querySelector("circle:last-child")};
+    });
+    if (sides.some(s => s.parts.some(p => !(p.length > 0) || !Number.isFinite(p.length)))) {
+      slider.disabled = true;
+      if (add) {
+        add.disabled = quarters.disabled = true;
+        for (const side of sides) side.field.disabled = true;
+        error.textContent = "Cannot measure a collapsed section. Walk the paper seam lines.";
+      }
+      return;
+    }
+    // The export pairs sub-edges, not whole-seam percentages. SVG lengths locate
+    // each split within its side. Only the validator supplies the overall mm.
+    function locate(side, fraction) {
+      const distance = side.total * fraction;
+      let i = 0;
+      while (i + 1 < side.parts.length && distance > side.parts[i + 1].start) i++;
+      const part = side.parts[i];
+      return {i, t: fraction === 1 ? 1 : (distance - part.start) / part.length};
+    }
+    function fractionAt(side, {i, t}) {
+      const p = side.parts[i];
+      return (p.start + t * p.length) / side.total;
+    }
+    const distances = point => sides.map(s => fractionAt(s, point) * s.mm);
+    const at = position => locate(sides[0], position / 1000);
+    // Subtracting successive quarters can put identical intervals on opposite
+    // sides of a half-tenth. Discard arithmetic noise only at display time.
+    const fixed = n => (Math.round(Number((n * 10).toPrecision(13))) / 10).toFixed(1);
+    const label = ([a,b]) => `A ${fixed(a)} · B ${fixed(b)} mm`;
+    state ??= {position: slider.valueAsNumber, pins: slider.dataset.pins ? slider.dataset.pins.split(",").map(Number) : []};
+    const quarterMarks = [250, 500, 750];
+    function occupied(pos) {
+      const pair = distances(at(pos)).map(fixed);
+      // Both marks must be distinguishable on the printed ruler.
+      return [0, ...state.pins, 1000].some(mark =>
+        distances(at(mark)).some((mm, j) => fixed(mm) === pair[j]));
+    }
+    // The layout and seam walk can both show the same seam from this cut.
+    state.views ??= new Map();
+    function update(position, marksChanged = false, editing = null) {
+      state.position = position;
+      for (const [view, render] of state.views) {
+        if (view.isConnected) render(marksChanged, editing);
+        else state.views.delete(view);
+      }
+    }
+    function chart() {
+      list.replaceChildren();
+      box.querySelectorAll(".pin").forEach(pin => pin.remove());
+      slider.dataset.pins = state.pins.join(",");
+      if (!state.pins.length) return;
+      let previous = [0, 0];
+      for (const [i, position] of [...state.pins, 1000].entries()) {
+        const mm = distances(at(position)), span = mm.map((v, j) => v - previous[j]);
+        const item = document.createElement("li"), title = document.createElement("b"), gap = document.createElement("small");
+        if (position !== 1000) {
+          const {i: segment, t} = at(position);
+          for (const {ring, parts} of sides) {
+            const part = parts[segment], point = part.path.getPointAtLength(part.length * t);
+            const pin = document.createElementNS(ring.namespaceURI, "circle");
+            pin.setAttribute("class", "pin"); pin.setAttribute("fill", "white"); pin.setAttribute("stroke", "currentColor");
+            pin.setAttribute("r", ring.r.baseVal.value * 0.43);
+            pin.setAttribute("stroke-width", ring.r.baseVal.value * 0.2);
+            pin.setAttribute("cx", point.x); pin.setAttribute("cy", point.y);
+            ring.before(pin);
+          }
+          const remove = document.createElement("button");
+          remove.type = "button"; remove.textContent = "Remove";
+          remove.setAttribute("aria-label", "Remove pin " + (i + 1));
+          remove.onclick = () => { state.pins.splice(i, 1); update(state.position, true); };
+          item.append(remove);
+        }
+        title.textContent = (position === 1000 ? "Finish" : "Pin " + (i + 1)) + " · " + label(mm);
+        const extra = span[0] - span[1];
+        gap.textContent = (i ? "Interval" : "From start") + " · " + label(span) +
+          (Math.abs(extra) >= 0.05 ? ` · ${extra > 0 ? "A" : "B"} extra ${fixed(Math.abs(extra))} mm` : "");
+        item.append(title, gap); list.append(item);
+        previous = mm;
+      }
+    }
+    state.views.set(box, (marksChanged, editing) => {
+      const point = at(state.position), mm = distances(point);
+      slider.value = slider.defaultValue = String(state.position);
+      slider.setAttribute("aria-valuetext", list ? label(mm) : Number((state.position / 10).toFixed(2)) + "% along A");
+      sides.forEach(({parts, ring, field, out}, j) => {
+        const p = parts[point.i], {x,y} = p.path.getPointAtLength(p.length * point.t);
+        ring.setAttribute("cx", x); ring.setAttribute("cy", y);
+        if (!field) return;
+        field.removeAttribute("aria-invalid");
+        if (editing !== field) field.value = fixed(mm[j]);
+        out.textContent = `${fixed(mm[j])} mm · ${fixed(sides[j].mm - mm[j])} mm left`;
+      });
+      if (add) {
+        error.textContent = "";
+        add.disabled = occupied(state.position);
+        quarters.disabled = quarterMarks.every(occupied);
+        if (marksChanged) chart();
+      }
+    });
+    slider.oninput = () => update(slider.valueAsNumber);
+    if (add) {
+      for (const side of sides) side.field.oninput = () => {
+        const value = side.field.valueAsNumber;
+        if (!Number.isFinite(value) || value < 0 || value > side.mm) {
+          side.field.setAttribute("aria-invalid", "true"); add.disabled = quarters.disabled = true;
+          error.textContent = `Enter a distance from 0 to ${side.mm} mm. The rings still show the last valid pair.`;
+          return;
+        }
+        const point = locate(side, value / side.mm);
+        update(fractionAt(sides[0], point) * 1000, false, side.field);
+      };
+      function mark(positions) {
+        for (const pos of positions) if (!occupied(pos)) state.pins.push(pos);
+        state.pins.sort((a,b) => a-b);
+        update(state.position, true);
+      }
+      add.onclick = () => mark([state.position]);
+      quarters.onclick = () => mark(quarterMarks);
+    }
+    update(state.position, true);
   }
   function pageRanges(numbers) {
     const ranges = [];
@@ -2373,7 +2515,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
 
   // This function travels with the worksheet. Only fixed code goes in its script element.
   function muslinReadings(linkRings) {
-    document.querySelectorAll(".sewing").forEach(linkRings);
+    document.querySelectorAll(".sewing").forEach(box => linkRings(box));
     const signed = n => (n >= 0.05 ? "+" : "") + Number(n.toFixed(1)) + " mm";
     function easeCheck(field, readings, mean) {
       if (!field.hasAttribute("data-body")) return "";
@@ -2569,11 +2711,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       return `<section><h2>${i + 1}. ${esc(p.label || p.id)} <code>${esc(p.id)}</code></h2>
         <p>${esc(method + band)}</p>${p.note ? "<p>" + esc(p.note) + "</p>" : ""}<div>${cells}</div>${change}</section>`;
     }).join("");
-    // Carry only the open guides. Regenerate the SVG from this cut, never copy live page markup.
+    // Regenerate from this cut and numeric marks, never copy live page markup.
     const drawings = new Map();
-    for (const control of $("resSeams").querySelectorAll("details[data-seam][open] input[type=range]")) {
-      const i = Number(control.closest("details").dataset.seam);
-      const lines = sewingLines(cutRound.sewing, currentFlat.seams[i], cutRound.reverseB[i], control.valueAsNumber);
+    for (const [i, state] of cutRound.walks) {
+      if (!state.pins.length && !$("resSeams").querySelector(`details[data-seam="${i}"][open]`)) continue;
+      const lines = sewingLines(cutRound.sewing, currentFlat.seams[i], cutRound.reverseB[i], state);
       if (lines) drawings.set(i, `<div class="sewing"><b>Current cut · ${currentFlat.pattern.slice(0,12)}</b>${lines}</div>`);
     }
     const walk = currentFlat.seams?.length || currentFlat.truing?.length
@@ -3547,7 +3689,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       renderResult(msg.res, msg.blobs, msg.reverseB, msg.homePrint);
       cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis, sundress: msg.sundress,
         fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [],
-        seams: msg.res.validation?.seams, reverseB: msg.reverseB, sewing: msg.sewing } : null;
+        seams: msg.res.validation?.seams, reverseB: msg.reverseB, sewing: msg.sewing, walks: new Map() } : null;
       if (cutRound?.sewing) {
         const articles = $("resSeams").querySelectorAll("article");
         const {seams, reverseB, sewing} = cutRound;
@@ -3557,7 +3699,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           details.dataset.seam = i;
           details.innerHTML = "<summary>Show sewing lines</summary>";
           details.ontoggle = () => {
-            if (details.open && details.childElementCount === 1) showStitches(details, sewing, s, reverseB[i]);
+            if (details.open && details.childElementCount === 1) showStitches(details, sewing, s, reverseB[i], i);
           };
           articles[i].append(details);
         });

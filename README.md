@@ -439,6 +439,21 @@ checked GarmentCode export. Use the printed notches for alignment. The drawings 
 pattern orientation without allowances, each scaled to its box. A seam omitted from the
 export (for example, a piece with `sim: false`) still has its written walk.
 
+To locate matching pins, enter millimetres from the dot on either sewing line or move the
+slider. Choose **Mark pin pair** to keep that position. **Mark quarters of A** adds three
+evenly spaced marks on A and finds their partners on B. The two sides can reach a notch at
+different fractions of their lengths. Follow the dots even when the walk reverses side B.
+
+Read the bold distances from the start. Each interval gives the lengths since the previous
+mark and which side has more cloth to distribute. This raw difference includes intentional
+ease or gathers. The seam verdict above accounts for the specified ratio separately.
+Distances use the checked seam lengths and approximate positions on the exported curves.
+Displayed values round independently to 0.1 mm. A notch-count mismatch disables pinning.
+
+Pins follow the seam between the cloth layout and the seam walk, including other copies
+of the same cut. Download the muslin worksheet before changing the cut or running a new
+check. Pins stay out of the pattern and round ZIP.
+
 When a named seam fails its length check, choose **Compare repairs** to try moving
 either end of side B. Start and end follow B’s own edge order, so on a reversed
 seam the walk starts at B’s end. Each trial checks the changed pattern against the
@@ -481,9 +496,9 @@ before changing the allowance. Print from the checked PDF at actual size.
 For one cut or a matching pair, **Download muslin worksheet** saves a separate HTML file
 with the seam walk and any corners that need truing. Identical walks appear once for both cuts.
 Choose **Include this view** to keep the selected paper comparison in the two-cut worksheet.
-Leave **Show sewing lines** open for any seams you want illustrated. The worksheet keeps
-those drawings for the current cut, including the slider positions. You can move the rings
-offline and print the points you want to check.
+The worksheet includes pinned seams from the current cut even if you close their guides.
+Leave **Show sewing lines** open for any additional seams you want illustrated. You can move
+the rings, add or remove pins offline and print the distances beside the drawings.
 Keep it with each round ZIP and labelled piece map. Open it offline to print a blank sheet or
 enter repeated finished-garment readings in millimetres, one per line. The worksheet shows the
 finished range implied by the ease targets, the mean and spread of your readings, and how far
