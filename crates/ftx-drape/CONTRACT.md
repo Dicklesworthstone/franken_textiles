@@ -524,6 +524,27 @@ N = 1 and the original tolerance. Changing either setting or the face-turn limit
 restarts the quiet count. Compare position and speed at matching physical times.
 Three quiet samples can span different durations and do not certify force balance.
 
+For local mesh sensitivity, use `--refine-vertex V` on the seated example. Choose
+one zero-based interior vertex in the **original unwelded garment**, using the
+standing mesh map and OBJ. The default bisects each edge from V to a neighbour.
+`--refine-levels 2` also inserts a point one quarter of the way from V. The rim
+and seam samples stay fixed. Boundary, welded and crease vertices refuse.
+
+`run::restart_refined_from_cache` first admits the original standing state.
+The fine model uses the same flat panels and material assignment. The new rest
+points (mm), standing positions (m) and any coarse checkpoint positions and
+velocities (m/s) interpolate along the original edges. The solver rebuilds the
+element masses, hinges and contact geometry. A transfer starts a new quiet
+count. It preserves the initial piecewise linear surface, but changes lumped
+inertia and can change local bending forces. It does not reproduce a garment
+sewn on the finer mesh from the beginning.
+
+Repeat the same vertex and level when resuming a refined checkpoint. In
+`motion.json`, `local_refinement.mesh` gives the new indices. For comparison
+with the original, skip the new block at `patch.insert_at`, of length
+`patch.levels` times the number of `patch.neighbours`. Compare at matching
+times. The trial always retains a motion gate, even if every solve converges.
+
 The example carries forward
 the standing report's air drag and Rayleigh damping, disabled when absent.
 It also reuses recorded hinge bending, compression law and factor, construction
