@@ -34,6 +34,17 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
 #bodyTapeMethod{font:inherit}
 #bodyTapeSummary{font-weight:600}
 #bodyTapeError{color:var(--action);font-weight:600}
+#pointPicker{width:min(490px,94vw);padding:18px;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--text)}
+#pointPicker::backdrop{background:#101812aa}
+#pointPicker h2{margin:0 0 12px;overflow-wrap:anywhere}
+#pointCrop{position:relative;background:repeating-linear-gradient(135deg,#535958 0 5px,#454948 5px 10px)}
+#pointZoom{image-rendering:pixelated}
+#pointCrop svg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
+#pointPosition{display:block;text-align:center;font-variant-numeric:tabular-nums;font-weight:600;margin:10px 0 6px}
+#pointPicker small{display:block;margin:10px auto 14px;text-align:center}
+#pointPicker .actions{display:flex;justify-content:center;gap:8px}
+#pointPicker button{margin:0;min-width:44px;min-height:44px}
+#pointNudges button{font-size:20px;padding:0}
 @media(max-width:640px){
   #bodyTapePanel fieldset{grid-template-columns:1fr}
   #bodyTapePanel button{width:100%}
@@ -196,7 +207,31 @@ a{color:#17608a}.files a{display:inline-block;margin:6px 18px 6px 0}#error,#came
       Repeated clicks check placement on this photo only. A pass does not verify anatomy or fit.</small>
     <p id="rulerStatus" role="status"></p>
   </div>
+  <label><input id="finePlacement" type="checkbox"> Magnify each point before placing it</label>
   <canvas id="image" aria-label="Oriented photo with detected reference; click two landmarks, or enter coordinates below"></canvas>
+  <dialog id="pointPicker" aria-labelledby="pointTarget" aria-describedby="pointHelp">
+    <h2 id="pointTarget"></h2>
+    <div id="pointCrop">
+      <canvas id="pointZoom" width="81" height="51" tabindex="0" autofocus aria-label="Magnified original. Use arrow keys to move and Enter to place."></canvas>
+      <svg width="62" height="62" viewBox="-31 -31 62 62" aria-hidden="true">
+        <defs><path id="pointCross" d="M-29 0H-5M5 0H29M0 -29V-5M0 5V29"/></defs>
+        <use href="#pointCross" stroke="#141414" stroke-width="4"/>
+        <use href="#pointCross" stroke="white" stroke-width="2"/>
+      </svg>
+    </div>
+    <output id="pointPosition"></output>
+    <div id="pointNudges" class="actions">
+      <button id="pointLeft" aria-label="Move one pixel left">←</button>
+      <button id="pointUp" aria-label="Move one pixel up">↑</button>
+      <button id="pointDown" aria-label="Move one pixel down">↓</button>
+      <button id="pointRight" aria-label="Move one pixel right">→</button>
+    </div>
+    <small id="pointHelp">Tap the detail to recenter. Arrows move one original pixel. Hold Shift with an arrow key to move ten.</small>
+    <div class="actions">
+      <button id="discardPoint">Discard</button>
+      <button id="usePoint" class="primary">Use point</button>
+    </div>
+  </dialog>
   <p id="clickStatus" aria-live="polite"></p>
   <label for="points">Named point pairs (editable JSON)</label>
   <textarea id="points" rows="5" spellcheck="false">{}</textarea>

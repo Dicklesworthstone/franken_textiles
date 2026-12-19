@@ -1121,17 +1121,39 @@ const server=http.createServer((req,res)=>{
         assert.equal(await page.isDisabled("#"+id),true,id);
       await page.setInputFiles("#photo",path.join(web,"atelier-assets/photo-example-sleeve.jpg"));
       await page.selectOption("#paper","a4"); await action("analyze");
+      const marks=[[879,245],[879,525]];
+      const clickPixel=async(id,[x,y])=>{
+        const canvas=page.locator(id);
+        const position=await canvas.evaluate((c,[x,y])=>({x:(x+.5)*c.clientWidth/c.width,y:(y+.5)*c.clientHeight/c.height}),[x,y]);
+        await canvas.click({position});
+      };
+      const refine=async([x,y])=>{
+        await clickPixel("#image",[x+10,y-3]);
+        const [a,b]=(await page.textContent("#pointPosition")).match(/\d+/g).map(Number);
+        await clickPixel("#pointZoom",[40+x-a,25+y-b]);
+        await page.keyboard.press("Shift+ArrowLeft");
+        await page.keyboard.press("Shift+ArrowRight");
+        await page.keyboard.press("ArrowDown");
+        assert.equal(await page.textContent("#pointPosition"),`X ${x}   ·   Y ${y+1} px`);
+        await page.click("#pointUp"); await page.click("#usePoint");
+      };
+      await page.check("#finePlacement");
+      await page.fill("#name","chalk_span");
+      await refine(marks[0]); await clickPixel("#image",marks[0]);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.isDisabled("#cancelPoint"),false);
+      await refine(marks[1]); await action("measure");
+      assert.deepEqual(JSON.parse(await download("photo-points.json")),{chalk_span:marks});
+      assert.equal(JSON.parse(await download("photo-measurements.json")).records[0].value_mm,199.9);
+      await page.click("#clearPoints"); await page.uncheck("#finePlacement");
       await page.check("#rulerRequired"); await page.fill("#depth","75");
       await page.fill("#rulerInstrument","Synthetic software fixture");
-      const trial=async(length,marks)=>{
+      const trial=async(length,marks,precise=false)=>{
+        await page.setChecked("#finePlacement",precise);
         await page.fill("#rulerLength",String(length)); await page.fill("#rulerLimit","4");
         await page.fill("#rulerRepeats",String(marks.length));
         await page.click("#rulerStart");
-        const canvas=page.locator("#image");
-        for(const [x,y] of marks.flat()) {
-          const position=await canvas.evaluate((c,[x,y])=>({x:(x+.5)*c.clientWidth/c.width,y:(y+.5)*c.clientHeight/c.height}),[x,y]);
-          await canvas.click({position});
-        }
+        for(const point of marks.flat()) await (precise?refine(point):clickPixel("#image",point));
         await page.waitForFunction(()=>document.querySelector("#rulerDownloads a") || document.getElementById("error").textContent);
         assert.equal(await page.textContent("#error"),"");
         const result=JSON.parse(await download("photo-ruler-check.json"));
@@ -1142,12 +1164,12 @@ const server=http.createServer((req,res)=>{
         assert.equal(await page.locator("#rulerTable").evaluate(t=>t.parentElement.scrollWidth<=t.parentElement.clientWidth),true);
         await absent(); return result;
       };
-      const marks=[[879,245],[879,525]];
       const failed=await trial(230,[marks]);
       assert.equal(failed.passed,false); assert.ok(failed.trials[0].error_mm<-24);
       assert.equal(await page.isDisabled("#measure"),true);
       await page.click("#rulerReset");
-      const passed=await trial(200,[marks,marks.toReversed()]);
+      const passed=await trial(200,[marks,marks.toReversed()],true);
+      assert.deepEqual(JSON.parse(passed.points).ruler_2.points,marks.toReversed());
       assert.equal(passed.passed,true); assert.equal(await page.isDisabled("#sectionKeepWidth"),true);
       await page.fill("#points",JSON.stringify({chalk_span:marks})); await action("measure");
       const wearer=JSON.parse(await download("photo-measurements.json"));

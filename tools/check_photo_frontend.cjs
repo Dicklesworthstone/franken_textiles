@@ -264,6 +264,31 @@ async function rulerPage() {
     scaleText,report:JSON.stringify({records:values.map((value_mm,i)=>({name:'ruler_'+(i+1),value_mm,sigma_mm:3})).reverse()})});
   return {...p,click,start,reply};
 }
+test('a magnified point is provisional, source-bound and never replaces an annotation by itself',async()=>{
+  const p=await photoPage({materialsToken:'1'.repeat(32)}), {e}=p;
+  p.select(); await p.analyze(); await p.measure();
+  const original=e.points.value;
+  e.finePlacement.checked=true;
+  e.pointPicker.showModal=()=>{e.pointPicker.open=true;};
+  e.pointPicker.close=()=>{e.pointPicker.open=false;};
+  Object.assign(e.pointZoom,{width:81,height:51,getContext:()=>({clearRect(){},drawImage(){}})});
+  e.image.getBoundingClientRect=()=>({left:20,top:60,width:320,height:240});
+  const start=()=>e.image.onclick({clientX:20,clientY:60});
+  start();
+  assert.equal(e.pointPicker.open,true);
+  for(const id of ['measure','openWorkbench','saveDraft','returnMaterials','sectionKeepWidth','rulerStart'])
+    assert.equal(e[id].disabled,true,id);
+  assert.equal(e.downloads.children.length,0);
+  e.pointLeft.onclick(); assert.match(e.pointPosition.textContent,/edge.*X 0.*Y 0/);
+  e.pointDown.onclick(); e.usePoint.onclick();
+  start(); e.discardPoint.onclick(); assert.equal(e.points.value,original);
+  assert.equal(e.cancelPoint.disabled,false);
+  start(); e.pointRight.onclick(); e.usePoint.onclick();
+  assert.deepEqual(JSON.parse(e.points.value).across_back,[[0,1],[1,0]]);
+  start(); e.name.handlers.input(); assert.equal(e.pointPicker.open,false);
+  start(); e.photo.handlers.change(); assert.equal(e.pointPicker.open,false);
+  e.usePoint.onclick(); assert.equal(e.points.value,'{}');
+});
 test('known span keeps every signed residual separate and blocks evidence if any repeat fails',async()=>{
   const p=await rulerPage(), {e}=p, original=e.points.value;
   assert.equal(e.downloads.children.length,0); assert.equal(e.openWorkbench.disabled,true);

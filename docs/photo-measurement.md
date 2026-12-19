@@ -87,6 +87,14 @@ clicks on one photo cannot establish accuracy across photographs, body depths or
 ### Mark and save landmark pairs
 
 Give a measurement name and click its two points, or edit the named-pair JSON directly.
+On a small screen, enable **Magnify each point before placing it** for landmarks or ruler
+marks. Tap near a mark, then tap the enlarged detail to center the crosshair. The arrows
+move one original pixel at a time. Shift with an arrow key moves ten. **Use point** (or
+Enter on the detail) accepts the center pixel. **Discard** or Escape drops just this
+selection, keeping any accepted first endpoint. Measure again after editing.
+The detail uses the oriented photo without overlays. The striped margin is outside the image.
+Pixel placement does not reduce the declared click uncertainty or verify physical scale.
+
 To replay a saved annotation file, choose **Load saved point pairs** after analyzing the
 same oriented photo, using its full-resolution pixel coordinates. Loading replaces the current
 set; review the overlay before measuring.

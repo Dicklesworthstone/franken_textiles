@@ -4,6 +4,7 @@ let examplePhoto = null;
 const activePhoto = () => $("photo").files[0] ?? examplePhoto;
 let sourceUrls = [], resultUrls = [], draftUrls = [];
 let ruler = null;
+let candidate = null;
 const rulerUrls = [];
 let pointSource = null;
 let importedOptions = null;
@@ -204,7 +205,7 @@ function controls() {
   $("paper").disabled=charuco; $("sheet").disabled=!charuco; $("calibration").disabled=!charuco;
   $("clearCalibration").disabled=!calibrated;
   $("analyze").disabled=busy || cameraBusy || sectionBusy || !activePhoto() || (charuco && !$("sheet").files.length);
-  const canMeasure=!busy && !cameraBusy && !sectionBusy && scale?.ok===true && !pending.length;
+  const canMeasure=!busy && !cameraBusy && !sectionBusy && scale?.ok===true && !pending.length && !candidate;
   $("rulerFields").hidden=!$("rulerRequired").checked;
   $("rulerStart").disabled=!canMeasure || !!ruler;
   $("rulerReset").disabled=!ruler;
@@ -214,7 +215,7 @@ function controls() {
   $("returnMaterials").disabled=busy || cameraBusy || sectionBusy || photoRecords===null || !materialsTarget;
   $("pointFile").disabled=!bitmap || scale?.ok!==true;
   $("draftFile").disabled=cameraBusy || !bitmap || scale?.ok!==true;
-  $("saveDraft").disabled=busy || cameraBusy || !bitmap || scale?.ok!==true || pending.length>0;
+  $("saveDraft").disabled=busy || cameraBusy || !bitmap || scale?.ok!==true || pending.length>0 || !!candidate;
   $("optionsFile").disabled=cameraBusy;
   $("useFormOptions").disabled=importedOptions===null;
   for(const id of ["distance","depth","click","level","bootstrap"]) $(id).disabled=importedOptions!==null;
@@ -257,6 +258,7 @@ function controls() {
 function kill() { worker?.terminate(); worker=null; busy=false; controls(); }
 function revoke(urls) { urls.forEach(u=>URL.revokeObjectURL(u)); urls.length=0; }
 function withdraw(source=false) {
+  if(candidate) closePicker();
   if(source || ruler?.running || (ruler && ruler.options!==options())) clearRuler();
   photoRecords=null;
   $("sampleReading").textContent="";
@@ -2592,7 +2594,7 @@ async function loadPoints() {
   }
 }
 function saveDraft() {
-  if(busy || cameraBusy || !bitmap || scale?.ok!==true || pending.length) return;
+  if(busy || cameraBusy || !bitmap || scale?.ok!==true || pending.length || candidate) return;
   revoke(draftUrls); $("draftDownloads").replaceChildren();
   try {
     const points=pointText(), opts=options();
@@ -3297,12 +3299,77 @@ $("removePair").onclick=()=>{
     status("Point pair removed; review the remaining pairs and measure again.");
   } catch(error) {$("error").textContent=error.message;}
 };
+function pickingRuler() {
+  return ruler && ruler.clicks.length<2*ruler.repeats;
+}
+function canvasPoint(canvas,e) {
+  const box=canvas.getBoundingClientRect();
+  return [(e.clientX-box.left)*canvas.width/box.width-.5,(e.clientY-box.top)*canvas.height/box.height-.5];
+}
+// The centre cell of the odd-sized crop is one original pixel. Never sample the annotated canvas.
+const zoom=$("pointZoom"), picker=$("pointPicker");
+function previewPoint(x,y) {
+  if(!Number.isInteger(x) || !Number.isInteger(y) || x<0 || y<0 || x>=bitmap.width || y>=bitmap.height) {
+    if(candidate) $("pointPosition").textContent=`Photo edge · X ${candidate[0]} · Y ${candidate[1]} px`;
+    return;
+  }
+  candidate=[x,y];
+  const c=zoom.getContext("2d");
+  c.clearRect(0,0,zoom.width,zoom.height);
+  c.drawImage(bitmap,(zoom.width-1)/2-x,(zoom.height-1)/2-y);
+  $("pointPosition").textContent=`X ${x}   ·   Y ${y} px`;
+}
+function closePicker() {
+  candidate=null;
+  picker.close();
+  zoom.getContext("2d").clearRect(0,0,zoom.width,zoom.height);
+}
+function movePoint(dx,dy) {
+  if(candidate) previewPoint(candidate[0]+dx,candidate[1]+dy);
+}
+zoom.onclick=e=>{
+  const [x,y]=canvasPoint(zoom,e).map(Math.round);
+  movePoint(x-(zoom.width-1)/2,y-(zoom.height-1)/2);
+};
+const steps={Left:[-1,0],Right:[1,0],Up:[0,-1],Down:[0,1]};
+for(const [dir,step] of Object.entries(steps)) $("point"+dir).onclick=()=>movePoint(...step);
+picker.onkeydown=e=>{
+  if(e.altKey || e.ctrlKey || e.metaKey) return;
+  if(e.key==="Enter" && e.target===zoom) {
+    e.preventDefault(); $("usePoint").click();
+  } else if(e.key.startsWith("Arrow") && Object.hasOwn(steps,e.key.slice(5))) {
+    e.preventDefault(); movePoint(...steps[e.key.slice(5)].map(v=>v*(e.shiftKey?10:1)));
+  }
+};
+picker.oncancel=e=>{e.preventDefault(); $("discardPoint").click();};
+$("discardPoint").onclick=()=>{
+  closePicker(); controls();
+  status(pickingRuler()?$("rulerStatus").textContent:"Point discarded. Saved pairs are unchanged. Measure again to refresh results.");
+};
+$("usePoint").onclick=()=>{
+  if(!candidate || busy || cameraBusy || sectionBusy) return;
+  const point=candidate;
+  closePicker(); controls();
+  return placePoint(point);
+};
 $("image").onclick=e=>{
-  if(!bitmap || scale?.ok!==true || busy || cameraBusy || sectionBusy) return;
-  const name=$("name").value.trim(), box=$("image").getBoundingClientRect();
-  const point=[(e.clientX-box.left)*bitmap.width/box.width-.5,(e.clientY-box.top)*bitmap.height/box.height-.5];
+  if(!bitmap || scale?.ok!==true || busy || cameraBusy || sectionBusy || candidate) return;
+  const point=canvasPoint($("image"),e);
+  if(!$("finePlacement").checked) return placePoint(point);
+  const name=$("name").value.trim();
+  if(!pickingRuler() && !name) {$("error").textContent="Choose a measurement name first."; return;}
+  withdraw();
+  previewPoint(...point.map(Math.round));
+  if(!candidate) return;
+  $("pointTarget").textContent=pickingRuler()?
+    `Reference mark ${1+ruler.clicks.length%2} · repeat ${1+Math.floor(ruler.clicks.length/2)}`:
+    `${name} · point ${pending.length+1} of 2`;
+  picker.showModal(); controls();
+};
+function placePoint(point) {
+  const name=$("name").value.trim();
   if(point.some((v,i)=>!Number.isFinite(v)||v<0||v>[bitmap.width,bitmap.height][i]-1)) return;
-  if(ruler && ruler.clicks.length<2*ruler.repeats) {
+  if(pickingRuler()) {
     const clicks=ruler.clicks;
     if(clicks.length%2 && clicks.at(-1).every((v,i)=>v===point[i])) {
       $("rulerStatus").textContent="Choose a different second mark."; return;
@@ -3329,7 +3396,7 @@ $("image").onclick=e=>{
   }
   $("clickStatus").textContent=pending.length?"First point selected; click the second.":"Pair added. Review its name and coordinates.";
   status(pending.length?"First point selected; click the second.":"Point pairs changed; measure again."); draw(); controls();
-};
+}
 function openWorkbench(records,kind,notify,filename) {
   if(busy || cameraBusy || sectionBusy || !records) return;
   if(workbenchTransfer && !workbenchTransfer.target.closed) {
