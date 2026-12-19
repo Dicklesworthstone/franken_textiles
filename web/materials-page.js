@@ -339,6 +339,7 @@ function guidedSourceStudies(id) {
   return used ? ["study", "scenario", ...scenarioKeys] : scenarioKeys;
 }
 function controls() {
+  if (pending && pending.op !== "fold") showFoldCrossing();
   $("loadMaterialExample").disabled = !ready || !!pending;
   for (const id of ["timeMaxHalvings", "timeMaxTrials"]) $(id).disabled = !$("splitTimeSteps").checked;
   for (const id of ["drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol"]) $(id).disabled = !$("customDrapeSchedule").checked;
@@ -842,7 +843,10 @@ function clear(keys) {
       s.section.hidden = true; s.links.replaceChildren();
       s.comparison.replaceChildren(); s.summary.textContent = ""; s.study = null; s.adoptions = [];
     }
-    if (key === "fold") { drape = null; $("viewer").hidden = true; $("viewer").removeAttribute("src"); }
+    if (key === "fold") {
+      showFoldCrossing();
+      drape = null; $("viewer").hidden = true; $("viewer").removeAttribute("src");
+    }
     if (key === "cut") {
       $("marker").hidden = true; $("marker").removeAttribute("src");
       $("cutOverview").hidden = true; $("cutThumbnail").removeAttribute("src");
@@ -1085,6 +1089,13 @@ async function loadBenchObservations() {
   } catch (e) { if (rev === benchObservationRead) { error(String(e.message || e)); controls(); } }
 }
 function error(message) { $("error").textContent = message; $("error").hidden = false; }
+function showFoldCrossing(reason = "", offer = false) {
+  $("foldCrossing").hidden = !reason;
+  $("foldCrossingReason").textContent = reason;
+  $("retryFold").hidden = !offer;
+  $("retryFold").textContent = offer ?
+    `Retry with start repulsion (${$("drapeRepulsionMm").value} mm, stiffness ${$("drapeRepulsionStiffness").value}, every ${$("drapeRepulsionPeriod").value} iterations, max ${$("drapeRepulsionMaxChecks").value} checks)` : "";
+}
 function steadySource() { return $("steadySource").value || "selection"; }
 function invalidateThermalSelection() {
   const keys = steadySource() === "selection" ? ["thermalPoint", "thermalSteady"] : ["thermalPoint"];
@@ -1093,6 +1104,7 @@ function invalidateThermalSelection() {
 }
 function start() {
   if (worker) worker.terminate();
+  showFoldCrossing();
   const generation = ++epoch;
   ready = false; pending = null;
   $("status").textContent = "Loading local material engine…"; controls();
@@ -1111,6 +1123,12 @@ function start() {
     const request = pending, op = request.op; pending = null;
     if (msg.type === "error") {
       error(msg.message); $("status").textContent = `${op} refused; no current result published.`;
+      const settings = request.garmentInputs?.drapeSettings;
+      // The refusal code also covers cloth against the body. Only cloth pairs can use this repair.
+      if (op === "fold" && !msg.fatal && settings?.self_contact_mm > 0 && !settings.start_self_repulsion &&
+          /^(?:Error: )?refused \(intersecting_start\): cloth triangles \d+ and \d+ intersect\b/.test(msg.message)) {
+        showFoldCrossing(msg.message, true);
+      }
       if (msg.fatal) { ready = false; error(`${msg.message}. Reload this page to restart the engine.`); }
     } else if (msg.type === "result") {
       show(op, msg, request);
@@ -9833,11 +9851,14 @@ async function runSavedStudy() {
     pending = null; error(String(e.message || e)); $("status").textContent = "Saved study refused; no current result published."; controls();
   }
 }
-async function execute(op, studio = null) {
+async function execute(op, studio = null, originalCrossing = "") {
   if (!ready || pending) return;
   if (op === "bind") clear(["bind", ...boundOperations]);
   else if (op === "benchTrio") clear(["benchTrio", "study", "scenario"]);
-  else if (op === "fold") clear(["fold", "heat", "vaporSurface", "coverage"]);
+  else if (op === "fold") {
+    clear(["fold", "heat", "vaporSurface", "coverage"]);
+    if (originalCrossing) showFoldCrossing(originalCrossing);
+  }
   else if (sections.has(op)) clear([op]);
   if (selectionOperations.includes(op) && !(op === "calibrate" && $("calibrationMode").value === "friction_pair")) {
     if (op !== "linearizeOrigin") resetOriginSource();
@@ -10111,6 +10132,14 @@ async function execute(op, studio = null) {
   }
 }
 for (const el of commands) el.onclick = () => execute(el.dataset.command);
+$("retryFold").onclick = () => {
+  if (!ready || pending || $("retryFold").hidden || $("fold").disabled ||
+      !$("selfContact").checked || $("drapeStartRepulsion").checked) return;
+  const reason = $("foldCrossingReason").textContent;
+  // Use the existing change handler to invalidate all dependent results before rereading the inputs.
+  $("drapeStartRepulsion").click();
+  return execute("fold", null, reason);
+};
 $("saveStudy").onclick = () => saveStudyInputs("study");
 $("saveScenario").onclick = () => saveStudyInputs("scenario");
 $("savedStudyFile").onchange = reopenStudy;

@@ -3192,6 +3192,50 @@ test('material pose and settling controls retain their request and withdraw obso
   p.e.maxSettleSteps.value='';const count=p.current().messages.length;await p.e.fold.onclick();
   assert.match(p.e.error.textContent,/Supply a leg fraction/);assert.equal(p.current().messages.length,count);
 });
+test('cloth crossing offers one explicit retry with the same pose, contact and selected repulsion settings', async () => {
+  const p=await pageModule();await p.load();await p.bind();p.select('measurements');p.select('fit');
+  const {e}=p, toggle=e.drapeStartRepulsion;
+  toggle.click=()=>{toggle.checked=!toggle.checked;toggle.handlers.change();};
+  e.body.files=[new Blob([new Uint8Array([1])])];e.bodyArmDeg.value='22';e.selfContact.checked=true;
+  e.drapeRepulsionMaxChecks.value='750000';e.drapeRepulsionMm.value='6';
+  const reason='refused (intersecting_start): cloth triangles 489 and 2614 intersect beyond their shared mesh feature\n  1. separate the overlapping cloth layers';
+  const refuse=()=>p.current().emit({type:'error',request:p.current().messages.at(-1).request,message:reason});
+  await e.fold.onclick();
+  const before=p.current().messages.at(-1);refuse();
+  assert.equal(p.current().messages.at(-1),before);assert.equal(toggle.checked,false);
+  assert.equal(e.retryFold.hidden,false);assert.match(e.retryFold.textContent,/6 mm.*750000/);
+  await e.retryFold.onclick();
+  const retry=p.current().messages.at(-1);
+  assert.equal(toggle.checked,true);assert.equal(e.retryFold.hidden,true);
+  assert.deepEqual(plain(retry.startSelfRepulsion),{min_separation_m:0.006,stiffness:0.5,period:5,max_candidate_checks:750000});
+  assert.deepEqual(plain(retry),plain({...before,request:retry.request,startSelfRepulsion:retry.startSelfRepulsion}));
+  assert.deepEqual([...new Uint8Array(retry.bytes)],[1]);
+  refuse();await e.retryFold.onclick();
+  assert.equal(p.current().messages.at(-1),retry);
+  assert.equal(e.foldCrossing.hidden,false);assert.equal(e.foldCrossingReason.textContent,reason);
+  assert.equal(e.retryFold.hidden,true);assert.equal(section(p,'fold').hidden,true);
+  e.bodyArmDeg.handlers.input();
+  assert.equal(e.foldCrossing.hidden,true);assert.equal(e.foldCrossingReason.textContent,'');
+});
+test('cloth crossing retry excludes body intersections, unrelated failures and stale requests', async () => {
+  const p=await pageModule();await p.load();await p.bind();p.select('measurements');p.select('fit');
+  const {e}=p;e.body.files=[new Blob([new Uint8Array([1])])];
+  const crossing='refused (intersecting_start): cloth triangles 1 and 2 intersect';
+  const fail=async(message,fatal=false)=>{
+    await e.fold.onclick();
+    p.current().emit({type:'error',request:p.current().messages.at(-1).request,message,fatal});
+  };
+  e.selfContact.checked=false;await fail(crossing);assert.equal(e.retryFold.hidden,true);
+  e.selfContact.checked=true;
+  for(const msg of ['refused (intersecting_start): cloth intersects body','failed after sewing', 'trace: '+crossing]) {
+    await fail(msg);assert.equal(e.foldCrossing.hidden,true);
+  }
+  await fail(crossing);assert.equal(e.retryFold.hidden,false);
+  e.body.handlers.change();assert.equal(e.retryFold.hidden,true);
+  await fail(crossing);await e.fold.onclick();assert.equal(e.foldCrossing.hidden,true);
+  e.cancel.onclick();p.ready();assert.equal(e.foldCrossingReason.textContent,'');
+  await fail(crossing,true);assert.equal(e.retryFold.hidden,true);
+});
 test('ordinary material drape angle validates without an accepted source and cancels pending model reads', async () => {
   const p=await pageModule();await p.load();await p.bind();p.select('measurements');p.select('fit');
   p.e.body.files=[new Blob([new Uint8Array([1])])];

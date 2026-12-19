@@ -1030,6 +1030,12 @@ Extra settling continues the sewn garment until its quiet window or the step lim
 History-dependent materials require a fixed-duration run and refuse automatic settling.
 Elastic hold window is report-only over the last N accepted gravity steps on the static body (0 disables); it does not alter cloth motion or establish physical fit.</p>
 <button id="fold" data-command="fold" disabled>Re-drape on this body</button>
+<div id="foldCrossing" role="status" hidden>
+<strong>Original placement refused</strong>
+<pre id="foldCrossingReason" style="white-space:pre-wrap"></pre>
+<p class="note">Start-state repulsion tries to separate the layers before sewing. It changes the starting placement, keeps self-contact on and can still fail the crossing check.</p>
+<button type="button" id="retryFold" hidden></button>
+</div>
 </div><div>
 <h3>Cutting, purchasing and sewing</h3>
 <label>Roll-planning source <select id="rollOptionsMode"><option value="file">Use an options file (advanced)</option>
