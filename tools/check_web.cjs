@@ -8,7 +8,7 @@
 //   node tools/check_web.cjs --calibration-sheets NATIVE_DIR  # six local downloads, without page JavaScript
 //   node tools/check_web.cjs --generated-calibration-sheets NATIVE_DIR  # actual WASM generation/replay
 //   node tools/check_web.cjs --web-dir STAGED_WEB   # retained build with the same page/worker assets
-//   node tools/check_web.cjs --alterations --ftx /path/to/ftx   # all six operations, flat comparison and worksheet
+//   node tools/check_web.cjs --alterations --ftx /path/to/ftx   # add --model PATH.ftxbody to fold both saved cuts
 //
 // Needs Playwright with its Chromium (npm i -g playwright && npx playwright install chromium).
 const { chromium } = require(process.env.FTX_PLAYWRIGHT_MODULE || "playwright");
@@ -732,15 +732,50 @@ async function directAlterations(browser, origin) {
     await drafted.setInputFiles("#compareSaved",archive(changedMeasurements));
     await drafted.waitForFunction(()=>document.getElementById("compareSavedStatus").textContent.includes("measurements"));
     assert.equal(await drafted.isVisible("#flatReference"),false);
+    assert.equal(await drafted.isVisible("#foldReference"),false);
     assert.ok(longZip.equals(await savedZip(drafted)));
     await drafted.setInputFiles("#compareSaved",archive(shortZip));
     await drafted.waitForSelector("#flatComparison tr:nth-child(2)");
     assert.deepEqual(await flatRows(drafted),rows);
+    assert.ok(await drafted.isVisible("#foldReference") && await drafted.isDisabled("#foldReference"));
+    assert.equal(await drafted.isVisible("#sundressFold"),false);
     assert.equal(await patternHash(drafted),currentHash);
     await pinSleeve();
     const again=await worksheet(drafted,"reopened");
     assert.ok(fs.readFileSync(path.join(work,"reopened.html")).equals(fs.readFileSync(path.join(work,"two-cuts.html"))));
     await again.close();
+    if (model) {
+      await drafted.setInputFiles("#bodyFile",model);
+      await drafted.check("#customDrapeSchedule");
+      await drafted.fill("#drapeDrapeSteps","12");
+      for (const button of ["#foldGo","#foldReference"]) {
+        await drafted.locator(button+":enabled").waitFor({timeout:120000});
+        await drafted.click(button);
+        await drafted.locator('#foldSummary a[download$="sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:900000});
+        assert.ok(!await drafted.isVisible("#errorBox"),await drafted.textContent("#errorText"));
+      }
+      await drafted.locator("#compareDrapes:enabled").waitFor();
+      const settings=prefix=>bytes(drafted,'a[download="'+prefix+'fold-settings.json"]');
+      assert.deepEqual(await settings("reference-"),await settings(""));
+      assert.equal(JSON.parse(await settings("")).drape_steps,12);
+      const comparison=drafted.locator("#cutComparison tr");
+      assert.deepEqual(await comparison.filter({hasText:"Flat check"}).locator("td").allTextContents(),
+        ["CONVERGED","NOT_CONVERGED",""]);
+      assert.equal(await comparison.filter({hasText:"Finished · Sleeve length"}).locator("td").last().textContent(),"+50");
+      await drafted.click("#compareDrapes");
+      const viewer=drafted.frameLocator("#foldView");
+      await viewer.locator("#comparison").waitFor();
+      await viewer.locator("#showReference").check();
+      const both=await worksheet(drafted,"both-folds");
+      assert.equal(await both.locator("#predictedFold").count(),1);
+      assert.doesNotMatch(await both.textContent("#predictedFold"),/No matching fold/);
+      await both.close();
+      assert.ok(longZip.equals(await savedZip(drafted)));
+      await drafted.click("#forgetFlat");
+      assert.equal(await drafted.isVisible("#foldReference"),false);
+      assert.equal(await drafted.locator("#heldDownloads a").count(),0);
+      console.log("PASS two saved boleros run the same custom fold with separate predictions, downloads and shared camera");
+    }
     await drafted.selectOption("#alterOperation","move");await drafted.selectOption("#alterPiece","front");
     await drafted.selectOption("#alterVertex","side_hem");await drafted.fill("#alterDy","-1");
     await drafted.click("#alterApply");await settled(drafted);
