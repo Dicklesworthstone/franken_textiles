@@ -1718,6 +1718,40 @@ test('compiled WASM history reference compares only matched boundary histories a
     e.historyForget.onclick();assert.equal(p.live.has(replacement),false);
     assert.equal(e.historyKeep.hidden,false);assert.ok(e.historyReference.hidden);
     assert.equal(e.thermalHistoryReview.hidden,false);
+    assert.ok(e.thermalFromReverse.disabled);
+    const single=await solve({...input,layers:input.layers.slice(0,1),interface_resistance_m2_k_w:[]});
+    e.historyKeep.onclick();assert.ok(e.thermalFromReverse.disabled);
+    const three={...input,layers:[...input.layers,input.layers[1]],interface_resistance_m2_k_w:[0,0.005]};
+    const first=JSON.parse(ftx.thermal_transient(JSON.stringify(three).replace('[0,0.005]','[-0.0,0.005]')));
+    await solve(first);e.historyKeep.onclick();assert.equal(e.thermalFromReverse.disabled,false);
+    e.thermalFromReverse.checked=true;e.thermalFromReverse.handlers.change();
+    e.thermalRefine.checked=true;e.thermalRefine.handlers.change();
+    const flip=async()=>{
+      await e.thermalHistory.onclick();const sent=p.current().messages.at(-1);
+      assert.equal(sent.reverseThermalLayers,true);
+      const out=await w.send(sent);
+      assert.equal(out.type,'result',out.message);p.current().emit(out);
+      assert.equal(out.files.find(f=>f.name==='thermal-history-request.json').text,out.result.replay_request_json);
+      return out;
+    };
+    const flipped=await flip(),raw=flipped.result.replay_request_json;
+    assert.deepEqual(JSON.parse(raw).layers,JSON.parse(first.replay_request_json).layers.reverse());
+    assert.match(raw,/"interface_resistance_m2_k_w":\[0\.005,-0\.0\]/);
+    for(const axis of ['time','space']){
+      const refined=flipped.files.find(f=>f.name==='thermal-'+axis+'-replay.json');
+      assert.deepEqual(JSON.parse(refined.text).layers,JSON.parse(raw).layers);
+    }
+    assert.ok(csv());e.historyKeep.onclick();assert.equal(csv(),undefined);
+    assert.equal((await flip()).result.replay_request_json,first.replay_request_json);
+    for(const bad of [single.result.replay_request_json,changed,raw.replace('[0.005,-0.0]','[0.005]'),
+      raw.replace('"exterior_exchange":null','"exterior_exchange":{}')]){
+      assert.equal((await w.send({type:'thermalHistory',request:55,thermalRequest:bad,reverseThermalLayers:true})).type,'error');
+    }
+    await e.thermalHistory.onclick();const old=p.current(),late=await w.send(old.messages.at(-1));
+    e.historyForget.onclick();assert.notEqual(old,p.current());p.ready();old.emit(late);
+    assert.ok(e.thermalFromFile.checked);assert.ok(e.historyReverseOption.hidden);assert.ok(e.thermalHistoryReview.hidden);
+    assert.equal(csv(),undefined);
+    await solve(input);
     e.historyKeep.onclick();p.windowEvents.pagehide();assert.equal(p.live.size,0);
   });
 test('compiled WASM steady heating carries the exact solved stack into a transient and keeps failed storage independent',

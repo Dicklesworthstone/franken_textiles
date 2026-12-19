@@ -753,7 +753,10 @@ function controls() {
   $("thermalPoint").disabled ||= !$("selection").value.trim() || !$("thermalPointTemperature").value.trim() ||
     !Number.isFinite(Number($("thermalPointTemperature").value));
   const fromPoint = $("thermalFromPoint").checked, fromSteady = $("thermalFromSteady").checked;
-  $("thermalFileForm").hidden = fromPoint || fromSteady;
+  const fromReverse = $("thermalFromReverse").checked;
+  $("historyReverseOption").hidden = $("thermalFromReverse").disabled = !historyReference?.reversible;
+  $("historyReverseInfo").hidden = !fromReverse;
+  $("thermalFileForm").hidden = fromPoint || fromSteady || fromReverse;
   $("thermalLayerForm").hidden = !fromPoint;
   $("thermalStackForm").hidden = !fromSteady;
   $("thermalTimeForm").hidden = !fromPoint && !fromSteady;
@@ -765,7 +768,8 @@ function controls() {
   $("stackInitial").max = storage?.range?.[1] ?? "";
   $("thermalInitial").textContent = thermalInitial ?
     `Start ${thermalInitial.id} at ${thermalInitial.temperature} °C.` : "Evaluate a material at its starting temperature above.";
-  $("thermalHistory").disabled ||= fromSteady ? !storage?.ready : fromPoint ? !thermalInitial : !has("thermalRequest");
+  $("thermalHistory").disabled ||= fromReverse ? !historyReference?.reversible :
+    fromSteady ? !storage?.ready : fromPoint ? !thermalInitial : !has("thermalRequest");
   microclimateControls();
   $("microclimate").disabled ||= microclimateMode() !== "form" && !has("microclimateRequest");
   viscoControls();
@@ -4966,6 +4970,7 @@ function historySample(r) {
   const contacts = q.interface_resistance_m2_k_w;
   return {
     frozen: r.replay_request_json,
+    reversible: layers.length > 1,
     stack: layers.join(" → ") + (contacts.length ? " · contacts " + contacts.join(", ") + " m² K/W" : ""),
     conditions: Object.fromEntries(historyConditions.map(([key]) => [key, q[key]])),
     incoming: r.incoming_energy_j, outgoing: r.outgoing_energy_j, stored: r.stored_energy_change_j,
@@ -5048,10 +5053,21 @@ function retainHistory(entry) {
   }
   compareHistories();
 }
+function changeHistoryReference(entry) {
+  retainHistory(entry);
+  if ($("thermalFromReverse").checked) {
+    if (!entry) {
+      $("thermalFromReverse").checked = false;
+      $("thermalFromFile").checked = true;
+    }
+    // The source of the reversed run changed, even if its controls did not.
+    invalidate(["thermalHistory"], true);
+  } else controls();
+}
 $("historyKeep").onclick = () => {
-  if (currentHistory && !$("historyKeep").hidden) retainHistory(currentHistory);
+  if (currentHistory && !$("historyKeep").hidden) changeHistoryReference(currentHistory);
 };
-$("historyForget").onclick = () => retainHistory(null);
+$("historyForget").onclick = () => changeHistoryReference(null);
 function thermalHistoryResult(parent, r, refinements) {
   const profile = document.createElement("div");
   parent.append(profile);
@@ -10280,7 +10296,11 @@ async function execute(op, studio = null, originalCrossing = "") {
       msg.selection = $("selection").value; msg.temperatureC = Number($("thermalPointTemperature").value);
     }
     else if (op === "thermalHistory") {
-      msg.thermalRequest = $("thermalFromPoint").checked || $("thermalFromSteady").checked ?
+      if ($("thermalFromReverse").checked) {
+        if (!historyReference?.reversible) throw Error("Keep a multilayer heating history first.");
+        msg.thermalRequest = historyReference.frozen;
+        msg.reverseThermalLayers = true;
+      } else msg.thermalRequest = $("thermalFromPoint").checked || $("thermalFromSteady").checked ?
         authoredHistoryRequest() : await thermalFile("thermalRequest", pending);
       if ($("thermalRefine").checked) {
         msg.refine = true;
@@ -12039,11 +12059,11 @@ $("steadyFill").onclick = () => {
   invalidate(["thermalSteady"], true);
 };
 $("thermalPointTemperature").addEventListener("input", () => invalidate(["thermalPoint"], true));
-for (const id of ["thermalFromPoint", "thermalFromSteady", "thermalFromFile", "thermalRefine"]) {
+for (const id of ["thermalFromPoint", "thermalFromSteady", "thermalFromReverse", "thermalFromFile", "thermalRefine"]) {
   $(id).addEventListener("change", () => invalidate(["thermalHistory"], true));
 }
 $("thermalRequest").addEventListener("change", () => {
-  if (!$("thermalFromPoint").checked && !$("thermalFromSteady").checked) invalidate(["thermalHistory"], true);
+  if (!$("thermalFileForm").hidden) invalidate(["thermalHistory"], true);
 });
 $("stackInitial").addEventListener("input", () => {
   if ($("thermalFromSteady").checked) invalidate(["thermalHistory"], true);

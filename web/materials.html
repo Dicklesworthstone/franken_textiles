@@ -304,6 +304,10 @@ temperature-dependent laws refuse extrapolation and missing heat capacity stays 
 </div>
 <fieldset><legend>Heating and cooling inputs</legend>
 <label><input id="thermalFromFile" type="radio" name="thermalSource" checked> Open a request, frozen history replay, history report or saved prediction</label>
+<div id="historyReverseOption" hidden>
+<label><input id="thermalFromReverse" type="radio" name="thermalSource" disabled> Run the kept history in reverse layer order</label>
+<p class="note" id="historyReverseInfo" hidden>Uses the reference settings and keeps each contact between its original pair. Check that the new facing surfaces justify those values. Any sensor cell number now refers to the reversed stack.</p>
+</div>
 <label><input id="thermalFromSteady" type="radio" name="thermalSource" aria-describedby="thermalStackInfo" disabled> Use the last steady sample or stack</label>
 <p id="thermalStackInfo" class="note" aria-live="polite"></p>
 <label><input id="thermalFromPoint" type="radio" name="thermalSource"> Start a one-layer history from this evaluated material</label>

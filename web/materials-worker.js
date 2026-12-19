@@ -444,12 +444,12 @@ function atPressure(raw, target) {
   throw Error("The original request needs a numeric pressure_pa target.");
 }
 
-function inspectSteadyLayers(replay, layers) {
-  // Inspect the exact frozen selections. Re-encoding via JS would lose signed
+function frozenLayerTexts(replay, layers) {
+  // Extract the exact frozen selections. Re-encoding via JS would lose signed
   // zero and can change a source digest. Only scan Rust's compact replay.
-  const marker = '"layers":[', offset = replay.indexOf(marker), cache = new Map();
+  const marker = '"layers":[', offset = replay.indexOf(marker);
   let start = offset + marker.length;
-  return layers.map(layer => {
+  return layers.map(() => {
     if (offset < 0 || replay[start] !== "{") return null;
     let depth = 0, quoted = false, end = start;
     for (; end < replay.length; end++) {
@@ -461,6 +461,15 @@ function inspectSteadyLayers(replay, layers) {
     }
     const source = replay.slice(start, end + 1);
     start = end + 2;
+    return source;
+  });
+}
+
+function inspectSteadyLayers(replay, layers) {
+  const cache = new Map();
+  return frozenLayerTexts(replay, layers).map((source, i) => {
+    if (!source) return null;
+    const layer = layers[i];
     if (cache.has(source)) return cache.get(source);
     try {
       const { selection, capabilities } = json(ftx.material_inspect(source));
@@ -474,6 +483,25 @@ function inspectSteadyLayers(replay, layers) {
       return null; // An unavailable inspection must leave the steady evidence usable.
     }
   });
+}
+
+function reversedHistory(replay, input) {
+  const layers = input.layers;
+  if (input.exterior_exchange || input.microclimate_exterior || !Array.isArray(layers) ||
+      layers.length < 2 || !layers.every(l => l?.record && l.expected_sha256)) {
+    throw Error("Keep a fixed-film history with at least two frozen layers first.");
+  }
+  // Only the two lists change. Each scalar resistance stays between the same
+  // neighbours, including a signed zero. Rust checks the reversed source locks.
+  const sources = frozenLayerTexts(replay, layers);
+  const start = '{"schema":"ftx-thermal-transient/1","layers":[', join = '],"interface_resistance_m2_k_w":[';
+  const prefix = start + sources.join(",") + join;
+  const end = replay.indexOf('],"cells_per_layer":', prefix.length);
+  const contacts = replay.slice(prefix.length, end).split(",");
+  if (end < 0 || !replay.startsWith(prefix) || contacts.length !== layers.length - 1) {
+    throw Error("Unexpected layer or contact list in the frozen heating replay.");
+  }
+  return start + sources.reverse().join(",") + join + contacts.reverse().join(",") + replay.slice(end);
 }
 
 function refineThermalHistory(base, files, sensor) {
@@ -673,11 +701,13 @@ self.onmessage = async ({ data: msg }) => {
         break;
       }
       case "thermalHistory": {
-        if (json(msg.thermalRequest).schema !== "ftx-thermal-transient/1") throw Error("Choose an ftx-thermal-transient/1 dry heating or cooling request.");
+        const input = json(msg.thermalRequest);
+        if (input.schema !== "ftx-thermal-transient/1") throw Error("Choose an ftx-thermal-transient/1 dry heating or cooling request.");
         if (typeof ftx.thermal_transient !== "function") throw Error("Rebuild web/pkg: missing dry transient thermal engine.");
-        raw = ftx.thermal_transient(msg.thermalRequest); result = json(raw);
+        const request = msg.reverseThermalLayers ? reversedHistory(msg.thermalRequest, input) : msg.thermalRequest;
+        raw = ftx.thermal_transient(request); result = json(raw);
         if (result.schema !== "ftx-thermal-transient-report/1" || typeof result.replay_request_json !== "string") throw Error("Rebuild web/pkg: missing frozen dry thermal replay.");
-        files = [file("thermal-history-report.json", raw), file("thermal-history-request.json", msg.thermalRequest),
+        files = [file("thermal-history-report.json", raw), file("thermal-history-request.json", request),
           file("thermal-history-replay.json", result.replay_request_json)];
         if (msg.refine === true) refinements = refineThermalHistory(result, files, msg.sensor);
         break;

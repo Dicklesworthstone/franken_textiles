@@ -1645,6 +1645,12 @@ const server = http.createServer((req, res) => {
     await page.click('#steadyReverse');
     assert.equal(await historyBox.locator('a').count(),0);
     assert.equal(await download('thermal-history-reference-replay.json'),insideHistory.replay_request_json);
+    await page.check('#thermalFromReverse');
+    assert.ok(await page.isHidden('#thermalFileForm'));
+    assert.equal(await run('thermalHistory'),'');
+    assert.equal(await download('thermal-history-request.json'),outsideHistory.replay_request_json);
+    assert.deepEqual(JSON.parse(await download('thermal-history-report.json')),outsideHistory);
+    assert.equal(await download('thermal-history-changes.csv'),changesFile);
     await page.check('#thermalFromFile');
     await page.setInputFiles('#thermalRequest',write('history-report.json',{...outsideHistory,trace:[],stored_energy_change_j:0}));
     assert.equal(await run('thermalHistory'),'');
