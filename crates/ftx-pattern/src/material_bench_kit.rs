@@ -1257,6 +1257,82 @@ fn validate_positive_vec(name: &str, xs: &[f64], min_len: usize) -> Result<(), R
     Ok(())
 }
 
+fn check_scale_readings(input: &BenchObservations) -> Result<(), Refusal> {
+    let Some(raw) = input
+        .conditioning
+        .notes
+        .get("scale_id_role_width_mm_length_mm_mass_g")
+    else {
+        return Ok(());
+    };
+    let mut fit = input.mass.fit_values.iter();
+    let mut check = input.mass.check_values.iter();
+    let mut ids = BTreeSet::new();
+    let factor = if input.mass.unit == "g/m2" { 1e6 } else { 1e3 };
+    for (index, line) in raw.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let bad = || invalid(format!("invalid weighed square at line {}", index + 1));
+        let mut cells = line.split([',', '\t']).map(str::trim);
+        let id = cells.next().ok_or_else(bad)?;
+        let role = cells.next().ok_or_else(bad)?;
+        let expected = if role.eq_ignore_ascii_case("fit") {
+            fit.next()
+        } else if role.eq_ignore_ascii_case("check") {
+            check.next()
+        } else {
+            return Err(bad());
+        };
+        // The kit numbers squares before assigning FIT and CHECK. Custom IDs
+        // keep their original spelling, including case.
+        let mut key = (false, id);
+        if let Some((label, suffix)) = id.rsplit_once('_')
+            && (suffix.eq_ignore_ascii_case("fit") || suffix.eq_ignore_ascii_case("check"))
+        {
+            if !suffix.eq_ignore_ascii_case(role) {
+                return Err(invalid("keep the role printed on each weighed square"));
+            }
+            if let Some(number) = label.strip_prefix(['M', 'm'])
+                && number.len() >= 2
+                && number.bytes().all(|c| c.is_ascii_digit())
+            {
+                key = (true, number);
+            }
+        }
+        if id.is_empty()
+            || id.encode_utf16().count() > 2048
+            || id.contains('\r')
+            || !ids.insert(key)
+        {
+            return Err(invalid("each weighed square requires a unique ID"));
+        }
+        let mut reading = || {
+            cells
+                .next()?
+                .parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x > 0.0)
+        };
+        let width = reading().ok_or_else(bad)?;
+        let length = reading().ok_or_else(bad)?;
+        let grams = reading().ok_or_else(bad)?;
+        // Match the recorder's order of operations without rounding either
+        // the raw mass or the measured area to a nominal square.
+        if cells.next().is_some() || expected.copied() != Some(grams * factor / (width * length)) {
+            return Err(invalid(format!(
+                "weighed square {id} disagrees with the recorded areal mass"
+            )));
+        }
+    }
+    if fit.next().is_some() || check.next().is_some() {
+        return Err(invalid(
+            "missing weighed squares for the recorded areal mass",
+        ));
+    }
+    Ok(())
+}
+
 fn reduce_inclined_plane(
     property: &str,
     series: &InclinedPlaneSeries,
@@ -1625,6 +1701,7 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     }
     validate_positive_vec("mass.fit_values", &input.mass.fit_values, MIN_FIT_REPEATS)?;
     validate_positive_vec("mass.check_values", &input.mass.check_values, 1)?;
+    check_scale_readings(input)?;
     let fit_mass_kg: Vec<f64> = input
         .mass
         .fit_values

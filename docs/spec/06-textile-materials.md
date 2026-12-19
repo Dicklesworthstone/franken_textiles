@@ -20,6 +20,19 @@ supplier specifications are not independently measured. Estimates require explic
 absent property, not zero; a misspelled material identifier never falls back to a cotton-like default.
 The catalog supports additional attributes without pretending that every consumer understands them.
 
+## Bench scale readings
+
+When `conditioning.notes.scale_id_role_width_mm_length_mm_mass_g` is present, the
+recorder retains one weighed square per nonblank line. Read the five comma- or
+tab-separated fields in the order given by the key. Require unique IDs, explicit
+FIT or CHECK roles matching any printed suffix, and positive finite dimensions and
+grams. A numbered kit square such as M01 may occur only once across both roles.
+For each role in input order, the recorded areal mass must equal grams times 10⁶
+(g/m²) or 10³ (kg/m²) divided by width times length in mm². Keep this operation
+order and the full precision of the recorder. A tenfold change in raw grams can
+otherwise pass the held-out check when the derived array stays unchanged.
+Direct areal measurements without a scale note remain valid.
+
 ## Bench strips and independent widths
 
 In `ftx-bench-observations/1`, the printed kit labels B and S followed by 0, 45 or 90
