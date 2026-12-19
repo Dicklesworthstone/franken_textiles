@@ -544,7 +544,7 @@ onmessage = async (ev) => {
         if (!result.flatIdentity) throw Error(errors?.[0] || "Reopen this cut separately to check its scale and validation errors.");
         // Only the pattern differs. Never hold a second set of wearer data.
         const saved = result.flatIdentity;
-        if (slot && docs?.reference === slot && result.sundress &&
+        if (slot && docs?.reference === slot && result.foldable && result.roundSources.pattern !== docs.pattern &&
             result.roundSources.measurements === docs.measurements && result.roundSources.fit === docs.fit &&
             Object.keys(saved.basis).every(key => saved.basis[key] === msg.basis[key])) {
           slot.pattern = result.roundSources.pattern;

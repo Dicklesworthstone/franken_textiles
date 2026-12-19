@@ -522,8 +522,6 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <h3>Garden sundress</h3>
         <p>Allow several minutes per cut. Check for crossings and an unsettled skirt.
           Download the muslin worksheet after draping to include the predictions.</p>
-        <p id="pairHint" hidden>Run each cut once, in either order. Both use the same body and settings.
-          This tab keeps both sets of files for comparison. Save them before changing inputs or forgetting a cut.</p>
         <p class="row"><button type="button" id="sundressBody">Choose local body model</button>
           <button type="button" id="sundressReference" hidden disabled>Drape reference cut</button>
           <button type="button" id="sundressGo" disabled>Drape this sundress</button>
@@ -535,12 +533,15 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
             Each nominal step lasts 1/24 s and can subdivide. Inspect the flags and body residuals before sewing a muslin.</p>
         </details>
         <h3>Custom fold</h3>
-        <p class="mut">The controls below apply only to “Fold it up”.</p>
+        <p class="mut">The controls below apply only to custom folds. Use the same recipe for both cuts.</p>
       </div>
       <p class="mut">Sews and drapes this pattern as <code>ftx drape</code> does. Cloth contact stays active
         at either clearance. Check the sewn garment on the wearer to assess fit.</p>
+      <p id="pairHint" hidden>Fold each cut once, in either order, with the same local body and settings.
+        The reference stays separate from your editable cut. Save both sets of files before changing inputs.</p>
       <p class="row"><label><input type="checkbox" id="selfContact" checked> 2 mm cloth clearance</label>
         <label><input type="checkbox" id="twoStart"> compare a second sewing path</label>
+        <button id="foldReference" type="button" hidden disabled>Fold reference cut</button>
         <button id="foldGo" disabled>Fold it up</button></p>
       <p class="row"><label>Drape arm angle (degrees) <input type="number" id="bodyArmDeg" value="35" min="0" max="180" step="any"></label>
         <label><input id="drapeIndependentArms" type="checkbox"> Use independent arm angles</label>
@@ -1746,13 +1747,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("tightenFold").disabled = !available;
     $("compareDrapes").disabled = readingSection || folding;
     $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
+    $("foldReference").disabled = $("foldGo").disabled || !pairedCuts();
     const sundress = foldable && cutRound?.sundress;
     $("sundressFold").hidden = !sundress;
     const missingAge = sundress && !sundress.hasAge && bodyFitText === null;
     $("sundressBody").hidden = bodyLoaded || missingAge;
     $("sundressBody").disabled = $("bodyFile").disabled;
     $("sundressGo").disabled = !available || !sundress || missingAge;
-    $("sundressReference").disabled = $("sundressGo").disabled || !pairedGarden();
+    $("sundressReference").disabled = $("sundressGo").disabled || !pairedCuts();
     $("sundressHint").textContent = missingAge ? "Include age under Optional body check in the fitting room, then redraft."
       : !bodyLoaded ? "Choose anny-0.6.1-default.ftxbody. It stays on this device."
       : bodyFitText !== null && !$("bodyFitConsent").checked ? "Associate the accepted shape with this wearer first."
@@ -2351,14 +2353,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("drapeRepulsionMaxChecks").value = String(r.start_self_repulsion?.max_candidate_checks ?? 32000000);
     foldButton();
   }
-  // Only an active Garden pair holds a second set of downloads. The general
-  // cross-round comparison keeps its numeric snapshot and no wearer files.
+  // Only two cuts checked together in this round hold both sets of downloads.
+  // Across rounds, a retained fold is a numeric snapshot without wearer files.
   let activeFiles = null, heldFiles = null, comparisonUrl = null;
   let cutRound = null, currentCut = null, referenceCut = null;
   let currentFlat = null, referenceFlat = null;
   let displayedReference = null, readingSection = false;
-  function pairedGarden() {
-    return cutRound?.sundress && referenceFlat?.drapeRound === roundRequest && currentFlat &&
+  function pairedCuts() {
+    return referenceFlat?.drapeRound === roundRequest && currentFlat &&
       (!referenceCut || referenceCut.referenceRequest === referenceFlat.referenceRequest);
   }
   function dimensionRows(points) {
@@ -3053,8 +3055,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const a = referenceCut, b = currentCut, out = $("cutComparison");
     $("cutReference").hidden = !a;
     $("referenceName").textContent = a?.title || "";
-    const pair = !!pairedGarden();
-    $("pairHint").hidden = $("sundressReference").hidden = !pair;
+    const pair = !!pairedCuts();
+    $("pairHint").hidden = $("foldReference").hidden = !pair;
+    $("foldGo").textContent = pair ? "Fold current cut" : "Fold it up";
+    $("sundressReference").hidden = !pair || !cutRound?.sundress;
     $("sundressGo").textContent = pair ? "Drape current cut" : "Drape this sundress";
     $("keepCut").hidden = !b || !!a || pair;
     $("pairView").hidden = !(pair && a && b && activeFiles?.cut && heldFiles &&
@@ -3997,7 +4001,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const cut = cutSnapshot(msg, evidence, advisory, flat, hems);
       if (displayedReference) referenceCut = cut;
       else currentCut = cut;
-      const heading = pairedGarden() ? `<h3>${displayedReference ? "Reference" : "Current"} cut · ${esc(flat.pattern.slice(0,12))}</h3>` : "";
+      const heading = pairedCuts() ? `<h3>${displayedReference ? "Reference" : "Current"} cut · ${esc(flat.pattern.slice(0,12))}</h3>` : "";
       $("foldSummary").innerHTML = heading + `<p><b>${!Array.isArray(r.gating) ? "Drape gates unavailable" : gating.length ? "Gating flags" : "Drape: no gating flag"}</b>`
         + (gating.length ? "<br>" + gating.map(esc).join("<br>") : "")
         + (advisory.length ? `<br><span class="mut">${advisory.map(esc).join("<br>")}</span>` : "")
@@ -4167,7 +4171,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
       const links = document.createElement("p");
       const prefix = displayedReference ? "reference-" : "";
-      if (pairedGarden()) links.append(displayedReference ? "Reference cut · " : "Current cut · ");
+      if (pairedCuts()) links.append(displayedReference ? "Reference cut · " : "Current cut · ");
       function download(name, bytes, label = name) {
         const link = document.createElement("a");
         link.download = prefix + name;
@@ -4504,7 +4508,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function startFold(settings, reference = null) {
     foldRequest = ++nextRequest;
     if (reference) referenceCut = null;
-    dropFold(!!reference, pairedGarden() ? (reference ? currentCut : referenceCut) : null);
+    dropFold(!!reference, pairedCuts() ? (reference ? currentCut : referenceCut) : null);
     displayedReference = reference;
     folding = true; foldButton();
     $("errorBox").classList.add("hidden");
@@ -4519,7 +4523,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   $("sundressGo").addEventListener("click", () => drapeGarden(false));
   $("sundressReference").addEventListener("click", () => drapeGarden(true));
   function drapeGarden(reference) {
-    if ($("sundressGo").disabled || (reference && !pairedGarden())) return;
+    if ($("sundressGo").disabled || (reference && !pairedCuts())) return;
     // One complete recipe. Never inherit an unrelated custom pose, material override or time step.
     startFold({
       armDeg: 35, handCollider: "full", selfContactMm: 1, spacingMm: 24,
@@ -4532,8 +4536,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }, reference ? referenceFlat : null);
     $("foldLog").scrollIntoView({block: "center"});
   }
-  $("foldGo").addEventListener("click", () => {
-    if ($("foldGo").disabled) return;
+  $("foldGo").addEventListener("click", () => customFold(false));
+  $("foldReference").addEventListener("click", () => customFold(true));
+  function customFold(reference) {
+    if ($("foldGo").disabled || (reference && !pairedCuts())) return;
     const angle = $("bodyArmDeg").value.trim();
     if (!angle || !Number.isFinite(Number(angle)) || Number(angle) < 0 || Number(angle) > 180) {
       showError("Supply a finite drape arm angle from 0 to 180 degrees."); return;
@@ -4597,8 +4603,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       ...(realism.self_stick_slip !== undefined ? { selfStickSlip: realism.self_stick_slip } : {}),
       ...(realism.mesh !== undefined ? { mesh: realism.mesh } : {}),
       ...(realism.construction !== undefined ? { construction: realism.construction } : {}),
-      ...(realism.start_self_repulsion !== undefined ? { startSelfRepulsion: realism.start_self_repulsion } : {}) });
-  });
+      ...(realism.start_self_repulsion !== undefined ? { startSelfRepulsion: realism.start_self_repulsion } : {})
+    }, reference ? referenceFlat : null);
+  }
   const traceOrigin=new URL(location.href).origin;
   if(bodyFitToken && !traceToken && !photoToken && /^[0-9a-f]{32}$/.test(bodyFitToken) && traceOrigin!=="null" && window.opener) {
     const source=window.opener;
