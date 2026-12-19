@@ -55,17 +55,21 @@ Download each successful report and its frozen replay separately.
 
 ## Compare two layer orders over time
 
-1. After the example above, choose **Keep as heating and cooling reference**.
-   Choose **Keep as heat flow reference** on the steady run, then **Edit a copy
-   under reference conditions**. The two references are independent.
-2. Choose **Reverse layers with the same contacts**. The innermost material
-   becomes the outermost. Each scalar contact stays between its original pair.
-   Check that those values still apply to the facing surfaces. This operation
-   changes the stacking order only.
-3. Recalculate steady heat flow, then run the history again with the same
-   starting temperature, time settings and cells per layer. Read the energy
-   totals and move **Compare at retained time** to see the two boundary powers
-   and the energy stored since the start. Positive power points outwards.
+1. Run the example above or open a dry multilayer report and run it.
+   Choose **Keep as heating and cooling reference**.
+2. Select **Run the kept history in reverse layer order** and run the history.
+   The innermost material becomes the outermost. Each scalar contact stays
+   between its original pair. Check that those values still apply to the
+   facing surfaces. All boundary and time settings stay fixed.
+3. Read the energy totals and move **Compare at retained time** to see the two
+   boundary powers and the energy stored since the start. Positive power points
+   outwards. Check sensor positions before using the reversed stack for a
+   comparison with measurements.
+
+To edit the stack or compare steady heat flow separately, choose **Keep as heat
+flow reference** on the steady run, then **Edit a copy under reference
+conditions** and **Reverse layers with the same contacts**. Recalculate steady
+heat flow. The steady and heating references are independent.
 
 | Inside → outside | Steady power | Energy entering from inside over 10 s | Energy leaving to outside over 10 s | Stored energy change |
 |---|---:|---:|---:|---:|
