@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import Wintherm conductivity and optional matched heat-capacity runs into the textile catalog.
+"""Import Wintherm conductivity with optional matched geometry and heat-capacity observations.
 
 Offline, standard-library only. A manifest locks exact source bytes and specimen names;
 volumetric capacity requires separate, matched mass and geometry observations.
@@ -271,39 +271,32 @@ def check_bytes(entry: dict, raw: bytes) -> str:
     return digest
 
 
-def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes, geometry_raw: bytes) -> None:
-    """Only a measurement record naming both original exports can join the two runs."""
+def add_geometry(material: dict, receipt: dict, run: HfmRun, source: dict, raw: bytes,
+                 *, capacity_hash: str | None = None) -> dict:
+    """Match a full plate stack to the exact instrument export or pair of exports."""
     entry = receipt["manifest_entry"]
-    spec = entry["matched_capacity"]
-    keys(spec, {"path", "sha256", "sample_name", "source", "conditioning", "retention_note", "geometry"},
-         "matched capacity")
-    keys(spec["geometry"], {"path", "sha256"}, "geometry source")
-    text(spec["path"], "capacity path")
-    text(spec["geometry"]["path"], "geometry path")
-    check_source(spec["source"])
-    text(spec["retention_note"], "capacity retention note")
-    capacity_hash = check_bytes(spec, capacity_raw)
-    geometry_hash = check_bytes(spec["geometry"], geometry_raw)
-    capacity = parse_run(capacity_raw, capacity=True)
-    if capacity.sample_name != text(spec["sample_name"], "capacity sample name"):
-        fail("heat capacity Sample Name differs from the reviewed identity")
-    if capacity.thickness_mm != run.thickness_mm:
-        fail("conductivity and heat capacity require identical instrument thicknesses")
-    geometry = load_json(geometry_raw, parse_float=Decimal)
+    keys(source, {"path", "sha256"}, "geometry source")
+    text(source["path"], "geometry path")
+    geometry_hash = check_bytes(source, raw)
+    geometry = load_json(raw, parse_float=Decimal)
     if not isinstance(geometry, dict):
         fail("matched geometry must be a JSON object")
     direct = "areal_density_kg_m2" in geometry
     mass_fields = ("areal_density_kg_m2",) if direct else ("mass_kg", "area_m2")
-    keys(geometry, {"conductivity_sha256", "capacity_sha256", "specimen", "lot", "replicate",
+    locks = {"conductivity_sha256": receipt["source_sha256"]}
+    if capacity_hash is not None:
+        locks["capacity_sha256"] = capacity_hash
+    keys(geometry, {*locks, "specimen", "lot", "replicate",
                     "conditioning", "ply_count", "pressure_pa", "direction", "thickness_mm",
                     *mass_fields, "source", "retention_note", "evidence"}, "matched geometry")
-    if geometry["conductivity_sha256"] != receipt["source_sha256"] or geometry["capacity_sha256"] != capacity_hash:
-        fail("geometry must identify the exact conductivity and heat capacity source hashes")
+    for key, digest in locks.items():
+        if geometry[key] != digest:
+            fail(f"geometry must identify the exact {key} of the instrument export")
     check_source(geometry["source"])
     for key in ("specimen", "lot", "replicate", "retention_note"):
         text(geometry[key], key)
-    if geometry["conditioning"] != entry["conditioning"] or spec["conditioning"] != entry["conditioning"]:
-        fail("conditioning differs across conductivity, capacity or geometry")
+    if geometry["conditioning"] != entry["conditioning"]:
+        fail("conditioning differs between conductivity and geometry")
     if geometry["direction"] != "through_thickness":
         fail("the thermal layer requires through_thickness observations")
     if type(geometry["ply_count"]) is not int or geometry["ply_count"] < 1:
@@ -327,8 +320,52 @@ def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes,
     else:
         areal = finite(geometry["mass_kg"] / geometry["area_m2"], "areal density", positive=True)
         method = "Conditioned specimen mass divided by actual footprint area of the complete stack"
-    thickness_m = float(run.thickness_mm) * 0.001
+    thickness_m = finite(float(run.thickness_mm) * 0.001, "plate thickness in metres", positive=True)
     density = finite(areal / thickness_m, "bulk density", positive=True)
+    common = {key: str(geometry[key]) for key in ("specimen", "conditioning", "lot", "replicate",
+              "ply_count", "pressure_pa", "direction", *mass_fields, "thickness_mm")}
+    common.update(locks, geometry_sha256=geometry_hash,
+                  gauge_scope="Full HFM specimen under plate pressure, not unloaded clearance")
+    response = material["thermal_response"]
+    response["specimen"] = geometry["specimen"]
+    for observation in (response["conductivity"], material["properties"]["thickness"]):
+        observation["conditions"].pop("scope")
+        observation["conditions"].update(common, sample_name=run.sample_name)
+        # A measured mass record cannot turn an estimated instrument run into a measurement.
+        if evidence == "estimate":
+            observation["evidence"] = "estimate"
+    material["structure"].update(
+        identity_scope="Complete conditioned plate stack identified by the conductivity run and mass/area record",
+        missing_characterization="Specific heat, unloaded loft, mechanical coefficients and physical validation",
+        geometry_retention_note=geometry["retention_note"])
+    material["sources"]["geometry"] = geometry["source"]
+    material["properties"]["areal_density"] = {
+        "value": areal, "unit": "kg/m2", "evidence": evidence, "source": "geometry",
+        "method": method, "conditions": common, "bounds": None}
+    return {"geometry": geometry, "geometry_sha256": geometry_hash,
+            "areal_density_kg_m2": areal, "bulk_density_kg_m3": density}
+
+
+def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes, geometry_raw: bytes) -> None:
+    """Only a measurement record naming both original exports can join the two runs."""
+    entry = receipt["manifest_entry"]
+    spec = entry["matched_capacity"]
+    keys(spec, {"path", "sha256", "sample_name", "source", "conditioning", "retention_note", "geometry"},
+         "matched capacity")
+    text(spec["path"], "capacity path")
+    check_source(spec["source"])
+    text(spec["retention_note"], "capacity retention note")
+    capacity_hash = check_bytes(spec, capacity_raw)
+    capacity = parse_run(capacity_raw, capacity=True)
+    if capacity.sample_name != text(spec["sample_name"], "capacity sample name"):
+        fail("heat capacity Sample Name differs from the reviewed identity")
+    if capacity.thickness_mm != run.thickness_mm:
+        fail("conductivity and heat capacity require identical instrument thicknesses")
+    if spec["conditioning"] != entry["conditioning"]:
+        fail("conditioning differs between conductivity and capacity")
+    matched = add_geometry(material, receipt, run, spec["geometry"], geometry_raw, capacity_hash=capacity_hash)
+    density = matched["bulk_density_kg_m3"]
+    thickness_m = float(run.thickness_mm) * 0.001
     groups = grouped(capacity, entry["temperature_grouping"]["maximum_deviation_c"])
     low = max(receipt["groups"][0]["temperature_c"], groups[0]["temperature_c"])
     high = min(receipt["groups"][-1]["temperature_c"], groups[-1]["temperature_c"])
@@ -344,26 +381,13 @@ def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes,
         storage.append({"temperature_c": g["temperature_c"], "mean": g["mean"] * thickness_m,
                         "standard_deviation": None if sd is None else sd * thickness_m})
 
-    common = {key: str(geometry[key]) for key in ("specimen", "conditioning", "lot", "replicate",
-              "ply_count", "pressure_pa", "direction", *mass_fields, "thickness_mm")}
-    common.update(geometry_sha256=geometry_hash, conductivity_sha256=receipt["source_sha256"],
-                  capacity_sha256=capacity_hash, gauge_scope="Full HFM specimen under plate pressure, not unloaded clearance")
-    response = material["thermal_response"]
-    response["specimen"] = geometry["specimen"]
-    for observation in (response["conductivity"], material["properties"]["thickness"]):
-        observation["conditions"].pop("scope")
-        observation["conditions"].update(common, sample_name=run.sample_name)
-        # A measured mass record cannot turn an estimated instrument run into a measurement.
-        if evidence == "estimate":
-            observation["evidence"] = "estimate"
     material["structure"].update(
         identity_scope="Complete conditioned plate stack identified by both instrument runs and the mass/area record",
         missing_characterization="Unloaded loft, mechanical coefficients and physical validation",
-        capacity_retention_note=spec["retention_note"], geometry_retention_note=geometry["retention_note"])
-    material["sources"].update(capacity=spec["source"], geometry=geometry["source"])
-    material["properties"]["areal_density"] = {
-        "value": areal, "unit": "kg/m2", "evidence": evidence, "source": "geometry",
-        "method": method, "conditions": common, "bounds": None}
+        capacity_retention_note=spec["retention_note"])
+    material["sources"]["capacity"] = spec["source"]
+    response = material["thermal_response"]
+    common = material["properties"]["areal_density"]["conditions"]
     response["specific_heat"] = {
         "unit": "J/(kg*K)", "evidence": "estimate", "source": "capacity",
         "method": "Mean volumetric Spc Heat divided by matched bulk density. SD uses the same conversion and excludes geometry uncertainty.",
@@ -374,11 +398,10 @@ def add_storage(material: dict, receipt: dict, run: HfmRun, capacity_raw: bytes,
         "points": points}
     receipt["matched_capacity"] = {
         "columns": ["Mean Temp (C)", "Enthalpy (J/m³)", "Spc Heat (J/(m³K))"],
-        "rows": capacity.rows, "groups": groups, "geometry": geometry, "geometry_sha256": geometry_hash,
+        "rows": capacity.rows, "groups": groups, **matched,
         "source_sha256": capacity_hash, "source_bytes": len(capacity_raw), "sample_name": capacity.sample_name,
         "instrument": capacity.instrument, "instrument_serial": capacity.instrument_serial,
-        "thickness_mm": float(capacity.thickness_mm), "areal_density_kg_m2": areal,
-        "bulk_density_kg_m3": density, "specific_heat_j_kg_k": points,
+        "thickness_mm": float(capacity.thickness_mm), "specific_heat_j_kg_k": points,
         "areal_heat_capacity_j_m2_k": storage, "common_temperature_c": [low, high]}
     retain_corners(receipt["matched_capacity"], capacity)
 
@@ -390,10 +413,14 @@ def convert(entry: dict, raw: bytes, *, capacity_raw: bytes | None = None,
                 "conditioning", "temperature_grouping", "retention_note"}
     if "evidence" in entry:
         expected.add("evidence")
-    if capacity_raw is not None or geometry_raw is not None:
+    if "matched_capacity" in entry:
         if capacity_raw is None or geometry_raw is None:
             fail("matched capacity requires both instrument and geometry evidence")
         expected.add("matched_capacity")
+    elif capacity_raw is not None:
+        fail("capacity evidence requires matched_capacity")
+    elif geometry_raw is not None:
+        expected.add("matched_geometry")
     keys(entry, expected, "run entry")
     evidence = entry.get("evidence", "estimate")
     if evidence not in ("estimate", "measured"):
@@ -456,6 +483,8 @@ def convert(entry: dict, raw: bytes, *, capacity_raw: bytes | None = None,
     retain_corners(receipt, run)
     if capacity_raw is not None:
         add_storage(material, receipt, run, capacity_raw, geometry_raw)
+    elif geometry_raw is not None:
+        receipt["matched_geometry"] = add_geometry(material, receipt, run, entry["matched_geometry"], geometry_raw)
     return material, receipt
 
 
@@ -497,9 +526,13 @@ def prepare(manifest: dict, base: Path) -> tuple[dict, dict, dict[str, bytes]]:
         raw = read_source(entry)
         capacity_raw = geometry_raw = None
         if "matched_capacity" in entry:
+            if "matched_geometry" in entry:
+                fail("use only matched_capacity.geometry when a capacity export is supplied")
             spec = entry["matched_capacity"]
             capacity_raw = read_source(spec)
             geometry_raw = read_source(spec.get("geometry"))
+        elif "matched_geometry" in entry:
+            geometry_raw = read_source(entry["matched_geometry"])
         material, receipt = convert(entry, raw, capacity_raw=capacity_raw, geometry_raw=geometry_raw)
         names = {receipt["sample_name"]}
         if "matched_capacity" in receipt:
@@ -530,7 +563,8 @@ def publish(manifest_path: Path, destination: Path, *, allow_estimates: bool = F
     destination.mkdir(exist_ok=False)
     (destination / "evidence").mkdir()
     (destination / "selections").mkdir()
-    geometry_hashes = {r["matched_capacity"]["geometry_sha256"] for r in receipt["runs"] if "matched_capacity" in r}
+    geometry_hashes = {r[key]["geometry_sha256"] for r in receipt["runs"]
+                       for key in ("matched_capacity", "matched_geometry") if key in r}
     for digest, raw in sorted(evidence.items()):
         extension = "json" if digest in geometry_hashes else "tst"
         with (destination / "evidence" / f"{digest}.{extension}").open("xb") as stream:

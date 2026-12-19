@@ -2,8 +2,9 @@
 
 `import_hfm_textiles.py` imports **individual Wintherm conductivity runs** into the
 existing `ftx-textile-catalog/1` schema. Each record carries instrument thickness and
-`thermal_response.conductivity`. An optional matched capacity export and a separate
-geometry record supply the mass and storage terms for dry heating and cooling.
+`thermal_response.conductivity`. A matched geometry record can supply mass and
+plate conditions independently. A matched capacity export adds the storage
+observations needed for dry heating and cooling.
 The importer leaves unreported properties absent.
 
 ```sh
@@ -46,6 +47,38 @@ batches if different runs require different policies.
 For a conductivity-only selection, use [Steady heat flow](steady-conduction.md#try-it-in-the-local-material-workbench)
 with **Current material selection above**. This works without borrowing a heat capacity
 or areal mass from a different specimen.
+
+## Record a weighed stack before heat capacity is available
+
+Use `matched_geometry` on a conductivity run when you have the actual plate
+geometry and conditioned mass but no capacity test. Keep the original
+`ftx-hfm-import/1` run fields and add this member to the run.
+
+```json
+"matched_geometry": {
+  "path": "geometry.json",
+  "sha256": "<lowercase SHA-256 of the geometry file>"
+}
+```
+
+Follow the [geometry example](../tests/fixtures/materials/hfm/synthetic-geometry.json)
+and the [matching rules](#matching-and-units) below. The independent geometry
+file names only the conductivity export in `conductivity_sha256`. Omit
+`capacity_sha256`. Identify the complete stack, conditioning, lot, replicate,
+pressure, ply count, direction and exact printed thickness. Include either
+`mass_kg` and `area_m2` together or a source-reported `areal_density_kg_m2`.
+The geometry file needs its own source, retention note and evidence level.
+
+For example, 6 g over 0.04 m² yields 0.15 kg/m² for the full stack. At a plate
+thickness of 0.30 mm its bulk density is 500 kg/m³. Both values appear under
+`matched_geometry` in `acquisition.json`. The generated selection carries the
+mass per area and plate conditions. Use it to calculate steady heat flow.
+The mass footprint alone does not establish the metered heat-transfer area.
+Specific heat, transient storage and unloaded clearance remain unavailable.
+
+When a capacity test becomes available, supply `matched_capacity.geometry`
+with the hashes of both exports in a new import. The importer refuses two
+geometry links in one run and refuses a capacity hash without its export.
 
 ## From paired exports to a dry layer history
 

@@ -116,6 +116,83 @@ class MatchedHfmTests(unittest.TestCase):
         self.spec["geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
         return convert(self.run, self.k, capacity_raw=self.cap, geometry_raw=raw)
 
+    def test_mass_and_plate_conditions_without_a_capacity_run(self):
+        geometry = load_json(self.geometry)
+        geometry.pop("capacity_sha256")
+        raw = json.dumps(geometry).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        self.run.pop("matched_capacity")
+        self.run["matched_geometry"] = {"path": "plate.json", "sha256": digest}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / self.run["path"]).write_bytes(self.k)
+            (base / "plate.json").write_bytes(raw)
+            path, out = base / "manifest.json", base / "batch"
+            path.write_text(json.dumps(manifest(self.run)))
+            run = publish(path, out)["runs"][0]
+            self.assertEqual((out / "evidence" / (digest + ".json")).read_bytes(), raw)
+            self.assertEqual((out / "evidence" / (self.run["sha256"] + ".tst")).read_bytes(), self.k)
+            self.assertNotIn("matched_capacity", run)
+            self.assertEqual(run["matched_geometry"]["geometry_sha256"], digest)
+            self.assertAlmostEqual(run["matched_geometry"]["bulk_density_kg_m3"], 500)
+            for key in ("transient_ready", "mechanics_ready", "physical_validation_claimed"):
+                self.assertFalse(run[key])
+            selection = load_json((out / "selections" / (self.run["sha256"] + ".json")).read_bytes())
+            self.assertFalse(selection["allow_estimates"])
+            m = selection["record"]
+            self.assertEqual(set(m["sources"]), {"hfm", "geometry"})
+            self.assertEqual(set(m["properties"]), {"thickness", "areal_density"})
+            self.assertNotIn("specific_heat", m["thermal_response"])
+            self.assertEqual(m["thermal_response"]["specimen"], geometry["specimen"])
+            self.assertEqual(m["properties"]["areal_density"]["value"], 0.15)
+            for prop in [*m["properties"].values(), m["thermal_response"]["conductivity"]]:
+                c = prop["conditions"]
+                self.assertEqual(c["geometry_sha256"], digest)
+                self.assertEqual(c["conductivity_sha256"], self.run["sha256"])
+                self.assertNotIn("capacity_sha256", c)
+                self.assertEqual((c["ply_count"], c["lot"], c["replicate"]), ("2", "synthetic-A", "R1"))
+                self.assertEqual(float(c["pressure_pa"]), 500)
+                self.assertIn("plate pressure", c["gauge_scope"])
+            (base / "plate.json").write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                publish(path, base / "stale")
+            self.assertFalse((base / "stale").exists())
+
+    def test_geometry_only_requires_one_unambiguous_lock_and_matching_stack(self):
+        self.run["matched_geometry"] = self.spec["geometry"]
+        with self.assertRaisesRegex(ValueError, "only matched_capacity.geometry"):
+            prepare(manifest(self.run), self.base)
+        self.run.pop("matched_capacity")
+        with self.assertRaises(ValueError):
+            convert(self.run, self.k)
+        with self.assertRaises(ValueError):
+            convert(self.run, self.k, geometry_raw=self.geometry, capacity_raw=self.cap)
+        geometry = load_json(self.geometry)
+        geometry.pop("capacity_sha256")
+        geometry.pop("mass_kg")
+        geometry.pop("area_m2")
+        geometry["areal_density_kg_m2"] = 0.15
+        def read(**changes):
+            raw = json.dumps({**geometry, **changes}).encode()
+            self.run["matched_geometry"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            return convert(self.run, self.k, geometry_raw=raw)
+
+        for key, value in [("conductivity_sha256", "0" * 64), ("capacity_sha256", self.spec["sha256"]),
+                           ("mass_kg", 0.006), ("area_m2", 0.04), ("areal_density_kg_m2", "150 g/m²"),
+                           ("conditioning", "different"), ("thickness_mm", 0.31), ("pressure_pa", 0),
+                           ("replicate", ""), ("lot", ""), ("direction", "warp"), ("ply_count", True)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                read(**{key: value})
+        for instrument, mass in [("estimate", "measured"), ("measured", "estimate"), ("measured", "measured")]:
+            self.run["evidence"] = instrument
+            m, receipt = read(evidence=mass)
+            self.assertEqual(receipt["matched_geometry"]["areal_density_kg_m2"], 0.15)
+            self.assertEqual(m["properties"]["areal_density"]["evidence"], mass)
+            self.assertNotIn("area_m2", m["properties"]["areal_density"]["conditions"])
+            expected = "measured" if instrument == mass == "measured" else "estimate"
+            self.assertEqual(m["thermal_response"]["conductivity"]["evidence"], expected)
+            self.assertEqual(m["properties"]["thickness"]["evidence"], expected)
+
     def test_preserve_each_runs_own_plate_readings(self):
         gauges = b"Rear Left: 0.20mm  Rear Right: 0.4 mm\nFront Right: .3 mm\nFront Left: .3 mm\n"
         self.k = self.k.replace(b"Thickness:", gauges + b"Thickness:")
