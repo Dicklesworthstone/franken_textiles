@@ -42,6 +42,7 @@ use ftx_drape::run::{
     DrapeBody, DrapeOptions, DrapeState, refined_placement_from_cache, restart_from_cache,
     restart_refined_from_cache,
 };
+use ftx_drape::scene::Scene;
 use ftx_drape::start::{edge_strain, face_edges};
 use ftx_drape::{ContactParams, GarmentMesh, material};
 use ftx_pattern::Pattern;
@@ -428,11 +429,31 @@ fn strain_report(mesh: &GarmentMesh, edges: &[(usize, usize)], x: &[Vec3]) -> Va
     })
 }
 
-fn check_standing(
-    scene: &ftx_drape::scene::Scene,
-    report: &Value,
-    dir: &Path,
-) -> Result<f64, Box<dyn Error>> {
+// The centre retains its unwelded index. New rings redistribute its lumped
+// inertia even though the total mass and the original rim stay fixed.
+fn refinement_mechanics(scene: &Scene, centre: usize) -> Result<Value, Box<dyn Error>> {
+    let solver = &scene.solver;
+    let model = &solver.model;
+    let hinges: f64 = (0..model.hinges.len())
+        .map(|i| model.hinge_energy(i, &solver.x))
+        .sum();
+    let panels = solver.panel_bending_energy()?;
+    let kinetic: f64 = model
+        .mass
+        .iter()
+        .zip(&solver.v)
+        .map(|(m, v)| 0.5 * m * v.norm2())
+        .sum();
+    if !hinges.is_finite() || !panels.is_finite() || !kinetic.is_finite() {
+        return Err("non-finite refinement energy".into());
+    }
+    Ok(json!({
+        "centre_mass_kg":model.mass[scene.weld[centre]],
+        "hinge_bending_j":hinges, "panel_bending_j":panels, "kinetic_j":kinetic
+    }))
+}
+
+fn check_standing(scene: &Scene, report: &Value, dir: &Path) -> Result<f64, Box<dyn Error>> {
     let mass = scene.solver.model.mass.iter().sum::<f64>();
     if (mass - report["mass_kg"].as_f64().ok_or("missing mass")?).abs() > 1e-10
         || report["cloth_offset_mm"] != scene.target_thickness * 1000.
@@ -725,6 +746,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
     };
     let mass = check_standing(&coarse, &report, dir)?;
+    let mut mechanics = if let (Some(v), Some((fine, _))) = (refine_vertex, &refined) {
+        json!({
+            "coarse_standing":refinement_mechanics(&coarse, v)?,
+            "fine_standing":refinement_mechanics(fine, v)?,
+        })
+    } else {
+        Value::Null
+    };
     let moving_body = |vertices: &[Vec3], t| {
         vertices
             .iter()
@@ -808,6 +837,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("--split-next only applies during the bend".into());
     }
     scene.solver.tol = resolution.newton_tol_m_s;
+    if let Some(v) = refine_vertex {
+        mechanics["segment_start"] = refinement_mechanics(&scene, v)?;
+    }
     let mut samples = Vec::new();
     let mut cloth = vec![scene.positions()];
     ReplayContact::new(&full.vertices, &full.triangles)?.check(&cloth[0], &scene.mesh.faces, 0)?;
@@ -928,10 +960,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         "initial_state": if start == 0 { "standing PC2 at rest" } else { "checkpoint positions and velocities" },
         "scope": "Prescribed chart legs and fixed arm pose. Rayleigh overrides are uncalibrated. No chair, floor, fit or static equilibrium claim.",
     });
-    let mechanics = motion_mechanics(&opts);
-    if let Some((_, patch)) = patch {
+    if let (Some((_, patch)), Some(v)) = (patch, refine_vertex) {
+        mechanics["segment_end"] = refinement_mechanics(&scene, v)?;
         result["local_refinement"] = json!({
             "patch": patch, "from_coarse_checkpoint": transferred,
+            "mechanics": mechanics,
             "mass_kg": scene.solver.model.mass.iter().sum::<f64>(),
             "standing_mass_kg": mass, "mesh": ftx_drape::animation::pattern_mesh_map(mesh),
         });
@@ -942,6 +975,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             result["source_simulation_scope"] = fine_report["simulation_scope"].clone();
         }
     }
+    let mechanics = motion_mechanics(&opts);
     if !mechanics.is_null() {
         result["motion_mechanics"] = mechanics;
     }

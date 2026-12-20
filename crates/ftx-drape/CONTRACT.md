@@ -552,11 +552,43 @@ linear surface, but changes lumped
 inertia and can change local bending forces. It does not reproduce a garment
 sewn on the finer mesh from the beginning.
 
+To isolate that transfer effect, first run the seated example with
+`--sew-refined --refine-vertex V --refine-levels 2`. Supply the original
+standing directory, chart, model and a new directory. Leave off the bend
+options and checkpoint. The example writes a separate `fold.pc2`,
+`mesh_map.json` and `sim_report.json` for the fine standing trial.
+Check its drift, contact, numerical settling and advisories independently.
+
+`run::refined_placement_from_cache` reconstructs the original wrap, relaxation
+and start repairs. It inserts the rings into that admitted placement.
+`RefinedPlacement::sew` runs the ordinary zero-gravity and gravity solves
+on those triangles, with the rebuilt masses and hinges. The example uses
+the recorded time step, nominal phase lengths, subdivision policy and
+settling budget. Any extra settling steps in the source are subtracted
+from the recorded gravity count before scheduling the new solve.
+The pre-sewing relaxation itself is still coarse. The example uses the
+chart outfit's empty fit-point list and projected Newton solver.
+
+For motion, supply the **original** four arguments with another fresh
+output directory and repeat the refinement flags. Add `--sewn-start DIR`
+pointing at the fine standing trial. Keep that argument on every resume.
+The fine recording must match the source, patch, schedule and start at
+PC2 precision, and pass both settling checks and the drape gates.
+`RefinedPlacement::restart_sewn` checks the final seam copies and contact,
+then starts at rest just like the coarse PC2 path. A later checkpoint
+must belong to that fine recording. A transferred checkpoint cannot
+substitute for the missing interval between sewing and bending.
+
 Repeat the same vertex and level when resuming a refined checkpoint. In
 `motion.json`, `local_refinement.mesh` gives the new indices. For comparison
 with the original, skip the new block at `patch.insert_at`, of length
 `patch.levels` times the number of `patch.neighbours`. Compare at matching
 times. The trial always retains a motion gate, even if every solve converges.
+The `local_refinement.mechanics` entries compare the coarse and fine standing
+states at rest, then the actual start and end of this motion segment. Only
+`centre_mass_kg` is local to V. Hinge and panel bending energies and kinetic
+energy are separate whole-garment sums in joules. Changing triangulation can
+redistribute the mass and alter the discrete bending energy of the same fold.
 
 The example carries forward
 the standing report's air drag and Rayleigh damping, disabled when absent.
