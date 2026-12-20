@@ -361,17 +361,23 @@ Optional source-qualified <code>exterior_exchange</code> or validity-gated <code
 <label><input id="thermalRefine" type="checkbox"> Check sensitivity to time step and cell size</label>
 <p class="note">Runs two extra calculations with the same sources and duration. One halves the time step.
 The other triples cells per layer to compare temperatures at the original cell centres.</p>
-<details id="historyCheck"><summary>Plan an independent temperature or power check</summary>
+<details id="historyCheck"><summary>Plan an independent temperature, power or heat flux check</summary>
 <label><input id="historyCheckEnabled" type="checkbox"> Compare readings on this run</label>
 <label>Reading to compare
 <select id="historyCheckQuantity" autocomplete="off">
 <option value="cell_centre_temperature">Cell centre temperature (°C)</option>
 <option value="inside_heat_w">Inside power entering the stack (W)</option>
 <option value="outside_heat_w">Outside power leaving the stack (W)</option>
+<option value="inside_flux_w_m2">Inside heat flux at step end (W/m²)</option>
+<option value="outside_flux_w_m2">Outside heat flux at step end (W/m²)</option>
+<option value="inside_mean_flux_w_m2">Inside mean heat flux over interval (W/m²)</option>
+<option value="outside_mean_flux_w_m2">Outside mean heat flux over interval (W/m²)</option>
 </select></label>
 <p id="historyCheckTemperature">Count cells from the inside, starting at 1 across the whole stack. Match the sensor to a cell centre.</p>
-<p id="historyCheckPower" hidden>Use signed watts over the modeled area at the end of each chosen step.
-Positive power enters at the inside face and leaves at the outside face. The readings can differ while the fabric stores or releases heat.</p>
+<p id="historyCheckPower" hidden>Positive heat enters the inside face and leaves the outside face.
+Use readings over the same modeled area. The two faces can differ as the fabric warms or cools.</p>
+<p id="historyCheckMean" hidden>Each mean starts at the previous recorded sample, even if you skip that sample in this check.
+Match the meter to the exact start and end times. The last interval can be shorter.</p>
 <p>Use positive step numbers from the original calculation in increasing order.
 Unrecorded steps remain unavailable. Enter readings in the result.</p>
 <label>Specimen, lot and replicate order <input id="historyCheckSpecimen" type="text" maxlength="512"></label>

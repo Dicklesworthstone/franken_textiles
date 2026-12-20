@@ -507,6 +507,8 @@ function reversedHistory(replay, input) {
 function refineThermalHistory(base, files, sensor) {
   const replay = base.replay_request_json, cells = base.model.cells_per_layer;
   const requested = sensor && new Set(sensor.steps);
+  const boundary = sensor?.power ?? sensor?.flux;
+  const changeKey = sensor?.flux ? "flux_delta_w_m2" : sensor?.power ? "power_delta_w" : "sensor_delta_c";
   return ["time", "space"].map(axis => {
     try {
       // Splice only the controls in Rust's typed replay. Do not round-trip frozen
@@ -541,9 +543,15 @@ function refineThermalHistory(base, files, sensor) {
         if (a.time_seconds !== b.time_seconds || b.temperature_c.length !== a.temperature_c.length * ratio) {
           throw Error("Retained times or cell centres do not align.");
         }
-        if (sensor?.power && requested.has(step)) {
-          const delta = b[sensor.power] - a[sensor.power];
-          if (!Number.isFinite(delta)) throw Error("Power difference is not representable.");
+        if (boundary && requested.has(step)) {
+          if (sensor.flux?.includes("_mean_") && (a.interval_start_seconds !== base.trace[i - 1].time_seconds ||
+              b.interval_start_seconds !== a.interval_start_seconds)) {
+            throw Error("The heat flux intervals do not align.");
+          }
+          const delta = b[boundary] - a[boundary];
+          if (!Number.isFinite(a[boundary]) || !Number.isFinite(b[boundary]) || !Number.isFinite(delta)) {
+            throw Error("Boundary heat difference is not representable.");
+          }
           changes[step] = delta;
         }
         for (let j = 0; j < a.temperature_c.length; ++j) {
@@ -558,7 +566,7 @@ function refineThermalHistory(base, files, sensor) {
       if (!peak || !energy.every(Number.isFinite)) throw Error("No complete finite comparison.");
       files.push(file(`thermal-${axis}-report.json`, raw), file(`thermal-${axis}-replay.json`, run.replay_request_json));
       return { axis, step: run.step_seconds, cells: run.model.cells_per_layer, peak, energy,
-        ...(changes ? { [sensor.power ? "power_delta_w" : "sensor_delta_c"]: changes } : {}) };
+        ...(changes ? { [changeKey]: changes } : {}) };
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       return { axis, refusal: String(e.message || e) };
