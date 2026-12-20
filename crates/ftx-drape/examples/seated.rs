@@ -15,6 +15,8 @@
 //! Both settings persist on restart. Changing either starts a fresh quiet count.
 //! --refine-vertex V [--refine-levels 1|2] splits the spokes of one interior
 //! fan at the standing state or a coarse checkpoint. Repeat the same options to resume.
+//! Add --sew-refined alone with the refinement flags to produce a new standing
+//! recording first. Use --sewn-start DIR with the same refinement for each bend segment.
 //! Keep the standing drape's damping unless explicitly overriding its Rayleigh
 //! times with --rayleigh-membrane-s S and/or --rayleigh-bending-s S.
 //! Use ftx render NEW_DIR to inspect the endpoint seams and strain.
@@ -37,7 +39,8 @@ use ftx_drape::motion::{MotionOptions, advance_body_carried, cloth_turn_slope};
 use ftx_drape::point_cache::{MAX_CACHE_BYTES, PointCache};
 use ftx_drape::render::read_obj;
 use ftx_drape::run::{
-    DrapeBody, DrapeOptions, DrapeState, restart_from_cache, restart_refined_from_cache,
+    DrapeBody, DrapeOptions, DrapeState, refined_placement_from_cache, restart_from_cache,
+    restart_refined_from_cache,
 };
 use ftx_drape::start::{edge_strain, face_edges};
 use ftx_drape::{ContactParams, GarmentMesh, material};
@@ -296,6 +299,29 @@ fn motion_options(report: &Value, damping: DampingOptions) -> Result<DrapeOption
     Ok(opts)
 }
 
+fn standing_options(report: &Value, mut opts: DrapeOptions) -> Result<DrapeOptions, Box<dyn Error>> {
+    let n = &report["numerical"];
+    opts.sew_steps = serde_json::from_value(n["sew"]["steps"].clone())?;
+    opts.drape_steps = serde_json::from_value(n["drape"]["steps"].clone())?;
+    opts.step = serde_json::from_value(n["time_step_s"].clone())?;
+    if let Some(tail) = n.get("settling") {
+        opts.max_settle_steps = serde_json::from_value(tail["max_steps"].clone())?;
+        let extra = serde_json::from_value(tail["steps"].clone())?;
+        opts.drape_steps = opts.drape_steps.checked_sub(extra).ok_or("invalid settling tail")?;
+        if extra > opts.max_settle_steps || tail["gravity_steps"] != n["drape"]["steps"] {
+            return Err("inconsistent settling schedule".into());
+        }
+    }
+    if let Some(subdivision) = n.get("time_subdivision") {
+        opts.time_subdivision = Some(named(&subdivision["policy"])?);
+    }
+    if opts.sew_steps == 0 || opts.drape_steps == 0 {
+        return Err("expected both sewing and gravity".into());
+    }
+    opts.validate()?;
+    Ok(opts)
+}
+
 fn motion_mechanics(opts: &DrapeOptions) -> Value {
     let default = DrapeOptions::default();
     if opts.bending_model == default.bending_model
@@ -358,6 +384,32 @@ fn strain_report(mesh: &GarmentMesh, edges: &[(usize, usize)], x: &[Vec3]) -> Va
     })
 }
 
+fn check_standing(
+    scene: &ftx_drape::scene::Scene,
+    report: &Value,
+    dir: &Path,
+) -> Result<f64, Box<dyn Error>> {
+    let mass = scene.solver.model.mass.iter().sum::<f64>();
+    if (mass - report["mass_kg"].as_f64().ok_or("missing mass")?).abs() > 1e-10
+        || report["cloth_offset_mm"] != scene.target_thickness * 1000.
+    {
+        return Err("the cloth mass or body offset changed".into());
+    }
+    let standing = scene.positions();
+    let garment = read_obj(&fs::read_to_string(dir.join("garment.obj"))?)?;
+    if garment.triangles != scene.mesh.faces
+        || garment.vertices.len() != standing.len()
+        || garment
+            .vertices
+            .iter()
+            .zip(&standing)
+            .any(|(v, p)| [v.x, v.y, v.z].map(|x| x as f32 as f64) != [p.x, p.y, p.z])
+    {
+        return Err("the cut or PC2 disagrees with the standing garment".into());
+    }
+    Ok(mass)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().collect();
     let first_flag = args
@@ -374,6 +426,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut newton_tol = None;
     let mut refine_vertex = None;
     let mut refine_levels = None;
+    let mut sew_refined = false;
+    let mut sewn_start = None;
     let mut membrane = None;
     let mut bending = None;
     let mut flags = flags.iter();
@@ -386,6 +440,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .ok_or_else(|| format!("expected a number after {flag}"))
         };
         match flag {
+            "--sew-refined" if !sew_refined => sew_refined = true,
+            "--sewn-start" if sewn_start.is_none() => {
+                sewn_start = Some(Path::new(flags.next().ok_or("expected a sewn directory")?));
+            }
             "--refine-vertex" if refine_vertex.is_none() => {
                 refine_vertex = Some(
                     flags
@@ -427,6 +485,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if refine_levels.is_some() && refine_vertex.is_none() {
         return Err("--refine-levels requires --refine-vertex".into());
     }
+    if (sew_refined || sewn_start.is_some()) && refine_vertex.is_none() {
+        return Err("sewing or loading a fine start requires --refine-vertex".into());
+    }
+    if sew_refined && (sewn_start.is_some() || args.len() != 5
+        || split || schedule != Bend::Linear || substeps.is_some() || newton_tol.is_some()
+        || max_cloth_turn_deg.is_some() || membrane.is_some() || bending.is_some()) {
+        return Err("--sew-refined prepares just the standing drape. Use motion options with --sewn-start DIR.".into());
+    }
     if !(5..=7).contains(&args.len()) {
         return Err(
             "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--substeps N] [--newton-tol-m-s V] [--max-cloth-turn-deg D] [--refine-vertex V [--refine-levels 1|2]] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
@@ -447,9 +513,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let dir = Path::new(&args[1]);
     let out = Path::new(&args[4]);
     let read = |name| fs::read(dir.join(name));
-    let report: Value = serde_json::from_slice(&read("sim_report.json")?)?;
+    let report_bytes = read("sim_report.json")?;
+    let report: Value = serde_json::from_slice(&report_bytes)?;
     let damping = motion_damping(&report, membrane, bending)?;
-    let opts = motion_options(&report, damping)?;
+    let mut opts = motion_options(&report, damping)?;
+    if sew_refined || sewn_start.is_some() {
+        opts = standing_options(&report, opts)?;
+    }
     let checkpoint = args
         .get(6)
         .map(|path| latest(BufReader::new(fs::File::open(path)?)))
@@ -532,10 +602,63 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return Err("the original material assignment is required".into());
     }
-    let map = serde_json::from_slice(&read("mesh_map.json")?)?;
+    let map: Value = serde_json::from_slice(&read("mesh_map.json")?)?;
     let recording = read("fold.pc2")?;
     let cache = PointCache::read(&recording)?;
-    let (coarse, refined) = if let Some(v) = refine_vertex {
+    let pc2_hash = sha256_hex(&recording);
+    let mut sewn_hash = None;
+    let (coarse, refined) = if sew_refined || sewn_start.is_some() {
+        if map["frames"]["sew"] != report["numerical"]["sew"]["steps"]
+            || map["frames"]["drape"] != report["numerical"]["drape"]["steps"]
+        {
+            return Err("source schedule disagrees with the recording".into());
+        }
+        let vertex = refine_vertex.ok_or("missing refinement vertex")?;
+        let levels = refine_levels.unwrap_or(1);
+        let key = sha256_hex(&serde_json::to_vec(&(
+            &pc2_hash, sha256_hex(&report_bytes), sha256_hex(&cut), vertex, levels,
+        ))?);
+        let placement = refined_placement_from_cache(
+            &pattern, &body, &opts, &cache, &map, vertex, levels,
+        )?;
+        if sew_refined {
+            check_standing(placement.original(), &report, dir)?;
+            fs::create_dir(out)?;
+            let run = placement.sew(&json!({"points":[]}), |s| eprintln!("{s}"))?;
+            let data = pc2(&run.fold.frames);
+            let fine_map = ftx_drape::animation::mesh_map(&run.scene.mesh, &run.fold);
+            let mut fine_report = run.report;
+            fine_report["local_refinement"]["source"] = json!(key);
+            fine_report["local_refinement"]["pc2_sha256"] = json!(sha256_hex(&data));
+            fs::File::create_new(out.join("fold.pc2"))?.write_all(&data)?;
+            fs::File::create_new(out.join("mesh_map.json"))?.write_all(&serde_json::to_vec(&fine_map)?)?;
+            fs::File::create_new(out.join("sim_report.json"))?.write_all(&serde_json::to_vec_pretty(&fine_report)?)?;
+            eprintln!("Standing gates: {}", fine_report["gating"]);
+            return Ok(());
+        }
+        let fine_dir = sewn_start.ok_or("missing sewn start")?;
+        let data = fs::read(fine_dir.join("fold.pc2"))?;
+        let digest = sha256_hex(&data);
+        let fine_report: Value = serde_json::from_slice(&fs::read(fine_dir.join("sim_report.json"))?)?;
+        let fine_map: Value = serde_json::from_slice(&fs::read(fine_dir.join("mesh_map.json"))?)?;
+        let receipt = &fine_report["local_refinement"];
+        if receipt["source"] != key || receipt["pc2_sha256"] != digest
+            || receipt["before_sewing"] != true
+            || fine_report["numerical"]["settled"] != true || fine_report["settled"] != true
+            || fine_report["gating"] != json!([]) || fine_report["self_contact"]["audit"] != "passed"
+            || fine_report["material"]["assignment_sha256"] != report["material"]["assignment_sha256"]
+            || fine_report["cloth_offset_mm"] != report["cloth_offset_mm"]
+            || fine_report["numerical"]["drape"]["steps"] != fine_map["frames"]["drape"]
+        {
+            return Err("expected the matching, settled, ungated fine recording".into());
+        }
+        let (original, fine, patch) = placement.restart_sewn(&PointCache::read(&data)?, &fine_map)?;
+        if receipt["patch"] != json!(patch) {
+            return Err("refinement layout changed".into());
+        }
+        sewn_hash = Some(digest);
+        (original, Some((fine, patch)))
+    } else if let Some(v) = refine_vertex {
         let (original, fine, patch) = restart_refined_from_cache(
             &pattern,
             &body,
@@ -552,32 +675,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             None,
         )
     };
-    let scene = &coarse;
-    let mass = scene.solver.model.mass.iter().sum::<f64>();
-    if (mass - report["mass_kg"].as_f64().ok_or("missing mass")?).abs() > 1e-10
-        || report["cloth_offset_mm"] != scene.target_thickness * 1000.
-    {
-        return Err("the cloth mass or body offset changed".into());
-    }
-    let standing = scene.positions();
-    let garment = read_obj(&fs::read_to_string(dir.join("garment.obj"))?)?;
-    if garment.triangles != scene.mesh.faces
-        || garment.vertices.len() != standing.len()
-        || garment
-            .vertices
-            .iter()
-            .zip(&standing)
-            .any(|(v, p)| [v.x, v.y, v.z].map(|x| x as f32 as f64) != [p.x, p.y, p.z])
-    {
-        return Err("the cut or PC2 disagrees with the standing garment".into());
-    }
+    let mass = check_standing(&coarse, &report, dir)?;
     let moving_body = |vertices: &[Vec3], t| {
         vertices
             .iter()
             .map(|&p| bend(p, floor, height, t))
             .collect::<Vec<_>>()
     };
-    let pc2_hash = sha256_hex(&recording);
     let source = sha256_hex(&serde_json::to_vec(&(
         &pc2_hash,
         sha256_hex(&cut),
@@ -593,6 +697,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             &patch,
             &fine.mesh.faces,
         ))?);
+        let source = match &sewn_hash {
+            Some(hash) => sha256_hex(&serde_json::to_vec(&(source, hash))?),
+            None => source,
+        };
         (fine, Some((coarse.weld, patch)), source)
     } else {
         (coarse, None, original_source.clone())
@@ -603,6 +711,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut transferred = false;
     if let Some(mut saved) = checkpoint {
         if let Some((weld, patch)) = &patch
+            && sewn_hash.is_none()
             && saved.source == original_source
         {
             let lift = |field: &[Vec3]| -> Result<Vec<Vec3>, Box<dyn Error>> {
@@ -777,6 +886,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             "mass_kg": scene.solver.model.mass.iter().sum::<f64>(),
             "standing_mass_kg": mass, "mesh": ftx_drape::animation::pattern_mesh_map(mesh),
         });
+        if let Some(hash) = sewn_hash {
+            result["local_refinement"]["sewn_pc2_sha256"] = json!(hash);
+        }
     }
     if !mechanics.is_null() {
         result["motion_mechanics"] = mechanics;
