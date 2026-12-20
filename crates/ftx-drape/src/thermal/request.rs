@@ -183,6 +183,9 @@ impl Request {
         let mut convective = 0.0;
         let mut radiative = 0.0;
         let mut max_balance_error = 0.0_f64;
+        let mut interval_start = 0;
+        let mut inside_sum = 0.0;
+        let mut outside_sum = 0.0;
         for i in 1..=input.steps {
             let (state, exchange) = match &active_exterior {
                 Some(e) => {
@@ -198,6 +201,10 @@ impl Request {
                 max_balance_error.max(input.area_m2 * state.balance_error_j_m2.abs());
             let inside_w = input.area_m2 * state.inside_flux_w_m2;
             let outside_w = input.area_m2 * state.outside_flux_w_m2;
+            // Equal backward-Euler steps carry their end flux over the entire step.
+            // Sum locally so a small late interval is never lost to subtraction of lifetime totals.
+            inside_sum += state.inside_flux_w_m2;
+            outside_sum += state.outside_flux_w_m2;
             let (convective_w, radiative_w) = match &exchange {
                 Some(e) => (
                     input.area_m2 * e.convective_flux_w_m2,
@@ -228,9 +235,19 @@ impl Request {
             }
             temperatures = state.temperature_c;
             if i % input.record_every == 0 || i == input.steps {
+                if !inside_sum.is_finite() || !outside_sum.is_finite() {
+                    return Err(invalid("thermal interval flux overflow"));
+                }
+                let count = (i - interval_start) as f64;
                 let mut sample = json!({"time_seconds":i as f64*input.step_seconds,"temperature_c":temperatures,
                     "inside_heat_w":inside_w,"outside_heat_w":outside_w,
+                    "inside_flux_w_m2":state.inside_flux_w_m2,"outside_flux_w_m2":state.outside_flux_w_m2,
+                    "interval_start_seconds":interval_start as f64*input.step_seconds,
+                    "inside_mean_flux_w_m2":inside_sum/count,"outside_mean_flux_w_m2":outside_sum/count,
                     "stored_energy_change_j":stored});
+                interval_start = i;
+                inside_sum = 0.0;
+                outside_sum = 0.0;
                 if let Some(e) = exchange {
                     sample["exterior_exchange"] = json!({"field":e,
                         "convective_heat_w":convective_w,"radiative_heat_w":radiative_w,
