@@ -853,24 +853,34 @@ fn cache_start(
     cache: &crate::point_cache::PointCache<'_>,
     mesh_map: &Value,
 ) -> Result<(Scene, [usize; 2]), Refusal> {
+    check_cache_phases(cache, mesh_map)?;
     let (scene, rounds) = restart_scene(pattern, body, opts)?;
-    check_cache(&scene, cache, mesh_map)?;
+    check_cache_mesh(&scene, cache, mesh_map)?;
     Ok((scene, rounds))
 }
 
-fn check_cache(
-    scene: &Scene,
+fn check_cache_phases(
     cache: &crate::point_cache::PointCache<'_>,
     mesh_map: &Value,
 ) -> Result<(), Refusal> {
-    let invalid = |message: &str| Refusal::new(RefusalCode::InvalidDocument, message);
     let frames = &mesh_map["frames"];
     let count = ["fold", "zip", "sew", "drape"]
         .iter()
         .try_fold(0_u64, |n, &phase| n.checked_add(frames[phase].as_u64()?));
     if count != Some(cache.frames() as u64) || frames["drape"].as_u64() == Some(0) {
-        return Err(invalid("expected a PC2 with a matching final drape phase"));
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "expected a PC2 with a matching final drape phase",
+        ));
     }
+    Ok(())
+}
+
+fn check_cache_mesh(
+    scene: &Scene,
+    cache: &crate::point_cache::PointCache<'_>,
+    mesh_map: &Value,
+) -> Result<(), Refusal> {
     let expected = crate::animation::pattern_mesh_map(&scene.mesh);
     if cache.points() != scene.weld.len()
         || expected
@@ -879,7 +889,8 @@ fn check_cache(
             .iter()
             .any(|(key, value)| mesh_map.get(key) != Some(value))
     {
-        return Err(invalid(
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
             "PC2 or mesh map disagrees with the rebuilt garment",
         ));
     }
@@ -1023,6 +1034,12 @@ impl RefinedPlacement<'_> {
         fit_spec: &Value,
         progress: impl FnMut(&str),
     ) -> Result<DrapeRun, Refusal> {
+        if matches!(self.opts.newton_strategy, NewtonStrategy::Nedo { .. }) {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "refined sewing cannot load NeDO weights",
+            ));
+        }
         let material = crate::material::resolve(self.pattern, self.opts)?;
         let elastics = elastic_casings(self.pattern, material.options.elastic_ea)?;
         let simulated;
@@ -1062,14 +1079,16 @@ impl RefinedPlacement<'_> {
         cache: &crate::point_cache::PointCache<'_>,
         mesh_map: &Value,
     ) -> Result<(Scene, Scene, crate::garment::FanRefinement), Refusal> {
-        check_cache(&self.fine, cache, mesh_map)?;
+        check_cache_phases(cache, mesh_map)?;
+        check_cache_mesh(&self.fine, cache, mesh_map)?;
         let frames = &mesh_map["frames"];
-        let start = cache.frame(FOLD_FRAMES + ZIP_FRAMES - 1)?;
+        let gravity = frames["drape"].as_u64().unwrap_or(0);
         if frames["fold"] != FOLD_FRAMES
             || frames["zip"] != ZIP_FRAMES
             || frames["sew"] != self.opts.sew_steps
+            || !(self.opts.drape_steps as u64..=(self.opts.drape_steps + self.opts.max_settle_steps) as u64).contains(&gravity)
             || self.opts.self_contact.is_none()
-            || crate::animation::pc2(&[start]) != crate::animation::pc2(&[self.fine.positions()])
+            || !matches_placement(cache, &self.fine.start.relaxed)?
         {
             return Err(Refusal::new(
                 RefusalCode::InvalidDocument,
@@ -1083,6 +1102,18 @@ impl RefinedPlacement<'_> {
             self.patch,
         ))
     }
+}
+
+// For self-contact, the last zip frame is the exact admitted sewing start.
+// Compare once at the PC2 wire precision. Ignore no vertices, including weld copies.
+fn matches_placement(
+    cache: &crate::point_cache::PointCache<'_>,
+    placement: &[Vec3],
+) -> Result<bool, Refusal> {
+    let recorded = cache.frame(FOLD_FRAMES + ZIP_FRAMES - 1)?;
+    Ok(recorded.len() == placement.len() && recorded.iter().zip(placement).all(|(a, b)| {
+        [a.x, a.y, a.z] == [b.x, b.y, b.z].map(|x| f64::from(x as f32))
+    }))
 }
 
 fn restart_scene(
@@ -3388,6 +3419,64 @@ mod self_contact_tests {
                     .all(|&(a, b)| fine.weld[a] == fine.weld[b])
             );
             assert_eq!(fine.start.relax_iterations, 0);
+        });
+    }
+
+    #[test]
+    fn refined_cache_sews_from_the_original_placement_and_reloads_its_own_endpoint() {
+        use crate::animation::{mesh_map, pc2};
+        use crate::point_cache::PointCache;
+
+        sewn_band(|pat, body| {
+            let opts = DrapeOptions {
+                spacing: 7.,
+                sew_steps: 4,
+                drape_steps: 6,
+                step: 0.001,
+                self_contact: Some(ContactParams {
+                    thickness: 0.0002,
+                    ..DrapeOptions::default().contact
+                }),
+                ..DrapeOptions::default()
+            };
+            let coarse = drape(&pat, &json!({}), &body, &opts, |_| {}).unwrap();
+            let mesh = &coarse.scene.mesh;
+            let centre = (0..mesh.owner.len())
+                .find(|i| !mesh.index.values().any(|edge| edge.contains(i)))
+                .unwrap();
+            let map = mesh_map(mesh, &coarse.fold);
+            let bytes = pc2(&coarse.fold.frames);
+            let cache = PointCache::read(&bytes).unwrap();
+            let prepare = || {
+                refined_placement_from_cache(&pat, &body, &opts, &cache, &map, centre, 2).unwrap()
+            };
+            let start = prepare();
+            let first = FOLD_FRAMES + ZIP_FRAMES - 1;
+            let placement = start.patch.transfer(&coarse.fold.frames[first]).unwrap();
+            let transferred = start.patch.transfer(&start.original().positions()).unwrap();
+            let run = start.sew(&json!({}), |_| {}).unwrap();
+            assert_eq!(run.fold.frames[first], placement);
+            assert_ne!(run.scene.positions(), transferred);
+            assert_eq!((run.sew.steps, run.drape.steps), (4, 6));
+            assert_eq!(run.report["self_contact"]["audit"], "passed");
+            assert_eq!(run.report["local_refinement"]["before_sewing"], true);
+            let fine_map = mesh_map(&run.scene.mesh, &run.fold);
+            let mut frames = run.fold.frames;
+            let reload = |frames: &[Vec<Vec3>]| {
+                let bytes = pc2(frames);
+                prepare().restart_sewn(&PointCache::read(&bytes).unwrap(), &fine_map)
+            };
+            let (_, fine, _) = reload(&frames).unwrap();
+            assert_eq!(pc2(&[fine.positions()]), pc2(&[run.scene.positions()]));
+            assert!(fine.solver.v.iter().all(|v| *v == Vec3::ZERO));
+            for frame in &frames[first..] {
+                assert!(fine.mesh.pairs.iter().all(|&(i, j)| frame[i] == frame[j]));
+            }
+            frames[first][centre].z += 0.001;
+            assert!(reload(&frames).is_err());
+            frames[first] = placement;
+            frames.last_mut().unwrap()[fine.mesh.pairs[0].0].x += 0.001;
+            assert!(reload(&frames).is_err());
         });
     }
 
