@@ -75,6 +75,55 @@ fn point_matches_shared_authority_and_preserves_frozen_source_policy() {
 }
 
 #[test]
+fn flux_windows_include_unrecorded_steps_and_the_short_final_interval() {
+    for (inside, outside) in [(35.0, 20.0), (20.0, 35.0)] {
+        let mut input = fixture();
+        input["inside_c"] = json!(inside);
+        input["outside_c"] = json!(outside);
+        input["steps"] = json!(12);
+        input["record_every"] = json!(1);
+        let dense = portable(&input);
+        // A unit area gives the same numeric values in W as in W/m².
+        assert_eq!(dense["area_m2"], 1.0);
+        input["area_m2"] = json!(0.04);
+        input["record_every"] = json!(5);
+        let sparse = portable(&input);
+        assert_eq!(sparse["trace"].as_array().unwrap().len(), 4);
+        let initial = &sparse["trace"][0];
+        assert!(initial.get("interval_start_seconds").is_none());
+        for (face, energy) in [
+            ("inside", "incoming_energy_j"),
+            ("outside", "outgoing_energy_j"),
+        ] {
+            let power = format!("{face}_heat_w");
+            let flux = format!("{face}_flux_w_m2");
+            let mean = format!("{face}_mean_flux_w_m2");
+            assert!(initial.get(&flux).is_none() && initial.get(&mean).is_none());
+            let mut integrated = 0.0;
+            for (index, start, end) in [(1, 0, 5), (2, 5, 10), (3, 10, 12)] {
+                let sample = &sparse["trace"][index];
+                let previous = &dense["trace"][start];
+                let last = &dense["trace"][end];
+                assert_eq!(sample["interval_start_seconds"], previous["time_seconds"]);
+                assert_eq!(sample["time_seconds"], last["time_seconds"]);
+                assert_eq!(sample[&flux], last[&power]);
+                let watts = sample[&power].as_f64().unwrap();
+                assert_eq!(watts, 0.04 * sample[&flux].as_f64().unwrap());
+                assert!((inside - outside) * watts > 0.0);
+                let average = sample[&mean].as_f64().unwrap();
+                let sum: f64 = (start + 1..=end)
+                    .map(|i| dense["trace"][i][&power].as_f64().unwrap())
+                    .sum();
+                assert_eq!(average, sum / (end - start) as f64);
+                assert_ne!(sample[&mean], sample[&flux]);
+                integrated += average * 0.04 * (end - start) as f64 * 0.5;
+            }
+            assert!((integrated - sparse[energy].as_f64().unwrap()).abs() < 1e-11);
+        }
+    }
+}
+
+#[test]
 fn transients_match_complete_shared_reports_and_replay_without_catalog() {
     let db = catalog().unwrap();
     let empty = Catalog::from_json(r#"{"schema":"ftx-textile-catalog/1","materials":[]}"#).unwrap();
