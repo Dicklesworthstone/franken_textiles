@@ -622,6 +622,22 @@ async function directAlterations(browser, origin) {
     assert.match(await sleeve.innerText(),/Mean ease ≈ \+14 mm · inside range/);
     assert.match(await sleeve.innerText(),/Mean ease ≈ \+67 mm · 32.0 mm above range/);
     assert.match(await sleeve.innerText(),/change minus prediction \+3 mm/);
+    const armTape='textarea[aria-label="arm_length body readings in mm"]';
+    assert.equal(await sheet.inputValue(armTape),"");
+    assert.match(await sheet.innerText("#bodyRecheck"),/shoulder tip over the elbow/);
+    await sheet.fill(armTape,"331,5\n333.5\n335.5");
+    assert.match(await sleeve.innerText(),/body term 333.5 mm \(≈ \+13.5 mm from round\) · finished range 333.5–368.5 mm/);
+    assert.match(await sleeve.innerText(),/Mean sewn ease \+0.5 mm · inside range. Repeat extremes -2 mm to \+3 mm · readings cross a limit/);
+    assert.match(await sleeve.innerText(),/Mean sewn ease \+53.5 mm · 18.5 mm above range/);
+    assert.match(await sleeve.innerText(),/Mean ease ≈ \+67 mm · 32.0 mm above range/);
+    assert.match(await sleeve.innerText(),/change minus prediction \+3 mm/);
+    for (const invalid of ["","0","330\nbad","-1","1e2"]) {
+      await sheet.fill(armTape,invalid);
+      assert.equal(await sheet.getAttribute(armTape,"aria-invalid"),String(!!invalid));
+      assert.doesNotMatch(await sleeve.innerText(),/With new tape/);
+      assert.equal(await sleeve.locator(".change").textContent(),"Observed change +53 mm");
+    }
+    await sheet.fill(armTape,"330\n334");
     const saveSheet=async (tab,name)=>{
       const waiting=tab.waitForEvent("download");await tab.click("#saveCopy");
       const download=await waiting;
@@ -640,6 +656,8 @@ async function directAlterations(browser, origin) {
     assert.equal(await resumed.locator("img").count(),0);
     assert.equal(await resumed.locator("script").count(),1);
     assert.equal(await resumed.inputValue("#notes"),hostile);
+    assert.equal(await resumed.inputValue(armTape),"330\n334");
+    assert.match(await edited.innerText(),/Mean sewn ease \+55 mm/);
     assert.equal(await edited.locator("textarea").first().inputValue(),"334,5\n333.5");
     assert.match(await edited.innerText(),/change minus prediction \+3 mm/);
     await edited.locator("textarea").last().fill("319\n355.05\n356\n334");
@@ -651,6 +669,7 @@ async function directAlterations(browser, origin) {
     assert.match(await edited.innerText(),/Mean ease ≈ -3 mm · 3.0 mm below range/);
     await edited.locator("textarea").last().fill("317\nbad");
     assert.equal(await edited.locator(".response").textContent(),"");
+    assert.doesNotMatch(await edited.locator(".tape-result").last().textContent(),/Mean sewn ease/);
     const draft=await saveSheet(resumed,"partial");
     const row=draft.locator("section").filter({hasText:"Sleeve length"});
     assert.equal(await row.locator("textarea").last().inputValue(),"317\nbad");
@@ -665,6 +684,9 @@ async function directAlterations(browser, origin) {
     assert.equal(await sheet.isVisible("#written"),true);
     assert.equal(await sheet.textContent("#written"),"Synthetic <test> & instrument note");
     assert.equal(await readings.first().isVisible(),false);
+    assert.equal(await sheet.isVisible(armTape),false);
+    assert.match(await sheet.innerText("#bodyRecheck"),/330 \/ 334/);
+    assert.match(await sleeve.innerText(),/Mean sewn ease \+55 mm/);
     assert.match(await sleeve.innerText(),/334,5 \/ 333.5/);
     await sheet.emulateMedia({media:"screen"});
     for(const invalid of ["0","-1","390\nwrong","Infinity"]){
@@ -673,6 +695,29 @@ async function directAlterations(browser, origin) {
       assert.equal(await sleeve.locator(".change").textContent(),"Observed change unavailable");
     }
     await sheet.reload();assert.equal(await readings.last().inputValue(),"");await sheet.close();
+    const tapeDraft=await context.newPage();
+    await tapeDraft.goto(origin+"/?blank=1");await tapeDraft.waitForFunction(()=>!document.getElementById("go").disabled);
+    await tapeDraft.check('input[name="bodyMode"][value="chart"]');
+    for(const program of ["fez","zouave_trousers"]){
+      await tapeDraft.check('input[name="program"][value="'+program+'"]');
+      await tapeDraft.click("#go");await settled(tapeDraft);
+      const one=await worksheet(tapeDraft,program);
+      if(program==="fez"){
+        await one.fill('textarea[aria-label="head body readings in mm"]',"490\n510");
+        const results=await one.locator(".tape-result").allTextContents();
+        assert.equal(results.length,2);
+        assert.match(results[0],/body term 500.0 mm/);
+        assert.match(results[1],/body term 159.2 mm/);
+      }else{
+        await one.fill('textarea[aria-label="waist_height body readings in mm"]',"560");
+        const leg=one.locator("section").filter({hasText:"leg_blouse"});
+        const offset=Number(await leg.getAttribute("data-offset"));
+        assert.ok(offset<0);
+        assert.ok((await leg.innerText()).includes("body term "+(560+offset).toFixed(1)+" mm"));
+      }
+      await one.close();
+    }
+    await tapeDraft.close();
     console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");
     // Packing the same pieces on different shelves only changes their translations.
     await drafted.fill("#style",JSON.stringify(style));
@@ -936,10 +981,14 @@ async function directAlterations(browser, origin) {
     assert.equal(await scaled.locator("textarea").getAttribute("data-body"),"282"); // 540 × 0.5 + 12
     await scaled.locator("textarea").fill("382");
     assert.match(await scaled.innerText(),/Mean ease ≈ \+100 mm · inside range/);
+    await single.fill('textarea[aria-label="chest body readings in mm"]',"548\n552");
+    assert.match(await scaled.innerText(),/body term 287.0 mm \(≈ \+5 mm from round\)/);
+    assert.match(await scaled.innerText(),/Mean sewn ease \+95 mm/);
     assert.equal(await single.locator("img").count(),0);
-    assert.match(await single.textContent("h2"),/<img src=x/);
+    assert.match(await scaled.textContent(),/<img src=x/);
     assert.match(await single.locator("section").last().textContent(),/UNMEASURABLE/);
     assert.equal(await single.locator("section").last().locator("textarea").count(),0);
+    assert.equal(await single.locator("section").last().locator(".tape-result").count(),0);
     await single.close();
     await manual.click("#keepFlat");
     await upload(manual,"fitFile",fit);await round(manual,pattern);
