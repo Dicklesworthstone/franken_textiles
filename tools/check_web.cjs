@@ -1056,6 +1056,10 @@ async function directAlterations(browser, origin) {
     assert.equal(await walkedSheet.locator(".sewing").count(),1,"only the open guide is carried");
     assert.match(await walk(walkedSheet).textContent(),/Current cut · [a-f0-9]{12}/);
     const fabric=walkedSheet.locator(".cutPairs"), differences=walkedSheet.locator(".cutDifferences");
+    const answerLine=()=>walk(walkedSheet).locator("ol li").first().evaluate(li=>getComputedStyle(li,"::after").content);
+    await walkedSheet.emulateMedia({media:"print"});
+    assert.match(await answerLine(),/Measured A/);
+    await walkedSheet.emulateMedia({media:"screen"});
     const firstA=marks[0].match(/A ([\d.]+)/)[1];
     const cutReadings=firstA+" 28,7\n36.3 57.4\n133.2 127.5";
     await fabric.fill(cutReadings);
@@ -1099,6 +1103,7 @@ async function directAlterations(browser, origin) {
     await walk(walkedSheet).getByRole("button",{name:"Remove pin 3"}).click();
     await walkedSheet.emulateMedia({media:"print"});
     assert.equal(await fabric.isVisible(),false);
+    assert.equal(await answerLine(),"none");
     assert.ok(await differences.isVisible());
     assert.match(await differences.innerText(),/Measured pairs .*36.3 57.4/s);
     assert.equal(await walk(walkedSheet).locator("input[type=range]").isVisible(),false);
