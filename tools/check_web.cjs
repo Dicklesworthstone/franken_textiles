@@ -625,6 +625,7 @@ async function directAlterations(browser, origin) {
     const armTape='textarea[aria-label="arm_length body readings in mm"]';
     assert.equal(await sheet.inputValue(armTape),"");
     assert.match(await sheet.innerText("#bodyRecheck"),/shoulder tip over the elbow/);
+    assert.match(await sheet.innerText("#bodyRecheck"),/Round basis · CHART_PRIOR/);
     await sheet.fill(armTape,"331,5\n333.5\n335.5");
     assert.match(await sleeve.innerText(),/body term 333.5 mm \(≈ \+13.5 mm from round\) · finished range 333.5–368.5 mm/);
     assert.match(await sleeve.innerText(),/Mean sewn ease \+0.5 mm · inside range. Repeat extremes -2 mm to \+3 mm · readings cross a limit/);
@@ -2383,6 +2384,18 @@ async function offlineViewer(browser, file) {
         check(JSON.parse(measurements).fused.chest.primary_provenance === "MODEL_FIT", "model records remain MODEL_FIT in actual saved fold input");
         check(readiness.status === "NOT_READY" && (await page.textContent("#resStatus")) === "MEASUREMENTS_NOT_READY", "formerly READY cache cannot promote model records through the browser measurement gate");
       }
+      const pending=page.waitForEvent("download");
+      await page.click("#saveMuslin");
+      const file=path.join(dir,"worksheet.html");
+      await (await pending).saveAs(file);
+      const sheet=await page.context().newPage();
+      try {
+        await sheet.goto(pathToFileURL(file).href);
+        const basis=await sheet.locator('#bodyRecheck article').filter({has:sheet.locator('[aria-label="chest body readings in mm"]')}).innerText();
+        const expected=name==="modeled"?"MODEL_FIT":name==="measured"?"MEASURED_TAPE":"CHART_PRIOR";
+        check(basis.includes("Round basis · "+expected) && !basis.includes("test:") && !basis.includes("1111"),
+          name+" worksheet names the original source without raw records or cached values");
+      } finally {await sheet.close();}
       check(fs.readFileSync(upload).equals(raw), `${name} source upload remains unchanged`);
     }
     const invalid = structuredClone(source); invalid.records[0].sigma_mm = -1;

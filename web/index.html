@@ -2862,6 +2862,17 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       (point.scale != null && point.scale !== 1 ? `, then multiply by ${point.scale}` : "");
     return "See the fit contract for this point.";
   }
+  function recheckMethod(name) {
+    // The Garden chart uses the chest field for its bust target. Its wearer
+    // need not share the children's catalogue definition of chest girth.
+    if (name === "chest" && cutRound.sundress) return "Use the bust girth specified for this sundress.";
+    if (name === "waist") return "Tie a ribbon at the natural waist. Move until it settles, then measure at the ribbon with the abdomen relaxed.";
+    if (name === "body_rise") return cutRound.model
+      ? "Use the reference pose and vertical waist-to-crotch distance. A seated rise is a different measurement."
+      : "Sit upright on a hard chair. Measure vertically at the side from the waist ribbon to the seat.";
+    if (name === "total_crotch_length") return "Stand and measure snugly from the front waist ribbon between the legs to the back ribbon.";
+    return fields.find(f => f.name === name && f.unit === "cm")?.how || "Follow the body measurement definition for this cut.";
+  }
   function worksheetChange(values) {
     if (values.length !== 2 || !values.every(Number.isFinite)) return "";
     const delta = values[1] - values[0];
@@ -2986,9 +2997,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <p>${esc(method + band)}</p>${formula}${p.note ? "<p>" + esc(p.note) + "</p>" : ""}<div>${cells}</div>${change}</section>`;
     }).join("");
     const tapes = [...rechecks].map(([name, id]) => {
-      // Only copy measurement instructions. Chart defaults and wearer records stay out of the form.
-      const how = fields.find(f => f.name === name && f.unit === "cm")?.how;
-      return `<article><label><b>${esc(human(name))}</b> (mm)<br>${esc(how || "Follow the body measurement definition for this cut.")}
+      // The selected model cannot supply independent passage measurements.
+      const source = cutRound.model && name !== "hand_pass" && name !== "foot_pass"
+        ? "MODEL_FIT" : cutRound.sources.get(name) || "source unavailable";
+      return `<article><label><b>${esc(human(name))}</b> (mm)<br>Round basis · ${esc(source)}<br>${esc(recheckMethod(name))}
         <textarea id="${id}" aria-label="${esc(name)} body readings in mm" maxlength="1024" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
         <output aria-live="polite"></output></article>`;
     }).join("");
@@ -4076,6 +4088,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       cutRound = msg.roundSources && !msg.res.errors ? { title: msg.res.title, basis: msg.res.basis, sundress: msg.sundress,
         fit: msg.roundSources.fit, model: !!msg.res.validation_body, points: msg.res.validation?.points || [],
         seams: msg.res.validation?.seams, reverseB: msg.reverseB, sewing: msg.sewing, walks: new Map() } : null;
+      if (cutRound) {
+        // Read only the checked round's fusion result. Keep categories, never raw tape records.
+        const {fused} = JSON.parse(msg.roundSources.measurements);
+        cutRound.sources = new Map(Object.entries(fused || {}).map(([name, value]) => {
+          const used = value.sources?.filter(s => s.used).map(s => s.provenance) || [];
+          return [name, used.length ? [...new Set(used)].join(" + ") : value.primary_provenance];
+        }));
+      }
       if (cutRound?.sewing) {
         if (msg.alterationSources && cutRound.seams?.some(s => s.notch_match === "piecewise")) {
           cutRound.notches = notchSources(msg.alterationSources);

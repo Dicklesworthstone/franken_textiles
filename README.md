@@ -546,6 +546,10 @@ uncertainty of the original body measurement separately.
 To check how the body measurement affects ease, use **Recheck the body
 measurements** in the worksheet. Take the tape off between readings and enter
 the full measurements in millimetres, one per line. Leave unknowns blank.
+**Round basis** identifies the sources used for each original body value.
+For a model-based cut, the model supplies the predicted dimensions. Hand
+and foot passage retain their separate sources. New readings stay on the
+worksheet and leave the measurement gate unchanged.
 Each point uses its own scale and offset from the fit contract. For example,
 one head girth supplies both the opening and the diameter used for the fez.
 
