@@ -3230,6 +3230,19 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       }
     }
   }
+  function foldPose(report) {
+    // Use the solved report. The controls may already describe a different cut.
+    const body = report.body, arms = report.arm_pose ?? body.arm_pose;
+    const angle = deg => Number.isFinite(deg) ? deg + "°" : "unavailable";
+    const thumbs = body.thumb_pose;
+    return "Straight arms · abduction left " + angle(arms?.left_abduction_deg ?? report.arm_deg) +
+      ", right " + angle(arms?.right_abduction_deg ?? report.arm_deg) +
+      " · hands " + (report.hand_pose ?? body.hand_pose ?? "open") +
+      (thumbs ? " · thumb rotation vectors (rad) left [" + thumbs.left_rotation_vector_rad.join(", ") +
+        "], right [" + thumbs.right_rotation_vector_rad.join(", ") + "]" : "") +
+      " · legs " + (body.legs ?? "standing") + " · pose fraction " + (body.leg_fraction ?? 1) +
+      " · hip abduction per leg " + angle(body.hip_abduction_deg ?? 0);
+  }
   // Keep only comparison values and source identities. Never retain a previous viewer, mesh or body report.
   function cutSnapshot(msg, evidence, advisory, flat, hems) {
     const r = msg.report, q = r.qualification_basis, scope = r.simulation_scope;
@@ -3252,6 +3265,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const checks = {
       "Flat check": cutRound.basis.flat, Measurements: cutRound.basis.measurements, Exports: cutRound.basis.exports,
       "Drape gates": r.gating.join(" · ") || "none", Advisories: advisory.join(" · ") || "none",
+      "Simulated pose": foldPose(r),
       "Numerical settling": evidence.quiet, "Window drift": evidence.drift,
       "Body offset achieved / target": evidence.offset, "Self-contact": evidence.contact,
       "Material basis": r.material?.basis || "unavailable",

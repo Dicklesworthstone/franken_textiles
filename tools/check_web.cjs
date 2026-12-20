@@ -854,6 +854,13 @@ async function directAlterations(browser, origin) {
       const both=await worksheet(drafted,"both-folds");
       assert.equal(await both.locator("#predictedFold").count(),1);
       assert.doesNotMatch(await both.textContent("#predictedFold"),/No matching fold/);
+      const poses=both.locator("#predictedFold article p").filter({hasText:"Simulated pose"});
+      const angle=customSettings.arm_abduction_deg+"°";
+      const pose="Simulated pose · Straight arms · abduction left "+angle+", right "+angle+
+        " · hands open · legs standing · pose fraction 1 · hip abduction per leg 0°";
+      assert.deepEqual(await poses.allTextContents(),[pose,pose]);
+      await both.emulateMedia({media:"print"});
+      assert.ok(await poses.first().isVisible() && await poses.last().isVisible());
       await both.close();
       assert.ok(longZip.equals(await savedZip(drafted)));
       const held=await drafted.getAttribute("#foldView","src");

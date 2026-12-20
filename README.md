@@ -604,7 +604,10 @@ the lowest point on the displayed body. The report's raw `hem_heights_mm` uses t
 which can be above the hem. **Hem rise** measures movement from the initial wrap. A positive
 change in height means the new hem hangs higher.
 
-In **Check the hanging hem**, keep the form on a level base in the same pose. Take vertical
+In **Check the hanging hem**, keep the form on a level base. Match the
+**Simulated pose** on the worksheet, including the arm angle on each side
+and whether the hands were open or tucked. Left and right are the wearer's.
+Record any pose differences with the observations. Take vertical
 readings at several evenly spaced marks along each named finished edge, including both ends.
 Enter one mean per dressing in millimetres. The marks approximate the solver's average over
 mesh vertices. Record zero for contact with the base and leave hidden edges blank. A bent pose,
