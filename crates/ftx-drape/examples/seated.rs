@@ -301,6 +301,9 @@ fn motion_options(report: &Value, damping: DampingOptions) -> Result<DrapeOption
 
 fn standing_options(report: &Value, mut opts: DrapeOptions) -> Result<DrapeOptions, Box<dyn Error>> {
     let n = &report["numerical"];
+    if n.contains_key("newton_strategy") {
+        return Err("refined sewing requires the standard projected Newton solve".into());
+    }
     opts.sew_steps = serde_json::from_value(n["sew"]["steps"].clone())?;
     opts.drape_steps = serde_json::from_value(n["drape"]["steps"].clone())?;
     opts.step = serde_json::from_value(n["time_step_s"].clone())?;
@@ -320,6 +323,34 @@ fn standing_options(report: &Value, mut opts: DrapeOptions) -> Result<DrapeOptio
     }
     opts.validate()?;
     Ok(opts)
+}
+
+fn check_sewn_recording(
+    original: &Value,
+    fine: &Value,
+    map: &Value,
+    source: &str,
+    digest: &str,
+    options: DrapeOptions,
+) -> Result<(), Box<dyn Error>> {
+    let receipt = &fine["local_refinement"];
+    let n = &fine["numerical"];
+    if receipt["source"] != source || receipt["pc2_sha256"] != digest
+        || receipt["before_sewing"] != true
+        || n["gravity_simulated"] != true || n["settled"] != true
+        || fine["settled"] != true || fine["gating"] != json!([])
+        || fine["self_contact"]["audit"] != "passed"
+        || fine["self_contact"]["thickness_mm"] != original["self_contact"]["thickness_mm"]
+        || fine["material"]["assignment_sha256"] != original["material"]["assignment_sha256"]
+        || fine["cloth_offset_mm"] != original["cloth_offset_mm"]
+        || n["drape"]["thickness"].as_f64().map(|t| t * 1000.) != original["cloth_offset_mm"].as_f64()
+        || n["sew"]["steps"] != map["frames"]["sew"]
+        || n["drape"]["steps"] != map["frames"]["drape"]
+        || standing_options(fine, options)? != options
+    {
+        return Err("expected the matching, settled, ungated fine recording".into());
+    }
+    Ok(())
 }
 
 fn motion_mechanics(opts: &DrapeOptions) -> Value {
@@ -495,7 +526,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !(5..=7).contains(&args.len()) {
         return Err(
-            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--substeps N] [--newton-tol-m-s V] [--max-cloth-turn-deg D] [--refine-vertex V [--refine-levels 1|2]] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
+            "expected DRAPE_DIR CHART.json MODEL.ftxbody NEW_DIR [LAST_STEP [PROGRESS.jsonl]] [--split-next] [--slow-bend] [--substeps N] [--newton-tol-m-s V] [--max-cloth-turn-deg D] [--refine-vertex V [--refine-levels 1|2] [--sew-refined | --sewn-start DIR]] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]"
                 .into(),
         );
     }
@@ -606,7 +637,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let recording = read("fold.pc2")?;
     let cache = PointCache::read(&recording)?;
     let pc2_hash = sha256_hex(&recording);
-    let mut sewn_hash = None;
+    let mut sewn = None;
     let (coarse, refined) = if sew_refined || sewn_start.is_some() {
         if map["frames"]["sew"] != report["numerical"]["sew"]["steps"]
             || map["frames"]["drape"] != report["numerical"]["drape"]["steps"]
@@ -641,22 +672,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let digest = sha256_hex(&data);
         let fine_report: Value = serde_json::from_slice(&fs::read(fine_dir.join("sim_report.json"))?)?;
         let fine_map: Value = serde_json::from_slice(&fs::read(fine_dir.join("mesh_map.json"))?)?;
-        let receipt = &fine_report["local_refinement"];
-        if receipt["source"] != key || receipt["pc2_sha256"] != digest
-            || receipt["before_sewing"] != true
-            || fine_report["numerical"]["settled"] != true || fine_report["settled"] != true
-            || fine_report["gating"] != json!([]) || fine_report["self_contact"]["audit"] != "passed"
-            || fine_report["material"]["assignment_sha256"] != report["material"]["assignment_sha256"]
-            || fine_report["cloth_offset_mm"] != report["cloth_offset_mm"]
-            || fine_report["numerical"]["drape"]["steps"] != fine_map["frames"]["drape"]
-        {
-            return Err("expected the matching, settled, ungated fine recording".into());
-        }
+        check_sewn_recording(&report, &fine_report, &fine_map, &key, &digest, opts)?;
         let (original, fine, patch) = placement.restart_sewn(&PointCache::read(&data)?, &fine_map)?;
-        if receipt["patch"] != json!(patch) {
+        if fine_report["local_refinement"]["patch"] != json!(patch) {
             return Err("refinement layout changed".into());
         }
-        sewn_hash = Some(digest);
+        sewn = Some((digest, fine_report));
         (original, Some((fine, patch)))
     } else if let Some(v) = refine_vertex {
         let (original, fine, patch) = restart_refined_from_cache(
@@ -697,8 +718,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             &patch,
             &fine.mesh.faces,
         ))?);
-        let source = match &sewn_hash {
-            Some(hash) => sha256_hex(&serde_json::to_vec(&(source, hash))?),
+        let source = match &sewn {
+            Some((hash, _)) => sha256_hex(&serde_json::to_vec(&(source, hash))?),
             None => source,
         };
         (fine, Some((coarse.weld, patch)), source)
@@ -711,7 +732,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut transferred = false;
     if let Some(mut saved) = checkpoint {
         if let Some((weld, patch)) = &patch
-            && sewn_hash.is_none()
+            && sewn.is_none()
             && saved.source == original_source
         {
             let lift = |field: &[Vec3]| -> Result<Vec<Vec3>, Box<dyn Error>> {
@@ -886,8 +907,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             "mass_kg": scene.solver.model.mass.iter().sum::<f64>(),
             "standing_mass_kg": mass, "mesh": ftx_drape::animation::pattern_mesh_map(mesh),
         });
-        if let Some(hash) = sewn_hash {
-            result["local_refinement"]["sewn_pc2_sha256"] = json!(hash);
+        if let Some((hash, fine_report)) = sewn {
+            result["local_refinement"]["original_pc2_sha256"] = json!(pc2_hash);
+            result["standing_pc2_sha256"] = json!(hash);
+            result["source_flags"] = fine_report["flags"].clone();
+            result["source_simulation_scope"] = fine_report["simulation_scope"].clone();
         }
     }
     if !mechanics.is_null() {
