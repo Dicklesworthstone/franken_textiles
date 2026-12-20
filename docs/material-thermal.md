@@ -98,7 +98,7 @@ second. The reference lasts until replaced, forgotten or the page closes.
 
 ## Compare a sensor with a cell centre
 
-Before running the history, open **Plan an independent temperature or power check**.
+Before running the history, open **Plan an independent temperature, power or heat flux check**.
 Leave **Cell centre temperature** selected. Use the
 [independent reading procedure](steady-conduction.md#compare-independent-readings)
 with absolute error and reading half-width in °C. Match the sensor position to a cell
@@ -138,8 +138,8 @@ numerical sensitivity separately before interpreting differences with measuremen
 Select **Inside power** or **Outside power** in the same plan. Use the meter's
 signed watts over the modeled area at the end of each chosen step. Positive inside
 power enters the stack. Positive outside power leaves it. Record the meter's
-orientation and timing in the method. An average over the recording interval,
-an energy total in joules or a flux in W/m² cannot be entered directly.
+orientation and timing in the method. The power worksheet accepts only
+end-of-step watts. For meters that report W/m², use the heat flux check below.
 
 For example, at step 5 (2.5 s) the [two-layer example](../tests/fixtures/materials/nist-7282-transient.json)
 predicts 91.431 W entering and 26.597 W leaving over 1 m². The stack is still
@@ -153,6 +153,38 @@ in that order. Enter only the last column. The workbench rejects a different fac
 or area and leaves unrecorded steps unavailable. With sensitivity enabled, each
 `power_delta_w` gives refined minus original power at the same face and elapsed time.
 
+## Compare a heat flux meter in W/m²
+
+Use **Boundary readings in the table** to switch between power, end-of-step flux
+and mean flux without changing the calculation. Choose the corresponding face
+and reading type in the independent check before collecting measurements.
+Positive inside flux enters the stack. Positive outside flux leaves it.
+Keep the same specimen, pressure, contact conditions and modeled area. A local
+sensor on a nonuniform garment may see different conditions from a flat coupon.
+
+The native and browser reports keep the following values in each retained
+sample after time zero.
+
+| Meter reading | Inside field | Outside field |
+|---|---|---|
+| End of step | `inside_flux_w_m2` | `outside_flux_w_m2` |
+| Mean since the preceding retained sample | `inside_mean_flux_w_m2` | `outside_mean_flux_w_m2` |
+
+The interval starts at `interval_start_seconds` and ends at `time_seconds`.
+Each equal-duration backward Euler step contributes its signed flux, including
+steps omitted from the trace. Selecting fewer steps for comparison leaves
+these intervals unchanged. With a 0.5 s step and a recording every five steps,
+step 19 of a 19-step run covers 7.5–9.5 s. Its mean includes four steps.
+
+In the [two-layer example](../tests/fixtures/materials/nist-7282-transient.json)
+the inside flux at 2.5 s is about 91.43 W/m². The mean over 0–2.5 s is about
+96.69 W/m². Select the one your meter reports. Enter the error limit and
+reading half-width in W/m². The worksheet retains `face,area_m2,step`, then
+`time_s` for an endpoint or `start_s,end_s` for a mean, then `repeat,flux_W_m2`.
+An unavailable interval has a `?` start. Keep that row in place.
+With sensitivity enabled, `flux_delta_w_m2` compares the same face and time
+or interval. This numerical check does not establish instrument accuracy.
+
 ## Browser and shared Rust API
 
 The generated WebAssembly module exposes `thermal_transient(input_json)` with the same request
@@ -165,9 +197,9 @@ The materials workbench provides these operations directly. Evaluate the current
 at an explicit temperature to inspect resistance, areal heat capacity and the admitted temperature
 domain. Load a `ftx-thermal-transient/1` request for layered heating or cooling. The history view
 shows signed incoming, outgoing and stored energy, the numerical balance error, steady targets and
-the selected cell's sampled temperatures and boundary powers. It displays at most 50 sample rows
-at once; cell selection and sample paging retain access to the full history without an unbounded
-page. Original requests and complete engine reports remain downloadable, and changed source inputs
+the selected cell's sampled temperatures. Switch the table between boundary power, end flux and
+mean flux. It displays at most 50 rows at once. Cell selection and paging retain access to the
+full history. Original requests and complete engine reports remain downloadable, and changed source inputs
 withdraw stale results.
 
 ```js
