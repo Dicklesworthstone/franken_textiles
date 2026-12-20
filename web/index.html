@@ -1476,7 +1476,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         }
         const error = mm.map((v,j) => v - marks[i][j]);
         const [a,b] = error.map((v,j) => v - previousError[j]);
-        if (![a,b,a-b].every(v => Number.isFinite(v*10))) return refuse("Distance difference out of range.");
+        if (![...error,a,b,a-b].every(v => Number.isFinite(v*10))) return refuse("Distance difference out of range.");
         const end = i === lines.length-1 ? "finish" : "pin " + (i+1);
         report.push(`${i ? "Pin " + i : "Start"} → ${end} · A ${signed(a)} · B ${signed(b)} · A − B ${signed(a-b)} mm`);
         previous = mm;

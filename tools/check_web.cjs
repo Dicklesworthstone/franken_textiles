@@ -1055,6 +1055,19 @@ async function directAlterations(browser, origin) {
     assert.equal(await figure(walkedSheet).count(),0,"the paper comparison is opt-in");
     assert.equal(await walkedSheet.locator(".sewing").count(),1,"only the open guide is carried");
     assert.match(await walk(walkedSheet).textContent(),/Current cut · [a-f0-9]{12}/);
+    const fabric=walkedSheet.locator(".cutPairs"), differences=walkedSheet.locator(".cutDifferences");
+    const firstA=marks[0].match(/A ([\d.]+)/)[1];
+    const cutReadings=firstA+" 28,7\n36.3 57.4\n133.2 127.5";
+    await fabric.fill(cutReadings);
+    assert.match(await differences.innerText(),/Pin 1 → pin 2 · A \+3.0 · B 0.0 · A − B \+3.0 mm/);
+    assert.match(await differences.innerText(),/Pin 2 → finish · A -3.0 · B 0.0 · A − B -3.0 mm/);
+    assert.match(await differences.innerText(),/Total change · A 0.0 · B 0.0 mm/);
+    for (const bad of ["133.2 127.5","1 1\n2 2\n3","0 0\n2 2\n3 3","1 1\n2 1\n3 3","1 1\n2 NaN\n3 3"]){
+      await fabric.fill(bad);
+      assert.equal(await fabric.getAttribute("aria-invalid"),"true");
+      assert.doesNotMatch(await differences.innerText(),/Total change/);
+    }
+    await fabric.fill(cutReadings);
     const markers=tab=>walk(tab).locator("circle:last-child").evaluateAll(cs=>
       cs.map(c=>[c.getAttribute("cx"),c.getAttribute("cy")]));
     const halfWay=await markers(manual);
@@ -1062,20 +1075,32 @@ async function directAlterations(browser, origin) {
     assert.deepEqual(await markers(walkedSheet),halfWay);
     await walk(walkedSheet).locator("input[type=range]").fill("750");
     await pinButton(walk(walkedSheet)).click();
+    assert.match(await differences.innerText(),/Pin chart changed/);
     const moved=await markers(walkedSheet);
     assert.notDeepEqual(moved,halfWay);
     const savedWalk=await saveSheet(walkedSheet,"sewing-lines");
+    assert.equal(await savedWalk.locator(".cutPairs").inputValue(),cutReadings);
+    assert.match(await savedWalk.locator(".cutDifferences").innerText(),/Pin chart changed/);
     assert.equal(await walk(savedWalk).locator("input[type=range]").inputValue(),"750");
     assert.deepEqual(await markers(savedWalk),moved);
     assert.equal((await pinTitles(walk(savedWalk))).length,4);
     assert.equal(await walk(savedWalk).locator("circle.pin").count(),6);
     await walk(savedWalk).getByRole("button",{name:"Remove pin 3"}).click();
+    assert.match(await savedWalk.locator(".cutDifferences").innerText(),/A − B -3.0 mm/);
     assert.deepEqual(await pinTitles(walk(savedWalk)),marks);
     await walk(savedWalk).getByRole("button",{name:"Remove pin 2"}).click();
     await paired(walk(savedWalk)).click();
     assert.deepEqual(await pinTitles(walk(savedWalk)),marks);
+    await savedWalk.locator(".cutPairs").fill("");
+    for (const i of [2,1]) await walk(savedWalk).getByRole("button",{name:"Remove pin "+i}).click();
+    await savedWalk.locator(".cutPairs").fill("133.2 129.5");
+    assert.match(await savedWalk.locator(".cutDifferences").innerText(),/Start → finish .* A − B -2.0 mm/);
     await savedWalk.close();
+    await walk(walkedSheet).getByRole("button",{name:"Remove pin 3"}).click();
     await walkedSheet.emulateMedia({media:"print"});
+    assert.equal(await fabric.isVisible(),false);
+    assert.ok(await differences.isVisible());
+    assert.match(await differences.innerText(),/Measured pairs .*36.3 57.4/s);
     assert.equal(await walk(walkedSheet).locator("input[type=range]").isVisible(),false);
     assert.ok(await walk(walkedSheet).locator("ol").isVisible());
     assert.equal(await walk(walkedSheet).locator("button:visible, input:visible").count(),0);
