@@ -532,6 +532,20 @@ the range separately. Readings within 0.05 mm of a limit are marked for review b
 reported body dimension, including any scale and offset, is rounded to 0.1 mm. Check the
 uncertainty of the original body measurement separately.
 
+To check how the body measurement affects ease, use **Recheck the body
+measurements** in the worksheet. Take the tape off between readings and enter
+the full measurements in millimetres, one per line. Leave unknowns blank.
+Each point uses its own scale and offset from the fit contract. For example,
+one head girth supplies both the opening and the diameter used for the fez.
+
+Suppose a sleeve was drafted to 335 mm using a 320 mm arm length. The sewn
+sleeve averages 334 mm, so it is 1 mm shorter than predicted. If the new arm
+readings average 332 mm, the sewn ease is 2 mm. The original comparison still
+shows 14 mm against the round's arm length. The repeat extremes combine the
+smallest garment reading with the largest body reading and vice versa. They
+show when the readings straddle an ease limit. They do not estimate uncertainty
+or change the checked pattern.
+
 For two cuts, compare the observed change with the predicted change. A sleeve predicted to
 lengthen by 50 mm that actually lengthens by 53 mm has a +3 mm difference. A missing or
 invalid reading leaves the comparison unavailable. The flat verdict stays as originally checked.
