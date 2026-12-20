@@ -1644,6 +1644,43 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
       }
       saved=power.plan;
     }
+    let meanPlan;
+    for (const face of ['inside','outside']) for (const mean of [false,true]) {
+      const field=face+(mean?'_mean_flux_w_m2':'_flux_w_m2');
+      sensor.value=field; sensor.handlers.change();
+      assert.equal(e.historyCheckMean.hidden,!mean);
+      assert.equal(e.historyCheckLimitUnit.textContent,'W/m²');
+      assert.equal(e.historyCheckWidth.value,'');assert.equal(e.historyCheckLimit.value,'');
+      e.historyCheckWidth.value='0.05';
+      const flux=await run('thermalHistory','historyCheck'), targets=flux.plan.targets;
+      assert.equal(flux.plan.plan.unit,'W/m²');
+      assert.deepEqual(targets.map(t=>t.prediction),[flux.report.trace[1][field],null,flux.report.trace.at(-1)[field],null]);
+      assert.ok(targets[0].prediction<0);
+      if (mean) {
+        assert.deepEqual(targets.map(t=>t.interval_start_seconds),[0,null,7.5,null]);
+        assert.notEqual(targets[2].prediction,flux.report.trace.at(-1)[face+'_flux_w_m2']);
+        meanPlan=flux.plan;
+      } else {
+        assert.equal(targets[0].prediction*4,flux.report.trace[1][face+'_heat_w']);
+      }
+      const rows=flux.worksheet.trimEnd().split('\r\n');
+      assert.equal(rows[0],'face,area_m2,step,'+(mean?'start_s,end_s':'time_s')+',repeat,flux_W_m2');
+      assert.equal(rows[7],face+',4,19,'+(mean?'7.5,':'')+'9.5,1,');
+      const table=rows.map((row,i)=>i?row+(i===1?targets[0].prediction:i===7?targets[2].prediction:'?'):row).join('\n');
+      for (const bad of [table.replace('flux_W_m2','power_W'),...(mean?[table.replace('7.5,9.5','2.5,9.5')]:[])]) {
+        flux.paste(bad);assert.equal(flux.find('Compare').disabled,true);
+      }
+      flux.paste(table);flux.find('Compare').onclick();
+      const result=await flux.download('comparison');
+      assert.equal(result.coverage.within,2);assert.equal(result.coverage.missing,10);
+      assert.equal(result.all_within_limit,false);
+      for(const trial of result.numerical_sensitivity.axes) {
+        const refined=JSON.parse(flux.files.find(f=>f.name==='thermal-'+trial.axis+'-report.json').text);
+        assert.deepEqual(trial.flux_delta_w_m2,{5:refined.trace[1][field]-targets[0].prediction,
+          6:null,19:refined.trace.at(-1)[field]-targets[2].prediction,20:null});
+        assert.equal(trial.power_delta_w,undefined);
+      }
+    }
     sensor.value='cell_centre_temperature';sensor.handlers.change();
     assert.equal(e.historyCheckCellField.hidden,false);assert.equal(e.historyCheckLimitUnit.textContent,'°C');
     assert.equal(p.live.size,0);
@@ -1662,6 +1699,17 @@ test('compiled WASM independent thermal checks retain every planned repeat and o
     p.current().emit(await w.send(p.current().messages.at(-1)));
     assert.deepEqual(await h.download('prediction'),saved);
     assert.equal(h.find('Values1').value,'');
+    const wrongWindow=structuredClone(meanPlan);
+    wrongWindow.targets[2].interval_start_seconds=2.5;
+    await reopen(wrongWindow);p.current().emit(await w.send(p.current().messages.at(-1)));
+    assert.match(visibleText(e.outputs),/Comparison withheld/);assert.equal(h.find('Compare'),undefined);
+    await reopen(meanPlan);
+    const incomplete=await w.send(p.current().messages.at(-1));
+    delete incomplete.result.trace[1].outside_mean_flux_w_m2;
+    p.current().emit(incomplete);
+    assert.match(visibleText(e.outputs),/Flux check unavailable/);assert.equal(h.find('Compare'),undefined);
+    await reopen(meanPlan);p.current().emit(await w.send(p.current().messages.at(-1)));
+    assert.deepEqual(await h.download('prediction'),meanPlan);
     await reopen({...h.plan,plan:{...h.plan.plan,steps:[19,5]}});
     assert.match(e.error.textContent,/increasing steps/);
     await reopen(h.plan);
