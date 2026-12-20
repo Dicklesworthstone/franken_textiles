@@ -1475,22 +1475,30 @@ const server = http.createServer((req, res) => {
     const plateHeat=JSON.parse(invoke('thermal-transient',write('plate.json',plate)));
     await input('thermalRequest',plate);
     await page.fill('#historyCheckSteps','5 19');await page.fill('#historyCheckCount','1');
-    for(const face of ['inside','outside']){
-      const key=face+'_heat_w';
+    for(const face of ['inside','outside'])for(const field of ['heat_w','flux_w_m2','mean_flux_w_m2']){
+      const key=face+'_'+field,mean=field==='mean_flux_w_m2',power=field==='heat_w';
       await page.selectOption('#historyCheckQuantity',key);
       assert.ok(await page.isHidden('#historyCheckCell'));
+      assert.equal(await page.isVisible('#historyCheckMean'),mean);
       assert.equal(await page.inputValue('#historyCheckLimit'),'');
       assert.equal(await page.inputValue('#historyCheckWidth'),'');
       assert.equal(await page.locator('a[download="thermal-history-comparison.json"]').count(),0);
       await page.fill('#historyCheckLimit','0.1');await page.fill('#historyCheckWidth','0.01');
       assert.equal(await run('thermalHistory'),'');
       const plan=JSON.parse(await download('thermal-history-prediction.json'));
-      const watts=[plateHeat.trace[1][key],plateHeat.trace.at(-1)[key]];
-      assert.deepEqual(plan.targets.map(t=>t.prediction),watts);
+      const readings=[plateHeat.trace[1][key],plateHeat.trace.at(-1)[key]];
+      assert.deepEqual(plan.targets.map(t=>t.prediction),readings);
+      assert.equal(plan.plan.unit,power?'W':'W/m²');
+      await page.selectOption('#historyBoundary',field);
+      if(mean){
+        assert.deepEqual(plan.targets.map(t=>t.interval_start_seconds),[0,7.5]);
+        assert.match(await page.textContent('#thermalHistoryResult'),/7\.5–9\.5/);
+      }
       const sheet=(await download('thermal-history-readings.csv')).trim().split(/\r?\n/);
-      assert.deepEqual(sheet,['face,area_m2,step,time_s,repeat,power_W',face+',0.04,5,2.5,1,',face+',0.04,19,9.5,1,']);
+      assert.deepEqual(sheet,['face,area_m2,step,'+(mean?'start_s,end_s':'time_s')+',repeat,'+(power?'power_W':'flux_W_m2'),
+        face+',0.04,5,'+(mean?'0,':'')+'2.5,1,',face+',0.04,19,'+(mean?'7.5,':'')+'9.5,1,']);
       await page.click('#thermalHistoryResult .coupon-check summary');
-      await page.fill('#historyCheckTable',sheet.map((row,i)=>i?row+watts[i-1]:row).join('\n'));
+      await page.fill('#historyCheckTable',sheet.map((row,i)=>i?row+readings[i-1]:row).join('\n'));
       await page.click('#historyCheckApply');await page.click('#historyCheckCompare');
       const compared=JSON.parse(await download('thermal-history-comparison.json'));
       assert.equal(compared.coverage.within,2);assert.equal(compared.independent_readings_declared,false);
