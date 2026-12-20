@@ -524,7 +524,18 @@ Choose **Include this view** to keep the selected paper comparison in the two-cu
 The worksheet includes pinned seams from the current cut even if you close their guides.
 Leave **Show sewing lines** open for any additional seams you want illustrated. You can move
 the rings, add or remove pins offline and print the distances beside the drawings.
-Keep it with each round ZIP and labelled piece map. Open it offline to print a blank sheet or
+
+Before sewing, use **Check the cut fabric** to find misplaced marks. Measure
+along each sewing line from its start dot without stretching the fabric. For
+each pin, enter the two distances in millimetres on one line, A first, then
+B, separated by a space. Finish with a line for the two end squares. With
+no pins, enter just the totals. The worksheet compares each span with the
+printed chart, allowing for the extra length already in the design. A pin
+3 mm too far along A can give +3 mm in one span and −3 mm in the next,
+even when both totals match. If you change the pins, restore the old chart
+or clear the readings and measure again.
+
+Keep the worksheet with each round ZIP and labelled piece map. Open it offline to print a blank sheet or
 enter repeated finished-garment readings in millimetres, one per line. The worksheet shows the
 finished range implied by the ease targets, the mean and spread of your readings, and how far
 the sewn dimension differs from the prediction. It counts readings below, inside and above
