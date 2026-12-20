@@ -853,6 +853,16 @@ fn cache_start(
     cache: &crate::point_cache::PointCache<'_>,
     mesh_map: &Value,
 ) -> Result<(Scene, [usize; 2]), Refusal> {
+    let (scene, rounds) = restart_scene(pattern, body, opts)?;
+    check_cache(&scene, cache, mesh_map)?;
+    Ok((scene, rounds))
+}
+
+fn check_cache(
+    scene: &Scene,
+    cache: &crate::point_cache::PointCache<'_>,
+    mesh_map: &Value,
+) -> Result<(), Refusal> {
     let invalid = |message: &str| Refusal::new(RefusalCode::InvalidDocument, message);
     let frames = &mesh_map["frames"];
     let count = ["fold", "zip", "sew", "drape"]
@@ -861,7 +871,6 @@ fn cache_start(
     if count != Some(cache.frames() as u64) || frames["drape"].as_u64() == Some(0) {
         return Err(invalid("expected a PC2 with a matching final drape phase"));
     }
-    let (scene, rounds) = restart_scene(pattern, body, opts)?;
     let expected = crate::animation::pattern_mesh_map(&scene.mesh);
     if cache.points() != scene.weld.len()
         || expected
@@ -874,7 +883,7 @@ fn cache_start(
             "PC2 or mesh map disagrees with the rebuilt garment",
         ));
     }
-    Ok((scene, rounds))
+    Ok(())
 }
 
 fn restore_cache_points(
@@ -925,6 +934,41 @@ pub fn restart_refined_from_cache(
     vertex: usize,
     levels: usize,
 ) -> Result<(Scene, Scene, crate::garment::FanRefinement), Refusal> {
+    let start = refined_placement_from_cache(pattern, body, opts, cache, mesh_map, vertex, levels)?;
+    let standing = start.patch.transfer(&start.original.positions())?;
+    Ok((
+        start.original,
+        restore_cache_points(start.fine, start.rounds, &standing)?,
+        start.patch,
+    ))
+}
+
+/// A fine mesh bound at the same contact-clear placement as the original cut.
+/// The coarse standing frame is a control, never a sewing initial condition.
+pub struct RefinedPlacement<'a> {
+    pattern: &'a Pattern,
+    body: &'a DrapeBody<'a>,
+    opts: &'a DrapeOptions,
+    original: Scene,
+    fine: Scene,
+    patch: crate::garment::FanRefinement,
+    rounds: [usize; 2],
+}
+
+/// Admit the original recording and split one fan **before** the first zero-gravity step.
+///
+/// # Errors
+/// As for [`restart_refined_from_cache`], except that the coarse gravity endpoint
+/// need not be transferable to the fine mesh.
+pub fn refined_placement_from_cache<'a>(
+    pattern: &'a Pattern,
+    body: &'a DrapeBody<'a>,
+    opts: &'a DrapeOptions,
+    cache: &crate::point_cache::PointCache<'_>,
+    mesh_map: &Value,
+    vertex: usize,
+    levels: usize,
+) -> Result<RefinedPlacement<'a>, Refusal> {
     // Self-contact binds crease offsets once at the original pre-sewing placement.
     // Rebinding at the gravity frame can change even distant, unrefined contacts.
     let (initial, rounds) = cache_start(pattern, body, opts, cache, mesh_map)?;
@@ -952,12 +996,93 @@ pub fn restart_refined_from_cache(
             "local refinement changed the recorded positions, offset or total mass",
         ));
     }
-    let standing = patch.transfer(&original.positions())?;
-    Ok((
+    Ok(RefinedPlacement {
+        pattern,
+        body,
+        opts,
         original,
-        restore_cache_points(fine, rounds, &standing)?,
+        fine,
         patch,
-    ))
+        rounds,
+    })
+}
+
+impl RefinedPlacement<'_> {
+    /// The admitted unrefined endpoint, in the source recording's order.
+    #[must_use]
+    pub fn original(&self) -> &Scene {
+        &self.original
+    }
+
+    /// Execute the ordinary audited sewing and gravity phases on the fine mesh.
+    ///
+    /// # Errors
+    /// As for [`drape`]. No coarse velocities or fold history are interpolated.
+    pub fn sew(
+        self,
+        fit_spec: &Value,
+        progress: impl FnMut(&str),
+    ) -> Result<DrapeRun, Refusal> {
+        let material = crate::material::resolve(self.pattern, self.opts)?;
+        let elastics = elastic_casings(self.pattern, material.options.elastic_ea)?;
+        let simulated;
+        let pattern = if elastics.is_empty() {
+            self.pattern
+        } else {
+            simulated = casings_at_cut_length(self.pattern, &elastics);
+            &simulated
+        };
+        let display = self.opts.self_contact
+            .map(|_| crate::animation::ReplayContact::new(self.body.display.0, self.body.display.1))
+            .transpose()?;
+        let mut run = drape_from_start(
+            pattern,
+            fit_spec,
+            self.body,
+            material,
+            &elastics,
+            simulation_scope(self.pattern)?,
+            effective_arm_deg(self.body)?,
+            self.fine,
+            display,
+            progress,
+            &mut None,
+        )?;
+        run.report["local_refinement"] = json!({"patch":self.patch,"before_sewing":true});
+        Ok(run)
+    }
+
+    /// Restore a separately sewn fine recording at rest, preserving the contact
+    /// geometry bound before sewing. The caller checks the source report and gates.
+    ///
+    /// # Errors
+    /// Refuses a mismatched map, placement, phase count, split seam or invalid endpoint.
+    pub fn restart_sewn(
+        self,
+        cache: &crate::point_cache::PointCache<'_>,
+        mesh_map: &Value,
+    ) -> Result<(Scene, Scene, crate::garment::FanRefinement), Refusal> {
+        check_cache(&self.fine, cache, mesh_map)?;
+        let frames = &mesh_map["frames"];
+        let start = cache.frame(FOLD_FRAMES + ZIP_FRAMES - 1)?;
+        if frames["fold"] != FOLD_FRAMES
+            || frames["zip"] != ZIP_FRAMES
+            || frames["sew"] != self.opts.sew_steps
+            || self.opts.self_contact.is_none()
+            || crate::animation::pc2(&[start]) != crate::animation::pc2(&[self.fine.positions()])
+        {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "expected a self-contact recording from this refined placement",
+            ));
+        }
+        let final_frame = cache.frame(cache.frames() - 1)?;
+        Ok((
+            self.original,
+            restore_cache_points(self.fine, self.rounds, &final_frame)?,
+            self.patch,
+        ))
+    }
 }
 
 fn restart_scene(
