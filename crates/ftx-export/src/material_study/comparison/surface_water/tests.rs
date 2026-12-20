@@ -1901,7 +1901,7 @@ fn wet_inertial_mass_peak_retains_an_interior_supply_sample_before_evaporation()
 }
 
 #[test]
-fn uncoupled_water_does_not_supply_a_wet_inertial_mass_reading() {
+fn uncoupled_water_does_not_supply_mechanical_readings() {
     for (a, d, s, m) in [
         case(),
         supplied_case(),
@@ -1913,6 +1913,8 @@ fn uncoupled_water_does_not_supply_a_wet_inertial_mass_reading() {
         for metric in [
             Metric::TextileWaterFinalInertialMassKg,
             Metric::TextileWaterMaxSampleInertialMassKg,
+            Metric::TextileWaterMixingDissipationJ,
+            Metric::TextileWaterOutgoingSeparationWorkJ,
         ] {
             assert_eq!(metric.value(&a, &admitted), None);
         }
@@ -1927,12 +1929,14 @@ fn uncoupled_water_does_not_supply_a_wet_inertial_mass_reading() {
 }
 
 #[test]
-fn wet_inertial_mass_objectives_and_guards_are_nominal_only() {
+fn wet_mechanical_objectives_and_guards_are_nominal_only() {
     let request: Request =
         serde_json::from_value(json!({"schema":"ftx-material-study/1"})).unwrap();
     for metric in [
         Metric::TextileWaterFinalInertialMassKg,
         Metric::TextileWaterMaxSampleInertialMassKg,
+        Metric::TextileWaterMixingDissipationJ,
+        Metric::TextileWaterOutgoingSeparationWorkJ,
     ] {
         let mut policy: Policy = serde_json::from_value(json!({"basis":"nominal",
             "objectives":[{"metric":metric,"direction":"minimize"}]}))
@@ -3931,6 +3935,35 @@ fn outgoing_recoil_requires_both_qualified_phases_on_every_interval() {
             admit_heat(&a, &descriptor, &s, &changed, Consumer::TransientSurface).is_err(),
             "fault {fault}"
         );
+    }
+}
+
+#[test]
+fn wet_exchange_objectives_distinguish_qualified_zero_from_an_absent_term() {
+    for version in 1..=6 {
+        let (a, mut d, s, mut m) = draining_case(true);
+        match version {
+            1 => {}
+            2 => prescribe_incoming_velocity(&mut d, &mut m),
+            3 => schedule_incoming_velocity(&mut d, &mut m),
+            4 => qualify_incoming_velocities(&mut d, &mut m, true),
+            _ => schedule_phase_velocities(&mut d, &mut m, version == 6),
+        }
+        for paired in [false, true] {
+            if paired {
+                with_paired_qualifications(&mut d, &mut m);
+            }
+            let heat = admit_heat(&a, &d, &s, &m, Consumer::TransientSurface).unwrap();
+            let admitted = numerical_heat(&s, &m, heat);
+            assert_eq!(
+                Metric::TextileWaterMixingDissipationJ.value(&a, &admitted),
+                (version >= 2).then_some(0.)
+            );
+            assert_eq!(
+                Metric::TextileWaterOutgoingSeparationWorkJ.value(&a, &admitted),
+                (version == 6).then_some(0.)
+            );
+        }
     }
 }
 

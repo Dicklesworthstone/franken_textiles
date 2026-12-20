@@ -2102,6 +2102,15 @@ fn replay_incoming_mechanical_water_with_material(version: u8, coupled_knit: boo
         study["comparison"]["objectives"] = json!([
             {"metric":mass_metric,"direction":"minimize"},
             {"metric":"transient_surface_final_min_temperature_c","direction":"minimize"}]);
+        let objectives = study["comparison"]["objectives"].as_array_mut().unwrap();
+        if prescribed_velocity {
+            objectives.push(json!({
+                "metric":"textile_water_mixing_dissipation_j","direction":"minimize"}));
+        }
+        if recoil {
+            objectives.push(json!({
+                "metric":"textile_water_outgoing_separation_work_j","direction":"minimize"}));
+        }
         study["comparison"]["constraints"][0] =
             json!({"metric":"textile_water_remaining_mass_kg","minimum":0.});
         qualify_mechanics(&pattern, &study, &mut single, true);
@@ -2422,6 +2431,16 @@ fn replay_incoming_mechanical_water_with_material(version: u8, coupled_knit: boo
                 assert_eq!(alternative["eligible"], true, "{alternative}");
                 let readings = &alternative["readings"];
                 assert!(readings[mass_metric]["value"].as_f64().unwrap() > 0.);
+                for (term, enabled) in [
+                    ("mixing_dissipation_j", prescribed_velocity),
+                    ("outgoing_separation_work_j", recoil),
+                ] {
+                    let key = format!("textile_water_{term}");
+                    if enabled {
+                        assert_eq!(readings[&key]["unit"], "J");
+                        assert_eq!(readings[&key]["value"], mechanics["exchange"][term]);
+                    }
+                }
                 assert_eq!(
                     keyed(&report["simulations"], "missing-ret")["evaluation"]["result"]["motion"]
                         ["status"],

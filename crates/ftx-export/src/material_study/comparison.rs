@@ -259,6 +259,10 @@ pub enum Metric {
     TextileWaterFinalInertialMassKg,
     /// Largest actual coupled solver mass at the initial state or retained mechanical endpoints.
     TextileWaterMaxSampleInertialMassKg,
+    /// Cumulative kinetic energy dissipated by prescribed incoming liquid and vapor mixing.
+    TextileWaterMixingDissipationJ,
+    /// Cumulative mechanical work of separating outgoing water from the recoiling cloth.
+    TextileWaterOutgoingSeparationWorkJ,
     /// Independently sourced liquid delivered to qualified textile reference areas, in kilograms.
     TextileWaterSuppliedMassKg,
     /// Complete authored liquid delivery demand over accepted intervals for a finite donor, in kilograms.
@@ -424,6 +428,8 @@ impl Metric {
             | Self::TextileWaterRemainingMassKg
             | Self::TextileWaterFinalInertialMassKg
             | Self::TextileWaterMaxSampleInertialMassKg
+            | Self::TextileWaterMixingDissipationJ
+            | Self::TextileWaterOutgoingSeparationWorkJ
             | Self::TextileWaterSuppliedMassKg
             | Self::TextileWaterRequestedSupplyMassKg
             | Self::TextileWaterUnmetSupplyMassKg
@@ -546,6 +552,8 @@ impl Metric {
             | Self::MotionCoveredVaporPotentialEnergyJ
             | Self::MotionWetFilmBodyReservoirLatentEnergyJ => "J",
             Self::TextileWaterLatentEnergyJ
+            | Self::TextileWaterMixingDissipationJ
+            | Self::TextileWaterOutgoingSeparationWorkJ
             | Self::TextileWaterCondensationLatentEnergyJ
             | Self::TextileWaterIsothermalHeatRemovedJ => "J",
             Self::TransientSurfaceMinSampleTemperatureC
@@ -727,6 +735,14 @@ impl Metric {
             Self::TextileWaterMaxSampleInertialMassKg => {
                 Some(admitted.transient_surface.as_ref()?.wet_inertial_mass?.max_sample_kg)
             }
+            Self::TextileWaterMixingDissipationJ => admitted
+                .transient_surface
+                .as_ref()?
+                .exchange_energy("mixing_dissipation_j"),
+            Self::TextileWaterOutgoingSeparationWorkJ => admitted
+                .transient_surface
+                .as_ref()?
+                .exchange_energy("outgoing_separation_work_j"),
             Self::TextileWaterSuppliedMassKg => {
                 admitted.transient_surface.as_ref()?.result["surface_water"]["supplied_liquid_kg"]
                     .as_f64()
@@ -1543,6 +1559,8 @@ impl Policy {
                     | Metric::TextileWaterRemainingMassKg
                     | Metric::TextileWaterFinalInertialMassKg
                     | Metric::TextileWaterMaxSampleInertialMassKg
+                    | Metric::TextileWaterMixingDissipationJ
+                    | Metric::TextileWaterOutgoingSeparationWorkJ
                     | Metric::TextileWaterSuppliedMassKg
                     | Metric::TextileWaterRequestedSupplyMassKg
                     | Metric::TextileWaterUnmetSupplyMassKg
@@ -1580,6 +1598,15 @@ impl Policy {
             )
         }) {
             report.notes.push("Wet inertial-mass objectives require independently qualified liquid mechanics and its complete admitted initial, final and sampled mass histories. They use the actual solver mass, including the retained dry substrate, independently attached inventory and current textile liquid. Final mass uses the last accepted sample; maximum sampled mass also includes the initial state. Uncoupled liquid, static assembly mass and omitted components cannot supply these readings. These nominal quantities are not continuous-time maxima, complete wearer loads, propagated uncertainty or empirical garment validation.");
+        }
+        if self.metrics().iter().any(|metric| {
+            matches!(
+                metric,
+                Metric::TextileWaterMixingDissipationJ
+                    | Metric::TextileWaterOutgoingSeparationWorkJ
+            )
+        }) {
+            report.notes.push("Incoming mixing loss requires prescribed incoming velocities. Outgoing separation work requires the recoil model. Both are cumulative mechanical energies in joules. They remain separate from thermal heat and from each other.");
         }
         if self.metrics().iter().any(|metric| {
             matches!(
@@ -3139,6 +3166,15 @@ struct Heat<'a> {
     final_range_c: [f64; 2],
     vapor_pressure_range_pa: Option<[f64; 2]>,
     wet_inertial_mass: Option<surface_water::InertialMass>,
+}
+
+impl Heat<'_> {
+    fn exchange_energy(&self, field: &str) -> Option<f64> {
+        // A wet inventory is retained only after admit_mechanics has checked every
+        // increment and the final receipt. An absent term stays unavailable.
+        self.wet_inertial_mass?;
+        self.result["mechanical_coupling"]["exchange"][field].as_f64()
+    }
 }
 
 fn shared_operator_execution_matches(

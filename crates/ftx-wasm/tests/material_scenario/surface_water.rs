@@ -646,12 +646,18 @@ fn coupled_instance_temperatures_preserve_phase_exchange_selection_and_motion_de
         "textile_water_final_inertial_mass_kg",
         "textile_water_max_sample_inertial_mass_kg",
     ];
+    let energy_metrics = [
+        "textile_water_mixing_dissipation_j",
+        "textile_water_outgoing_separation_work_j",
+    ];
     input.comparison = Some(
         serde_json::from_value(json!({"basis":"nominal",
             "required_consumers":["motion","transient_surface"],"objectives":[
                 {"metric":"textile_water_evaporated_mass_kg","direction":"maximize"},
                 {"metric":"motion_max_absolute_edge_strain_pct","direction":"minimize"},
                 {"metric":"textile_water_final_inertial_mass_kg","direction":"minimize"},
+                {"metric":energy_metrics[0],"direction":"minimize"},
+                {"metric":energy_metrics[1],"direction":"minimize"},
                 {"metric":"textile_water_max_sample_inertial_mass_kg","direction":"minimize"}]}))
         .unwrap(),
     );
@@ -696,7 +702,7 @@ fn coupled_instance_temperatures_preserve_phase_exchange_selection_and_motion_de
     // Thermal-only liquid cannot provide the mass actually used by the mechanical solver.
     let uncoupled_decision = keyed(&uncoupled["comparison"]["alternatives"], "qualified");
     assert_eq!(uncoupled_decision["eligible"], false);
-    for metric in inertial_metrics {
+    for metric in inertial_metrics.into_iter().chain(energy_metrics) {
         assert!(uncoupled_decision["readings"].get(metric).is_none());
     }
     assert!(
@@ -812,9 +818,6 @@ fn coupled_instance_temperatures_preserve_phase_exchange_selection_and_motion_de
         {
             assert!(residual.as_f64().unwrap().abs() < 1e-12);
         }
-        for field in ["mixing_dissipation_j", "outgoing_separation_work_j"] {
-            assert!(mechanics["exchange"][field].as_f64().unwrap() > 0.);
-        }
         assert!(heat["balance_error_j"].as_f64().unwrap().abs() < 1e-8);
         assert_ne!(
             motion["final_positions_sha256"],
@@ -827,6 +830,15 @@ fn coupled_instance_temperatures_preserve_phase_exchange_selection_and_motion_de
             result["comparison"]
         );
         let decision = keyed(&result["comparison"]["alternatives"], "qualified");
+        let energies = ["mixing_dissipation_j", "outgoing_separation_work_j"]
+            .map(|field| mechanics["exchange"][field].as_f64().unwrap());
+        for (metric, expected) in energy_metrics.into_iter().zip(energies) {
+            assert!(expected > 0.);
+            let reading = &decision["readings"][metric];
+            assert_eq!(reading["value"], expected, "{metric}");
+            assert_eq!(reading["unit"], "J");
+            assert!(reading["reported_bounds"].is_null());
+        }
         for (metric, expected) in inertial_metrics.into_iter().zip([final_mass, peak_mass]) {
             assert_eq!(decision["readings"][metric]["value"], expected, "{metric}");
             assert_eq!(decision["readings"][metric]["unit"], "kg");
@@ -834,23 +846,23 @@ fn coupled_instance_temperatures_preserve_phase_exchange_selection_and_motion_de
         }
         // Reuse the complete actual producer output to test inclusive guards and violations.
         // The callback does not solve another trajectory or fabricate a mass history.
-        for violation in 0..3 {
+        for violation in 0..5 {
             let mut policy = serde_json::to_value(input.comparison.as_ref().unwrap()).unwrap();
             policy["constraints"] = json!([
                 {"metric":inertial_metrics[0],"minimum":final_mass,"maximum":final_mass},
-                {"metric":inertial_metrics[1],"minimum":peak_mass,"maximum":peak_mass}]);
+                {"metric":inertial_metrics[1],"minimum":peak_mass,"maximum":peak_mass},
+                {"metric":energy_metrics[0],"minimum":energies[0],"maximum":energies[0]},
+                {"metric":energy_metrics[1],"minimum":energies[1],"maximum":energies[1]}]);
             if violation == 1 {
                 policy["constraints"][0]["minimum"] = json!(final_mass * 2.);
                 policy["constraints"][0]
                     .as_object_mut()
                     .unwrap()
                     .remove("maximum");
-            } else if violation == 2 {
-                policy["constraints"][1]["maximum"] = json!(peak_mass * 0.5);
-                policy["constraints"][1]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("minimum");
+            } else if violation >= 2 {
+                let guard = &mut policy["constraints"][violation - 1];
+                guard["maximum"] = json!(guard["maximum"].as_f64().unwrap() * 0.5);
+                guard.as_object_mut().unwrap().remove("minimum");
             }
             let mut guarded = input.clone();
             guarded.comparison = Some(serde_json::from_value(policy).unwrap());
@@ -943,7 +955,7 @@ fn coupled_instance_temperatures_preserve_phase_exchange_selection_and_motion_de
         );
         let refused = keyed(&refused["comparison"]["alternatives"], "qualified");
         assert_eq!(refused["eligible"], false);
-        for metric in inertial_metrics {
+        for metric in inertial_metrics.into_iter().chain(energy_metrics) {
             assert!(refused["readings"].get(metric).is_none());
         }
     }
