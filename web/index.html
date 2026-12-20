@@ -2686,6 +2686,37 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function muslinReadings(linkRings) {
     document.querySelectorAll(".sewing").forEach(box => linkRings(box));
     const signed = n => (n >= 0.05 ? "+" : "") + Number(n.toFixed(1)) + " mm";
+    function series(field, allowZero = false) {
+      const lines = field.value.split("\n").map(line => line.trim()).filter(Boolean);
+      const readings = lines.map(line => Number(line.replace(",", ".")));
+      const invalid = lines.some((line, i) => !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(line)
+        || !Number.isFinite(readings[i]) || (!allowZero && readings[i] === 0));
+      field.setAttribute("aria-invalid", String(invalid));
+      if (invalid || !lines.length) return {invalid};
+      const mean = readings.reduce((m, v, i) => m + (v - m) / (i + 1), 0);
+      const min = Math.min(...readings), max = Math.max(...readings);
+      const summary = `Readings (mm) ${lines.join(" / ")} · n = ${lines.length} · range ${min}–${max} mm · mean ${mean.toFixed(1)} mm`;
+      return {readings, mean, min, max, summary};
+    }
+    // The two sets of repeats are independent lists, with no implied pairing or error model.
+    function tapeComparison(group, tape, field, sewn) {
+      if (!tape?.readings || !field.hasAttribute("data-body")) return "";
+      const scale = Number(group.dataset.scale), offset = Number(group.dataset.offset);
+      const adjusted = v => v * scale + offset;
+      const body = adjusted(tape.mean), change = body - Number(field.dataset.body);
+      const low = Number(field.dataset.low), high = Number(field.dataset.high);
+      const unavailable = "Tape comparison unavailable. Check the units and numeric range.";
+      if (![body, change, body + low, body + high].every(Number.isFinite)) return unavailable;
+      const target = `With new tape · body term ${body.toFixed(1)} mm (≈ ${signed(change)} from round) · finished range ${(body + low).toFixed(1)}–${(body + high).toFixed(1)} mm.`;
+      if (!sewn.readings) return target;
+      const ease = sewn.mean - body, min = sewn.min - adjusted(tape.max), max = sewn.max - adjusted(tape.min);
+      if (![ease, min, max, ease - low, ease - high].every(Number.isFinite)) return unavailable;
+      const position = ease < low ? `${(low - ease).toFixed(1)} mm below range` :
+        ease > high ? `${(ease - high).toFixed(1)} mm above range` : "inside range";
+      const crosses = (min < low && max >= low) || (min <= high && max > high);
+      return target + `\nMean sewn ease ${signed(ease)} · ${position}. Repeat extremes ${signed(min)} to ${signed(max)}` +
+        (crosses ? " · readings cross a limit." : ".");
+    }
     function easeCheck(field, readings, mean) {
       if (!field.hasAttribute("data-body")) return "";
       const body = Number(field.dataset.body), low = Number(field.dataset.low), high = Number(field.dataset.high);
@@ -2703,26 +2734,26 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         n + " " + (k === "near" ? "near a limit" : k)).join(", ");
       return `\nMean ease ≈ ${signed(ease)} · ${position}. Readings · ${repeats}.`;
     }
+    const tapes = new Map();
     function evaluate(group) {
+      const tape = tapes.get(group.dataset.tape);
       const observed = Array.from(group.querySelectorAll("article"), item => {
         const field = item.querySelector("textarea");
         if (!field) return null;
         const out = item.querySelector("output");
-        const lines = field.value.split("\n").map(line => line.trim()).filter(Boolean);
-        const readings = lines.map(line => Number(line.replace(",", ".")));
         const gap = field.hasAttribute("data-gap"), height = field.hasAttribute("data-height");
-        const invalid = lines.some((line, i) => !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(line)
-          || !Number.isFinite(readings[i]) || (!gap && !height && readings[i] === 0));
-        field.setAttribute("aria-invalid", String(invalid));
-        out.className = lines.length ? "" : "blank";
-        if (invalid || !lines.length) {
+        const sewn = series(field, gap || height);
+        const {readings, mean, invalid} = sewn;
+        const comparison = item.querySelector(".tape-result");
+        if (comparison) comparison.textContent = tapeComparison(group, tape, field, sewn);
+        out.className = readings || invalid ? "" : "blank";
+        if (!readings) {
           out.textContent = !invalid ? "No reading" : height ? "Invalid reading. Enter one mean height of zero or more mm per line."
             : gap ? "Invalid reading. Enter a gap of zero or more mm per line."
             : "Invalid reading. Enter one positive length per line in mm.";
           return null;
         }
-        const mean = readings.reduce((m, v, i) => m + (v - m) / (i + 1), 0);
-        out.textContent = `Readings (mm) ${lines.join(" / ")} · n = ${lines.length} · range ${Math.min(...readings)}–${Math.max(...readings)} mm · mean ${mean.toFixed(1)} mm · observed minus predicted ${signed(mean - Number(field.dataset.mm))}` +
+        out.textContent = sewn.summary + ` · observed minus predicted ${signed(mean - Number(field.dataset.mm))}` +
           easeCheck(field, readings, mean);
         return mean;
       });
@@ -2735,6 +2766,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           ? " · change minus prediction " + signed(delta - Number(change.dataset.predicted)) : "";
         change.classList.toggle("empty", !!group.querySelector(".blank") && !group.querySelector("textarea[aria-invalid=true]"));
       }
+    }
+    for (const field of document.querySelectorAll("#bodyRecheck textarea")) {
+      const linked = document.querySelectorAll(`section[data-tape="${field.id}"]`);
+      const out = field.closest("article").querySelector("output");
+      const read = () => {
+        const tape = series(field);
+        tapes.set(field.id, tape);
+        out.className = tape.invalid || tape.readings ? "" : "blank";
+        out.textContent = tape.summary || (tape.invalid ? "Invalid reading. Enter one positive body length per line in mm." : "No recheck");
+      };
+      field.addEventListener("input", () => { read(); linked.forEach(evaluate); });
+      read();
     }
     for (const group of document.querySelectorAll("section")) {
       group.addEventListener("input", () => evaluate(group));
@@ -2857,12 +2900,26 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <span class="${c.checks["Flat check"] === "CONVERGED" ? "" : "flag"}">Flat check ${esc(c.checks["Flat check"])}</span> · Measurements ${esc(c.checks.Measurements)} · Exports ${esc(c.checks.Exports)}
       ${c.checks.GarmentCode ? '<br><b class="flag">GarmentCode · REVIEW_REQUIRED</b> Check construction details before cutting.' : ""}</p>`).join("");
     const sources = cuts.map((c, i) => `${names[i]} pattern SHA-256 ${c.pattern}`).join("<br>");
+    const rechecks = new Map();
     const groups = cutRound.points.map((p, i) => {
       const measures = cuts.map(c => c.points[i]);
       const band = Array.isArray(p.target_mm) && p.target_mm.length === 3 && p.target_mm.every(Number.isFinite)
         && p.target_mm[0] <= p.target_mm[1] && p.target_mm[1] <= p.target_mm[2]
         ? ` · Ease ${p.target_mm[0]} to ${p.target_mm[2]} mm (target ${p.target_mm[1]} mm)` : "";
-      const method = measures.some(m => Number.isFinite(m.finished_mm)) ? pointMethod(definitions[i] || {}) : "";
+      const definition = definitions[i] || {};
+      const method = measures.some(m => Number.isFinite(m.finished_mm)) ? pointMethod(definition) : "";
+      const { body, body_scale: scale = 1, body_offset_mm: offset = 0 } = definition;
+      let link = "", formula = "";
+      if (method && band && measures.some(m => Number.isFinite(m.body_mm)) &&
+          typeof body === "string" && body.trim() && !body.endsWith("_deg") &&
+          Number.isFinite(scale) && scale > 0 && Number.isFinite(offset)) {
+        if (!rechecks.has(body)) rechecks.set(body, "tape-" + rechecks.size);
+        const id = rechecks.get(body);
+        link = ` data-tape="${id}" data-scale="${scale}" data-offset="${offset}"`;
+        formula = `<p>Body term · <a href="#${id}">${esc(human(body))}</a>` +
+          (scale === 1 ? "" : ` × ${scale}`) +
+          (offset ? ` ${offset < 0 ? "−" : "+"} ${Math.abs(offset)} mm` : "") + "</p>";
+      }
       const cells = measures.map((m, j) => {
         const title = `<b class="${m.status === "IN_BAND" ? "" : "flag"}">${names[j]} · ${esc(m.status)}</b>`;
         if (!Number.isFinite(m.finished_mm)) return `<article>${title}<p>${esc(m.message || "Unavailable")}</p></article>`;
@@ -2873,12 +2930,26 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         const target = basis ? `<p>Finished range ≈ ${+range[0].toFixed(1)}–${+range[2].toFixed(1)} mm · nominal ${+range[1].toFixed(1)} mm</p>` : "";
         return `<article>${title}<p>Predicted ${m.finished_mm} mm · ease ${esc(m.ease_mm)} mm${miss}</p>
           ${target}<label>Finished readings (mm)<textarea aria-label="${esc(names[j] + " " + (p.label || p.id))} in mm" data-mm="${m.finished_mm}" ${basis} maxlength="1024" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
-          <output aria-live="polite"></output></article>`;
+          <output aria-live="polite"></output>${link && basis ? '<output class="tape-result"></output>' : ""}</article>`;
       }).join("");
       const change = worksheetChange(measures.map(m => m.finished_mm));
-      return `<section><h2>${i + 1}. ${esc(p.label || p.id)} <code>${esc(p.id)}</code></h2>
-        <p>${esc(method + band)}</p>${p.note ? "<p>" + esc(p.note) + "</p>" : ""}<div>${cells}</div>${change}</section>`;
+      return `<section${link}><h2>${i + 1}. ${esc(p.label || p.id)} <code>${esc(p.id)}</code></h2>
+        <p>${esc(method + band)}</p>${formula}${p.note ? "<p>" + esc(p.note) + "</p>" : ""}<div>${cells}</div>${change}</section>`;
     }).join("");
+    const tapes = [...rechecks].map(([name, id]) => {
+      // Only copy measurement instructions. Chart defaults and wearer records stay out of the form.
+      const how = fields.find(f => f.name === name && f.unit === "cm")?.how;
+      return `<article><label><b>${esc(human(name))}</b> (mm)<br>${esc(how || "Follow the body measurement definition for this cut.")}
+        <textarea id="${id}" aria-label="${esc(name)} body readings in mm" maxlength="1024" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
+        <output aria-live="polite"></output></article>`;
+    }).join("");
+    const recheck = tapes && `<aside id="bodyRecheck"><h2>Recheck the body measurements (optional)</h2>
+      <p>Use the same wearer, pose and clothing. Take the tape off between readings. Enter the full measurement in
+      millimetres once per line. Leave unknowns blank. Each point below applies its own scale and offset to the same readings.</p>
+      <div>${tapes}</div>
+      <p>Mean sewn ease uses the mean garment reading minus the new body term. The extremes combine the shortest
+      garment with the largest body reading and vice versa. They describe this set of readings only.
+      The original predictions, checks and changes between cuts stay fixed.</p></aside>`;
     // Regenerate from this cut and numeric marks, never copy live page markup.
     const drawings = new Map();
     for (const [i, state] of cutRound.walks) {
@@ -2898,6 +2969,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       article{padding:.8rem;background:#eff5ef}textarea,button{padding:.5rem;font:inherit}button{background:#24564a;color:white;border:0}
       button,textarea{border:1px solid #658377;border-radius:.35rem}textarea{display:block;width:100%;box-sizing:border-box;margin:.35rem 0}
       output{font-weight:600;white-space:pre-line}article:has([aria-invalid=true]) output{color:#9c2600}
+      #bodyRecheck{break-inside:auto}#bodyRecheck article{break-inside:avoid}
+      .tape-result:not(:empty){display:block;margin-top:.6em;border-top:1px solid #aabeb3;padding-top:.5em;color:#205548}
       main article{background:white;border-top:1px solid #68837b;break-inside:avoid;padding:.45rem 0}
       main h3{margin:.6em 0 0;break-after:avoid}.intervals{display:flex;gap:1em;flex-wrap:wrap}.FAIL,.ERROR,.WARN{color:#982e0a}
       ${$("sewingStyle").textContent}
@@ -2916,7 +2989,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       Mean ease uses the round’s body value including its scale and offset. Values within 0.05 mm of a limit are flagged because that value is rounded to 0.1 mm.
       The printed status describes the flat pattern. Check measurement uncertainty and fit separately on the wearer.</p>
       ${cuts.length === 2 && $("paperInclude")?.checked ? worksheetFigure : ""}
-      ${groups}${worksheetFolds(cuts, names)}<aside><h2>Construction and wear observations</h2><label>Record the cloth, finish, instrument, uncertainty, missing readings and unexpected fit issues.
+      ${recheck}${groups}${worksheetFolds(cuts, names)}<aside><h2>Construction and wear observations</h2><label>Record the cloth, finish, instrument, uncertainty, missing readings and unexpected fit issues.
       <textarea id="notes" rows="4" autocomplete="off" spellcheck="false"></textarea></label><p id="written"></p></aside>
       <footer>${sources}<br>Fit contract SHA-256 ${currentFlat.basis["fit targets"]}</footer>
       ${walk}<script>(${muslinReadings.toString()})(${linkRings.toString()})<\/script></html>`;
