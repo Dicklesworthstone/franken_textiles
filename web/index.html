@@ -1259,7 +1259,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       linkRings(box, state);
     }
   }
-  function sewingLines({pattern, fabric_pattern_export: meta}, seam, reverse, {position, pins}) {
+  function sewingLines({pattern, fabric_pattern_export: meta}, seam, reverse, {position, pins}, worksheet = false) {
     if (reverse == null || meta.warnings.some(w => w.startsWith("seam " + seam.seam + ": "))) return;
     function side(ref) {
       const slash = ref.indexOf("/");
@@ -1348,12 +1348,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <small>Measure along either sewing line from its dot. The other ring follows the paired curves.
         White dots mark pins. Distances are approximate. Extra length is the difference since the previous mark,
         before allowing for ease.</small>
-        <ol aria-label="Pin pairs from the start"></ol>` :
+        <ol aria-label="Pin pairs from the start"></ol>
+        ${worksheet ? `<label>Check the cut fabric · A and B in mm
+          <textarea class="cutPairs" rows="3" maxlength="8192" autocomplete="off" spellcheck="false"></textarea></label>
+          <small>Without stretching, measure along each stitch line from its dot to every pin, then to the square.
+          Enter the two distances together, separated by a space, one pair per line. With no pins enter just the two totals.
+          The changes below are measured minus chart distance for each span. A positive A − B change means more fabric
+          on A relative to B than planned. Check the seam and ease by hand.</small>
+          <output class="cutDifferences" aria-live="polite"></output>` : ""}` :
         "<p>Pin distances unavailable. Check the seam lengths and notch pairing.</p>"}`;
   }
   // Also runs in the self-contained worksheet, using just the two visible sets of curves.
   function linkRings(box, state) {
     const slider = box.querySelector("input[type=range]"), list = box.querySelector("ol");
+    const fabric = box.querySelector(".cutPairs"), differences = box.querySelector(".cutDifferences");
     const add = box.querySelector(".pinTools button"), quarters = box.querySelector(".quarters"), error = box.querySelector(".pinError");
     const sides = Array.from(box.querySelectorAll("figure"), figure => {
       let total = 0;
@@ -1372,6 +1380,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         add.disabled = quarters.disabled = true;
         for (const side of sides) side.field.disabled = true;
         error.textContent = "Cannot measure a collapsed section. Walk the paper seam lines.";
+        if (fabric) { fabric.disabled = true; differences.textContent = ""; }
       }
       return;
     }
@@ -1438,11 +1447,51 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         else state.views.delete(view);
       }
     }
+    function compareFabric() {
+      const positions = [...state.pins, 1000];
+      // Compare against the actual chart the maker can mark, including its 0.1 mm rounding.
+      const marks = positions.map(p => distances(at(p)).map(v => Number(fixed(v))));
+      const plan = JSON.stringify(marks);
+      const raw = fabric.value.trim();
+      differences.textContent = "";
+      fabric.removeAttribute("aria-invalid");
+      if (!raw) { delete fabric.dataset.plan; return; }
+      const refuse = message => {
+        fabric.setAttribute("aria-invalid", "true");
+        differences.textContent = message;
+      };
+      fabric.dataset.plan ??= plan;
+      if (plan !== fabric.dataset.plan) return refuse("Pin chart changed. Restore the original marks or clear the readings before measuring again.");
+      const lines = raw.split("\n");
+      if (lines.length !== marks.length) return refuse(`Enter ${marks.length} pairs in chart order, including the finish.`);
+      const signed = n => (Number(fixed(n)) > 0 ? "+" : "") + fixed(n);
+      const report = [];
+      let previous = [0,0], previousError = [0,0];
+      for (const [i, line] of lines.entries()) {
+        const pair = line.trim().split(/\s+/);
+        const mm = pair.map(v => Number(v.replace(",", ".")));
+        if (pair.length !== 2 || pair.some((v,j) => !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(v)
+            || !Number.isFinite(mm[j]) || mm[j] <= previous[j])) {
+          return refuse(`Line ${i+1} needs two positive distances, both increasing from the start.`);
+        }
+        const error = mm.map((v,j) => v - marks[i][j]);
+        const [a,b] = error.map((v,j) => v - previousError[j]);
+        if (![a,b,a-b].every(v => Number.isFinite(v*10))) return refuse("Distance difference out of range.");
+        const end = i === lines.length-1 ? "finish" : "pin " + (i+1);
+        report.push(`${i ? "Pin " + i : "Start"} → ${end} · A ${signed(a)} · B ${signed(b)} · A − B ${signed(a-b)} mm`);
+        previous = mm;
+        previousError = error;
+      }
+      differences.textContent = `Measured pairs (mm) · ${lines.join(" / ")}\n` + report.join("\n") +
+        `\nTotal change · A ${signed(previousError[0])} · B ${signed(previousError[1])} mm`;
+    }
+    if (fabric) fabric.oninput = compareFabric;
     function chart() {
       list.replaceChildren();
       box.querySelectorAll(".pin").forEach(pin => pin.remove());
       slider.dataset.pins = state.pins.join(",");
-      if (!state.pins.length) return;
+      if (fabric) compareFabric();
+      if (!state.pins.length && !fabric) return;
       let previous = [0, 0];
       for (const [i, position] of [...state.pins, 1000].entries()) {
         const mm = distances(at(position)), span = mm.map((v, j) => v - previous[j]);
@@ -2954,7 +3003,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const drawings = new Map();
     for (const [i, state] of cutRound.walks) {
       if (!state.pins.length && !$("resSeams").querySelector(`details[data-seam="${i}"][open]`)) continue;
-      const lines = sewingLines(cutRound.sewing, currentFlat.seams[i], cutRound.reverseB[i], state);
+      const lines = sewingLines(cutRound.sewing, currentFlat.seams[i], cutRound.reverseB[i], state, true);
       if (lines) drawings.set(i, `<div class="sewing"><b>Current cut · ${currentFlat.pattern.slice(0,12)}</b>${lines}</div>`);
     }
     const walk = currentFlat.seams?.length || currentFlat.truing?.length
