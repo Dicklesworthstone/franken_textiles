@@ -299,18 +299,26 @@ fn motion_options(report: &Value, damping: DampingOptions) -> Result<DrapeOption
     Ok(opts)
 }
 
-fn standing_options(report: &Value, mut opts: DrapeOptions) -> Result<DrapeOptions, Box<dyn Error>> {
+fn standing_options(
+    report: &Value,
+    mut opts: DrapeOptions,
+) -> Result<DrapeOptions, Box<dyn Error>> {
     let n = &report["numerical"];
-    if n.contains_key("newton_strategy") {
+    if n.get("newton_strategy").is_some() {
         return Err("refined sewing requires the standard projected Newton solve".into());
     }
     opts.sew_steps = serde_json::from_value(n["sew"]["steps"].clone())?;
     opts.drape_steps = serde_json::from_value(n["drape"]["steps"].clone())?;
     opts.step = serde_json::from_value(n["time_step_s"].clone())?;
+    opts.max_settle_steps = 0;
+    opts.time_subdivision = None;
     if let Some(tail) = n.get("settling") {
         opts.max_settle_steps = serde_json::from_value(tail["max_steps"].clone())?;
         let extra = serde_json::from_value(tail["steps"].clone())?;
-        opts.drape_steps = opts.drape_steps.checked_sub(extra).ok_or("invalid settling tail")?;
+        opts.drape_steps = opts
+            .drape_steps
+            .checked_sub(extra)
+            .ok_or("invalid settling tail")?;
         if extra > opts.max_settle_steps || tail["gravity_steps"] != n["drape"]["steps"] {
             return Err("inconsistent settling schedule".into());
         }
@@ -335,18 +343,23 @@ fn check_sewn_recording(
 ) -> Result<(), Box<dyn Error>> {
     let receipt = &fine["local_refinement"];
     let n = &fine["numerical"];
-    if receipt["source"] != source || receipt["pc2_sha256"] != digest
+    if receipt["source"] != source
+        || receipt["pc2_sha256"] != digest
         || receipt["before_sewing"] != true
-        || n["gravity_simulated"] != true || n["settled"] != true
-        || fine["settled"] != true || fine["gating"] != json!([])
+        || n["gravity_simulated"] != true
+        || n["settled"] != true
+        || fine["settled"] != true
+        || fine["gating"] != json!([])
         || fine["self_contact"]["audit"] != "passed"
         || fine["self_contact"]["thickness_mm"] != original["self_contact"]["thickness_mm"]
         || fine["material"]["assignment_sha256"] != original["material"]["assignment_sha256"]
         || fine["cloth_offset_mm"] != original["cloth_offset_mm"]
-        || n["drape"]["thickness"].as_f64().map(|t| t * 1000.) != original["cloth_offset_mm"].as_f64()
+        || n["drape"]["thickness"].as_f64().map(|t| t * 1000.)
+            != original["cloth_offset_mm"].as_f64()
         || n["sew"]["steps"] != map["frames"]["sew"]
         || n["drape"]["steps"] != map["frames"]["drape"]
-        || standing_options(fine, options)? != options
+        || standing_options(fine, motion_options(fine, options.damping)?)? != options
+        || motion_damping(fine, None, None)? != motion_damping(original, None, None)?
     {
         return Err("expected the matching, settled, ungated fine recording".into());
     }
@@ -519,9 +532,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     if (sew_refined || sewn_start.is_some()) && refine_vertex.is_none() {
         return Err("sewing or loading a fine start requires --refine-vertex".into());
     }
-    if sew_refined && (sewn_start.is_some() || args.len() != 5
-        || split || schedule != Bend::Linear || substeps.is_some() || newton_tol.is_some()
-        || max_cloth_turn_deg.is_some() || membrane.is_some() || bending.is_some()) {
+    if sew_refined
+        && (sewn_start.is_some()
+            || args.len() != 5
+            || split
+            || schedule != Bend::Linear
+            || substeps.is_some()
+            || newton_tol.is_some()
+            || max_cloth_turn_deg.is_some()
+            || membrane.is_some()
+            || bending.is_some())
+    {
         return Err("--sew-refined prepares just the standing drape. Use motion options with --sewn-start DIR.".into());
     }
     if !(5..=7).contains(&args.len()) {
@@ -647,11 +668,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         let vertex = refine_vertex.ok_or("missing refinement vertex")?;
         let levels = refine_levels.unwrap_or(1);
         let key = sha256_hex(&serde_json::to_vec(&(
-            &pc2_hash, sha256_hex(&report_bytes), sha256_hex(&cut), vertex, levels,
+            &pc2_hash,
+            sha256_hex(&report_bytes),
+            sha256_hex(&cut),
+            vertex,
+            levels,
         ))?);
-        let placement = refined_placement_from_cache(
-            &pattern, &body, &opts, &cache, &map, vertex, levels,
-        )?;
+        let placement =
+            refined_placement_from_cache(&pattern, &body, &opts, &cache, &map, vertex, levels)?;
         if sew_refined {
             check_standing(placement.original(), &report, dir)?;
             fs::create_dir(out)?;
@@ -662,18 +686,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             fine_report["local_refinement"]["source"] = json!(key);
             fine_report["local_refinement"]["pc2_sha256"] = json!(sha256_hex(&data));
             fs::File::create_new(out.join("fold.pc2"))?.write_all(&data)?;
-            fs::File::create_new(out.join("mesh_map.json"))?.write_all(&serde_json::to_vec(&fine_map)?)?;
-            fs::File::create_new(out.join("sim_report.json"))?.write_all(&serde_json::to_vec_pretty(&fine_report)?)?;
+            fs::File::create_new(out.join("mesh_map.json"))?
+                .write_all(&serde_json::to_vec(&fine_map)?)?;
+            fs::File::create_new(out.join("sim_report.json"))?
+                .write_all(&serde_json::to_vec_pretty(&fine_report)?)?;
             eprintln!("Standing gates: {}", fine_report["gating"]);
             return Ok(());
         }
         let fine_dir = sewn_start.ok_or("missing sewn start")?;
         let data = fs::read(fine_dir.join("fold.pc2"))?;
         let digest = sha256_hex(&data);
-        let fine_report: Value = serde_json::from_slice(&fs::read(fine_dir.join("sim_report.json"))?)?;
+        let fine_report: Value =
+            serde_json::from_slice(&fs::read(fine_dir.join("sim_report.json"))?)?;
         let fine_map: Value = serde_json::from_slice(&fs::read(fine_dir.join("mesh_map.json"))?)?;
         check_sewn_recording(&report, &fine_report, &fine_map, &key, &digest, opts)?;
-        let (original, fine, patch) = placement.restart_sewn(&PointCache::read(&data)?, &fine_map)?;
+        let (original, fine, patch) =
+            placement.restart_sewn(&PointCache::read(&data)?, &fine_map)?;
         if fine_report["local_refinement"]["patch"] != json!(patch) {
             return Err("refinement layout changed".into());
         }
@@ -941,6 +969,62 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standing_replay_preserves_the_requested_schedule_and_refuses_foreign_or_gated_runs() {
+        let original = json!({
+            "material":{"assignment_sha256":"same cloth"},
+            "cloth_offset_mm":1.0, "self_contact":{"thickness_mm":2.0},
+            "numerical":{
+                "sew":{"steps":12},"drape":{"steps":153},
+                "time_step_s":1./24.,
+                "time_subdivision":{"policy":{"max_trials":4096,"max_halvings":8}},
+                "settling":{"steps":3,"gravity_steps":153,"max_steps":256}
+            }
+        });
+        let opts = standing_options(
+            &original,
+            motion_options(&original, DampingOptions::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            (opts.sew_steps, opts.drape_steps, opts.max_settle_steps),
+            (12, 150, 256)
+        );
+        assert_eq!(opts.time_subdivision.unwrap().max_trials, 4096);
+        let mut fine = original.clone();
+        fine["local_refinement"] =
+            json!({"source":"left","pc2_sha256":"data","before_sewing":true});
+        fine["settled"] = json!(true);
+        fine["gating"] = json!([]);
+        fine["self_contact"]["audit"] = json!("passed");
+        let n = &mut fine["numerical"];
+        n["settled"] = json!(true);
+        n["gravity_simulated"] = json!(true);
+        n["drape"] = json!({"steps":150,"thickness":0.001});
+        n["settling"] = json!({"steps":0,"gravity_steps":150,"max_steps":256});
+        let map = json!({"frames":{"sew":12,"drape":150}});
+        let accepts = |report: &Value| {
+            check_sewn_recording(&original, report, &map, "left", "data", opts).is_ok()
+        };
+        assert!(accepts(&fine));
+        for (field, value) in [
+            ("/local_refinement/source", json!("right")),
+            ("/local_refinement/pc2_sha256", json!("old")),
+            ("/local_refinement/before_sewing", json!(false)),
+            ("/gating", json!(["unsettled"])),
+            ("/self_contact/audit", json!("unchecked")),
+            ("/numerical/drape/thickness", json!(0.00099)),
+            ("/numerical/time_step_s", json!(0.02)),
+            ("/numerical/settling/steps", json!(151)),
+            ("/numerical/time_subdivision/policy/max_halvings", json!(7)),
+            ("/numerical/settled", json!(false)),
+        ] {
+            let mut changed = fine.clone();
+            *changed.pointer_mut(field).unwrap() = value;
+            assert!(!accepts(&changed), "{field}");
+        }
+    }
 
     #[test]
     fn local_strain_identifies_a_reversed_boundary_in_flat_units() {

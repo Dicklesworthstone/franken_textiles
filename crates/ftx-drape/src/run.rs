@@ -1029,11 +1029,7 @@ impl RefinedPlacement<'_> {
     ///
     /// # Errors
     /// As for [`drape`]. No coarse velocities or fold history are interpolated.
-    pub fn sew(
-        self,
-        fit_spec: &Value,
-        progress: impl FnMut(&str),
-    ) -> Result<DrapeRun, Refusal> {
+    pub fn sew(self, fit_spec: &Value, progress: impl FnMut(&str)) -> Result<DrapeRun, Refusal> {
         if matches!(self.opts.newton_strategy, NewtonStrategy::Nedo { .. }) {
             return Err(Refusal::new(
                 RefusalCode::InvalidDocument,
@@ -1049,7 +1045,9 @@ impl RefinedPlacement<'_> {
             simulated = casings_at_cut_length(self.pattern, &elastics);
             &simulated
         };
-        let display = self.opts.self_contact
+        let display = self
+            .opts
+            .self_contact
             .map(|_| crate::animation::ReplayContact::new(self.body.display.0, self.body.display.1))
             .transpose()?;
         let mut run = drape_from_start(
@@ -1086,7 +1084,9 @@ impl RefinedPlacement<'_> {
         if frames["fold"] != FOLD_FRAMES
             || frames["zip"] != ZIP_FRAMES
             || frames["sew"] != self.opts.sew_steps
-            || !(self.opts.drape_steps as u64..=(self.opts.drape_steps + self.opts.max_settle_steps) as u64).contains(&gravity)
+            || !(self.opts.drape_steps as u64
+                ..=(self.opts.drape_steps + self.opts.max_settle_steps) as u64)
+                .contains(&gravity)
             || self.opts.self_contact.is_none()
             || !matches_placement(cache, &self.fine.start.relaxed)?
         {
@@ -1111,9 +1111,11 @@ fn matches_placement(
     placement: &[Vec3],
 ) -> Result<bool, Refusal> {
     let recorded = cache.frame(FOLD_FRAMES + ZIP_FRAMES - 1)?;
-    Ok(recorded.len() == placement.len() && recorded.iter().zip(placement).all(|(a, b)| {
-        [a.x, a.y, a.z] == [b.x, b.y, b.z].map(|x| f64::from(x as f32))
-    }))
+    Ok(recorded.len() == placement.len()
+        && recorded
+            .iter()
+            .zip(placement)
+            .all(|(a, b)| [a.x, a.y, a.z] == [b.x, b.y, b.z].map(|x| f64::from(x as f32))))
 }
 
 fn restart_scene(
