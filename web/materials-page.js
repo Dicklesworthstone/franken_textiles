@@ -5238,6 +5238,7 @@ function thermalHistoryResult(parent, r, refinements) {
     const scroll = document.createElement("div"); scroll.className = "thermal-samples"; parent.append(scroll);
     const samples = table(scroll, "Retained heating / cooling samples", ["Time (s)", "Selected cell temperature (°C)",
       "Inside boundary heat (W)", "Outside boundary heat (W)", "Stored energy change (J)"]);
+    samples.className = "history-samples";
     const body = document.createElement("tbody"); samples.append(body);
     const navigation = document.createElement("div"), position = document.createElement("p");
     const buttons = ["First samples", "Previous samples", "Next samples", "Final samples"].map(title => {
@@ -5267,8 +5268,9 @@ function thermalHistoryResult(parent, r, refinements) {
       for (let i = start; i < end; i++) {
         const sample = trace[i];
         const time = mean && i ? `${metric(sample.interval_start_seconds)}–${metric(sample.time_seconds)}` : metric(sample.time_seconds);
-        cells(body, [time, metric(sample.temperature_c?.[selected]), metric(sample["inside_" + quantity]),
+        const row = cells(body, [time, metric(sample.temperature_c?.[selected]), metric(sample["inside_" + quantity]),
           metric(sample["outside_" + quantity]), metric(sample.stored_energy_change_j)]);
+        for (let j = 0; j < heads.length; j++) row.children[j].title = heads[j].textContent;
       }
       position.textContent = `Samples ${start + 1}–${end} of ${trace.length}. Every retained sample remains in the exact report download.`;
       buttons[0].disabled = buttons[1].disabled = page === 0;

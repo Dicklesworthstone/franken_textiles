@@ -1490,6 +1490,12 @@ const server = http.createServer((req, res) => {
       assert.deepEqual(plan.targets.map(t=>t.prediction),readings);
       assert.equal(plan.plan.unit,power?'W':'W/m²');
       await page.selectOption('#historyBoundary',field);
+      const samples=page.locator('#thermalHistoryResult .history-samples');
+      assert.ok(await samples.evaluate(t=>t.parentElement.scrollWidth<=t.parentElement.clientWidth));
+      const column=face==='inside'?2:3;
+      const reading=samples.locator('tbody tr').last().locator('td').nth(column);
+      assert.equal(await reading.getAttribute('title'),await samples.locator('th').nth(column).textContent());
+      assert.equal(Number(await reading.textContent()),readings[1]);
       if(mean){
         assert.deepEqual(plan.targets.map(t=>t.interval_start_seconds),[0,7.5]);
         assert.match(await page.textContent('#thermalHistoryResult'),/7\.5–9\.5/);
