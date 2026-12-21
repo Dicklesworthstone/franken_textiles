@@ -1288,6 +1288,37 @@ and inclusive guards. Reported bounds remain unsupported, and the sampled maximu
 continuous-time bound. Omitted garment parts are outside this mass scope; complete
 `assembly_mass_kg` inventory remains a separate consumer.
 
+### Compare mechanical energy during water exchange
+
+Use these nominal objectives or inclusive limits with the same coupled history. Each reading is a
+cumulative total over the motion. The comparison uses the final admitted value once, since summing
+the cumulative samples would count earlier exchanges repeatedly.
+
+| Metric | Required liquid mechanics | Meaning |
+|---|---|---|
+| `textile_water_mixing_dissipation_j` | Versions 2–6 | Kinetic energy lost when prescribed incoming streams mix with the moving cloth, in J. |
+| `textile_water_outgoing_separation_work_j` | Version 6 | Mechanical work needed to separate evaporated vapor or drained liquid from the recoiling cloth, in J. |
+
+For example, a study can minimize mixing loss while allowing at most 0.002 J of separation work.
+The following limit is illustrative. Supply a version 6 qualification for every named case that
+inherits this policy.
+
+```json
+{
+  "basis": "nominal",
+  "objectives": [
+    {"metric": "textile_water_mixing_dissipation_j", "direction": "minimize"}
+  ],
+  "constraints": [
+    {"metric": "textile_water_outgoing_separation_work_j", "maximum": 0.002}
+  ]
+}
+```
+
+A qualified zero is comparable. A model that omits the term leaves it unavailable and excludes the
+alternative from a decision requiring it. Neither energy enters the thermal balance. These two
+readings alone cannot establish a change in textile temperature or wearer comfort.
+
 ### Vapor potential on the current sewn geometry
 
 With `scenario.vapor_surface` declared, comparisons can use the actual initial drape's independent

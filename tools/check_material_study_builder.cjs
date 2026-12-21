@@ -4004,21 +4004,22 @@ test('named textile-water decisions require same-case water only for inherited w
     'An original comparison delegates physical, phase and source admission to the native consumer');
 });
 
-const textileMassMetrics=['textile_water_final_inertial_mass_kg','textile_water_max_sample_inertial_mass_kg'];
+const textileMechanicalMetrics=['textile_water_final_inertial_mass_kg','textile_water_max_sample_inertial_mass_kg',
+  'textile_water_mixing_dissipation_j','textile_water_outgoing_separation_work_j'];
 const textileMassContext=()=>({...textileWaterContext(),textileWaterMechanics:true});
 
-test('wet inertial-mass criteria require an explicit direct or paired mechanical policy', async () => {
+test('wet-cloth mass and energy criteria require an explicit direct or paired mechanical policy', async () => {
   const {hasTextileWaterMechanicsPolicy:mechanical,buildMaterialStudyRequest:build}=await modulePromise;
   for(const surface of [undefined,null,{}, {surface_water:{}}, {mechanical_coupling:{}},
     {surface_water_alternatives:[{}]}, {surface_water:{},mechanical_coupling:null}])assert.equal(mechanical(surface),false);
   for(const surface of [{surface_water:{},mechanical_coupling:{}},{coupled_water_alternatives:[{}]}])assert.equal(mechanical(surface),true);
-  for(const metric of textileMassMetrics)for(const decision of [
+  for(const metric of textileMechanicalMetrics)for(const decision of [
     {objectives:[{metric,direction:'minimize'}]}, {constraints:[{metric,minimum:0,maximum:1}]}]) {
     const input={...state(),...decision};
     assert.ok(build(input,textileMassContext()));
     for(const context of [textileWaterContext(),{...textileMassContext(),textileWaterMechanics:false},
       Object.assign(Object.create({textileWaterMechanics:true}),textileWaterContext())]) {
-      assert.throws(()=>build(input,context),/Wet inertial-mass criteria/);
+      assert.throws(()=>build(input,context),/Wet-cloth mass and energy criteria/);
     }
     for(const key of ['motion','transientSurface','textileWater']) {
       assert.throws(()=>build(input,{...textileMassContext(),[key]:false}),/transient_surface|Textile-water criteria/);
@@ -4029,10 +4030,10 @@ test('wet inertial-mass criteria require an explicit direct or paired mechanical
   }
 });
 
-test('wet inertial-mass goals and inclusive guards stay nominal across named adaptive decisions', async () => {
+test('wet-cloth mass and energy goals and inclusive guards stay nominal across named adaptive decisions', async () => {
   const {buildMaterialStudyRequest:build}=await modulePromise;
-  const objectives=textileMassMetrics.map(metric=>({metric,direction:'minimize'}));
-  const constraints=textileMassMetrics.map(metric=>({metric,minimum:0,maximum:0.5}));
+  const objectives=textileMechanicalMetrics.map(metric=>({metric,direction:'minimize'}));
+  const constraints=textileMechanicalMetrics.map(metric=>({metric,minimum:0,maximum:0.5}));
   const input={...state(),objectives,constraints,requiredConsumers:['transient_surface']},before=JSON.stringify(input);
   const single=JSON.parse(build(input,textileMassContext()));
   assert.deepEqual(single.comparison.objectives,objectives);assert.deepEqual(single.comparison.constraints,constraints);
@@ -4047,7 +4048,7 @@ test('wet inertial-mass goals and inclusive guards stay nominal across named ada
     assert.deepEqual(result.comparison.constraints,constraints);
   }
   assert.equal(JSON.stringify(cases),original);
-  for(const metric of textileMassMetrics) {
+  for(const metric of textileMechanicalMetrics) {
     assert.throws(()=>build({...state(),basis:'reported_bounds',objectives:[{metric,direction:'minimize'}]},textileMassContext()),/reported-bound comparison/);
     assert.throws(()=>build({...state(),constraints:[{metric,maximum:1,basis:'reported_bounds'}]},textileMassContext()),/reported-bound comparison/);
     const mixed={...state(),assemblyMass:mass(),basis:'reported_bounds',objectives:[{metric:'assembly_mass_kg',direction:'minimize'}],
@@ -4056,20 +4057,20 @@ test('wet inertial-mass goals and inclusive guards stay nominal across named ada
   }
 });
 
-test('wet mass cannot borrow mechanical qualification from another named case', async () => {
+test('wet-cloth mass and energy cannot borrow mechanical qualification from another named case', async () => {
   const {buildMaterialStudyRequest:build}=await modulePromise;
   const coupled={key:'cold',surface:false,motion:true,transientSurface:true,textileWater:true,textileWaterMechanics:true};
-  for(const metric of textileMassMetrics)for(const decision of [
+  for(const metric of textileMechanicalMetrics)for(const decision of [
     {objectives:[{metric,direction:'minimize'}]}, {constraints:[{metric,maximum:1}]}]) {
     const input={...state(),...decision,design:namedDesign()},uncoupled={...coupled,key:'warm',textileWaterMechanics:false};
     assert.throws(()=>build(input,namedContext([coupled,uncoupled])),/warm inherits.*mechanical coupling/);
     const explicit=namedContext([coupled,{...uncoupled,comparison:casePolicy()}]),before=JSON.stringify(explicit);
     assert.ok(build(input,explicit));assert.equal(JSON.stringify(explicit),before);
   }
-  const input={...state(),objectives:[{metric:textileMassMetrics[0],direction:'minimize'}]};
+  const input={...state(),objectives:[{metric:textileMechanicalMetrics[0],direction:'minimize'}]};
   const split=namedContext([{...coupled,textileWaterMechanics:false},
     {key:'unrelated mechanics',surface:false,textileWaterMechanics:true,comparison:casePolicy()}]);
-  assert.throws(()=>build(input,split),/Wet inertial-mass criteria/);
+  assert.throws(()=>build(input,split),/Wet-cloth mass and energy criteria/);
   const context=namedContext([coupled]),missing={...context};delete missing.textileWaterMechanics;
   assert.throws(()=>build(state(),missing),/textileWaterMechanics availability.*actual cases/);
 });

@@ -33,13 +33,14 @@ export function hasTextileWaterPolicy(surface) {
     surface?.coupled_water_alternatives != null;
 }
 
-// Mechanical mass requires the source-qualified coupling, not just a thermal water film.
+// Both mass and exchange energy need a coupled history. Rust checks the selected model.
 export function hasTextileWaterMechanicsPolicy(surface) {
   return (surface?.surface_water != null && surface?.mechanical_coupling != null) ||
     surface?.coupled_water_alternatives != null;
 }
-const TEXTILE_INERTIAL_MASS_METRICS = new Set([
+const TEXTILE_MECHANICAL_METRICS = new Set([
   "textile_water_final_inertial_mass_kg", "textile_water_max_sample_inertial_mass_kg",
+  "textile_water_mixing_dissipation_j", "textile_water_outgoing_separation_work_j",
 ]);
 
 const METRIC_CONSUMERS = {
@@ -84,6 +85,7 @@ const METRIC_CONSUMERS = {
   textile_water_isothermal_heat_removed_j: "transient_surface",
   textile_water_ambient_vapor_inflow_mass_kg: "transient_surface", textile_water_ambient_vapor_outflow_mass_kg: "transient_surface",
   textile_water_final_inertial_mass_kg: "transient_surface", textile_water_max_sample_inertial_mass_kg: "transient_surface",
+  textile_water_mixing_dissipation_j: "transient_surface", textile_water_outgoing_separation_work_j: "transient_surface",
   transient_surface_inside_energy_j: "transient_surface", transient_surface_net_boundary_energy_j: "transient_surface",
   transient_surface_min_sample_temperature_c: "transient_surface", transient_surface_max_sample_temperature_c: "transient_surface",
   transient_surface_final_min_temperature_c: "transient_surface", transient_surface_final_max_temperature_c: "transient_surface",
@@ -2232,7 +2234,7 @@ function matrixContext(value) {
  * Optional consumer flags default to false; motionVaporHistory, motionWetFilm, transientSurface and transientCoverage
  * describe actual requested motion subpolicies, independently of the steady surface/coverage consumers.
  * textileWater describes the actual nested surface-water policy; its metrics share the transient_surface consumer.
- * textileWaterMechanics additionally describes direct or paired mechanical qualification for wet mass criteria.
+ * textileWaterMechanics identifies direct or paired mechanical qualification for mass and exchange energy.
  * Its optional matrix retains ordered case
  * keys, consumer availability, original parsed comparison
  * policies and the callback allowance. Only guidance selection and capacity are read here; the
@@ -2393,8 +2395,8 @@ export function buildMaterialStudyRequest(state, scenario) {
     if (key.startsWith("textile_water_") && !textileWater) {
       throw Error("Textile-water criteria require motion and an original transient-surface water policy in the same case.");
     }
-    if (TEXTILE_INERTIAL_MASS_METRICS.has(key) && !textileWaterMechanics) {
-      throw Error("Wet inertial-mass criteria require motion, textile water and its direct or paired mechanical coupling in the same case.");
+    if (TEXTILE_MECHANICAL_METRICS.has(key) && !textileWaterMechanics) {
+      throw Error("Wet-cloth mass and energy criteria require motion, textile water and direct or paired mechanical coupling in the same case.");
     }
     if (key === "assembly_mass_kg" && !mass.inventory_complete) {
       throw Error("Assembly-mass comparison requires an explicit complete inventory declaration.");
@@ -2458,7 +2460,7 @@ export function buildMaterialStudyRequest(state, scenario) {
   if (matrix) {
     const needed = new Set([...required, ...[...state.objectives, ...constraints].map(item => METRIC_CONSUMERS[item.metric])]);
     const needsTextileWater = [...state.objectives, ...constraints].some(item => item.metric.startsWith("textile_water_"));
-    const needsTextileWaterMechanics = [...state.objectives, ...constraints].some(item => TEXTILE_INERTIAL_MASS_METRICS.has(item.metric));
+    const needsTextileWaterMechanics = [...state.objectives, ...constraints].some(item => TEXTILE_MECHANICAL_METRICS.has(item.metric));
     for (const item of matrix.cases) {
       if (item.comparison != null) continue;
       const missing = Object.entries(scenarioConsumers(item)).find(([consumer, available]) => needed.has(consumer) && !available);

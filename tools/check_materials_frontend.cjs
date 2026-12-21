@@ -9977,9 +9977,11 @@ const guidedTextileWaterPolicyOriginal=' {"schema":"ftx-textile-surface-water/4"
 const guidedTextileWaterMotionOriginal=guidedMotionOriginal.replace('"transient_surface":null',
   '"transient_surface":{"schema":"ftx-motion-surface-heat/1","initial_temperature_c":-0.0,"cells_per_layer":2,'+
   '"max_cell_steps":18446744073709551615,"surface_water":'+guidedTextileWaterPolicyOriginal+'}');
-const guidedTextileMassReadings=[
-  ['guidedTextileFinalMass','textile_water_final_inertial_mass_kg'],
-  ['guidedTextilePeakMass','textile_water_max_sample_inertial_mass_kg']];
+const guidedTextileMechanicalReadings=[
+  ['guidedTextileFinalMass','textile_water_final_inertial_mass_kg','kg'],
+  ['guidedTextilePeakMass','textile_water_max_sample_inertial_mass_kg','kg'],
+  ['guidedTextileMixingLoss','textile_water_mixing_dissipation_j','J'],
+  ['guidedTextileSeparationWork','textile_water_outgoing_separation_work_j','J']];
 const guidedTextileMechanicsOriginal=' {"schema":"ftx-coupled-liquid-mechanics/6","source":{"reference":"test:wet mass café 🧵"},'+
   '"qualification":"Synthetic source transport; no physical garment claim","value":-0.0}\r\n';
 function guidedTextileMassMotion(paired=false) {
@@ -12248,7 +12250,7 @@ test('guided paired textile-water qualifications remain source-exact across save
   await p.e.scenario.onclick();assert.equal(p.current().messages.at(-1).scenarioRequest,named.scenarioRequest);
 });
 
-test('guided wet-mass goals preserve coupled source bytes, sampled scope and saved case decisions',async()=>{
+test('guided wet-cloth mass and energy goals preserve coupled source bytes, sampled scope and saved case decisions',async()=>{
   for(const paired of [false,true])for(const authored of [false,true]) {
     const {p}=await guidedScenarioSetup(),motion=guidedTextileMassMotion(paired);
     if(authored) {
@@ -12261,7 +12263,7 @@ test('guided wet-mass goals preserve coupled source bytes, sampled scope and sav
     } else guidedTextileWaterSource(p,motion);
     p.e.guidedDrapeMassGoal.checked=false;p.e.guidedRequireTransientSurface.checked=true;
     const objectives=[],constraints=[];
-    for(const [prefix,metric] of guidedTextileMassReadings) {
+    for(const [prefix,metric] of guidedTextileMechanicalReadings) {
       assert.equal(p.e[prefix+'Goal'].checked,false);assert.equal(p.e[prefix+'Direction'].value,'');
       p.e[prefix+'Goal'].checked=true;p.e[prefix+'Direction'].value='minimize';
       p.e[prefix+'MinimumLimit'].value='0';p.e[prefix+'Limit'].value='0.5';
@@ -12275,24 +12277,28 @@ test('guided wet-mass goals preserve coupled source bytes, sampled scope and sav
     const policy=JSON.parse(sent.studyRequest).comparison;
     assert.deepEqual(policy.objectives,objectives);assert.deepEqual(policy.constraints,constraints);
     const report=scenarioReport();report.comparison={policy,motion_required:true,frontier:['A'],incomparable:[],alternatives:[
-      {key:'A',eligible:true,dominated_by:[],exclusions:[],readings:Object.fromEntries(guidedTextileMassReadings.map(([,metric],i)=>
-        [metric,{value:i?0.4:0.3,unit:'kg',consumer:'transient_surface'}]))},
+      {key:'A',eligible:true,dominated_by:[],exclusions:[],readings:Object.fromEntries(guidedTextileMechanicalReadings.map(([,metric,unit],i)=>
+        [metric,{value:[0.3,0.4,0,1e-9][i],unit,consumer:'transient_surface'}]))},
       {key:'B',eligible:false,dominated_by:[],exclusions:[{message:'Mechanical water coupling is unavailable'}],readings:{}}]};
     p.emit(report);const output=section(p,'Fresh drape and heat alternatives');
     assert.match(visibleText(output),/Final wet-cloth inertial mass/);assert.match(visibleText(output),/Maximum sampled wet-cloth inertial mass/);
     assert.match(visibleText(output),/modeled substrate, attached masses and retained liquid/);
+    assert.match(visibleText(output),/Incoming mixing loss/);assert.match(visibleText(output),/Outgoing separation work/);
+    assert.match(visibleText(output),/0 J/);assert.match(visibleText(output),/1e-9 J/);
+    assert.match(visibleText(output),/heat balance excludes both/);
     assert.match(visibleText(output),/not a continuous-time bound/);assert.match(visibleText(output),/Mechanical water coupling is unavailable/);
     guidedNamedCases(p);p.e.guidedScenarioPolicySource.value='snapshot';await saveGuidedCase(p,'wet load');
     assert.equal(p.e.guidedScenarioCases.children.length,1,p.e.error.textContent);
     p.e.guidedTextilePeakMassLimit.value='0.9';p.e.guidedTextilePeakMassLimit.handlers.input();
+    p.e.guidedTextileMixingLossLimit.value='0.7';p.e.guidedTextileMixingLossLimit.handlers.input();
     await p.e.scenario.onclick();const named=JSON.parse(p.current().messages.at(-1).scenarioRequest);
     assert.deepEqual(named.cases[0].comparison.objectives,objectives);assert.deepEqual(named.cases[0].comparison.constraints,constraints);
     p.emit(scenarioReport());
   }
 });
 
-test('guided wet-mass criteria refuse uncoupled water and reported bounds while ordinary water remains usable',async()=>{
-  for(const [prefix] of guidedTextileMassReadings) {
+test('guided wet-cloth mass and energy criteria refuse uncoupled water and reported bounds while ordinary water remains usable',async()=>{
+  for(const [prefix] of guidedTextileMechanicalReadings) {
     const {p}=await guidedScenarioSetup();guidedTextileWaterSource(p);
     p.e[prefix+'Goal'].checked=true;p.e[prefix+'Direction'].value='minimize';let before=p.current().messages.length;
     await p.e.scenario.onclick();assert.equal(p.current().messages.length,before);assert.match(p.e.error.textContent,/mechanical coupling/);
@@ -12312,8 +12318,8 @@ test('guided wet-mass criteria refuse uncoupled water and reported bounds while 
   }
 });
 
-test('editing wet-mass criteria cancels obsolete source reads and late worker results',async()=>{
-  for(const [prefix] of guidedTextileMassReadings) {
+test('editing wet-cloth mass and energy criteria cancels obsolete source reads and late worker results',async()=>{
+  for(const [prefix] of guidedTextileMechanicalReadings) {
     const {p}=await guidedScenarioSetup(),motion=guidedTextileMassMotion();guidedTextileWaterSource(p,motion);
     p.e[prefix+'Goal'].checked=true;p.e[prefix+'Direction'].value='minimize';
     const delay=deferred();let reading=false;

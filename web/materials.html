@@ -2975,6 +2975,26 @@ and every retained motion endpoint; it is not a continuous-time bound or a compl
 <label>Upper limit for maximum sampled mass (kg) <input id="guidedTextilePeakMassLimit" type="number" min="0" step="any" placeholder="No maximum"></label>
 </div>
 </details>
+<details><summary>Mechanical energy as water enters and leaves the cloth</summary>
+<p class="note">Compare totals over the whole motion in joules. Incoming mixing loss measures kinetic energy
+lost when supplied liquid or condensed vapor joins the cloth. It requires prescribed incoming velocities
+(liquid mechanics versions 2–6). Outgoing separation work measures the energy needed to separate evaporated
+or drained water from the recoiling cloth (version 6). The heat balance excludes both terms.</p>
+<label><input id="guidedTextileMixingLossGoal" type="checkbox"> Compare incoming mixing loss (J)</label>
+<div class="study-fields">
+<label>Mixing loss direction <select id="guidedTextileMixingLossDirection"><option value="">Choose a direction</option>
+<option value="minimize">Minimize mixing loss</option><option value="maximize">Maximize mixing loss</option></select></label>
+<label>Minimum mixing loss (J) <input id="guidedTextileMixingLossMinimumLimit" type="number" min="0" step="any" placeholder="No minimum"></label>
+<label>Maximum mixing loss (J) <input id="guidedTextileMixingLossLimit" type="number" min="0" step="any" placeholder="No maximum"></label>
+</div>
+<label><input id="guidedTextileSeparationWorkGoal" type="checkbox"> Compare outgoing separation work (J)</label>
+<div class="study-fields">
+<label>Separation work direction <select id="guidedTextileSeparationWorkDirection"><option value="">Choose a direction</option>
+<option value="minimize">Minimize separation work</option><option value="maximize">Maximize separation work</option></select></label>
+<label>Minimum separation work (J) <input id="guidedTextileSeparationWorkMinimumLimit" type="number" min="0" step="any" placeholder="No minimum"></label>
+<label>Maximum separation work (J) <input id="guidedTextileSeparationWorkLimit" type="number" min="0" step="any" placeholder="No maximum"></label>
+</div>
+</details>
 <details><summary>Finite shared vapor reservoir: pressure, remaining vapor and temperature control</summary>
 <p class="note">These five criteria require the selected <code>ftx-textile-surface-water/5</code> policy and its independently
 qualified finite vapor reservoir in this same case. Older water policies leave these readings unavailable. Pressure extrema

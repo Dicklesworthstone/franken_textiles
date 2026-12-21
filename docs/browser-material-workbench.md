@@ -939,6 +939,8 @@ endpoint changes; every supplied phase schedule must still match the saved motio
 | Condensation latent-energy release | J | `textile_water_condensation_latent_energy_j` |
 | Final wet-cloth inertial mass | kg | `textile_water_final_inertial_mass_kg` |
 | Maximum sampled wet-cloth inertial mass | kg | `textile_water_max_sample_inertial_mass_kg` |
+| Incoming mixing loss | J | `textile_water_mixing_dissipation_j` |
+| Outgoing separation work | J | `textile_water_outgoing_separation_work_j` |
 
 The two wet-mass controls additionally require direct or paired mechanical water qualification
 in the same named case. They use actual solver mass: modeled substrate, attached inventory and
@@ -948,11 +950,17 @@ minimize/maximize directions and nominal inclusive limits. Uncoupled water keeps
 water/heat criteria; it cannot supply these mechanical readings.
 
 Choose each objective's direction explicitly and optional nonnegative inclusive lower/upper limits.
-Limits stay active without their objective. All nine criteria use **nominal values only**; choose
+Limits stay active without their objective. All eleven criteria use **nominal values only**. Choose
 an explicit nominal limit basis when other objectives use reported bounds. Each selected quantity
 requires the complete admitted water history through the existing `transient_surface` consumer.
 The ordinary **Require a complete independent-sheet heat history** control remains usable without
 selecting a water quantity. No separate `textile_water` consumer or uncertainty range is invented.
+
+Open **Mechanical energy as water enters and leaves the cloth** to compare the cumulative energy
+terms. Mixing loss needs prescribed incoming velocities in mechanical versions 2–6. Separation
+work needs the version 6 recoil model. Load the corresponding direct or paired qualification
+in each participating case. Unsupported terms appear as **Unknown**. The heat balance excludes
+both quantities. See the [example comparison policy](material-scenario-studies.md#compare-mechanical-energy-during-water-exchange).
 
 Native qualification checks each material, instance, source, phase and operating domain. Supply,
 condensation and drainage quantities are unavailable when their supporting policy is absent; an

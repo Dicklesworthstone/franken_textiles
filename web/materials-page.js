@@ -202,6 +202,8 @@ const guidedTransportMetrics = [
   ["guidedTextileAmbientOutflow", "textile_water_ambient_vapor_outflow_mass_kg"],
   ["guidedTextileFinalMass", "textile_water_final_inertial_mass_kg"],
   ["guidedTextilePeakMass", "textile_water_max_sample_inertial_mass_kg"],
+  ["guidedTextileMixingLoss", "textile_water_mixing_dissipation_j"],
+  ["guidedTextileSeparationWork", "textile_water_outgoing_separation_work_j"],
   ["guidedTransientSurfaceInsideEnergy", "transient_surface_inside_energy_j"],
   ["guidedTransientSurfaceNetEnergy", "transient_surface_net_boundary_energy_j"],
   ["guidedTransientSurfaceSampleMin", "transient_surface_min_sample_temperature_c"],
@@ -1736,7 +1738,9 @@ function objectiveComparison(parent, r) {
     textile_water_ambient_vapor_inflow_mass_kg: "Incoming ambient vapor",
     textile_water_ambient_vapor_outflow_mass_kg: "Outgoing reservoir vapor",
     textile_water_final_inertial_mass_kg: "Final wet-cloth inertial mass",
-    textile_water_max_sample_inertial_mass_kg: "Maximum sampled wet-cloth inertial mass"
+    textile_water_max_sample_inertial_mass_kg: "Maximum sampled wet-cloth inertial mass",
+    textile_water_mixing_dissipation_j: "Incoming mixing loss",
+    textile_water_outgoing_separation_work_j: "Outgoing separation work"
   };
   const strainLabels = {};
   for (const [prefix, scope] of [["", "Initial"], ["motion_", "Motion"]]) {
@@ -1799,6 +1803,12 @@ function objectiveComparison(parent, r) {
       "The sampled maximum includes the initial state and every retained motion endpoint; it is not a continuous-time bound. " +
       "Omitted garment parts are not counted, so this does not replace a complete assembly inventory.";
     parent.append(wetMass);
+  }
+  if (metrics.some(o => ["textile_water_mixing_dissipation_j", "textile_water_outgoing_separation_work_j"].includes(o.metric))) {
+    const work = document.createElement("p");
+    work.textContent = "Mixing loss and separation work are cumulative mechanical energies over the motion. " +
+      "The heat balance excludes both. A model that omits a term leaves that reading unknown.";
+    parent.append(work);
   }
   if (metrics.some(o => Object.hasOwn(threadLabels, o.metric)) ||
       r.policy.required_consumers?.some(name => ["sewing_consumables", "sewing_purchasing", "cut_and_sew_purchasing"].includes(name))) {

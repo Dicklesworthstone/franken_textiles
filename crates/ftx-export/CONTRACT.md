@@ -1072,6 +1072,12 @@ Mechanical versions `/5` and `/6` admit exact per-interval supply/condensation v
 Schema/model/result identities are exclusive, as are old and new velocity fields, including
 explicit nulls. Recoil's `outgoing_separation_work_j` must be finite, nonnegative, initially zero
 and cumulative, with no increase without outgoing mass. Older versions reject that field.
+
+After full mechanical admission, nominal objectives and inclusive guards can read the final
+exchange totals in joules. `textile_water_mixing_dissipation_j` requires prescribed incoming
+velocities in versions 2–6. `textile_water_outgoing_separation_work_j` requires version 6.
+An unavailable term has no reading. An admitted zero remains zero. Both terms stay outside
+the thermal balance and neither supplies uncertainty bounds.
 The exact policy remains part of motion-dependent comparison protocols; mechanical boundary
 work stays separate from the conservative sensible/latent thermal ledger and its objectives.
 
