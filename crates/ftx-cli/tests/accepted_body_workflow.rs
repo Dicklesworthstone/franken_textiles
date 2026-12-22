@@ -321,7 +321,7 @@ fn leg_postures_reach_native_portable_and_continuing_cloth_without_refitting() {
     let settings = ftx_wasm::fold::FoldSettings {
         legs: Legs::Seated,
         leg_fraction: 0.001,
-        max_settle_steps: 2,
+        max_settle_steps: Some(2),
         time_subdivision: Some(ftx_drape::stepping::SubdivisionOptions {
             max_halvings: 3,
             max_trials: 200,
@@ -750,6 +750,9 @@ fn nappy_occupancy_preserves_bare_evidence_and_drives_native_portable_and_motion
             "fold-measurements.json",
             "--model",
             "nappy.ftxbody",
+            // The short portable entry keeps the fixed schedule.
+            "--max-settle-steps",
+            "0",
             "--out",
             "nappy-fold",
             "--json",

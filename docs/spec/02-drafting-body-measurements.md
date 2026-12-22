@@ -1268,7 +1268,9 @@ Bodice for neck scale k and back-armhole scoop σs (`bodice(k, scoop)`); `neck_w
 Back (id `back`, name `BACK`, material shell, cut `{qty 1, on_fold "cb"}`, role `bodice_back`, grain [[20, 0], [20,
 150]]):
 - vertices: `cb_hem (0, hem)`, `side_hem (wb − 5, hem)`, `ua (wb, y_ua)`, `tip = (neck_w + bsl·cos βb, y_snp − bsl·sin
-  βb)` (βb = back slope), `snp (neck_w, y_snp)`, `cbn (0, y_cbn)`.
+  βb)` (βb = back slope), `snp (neck_w, y_snp)`, `cbn (0, y_cbn)`. FrankenTextiles divergence (`ftx-kor7`): the 5 mm
+  here, in the front's `side_hem` and in its hem's `x0` is `min(5, (y_ua − hem)·5/72)`, because on a side seam shorter
+  than 72 mm (a baby's is 42) the fixed taper kinks the hem and armhole past the draft's own 8° truing check.
 - edges: `hem` cb_hem→side_hem (line); `side` side_hem→ua (line); `armhole` ua→tip cubic; `shoulder` tip→snp (line);
   `neck` snp→cbn cubic; `cb` cbn→cb_hem (line, the fold).
 - armhole cubic: `sh = unit(snp − tip)`; `arr = (sh.y, −sh.x)` flipped to have y ≥ 0; `depth = tip.y − y_ua`;

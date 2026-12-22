@@ -175,6 +175,7 @@ pub fn fold_up(
         FoldSettings {
             self_contact_mm,
             two_start,
+            max_settle_steps: Some(0),
             ..FoldSettings::default()
         },
         None,
@@ -297,8 +298,11 @@ pub struct FoldSettings {
     /// Optional source-local left/right thumb-root rotation vectors in radians.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb_pose: Option<ThumbPose>,
-    /// Maximum extra gravity steps, stopping early only at the shared quiet-window criterion.
-    pub max_settle_steps: usize,
+    /// Maximum extra gravity steps, stopping early only at the shared quiet-window criterion. Omitted: as
+    /// needed on the ordinary schedule, as `ftx drape` does ([`DrapeOptions::settle_as_needed`]); none with
+    /// an explicit gravity length or a two-start comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_settle_steps: Option<usize>,
     /// Report-only elastic casing hold window over the last N accepted gravity steps (0 disables).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub elastic_hold_steps: usize,
@@ -379,7 +383,7 @@ impl Default for FoldSettings {
             foot_collider: FootCollider::Convex,
             hand_pose: HandPose::Open,
             thumb_pose: None,
-            max_settle_steps: 0,
+            max_settle_steps: None,
             elastic_hold_steps: 0,
             step_s: None,
             sew_steps: None,
@@ -425,6 +429,7 @@ pub fn fold_up_with_body_fit(
             self_contact_mm: options.self_contact_mm,
             two_start: options.two_start,
             arm_abduction_deg: source.arm_deg,
+            max_settle_steps: Some(0),
             ..FoldSettings::default()
         },
         Some(source),
@@ -621,7 +626,7 @@ fn fold_on_source(
         sew_steps: sew_steps.unwrap_or(defaults.sew_steps),
         drape_steps: drape_steps.unwrap_or(defaults.drape_steps),
         tol: newton_tol_m_s.unwrap_or(defaults.tol),
-        max_settle_steps,
+        max_settle_steps: max_settle_steps.unwrap_or(0),
         elastic_hold_steps,
         static_equilibrium,
         time_subdivision,
@@ -645,6 +650,10 @@ fn fold_on_source(
     let comparison = two_start.then(TwoStartOptions::default);
     validate_browser_schedule(&opts, comparison.as_ref())?;
     let material = ftx_drape::material::resolve(&pat, &opts).map_err(m)?;
+    if max_settle_steps.is_none() && drape_steps.is_none() && !two_start {
+        opts.max_settle_steps = opts.settle_as_needed(material.keeps_history());
+        validate_browser_schedule(&opts, None)?;
+    }
     // Occupancy and the bare fitter must consume the same current evidence, including in direct
     // portable calls that have not passed through a saved round.
     let data = if measurements.get("records").is_some()
@@ -899,6 +908,19 @@ mod tests {
             ..DrapeOptions::default()
         };
         assert!(validate_browser_schedule(&invalid_opts, None).is_err());
+    }
+
+    #[test]
+    fn configured_fold_keeps_a_named_settling_limit_apart_from_as_needed() {
+        let default = serde_json::to_value(FoldSettings::default()).unwrap();
+        assert!(default.get("max_settle_steps").is_none());
+        for limit in [0, 24] {
+            let mut configured = default.clone();
+            configured["max_settle_steps"] = json!(limit);
+            let parsed: FoldSettings = serde_json::from_value(configured.clone()).unwrap();
+            assert_eq!(parsed.max_settle_steps, Some(limit));
+            assert_eq!(serde_json::to_value(parsed).unwrap(), configured);
+        }
     }
 
     #[test]

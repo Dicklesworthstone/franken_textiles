@@ -694,7 +694,9 @@ onmessage = async (ev) => {
       }
       const settings = { self_contact_mm: msg.selfContactMm ?? 2, two_start: !!msg.twoStart,
         arm_abduction_deg: armDeg, legs: msg.legs ?? "standing",
-        leg_fraction: msg.legFraction ?? 1, max_settle_steps: msg.maxSettleSteps ?? 0,
+        leg_fraction: msg.legFraction ?? 1,
+        // Left out, the engine settles as needed on the ordinary schedule, as ftx drape does.
+        ...(msg.maxSettleSteps !== undefined ? { max_settle_steps: msg.maxSettleSteps } : {}),
         ...(skinning !== "lbs" ? { skinning } : {}),
         ...(handCollider !== "convex" ? { hand_collider: handCollider } : {}),
         ...(footCollider !== "convex" ? { foot_collider: footCollider } : {}),
@@ -705,7 +707,8 @@ onmessage = async (ev) => {
           !Number.isFinite(settings.leg_fraction) || settings.leg_fraction < 0 || settings.leg_fraction > 1) {
         throw new Error("Choose standing, seated or squat legs and a finite leg fraction from 0 to 1.");
       }
-      if (!Number.isSafeInteger(settings.max_settle_steps) || settings.max_settle_steps < 0 || settings.max_settle_steps > 256) {
+      if (settings.max_settle_steps !== undefined &&
+          (!Number.isSafeInteger(settings.max_settle_steps) || settings.max_settle_steps < 0 || settings.max_settle_steps > 256)) {
         throw new Error("Maximum extra settling steps must be a whole number from 0 to 256.");
       }
       if (msg.hipAbductionDeg !== undefined) {
@@ -822,7 +825,7 @@ onmessage = async (ev) => {
           throw Error("Custom schedule needs at least 6 combined sewing and gravity steps.");
         }
         const longestSew = settings.two_start ? Math.max(effSew, 18) : effSew;
-        if (longestSew + effDrape + settings.max_settle_steps > 512) {
+        if (longestSew + effDrape + (settings.max_settle_steps ?? 0) > 512) {
           throw Error("Configured fold exceeds the 512-step browser work budget per sewing path (sew + drape + settle).");
         }
       }

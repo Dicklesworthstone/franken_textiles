@@ -13,7 +13,10 @@ When the solved end is clear and only the straight line to it pierces the body, 
 from its start in 2, 4, 8, then 16 equal parts, each converged and audited the same way and 1 µm past its
 end, so cloth that lands on the skin cannot leave from the far side. The first division that is clear
 throughout replaces the step and `numerical.shortened_steps` reports it; otherwise the original refusal
-stands unchanged. Runs with `time_subdivision` keep their own partition and are not repeated.
+stands unchanged. An interval whose solve stalls (`NotConverged`) is bisected instead, to 64ths at most and
+in at most 32 attempts, with every part converged and audited; `stalled_intervals` counts these, and if a
+part still fails, the original refusal stands. Runs with `time_subdivision` keep their own partition and are
+not repeated.
 
 **FrankenSim-lifted solver, integrator, geometry, adjoint, and microclimate extensions.**
 Five deterministic, `#![forbid(unsafe_code)]`, zero-`libm`, zero-`mul_add` modules adapted from
@@ -1176,7 +1179,10 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   channel (a ring on the fold alone left the seam line near its cut length, 639 of 704 mm on the 92 cm
   trousers). The report's `elastic` field gives the relaxed and worn length (the mean of the rings, and each
   ring), stretch, tension (the rings' sum), grip `2πμT` (KAT 4's law), the garment's weight and `holds`
-  (grip ≥ weight); an elastic that does not hold is an advisory flag. A historical KAT 7 run
+  (grip ≥ weight); an elastic that does not hold is an advisory flag. `holds` is an estimate over both rings,
+  gathers included, and does not predict sliding: with 15 N the bands of synthetic wearers of 1400 and
+  1650 mm slid 29 and 40 mm at an estimated grip three to four times the weight, and with 45 N moved 0.1 and
+  0.4 mm (18 mm mesh). When a band slides on an assumed stiffness an advisory flag says so. A historical KAT 7 run
   (`tests/kat_elastic.rs`) draped the 92 cm trousers (1.08 N) on the tape-fitted toddler with the elastic
   at 0.85, 0.95, 1.0 and 1.2 × the 530 mm waist, at μ 0.3 and 0.5. It ended 22.9 %, 12.9 % and
   9.1 % stretched with a grip of 6.7, 3.8 and 2.7 N at μ 0.3 (11.1, 6.4 and 4.6 N at 0.5)

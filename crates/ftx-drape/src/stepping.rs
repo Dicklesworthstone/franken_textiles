@@ -100,16 +100,18 @@ impl Solver {
         duration_s: f64,
         options: SubdivisionOptions,
     ) -> Result<SubdividedStep, Refusal> {
-        self.step_subdivided_with(duration_s, options, |_, _| Ok(()))
+        self.step_subdivided_with(duration_s, options, false, |_, _| Ok(()))
             .map(|(report, _)| report)
     }
 
     // Collect bounded diagnostics from actual accepted states without retaining full meshes or
-    // exposing intermediate states outside a complete nominal interval.
+    // exposing intermediate states outside a complete nominal interval. `whole_stalled`: the caller
+    // has already tried the whole interval, which counts as the first trial, so begin at its halves.
     pub(crate) fn step_subdivided_with<T>(
         &mut self,
         duration_s: f64,
         options: SubdivisionOptions,
+        whole_stalled: bool,
         mut observe: impl FnMut(&Self, f64) -> Result<T, Refusal>,
     ) -> Result<(SubdividedStep, Vec<T>), Refusal> {
         options.validate(duration_s)?;
@@ -133,11 +135,15 @@ impl Solver {
         }
 
         let ticks = 1_u32 << options.max_halvings;
-        let mut pending = vec![(0_u32, ticks, 0_usize)];
+        let mut pending = if whole_stalled && options.max_halvings > 0 {
+            vec![(ticks / 2, ticks, 1), (0, ticks / 2, 1)]
+        } else {
+            vec![(0_u32, ticks, 0_usize)]
+        };
         let mut state = self.clone();
         let mut result = SubdividedStep {
             duration_s,
-            trials: 0,
+            trials: usize::from(whole_stalled),
             accepted: Vec::new(),
         };
         let mut observations = Vec::new();

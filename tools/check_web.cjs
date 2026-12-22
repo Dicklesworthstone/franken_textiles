@@ -819,7 +819,11 @@ async function directAlterations(browser, origin) {
     assert.equal(await drafted.inputValue("#drapeHipDeg"),"6");
     await restore({...defaults,bodyFitConsent:true},/Unsupported fold setting/);
     assert.equal(await drafted.isChecked("#bodyFitConsent"),false);
+    const {max_settle_steps:fixed,...asNeeded}=defaults;
+    await restore(asNeeded,/Loaded/);
+    assert.equal(await drafted.inputValue("#maxSettleSteps"),"");
     await restore(customSettings,/Loaded/);
+    assert.equal(await drafted.inputValue("#maxSettleSteps"),String(fixed));
     assert.equal(await drafted.inputValue("#drapeDrapeSteps"),"12");
     assert.ok(await drafted.isEnabled("#bodyArmDeg") && await drafted.isDisabled("#timeMaxTrials"));
     assert.equal(await drafted.inputValue("#drapeSkinning"),"lbs");
@@ -2000,14 +2004,18 @@ async function offlineViewer(browser, file) {
       && (await page.textContent("#count")) === `1 / ${frames}`, "Home selects the board frame");
     const board = await canvas.screenshot({ path: path.join(work, "board.png") });
     const data = text => text.split("\nconst D = ")[1].split(";\nconst $ = ")[0];
+    // On macOS a closed drop-down ignores End, so choose its last option through the menu there.
+    const mac = process.platform === "darwin", by = mac ? "menu" : "keyboard";
+    const chooseLast = async list => mac
+      ? list.selectOption({ index: await list.locator("option").count() - 1 }) : list.press("End");
     const record = JSON.parse(data(html)), edges = page.locator("#edgeChoice");
     if (record.panels) {
       const panel = record.panels.at(-1), edge = panel.edges.at(-1);
-      await edges.press("End");
+      await chooseLast(edges);
       check((await edges.locator("option:checked").textContent()) === panel.instance+" / "+edge.id &&
         (await page.textContent("#edgeName")).includes(panel.piece+" / "+edge.source+" · "+edge.from+" → "+edge.to) &&
         await page.isVisible("#flatPanel") && (await page.getAttribute("#boundary","d")).startsWith("M"),
-        "keyboard selection highlights the physical edge and identifies its original drafting endpoints");
+        `${by} selection highlights the physical edge and identifies its original drafting endpoints`);
     }
     await slider.press("End");
     if (record.panels) check(!await page.isVisible("#flatPanel") && !await edges.inputValue(),
@@ -2078,9 +2086,9 @@ async function offlineViewer(browser, file) {
       const prediction = await page.evaluate(() => window.__fold.initialSection);
       await slider.press("Home");
       await choice.focus();
-      await choice.press("End");
+      await chooseLast(choice);
       check(await level.inputValue() === rows[0][0] && /Draped/.test(await page.textContent("#phase")),
-        "keyboard survey navigation returns to the final physical frame at the chosen height");
+        `${by} survey navigation returns to the final physical frame at the chosen height`);
       const plot = page.locator("#heightPlot"), bounds = await plot.boundingBox();
       await plot.click({position:{x:bounds.width/2,y:bounds.height*134/264}});
       check(await level.inputValue() === rows[20][0] && await choice.inputValue() === rows[20][0],
@@ -2443,8 +2451,9 @@ async function offlineViewer(browser, file) {
         const report = JSON.parse(await bytes("a[download='sim_report.json']"));
         const defaults = JSON.parse(await bytes("a[download='fold-settings.json']"));
         check(defaults.self_contact_mm === 2 && defaults.two_start === false && defaults.arm_abduction_deg === 35
-          && defaults.legs === "standing" && defaults.leg_fraction === 1 && defaults.max_settle_steps === 0,
-          `${program} default fold includes its settings`);
+          && defaults.legs === "standing" && defaults.leg_fraction === 1 && !("max_settle_steps" in defaults)
+          && report.numerical.settling?.max_steps === 150 && report.numerical.settling.steps === 0,
+          `${program} default fold includes its settings and needs no extra settling`);
         const summary = await page.textContent("#foldSummary");
         check(report.numerical.settled === true && summary.includes(`settled (${report.numerical.consecutive_quiet_steps} quiet steps`)
           && summary.includes("1.500 / 1.5 mm") && summary.includes("2 mm offset, audit passed")

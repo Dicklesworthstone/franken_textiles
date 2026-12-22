@@ -3263,6 +3263,9 @@ pub struct PhaseSubdivision {
     pub trials: usize,
     /// Chronological accepted substeps; their endpoints are relative to this nominal interval.
     pub accepted: Vec<PhaseSubstep>,
+    /// The whole interval's solve stalled and no policy asked for bisection.
+    #[serde(skip)]
+    pub stalled: bool,
 }
 
 /// Diagnostics from an actual accepted substep; no full intermediate geometry is retained here.
@@ -3560,6 +3563,7 @@ impl<'a> PhaseAudit<'a> {
                         duration_s: h,
                         trials,
                         accepted,
+                        stalled: false,
                     },
                 ));
             }
@@ -3567,6 +3571,67 @@ impl<'a> PhaseAudit<'a> {
         self.rejected = rejected;
         None
     }
+}
+
+/// How far an ordinary drape divides a step whose solve stalls: to 64ths, in at most 32 attempts. One
+/// adult bolero needs 16ths once, at its first sewing step.
+const STALLED_STEP: SubdivisionOptions = SubdivisionOptions {
+    max_halvings: 6,
+    max_trials: 32,
+};
+
+/// Bisect nominal interval `k` from the solver state `solver`, auditing every accepted part's end. The
+/// caller's scene is not touched. `stalled`: the whole interval has already failed to converge.
+fn bisect_interval(
+    scene: &Scene,
+    mut solver: Solver,
+    mut audit: Option<&mut PhaseAudit<'_>>,
+    k: usize,
+    h: f64,
+    policy: SubdivisionOptions,
+    stalled: bool,
+) -> Result<(Solver, PhaseSubdivision), Refusal> {
+    if let Some(contact) = solver.contact.as_mut() {
+        contact.adapt_barrier_stiffness(&solver.x);
+        ramp_thickness(contact, &solver.x, scene.target_thickness);
+    }
+    let (partition, observations) =
+        solver.step_subdivided_with(h, policy, stalled, |solver, end_s| {
+            if let Some(audit) = audit.as_deref_mut() {
+                let positions: Vec<_> = scene.weld.iter().map(|&w| solver.x[w]).collect();
+                audit.check(k, end_s, h, &positions, &scene.mesh.faces)?;
+            }
+            Ok((
+                max_speed_or_nan(&solver.v),
+                solver
+                    .contact
+                    .as_ref()
+                    .map(|c| c.accepted_sample(&solver.x)),
+            ))
+        })?;
+    let mut accepted = Vec::with_capacity(partition.accepted.len());
+    for (step, (max_speed_m_s, contact)) in partition.accepted.into_iter().zip(observations) {
+        if !max_speed_m_s.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "cloth velocity became non-finite during subdivided drape step",
+            ));
+        }
+        accepted.push(PhaseSubstep {
+            step,
+            max_speed_m_s,
+            contact,
+        });
+    }
+    Ok((
+        solver,
+        PhaseSubdivision {
+            duration_s: partition.duration_s,
+            trials: partition.trials,
+            accepted,
+            stalled,
+        },
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3605,74 +3670,42 @@ pub(crate) fn run_phase_audited(
                 candidate.gravity = target_gravity;
                 candidate.reset_acceleration();
             }
-            if let Some(contact) = candidate.contact.as_mut() {
-                contact.adapt_barrier_stiffness(&candidate.x);
-                ramp_thickness(contact, &candidate.x, scene.target_thickness);
-            }
-            let (partition, observations) = candidate.step_subdivided_with(
+            let (solver, partition) = bisect_interval(
+                scene,
+                candidate,
+                audit.as_deref_mut(),
+                k,
                 h,
                 SubdivisionOptions {
                     max_trials: remaining,
                     ..policy
                 },
-                |solver, end_s| {
-                    if let Some(audit) = audit.as_deref_mut() {
-                        let positions: Vec<_> = scene.weld.iter().map(|&w| solver.x[w]).collect();
-                        audit.check(k, end_s, h, &positions, &scene.mesh.faces)?;
-                    }
-                    Ok((
-                        max_speed_or_nan(&solver.v),
-                        solver
-                            .contact
-                            .as_ref()
-                            .map(|c| c.accepted_sample(&solver.x)),
-                    ))
-                },
+                false,
             )?;
             *trials_used += partition.trials;
-            let solve = partition
+            let mut max_speed_m_s = 0.0_f64;
+            for part in &partition.accepted {
+                let solve = &part.step.solve;
+                rep.iterations += solve.iterations;
+                rep.factorizations += solve.factorizations;
+                rep.ccd_limited += solve.ccd_limited;
+                rep.halvings += solve.halvings;
+                rep.projected_iterations += solve.projected_iterations;
+                rep.pcg_iterations += solve.pcg_iterations;
+                max_speed_m_s = max_speed_m_s.max(part.max_speed_m_s);
+            }
+            let last = partition
                 .accepted
                 .last()
-                .expect("complete nonempty interval")
-                .solve;
-            let mut max_speed_m_s = 0.0_f64;
-            let mut accepted = Vec::with_capacity(partition.accepted.len());
-            for (step, (speed, contact)) in partition.accepted.into_iter().zip(observations) {
-                if !speed.is_finite() {
-                    return Err(Refusal::new(
-                        RefusalCode::NonFinite,
-                        "cloth velocity became non-finite during subdivided drape step",
-                    ));
-                }
-                rep.iterations += step.solve.iterations;
-                rep.factorizations += step.solve.factorizations;
-                rep.ccd_limited += step.solve.ccd_limited;
-                rep.halvings += step.solve.halvings;
-                rep.projected_iterations += step.solve.projected_iterations;
-                rep.pcg_iterations += step.solve.pcg_iterations;
-                max_speed_m_s = max_speed_m_s.max(speed);
-                accepted.push(PhaseSubstep {
-                    step,
-                    max_speed_m_s: speed,
-                    contact,
-                });
-            }
+                .expect("complete nonempty interval");
             rep.steps += 1;
             rep.samples.push(PhaseStep {
-                solve,
+                solve: last.step.solve,
                 max_speed_m_s,
-                contact: accepted
-                    .last()
-                    .expect("complete nonempty interval")
-                    .contact
-                    .clone(),
-                time_subdivision: Some(PhaseSubdivision {
-                    duration_s: partition.duration_s,
-                    trials: partition.trials,
-                    accepted,
-                }),
+                contact: last.contact.clone(),
+                time_subdivision: Some(partition),
             });
-            scene.solver = candidate;
+            scene.solver = solver;
             frame(k, &scene.positions());
             continue;
         }
@@ -3688,42 +3721,61 @@ pub(crate) fn run_phase_audited(
             contact.adapt_barrier_stiffness(&scene.solver.x);
             ramp_thickness(contact, &scene.solver.x, scene.target_thickness);
         }
-        let mut r: SolveReport = match scene.solver.step(h) {
+        let mut shorter = None;
+        let mut r = match scene.solver.step(h) {
             Ok(r) => r,
-            Err(e) => {
+            Err(stall) => {
                 if let (Some(c), Some((thickness, body_kappa, self_kappa))) =
                     (&mut scene.solver.contact, saved)
                 {
                     c.params.thickness = thickness;
                     c.restore_kappas(body_kappa, self_kappa);
                 }
-                return Err(e);
+                // A garment drape divides a step that stalls before it refuses.
+                let Some(audit) = audit
+                    .as_deref_mut()
+                    .filter(|_| stall.code == RefusalCode::NotConverged)
+                else {
+                    return Err(stall);
+                };
+                let start = scene.solver.clone();
+                match bisect_interval(scene, start, Some(&mut *audit), k, h, STALLED_STEP, true) {
+                    Ok(done) => shorter = Some(done),
+                    Err(_) => {
+                        audit.rejected = None;
+                        return Err(stall);
+                    }
+                }
+                SolveReport::default()
             }
         };
-        let mut step_speed = max_speed_or_nan(&scene.solver.v);
-        if !step_speed.is_finite() {
-            return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                "cloth velocity became non-finite during drape step",
-            ));
+        if shorter.is_none() {
+            if !max_speed_or_nan(&scene.solver.v).is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "cloth velocity became non-finite during drape step",
+                ));
+            }
+            if let Some(audit) = audit.as_deref_mut()
+                && let Err(refusal) = audit.check(k, h, h, &scene.positions(), &scene.mesh.faces)
+            {
+                shorter =
+                    before.and_then(|before| audit.retry_in_shorter_steps(scene, &before, k, h));
+                if shorter.is_none() {
+                    return Err(refusal);
+                }
+            }
         }
-        let mut time_subdivision = None;
-        if let Some(audit) = audit.as_deref_mut()
-            && let Err(refusal) = audit.check(k, h, h, &scene.positions(), &scene.mesh.faces)
-        {
-            let retried =
-                before.and_then(|before| audit.retry_in_shorter_steps(scene, &before, k, h));
-            let Some((solver, partition)) = retried else {
-                return Err(refusal);
-            };
+        let mut step_speed = max_speed_or_nan(&scene.solver.v);
+        let time_subdivision = shorter.map(|(solver, partition)| {
             scene.solver = solver;
             step_speed = 0.0;
             for part in &partition.accepted {
                 r = part.step.solve;
                 step_speed = step_speed.max(part.max_speed_m_s);
             }
-            time_subdivision = Some(partition);
-        }
+            partition
+        });
         let solves: Vec<SolveReport> = match &time_subdivision {
             Some(partition) => partition.accepted.iter().map(|p| p.step.solve).collect(),
             None => vec![r],
@@ -4050,6 +4102,68 @@ mod grain_tests {
         assert_eq!(sample.solve, partition.accepted[1].step.solve);
         // Two implicit half steps lose three quarters of h² g where one whole step loses all of it.
         assert!((scene.solver.x[0].z - 0.25 * h * h * GRAVITY).abs() < 1e-9);
+    }
+
+    /// A garment drape bisects a step whose solve stalls: the same partition and state as an explicit
+    /// policy of the same limits. When the parts stall too, the original refusal and state stand.
+    #[test]
+    fn a_stalled_step_is_divided_before_the_drape_is_refused() {
+        let far = [
+            Vec3::new(9., 0., 0.),
+            Vec3::new(9., 1., 0.),
+            Vec3::new(9., 0., 1.),
+        ];
+        let mut display = crate::animation::ReplayContact::new(&far, &[[0, 1, 2]]).unwrap();
+        // At three Newton iterations this step stalls whole and converges in eighths; at one, never.
+        let step_s = 0.002;
+        let mut run = |max_newton, policy| {
+            let mut scene = subdivision_scene();
+            scene.solver.max_newton = max_newton;
+            let mut audit = PhaseAudit::new(&mut display, 1, scene.positions());
+            let mut frames = 0;
+            let report = run_phase_audited(
+                &mut scene,
+                1,
+                step_s,
+                0.,
+                policy,
+                &mut 0,
+                Some(&mut audit),
+                |_, _| frames += 1,
+            );
+            assert!(audit.rejected.is_none());
+            (report, format!("{:?}", scene.solver), frames)
+        };
+        let (report, state, frames) = run(3, None);
+        let report = report.unwrap();
+        let partition = report.samples[0].time_subdivision.as_ref().unwrap();
+        assert!(partition.stalled);
+        assert_eq!((partition.trials, partition.accepted.len()), (15, 8));
+        assert_eq!(partition.accepted.last().unwrap().step.end_s, step_s);
+        assert_eq!((frames, report.steps, report.unconverged), (1, 1, 0));
+
+        let (explicit, explicit_state, _) = run(3, Some(STALLED_STEP));
+        let explicit = explicit.unwrap();
+        let asked = explicit.samples[0].time_subdivision.as_ref().unwrap();
+        assert!(!asked.stalled);
+        assert_eq!(
+            serde_json::to_value(partition).unwrap(),
+            serde_json::to_value(asked).unwrap()
+        );
+        assert_eq!(state, explicit_state);
+
+        let (refused, state, frames) = run(1, None);
+        let error = refused.unwrap_err();
+        assert_eq!(error.code, RefusalCode::NotConverged);
+        assert!(
+            error.message.starts_with("Newton did not converge"),
+            "{}",
+            error.message
+        );
+        let mut untouched = subdivision_scene();
+        untouched.solver.max_newton = 1;
+        assert_eq!(state, format!("{:?}", untouched.solver));
+        assert_eq!(frames, 0);
     }
 
     #[test]

@@ -51,10 +51,21 @@ is out for Linux, macOS and Windows, built from `a7c7b657`, the commit the publi
 Linux x86-64 and Apple silicon builds each draft, check, export and drape the 920 mm reference bolero and
 trousers with no gating flags. The Windows ARM64 archive has not been run.
 
-**What the drape covers.** Dependable for children about 80 to 128 cm tall. The body model runs from newborn
-to adult and drafting works across that range, but in a December 22 test with six invented people from 62 cm to
-178 cm, `v0.1.1` refused both babies, and many adult drapes were refused or never settled. `main` now drapes
-both babies when they have full tape readings. The other cases are still being worked on.
+**What the drape covers.** `v0.1.1` is dependable for children about 80 to 128 cm tall; it refuses babies and
+many adults. `main` goes further. On December 22 it draped the drafted bolero and trousers on these invented
+people, from a full tape and from nine ordinary readings (chart sizes for 80 to 128 cm):
+
+| Wearer | Bolero | Trousers |
+|---|---|---|
+| Babies, 62 and 74 cm | settles | settles |
+| Children, 80 to 128 cm | settles, same frames as `v0.1.1` | settles, same frames as `v0.1.1` |
+| Child, 140 cm | settles | settles with a firmer elastic |
+| Woman, 165 cm, and man, 178 cm | settles | settles with a firmer elastic |
+| Fuller woman, 162 cm | **fails**: refused, or never comes to rest (`ftx-jn89`) | settles with a firmer elastic |
+
+"Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
+`--elastic-ea 45`: the default, 15 N, is a soft band chosen for a small child, and most of the larger trousers slid
+down on it. Adult drapes take many minutes, and `--spacing-mm 18` shortens them.
 
 The [December 21 reality check](docs/reality-check-2026-10-20.md#2026-12-21-project-reality-check)
 separates the release, this checkout and the public workbenches. On an M4 Pro Mac mini the published `v0.1.1` binary drapes

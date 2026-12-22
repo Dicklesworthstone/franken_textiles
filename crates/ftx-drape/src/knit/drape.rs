@@ -1053,7 +1053,7 @@ pub fn drape_knit_doc_with_nedo(
             },
         );
         let (report, speeds) =
-            solver.step_subdivided_with(options.step, subdivision, |state, _| {
+            solver.step_subdivided_with(options.step, subdivision, false, |state, _| {
                 let mut peak = 0.0_f64;
                 for velocity in &state.v {
                     let speed = velocity.norm();

@@ -346,6 +346,32 @@ impl Default for DrapeOptions {
 }
 
 impl DrapeOptions {
+    /// Gravity steps a drape on the ordinary schedule may add while its cloth still moves. An adult's sleeves
+    /// can creep for some 70 steps after the schedule ends; a garment already at rest takes none.
+    pub const SETTLE_AS_NEEDED_STEPS: usize = 150;
+
+    /// The settling allowance when the caller named neither a drape length nor a limit. Zero for cloth with a
+    /// material history ([`crate::material::MaterialInputs::keeps_history`]) or a fixed-budget solver, whose
+    /// rest a speed cannot show.
+    #[must_use]
+    pub fn settle_as_needed(&self, keeps_history: bool) -> usize {
+        let fixed_budget = matches!(
+            self.newton_strategy,
+            NewtonStrategy::Nedo {
+                polish: NedoPolish::FixedIterations,
+                ..
+            } | NewtonStrategy::SubspaceVbd {
+                polish: NedoPolish::FixedIterations,
+                ..
+            }
+        );
+        if keeps_history || fixed_budget {
+            0
+        } else {
+            Self::SETTLE_AS_NEEDED_STEPS
+        }
+    }
+
     /// Validates the run before meshing or body fitting.
     ///
     /// # Errors
@@ -2234,6 +2260,14 @@ fn add_numerical_report(
                 "trials":repeated.iter().map(|s| s.trials).sum::<usize>(),
                 "basis":"these steps ended clear of the displayed body but the straight line to the end cut through it; each was repeated in equal parts whose lines are clear",
             });
+            let stalled = repeated.iter().filter(|s| s.stalled).count();
+            if stalled > 0 {
+                let entry = &mut report["numerical"]["shortened_steps"];
+                entry["stalled_intervals"] = json!(stalled);
+                entry["basis"] = json!(
+                    "each of these steps either did not converge whole and was bisected until every part did (stalled_intervals), or ended clear of the displayed body with a straight line that cut through it and was repeated in equal parts whose lines are clear; every one advances its original duration"
+                );
+            }
         }
     }
     if opts.max_settle_steps > 0 {
@@ -2803,11 +2837,38 @@ fn add_run_fields(
                     message
                 }));
             }
+        } else if group.casing.material.is_none()
+            && let Some(advice) =
+                firmer_elastic_advice(&o["gating"], &group.casing.instance, group.casing.ea)
+            && let Some(flags) = o.get_mut("flags").and_then(Value::as_array_mut)
+        {
+            flags.push(json!(advice));
         }
     }
     if explicit && !casing_reports.is_empty() {
         o.insert("elastics".into(), json!(casing_reports));
     }
+}
+
+/// Names the assumed elastic when its waistband slid although the ideal-ring estimate says it grips: that
+/// estimate counts both rings as pressing on the body, and the gate's own text only suspects the cut. With
+/// the default 15 N the trousers of synthetic wearers of 1400 and 1650 mm slid 29 and 40 mm; with 45 N
+/// both held.
+fn firmer_elastic_advice(gating: &Value, instance: &str, ea: f64) -> Option<String> {
+    let slid = format!("{instance} slid ");
+    gating
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|flag| flag.starts_with(&slid))
+        .then(|| {
+            format!(
+                "{instance}: its elastic is assumed, not measured ({} N of stiffness; the default is a soft \
+                 band chosen for a small child): before changing the cut, drape again with the firmer \
+                 elastic you will sew in (--elastic-ea) or a shorter one",
+                ftx_core::py::repr_f64(ea)
+            )
+        })
 }
 
 fn self_contact_report(contact: Option<&Contact>, x: &[Vec3]) -> Value {
@@ -2976,6 +3037,18 @@ mod self_contact_tests {
         assert_eq!(refusal.code, RefusalCode::InvalidDocument);
         assert!(refusal.message.contains("unplaced"));
         assert!(refusal.message.contains("attachment"));
+    }
+
+    #[test]
+    fn only_an_elastic_whose_own_band_slid_is_named_as_too_soft() {
+        let slid = json!([
+            "waistband slid 40 mm down after gravity: nothing is holding it up (too big at the shoulders/waist?)"
+        ]);
+        let advice = firmer_elastic_advice(&slid, "waistband", 15.0).unwrap();
+        assert!(advice.starts_with("waistband: its elastic is assumed, not measured (15.0 N"));
+        assert!(advice.contains("--elastic-ea"));
+        assert_eq!(firmer_elastic_advice(&slid, "waist", 15.0), None);
+        assert_eq!(firmer_elastic_advice(&json!([]), "waistband", 15.0), None);
     }
 
     #[test]

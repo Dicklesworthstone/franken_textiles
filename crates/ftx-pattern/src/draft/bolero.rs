@@ -20,6 +20,13 @@ use crate::Pattern;
 
 const CHEST_BELOW_UNDERARM_MM: f64 = 12.0;
 
+/// How far each panel narrows from underarm to hem. The reference's 5 mm tilts a baby's 42 mm side seam so far
+/// that the hem and armhole kink where front meets back, so a side shorter than 72 mm keeps the slope 5 mm has
+/// at 72 mm (4° a panel).
+fn side_taper_mm(side_height: f64) -> f64 {
+    5.0_f64.min(side_height * (5.0 / 72.0))
+}
+
 /// The bolero's style defaults (`BOLERO_DEFAULTS`).
 #[must_use]
 pub fn defaults() -> Value {
@@ -81,7 +88,8 @@ fn bodice(
         json!({"material": "shell", "cut": {"qty": 1, "on_fold": "cb"}, "role": "bodice_back", "grain": [[20, 0], [20, 150]]}),
     );
     b.v("cb_hem", 0.0, x.hem);
-    b.v("side_hem", x.wb - 5.0, x.hem);
+    let taper = side_taper_mm(x.y_ua - x.hem);
+    b.v("side_hem", x.wb - taper, x.hem);
     b.v("ua", x.wb, x.y_ua);
     let tip_b = Vec2::new(neck_w + bsl * cos(bs), x.y_snp - bsl * sin(bs));
     b.v("tip", tip_b.x, tip_b.y);
@@ -137,7 +145,7 @@ fn bodice(
     let snp_f = Vec2::new(x.wf - neck_w + 3.0, x.y_snp);
     let tip_f = snp_f + Vec2::new(-cos(fs), -sin(fs)) * x.sl;
     let y_cfn = x.y_snp - k * (x.nb / 6.0 + sf(s, "front_neck_extra")?);
-    f.v("side_hem", 5.0, x.hem);
+    f.v("side_hem", taper, x.hem);
     let belly = sf(s, "front_belly_mm")?;
     let cut = sf(s, "front_cutaway")?;
     let hem_f = x.hem - belly;
@@ -147,7 +155,7 @@ fn bodice(
     f.v("tip", tip_f.x, tip_f.y);
     f.v("ua", 0.0, x.y_ua);
     if belly != 0.0 {
-        let (x0, x1) = (5.0, cfx - cut);
+        let (x0, x1) = (taper, cfx - cut);
         f.cubic_abs(
             "hem",
             "side_hem",
@@ -762,6 +770,44 @@ mod tests {
         // Zero-length leading edge must not produce NaN during end-extension.
         if let Some(pts) = braid_border(&piece, &["zero", "bottom"], 10.0).unwrap() {
             assert!(pts.iter().all(|p| p.is_finite()));
+        }
+    }
+
+    #[test]
+    fn a_short_side_seam_passes_its_own_truing_check() {
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/oracle/draft/body.json"
+        )))
+        .unwrap();
+        let meas = &fixture["cases"][0]["input"]["measurements"];
+        let side = |pattern: &Value| {
+            let front = pattern["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == "front")
+                .unwrap();
+            let at = |v: &str, i: usize| front["vertices"][v][i].as_f64().unwrap();
+            (at("ua", 1), at("side_hem", 1), at("side_hem", 0))
+        };
+        let (reference, _) = zouave_bolero(meas, None).unwrap();
+        let (underarm, hem, taper) = side(&reference);
+        assert!(underarm - hem > 72.0);
+        assert_eq!(taper, 5.0);
+        // The same wearer with the 42 mm side seam of a 62 cm baby's bolero.
+        let (short, spec) = zouave_bolero(meas, Some(&json!({"hem_y": underarm - 42.0}))).unwrap();
+        assert!((side(&short).2 - 42.0 * 5.0 / 72.0).abs() < 0.01);
+        let report = serde_json::to_value(crate::validate::validate(
+            &Pattern::new(short),
+            &spec,
+            &crate::validate::Measurements(meas.clone()),
+        ))
+        .unwrap();
+        let truing = report["truing"].as_array().unwrap();
+        assert!(!truing.is_empty());
+        for row in truing {
+            assert_eq!(row["status"], "PASS", "{row}");
         }
     }
 

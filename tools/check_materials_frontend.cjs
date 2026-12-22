@@ -2855,7 +2855,8 @@ test('compiled WASM configured drapes reproduce native posture, settling and exa
     globalThis.ftxProgress=()=>{};
     try {
       legacy=ftx.fold_up_with_body_fit(model,pattern,measurements,input.fit,0,false,bodyFit,35);
-      configured=ftx.fold_up_configured(model,pattern,measurements,input.fit,'{}',bodyFit);
+      // The short entries keep the fixed schedule; left out, the configured one settles as needed.
+      configured=ftx.fold_up_configured(model,pattern,measurements,input.fit,'{"max_settle_steps":0}',bodyFit);
       assert.equal(configured.report(),legacy.report());assert.equal(configured.viewer(),legacy.viewer());
     }finally{
       configured?.free();legacy?.free();model.free();
@@ -2910,7 +2911,7 @@ test('compiled WASM ordinary arm poses reproduce native drapes and retain the ex
     globalThis.ftxProgress=()=>{};
     try {
       legacy=ftx.fold_up(model,pattern,measurements,fit,0,false);
-      configured=ftx.fold_up_configured(model,pattern,measurements,fit,'{}');
+      configured=ftx.fold_up_configured(model,pattern,measurements,fit,'{"max_settle_steps":0}');
       assert.equal(configured.report(),legacy.report());assert.equal(configured.viewer(),legacy.viewer());
     }finally{
       configured?.free();legacy?.free();model.free();
@@ -8352,7 +8353,7 @@ test('original drafting worker also retains replayable drape JSON and frees its 
   await imports.link(()=>{});await imports.evaluate();
   const module=new vm.SourceTextModule(read('worker.js'),{context,importModuleDynamically:()=>imports});
   await module.link(()=>{});await module.evaluate();
-  for(const msg of [{type:'init',pkg:'./pkg/'},{type:'run',req:{}},{type:'body',bytes:new ArrayBuffer(8)},{type:'fold',selfContactMm:2}]) {
+  for(const msg of [{type:'init',pkg:'./pkg/'},{type:'run',req:{}},{type:'body',bytes:new ArrayBuffer(8)},{type:'fold',selfContactMm:2,maxSettleSteps:0}]) {
     await context.onmessage({data:msg});
     if(msg.type==='init') assert.equal(sent.at(-1).type,'ready');
   }
@@ -8361,7 +8362,7 @@ test('original drafting worker also retains replayable drape JSON and frees its 
   const coords=Buffer.alloc(24);coords.writeFloatLE(-2,0);coords.writeFloatLE(-0.5,20);
   for(const [vertices,floor] of [[coords.toString('base64'),-500],['AAAA',null],['?',null]]){
     viewer='\nconst D = '+JSON.stringify({body:{vertices},schema:'fabric-fold-viewer/1'})+';\nconst $ = ';
-    await context.onmessage({data:{type:'fold',selfContactMm:2}});
+    await context.onmessage({data:{type:'fold',selfContactMm:2,maxSettleSteps:0}});
     assert.equal(sent.at(-1).floorMm,floor);
     assert.equal(sent.at(-1).viewer,viewer);assert.equal(sent.at(-1).reportText,raw);
   }
@@ -8400,11 +8401,14 @@ test('drafting worker discards refused replacements, frees failed rounds and che
   assert.equal((await send({type:'init',pkg:'./pkg/'})).type,'ready');
   const body=()=>send({type:'body',request:2,bytes:new Uint8Array([1]).buffer});
   const run=()=>send({type:'run',request:3,req:{}});
-  const fold=extra=>send({type:'fold',request:4,round:3,body:2,...extra});
+  const fold=extra=>send({type:'fold',request:4,round:3,body:2,maxSettleSteps:0,...extra});
   await body();const completed=await run();assert.equal((await fold()).type,'folded');
   assert.deepEqual(plain(completed.roundSources),{pattern:'{"pieces":[{"placement":{"part":"torso"}}]}',measurements:'{}',fit:'{}'});
   assert.equal(freed.at(-2),'round','Round sources retained before native handle was freed');
   assert.equal((await fold({round:1})).type,'error');assert.equal(calls.length,1);
+  const asNeeded=await fold({maxSettleSteps:undefined}); // no limit named: the engine's own settling rule
+  assert.deepEqual(calls.at(-1).settings,{self_contact_mm:2,two_start:false,arm_abduction_deg:35,legs:'standing',leg_fraction:1});
+  assert.deepEqual(JSON.parse(asNeeded.settingsText),calls.at(-1).settings);
   for(const stage of ['run','page','zip','pattern.json','measurements.json','fit_spec.json']) {
     failure=undefined;await run();const count=freed.filter(x=>x==='round').length;
     failure=stage;const refused=await run();assert.equal(refused.type,'error');assert.equal(refused.request,3);
@@ -9066,11 +9070,13 @@ test('drafting round handoff snapshots all drape controls, rejects invalid value
   const packet=send(p);assert.deepEqual(plain(packet.drapeSettings),{self_contact_mm:0,two_start:true,arm_abduction_deg:35,legs:'squat',leg_fraction:0.25,hip_abduction_deg:6,max_settle_steps:8});
   for(const [id,value] of [['drapeLegs','unknown'],['drapeLegFraction',''],['drapeLegFraction','NaN'],
     ['drapeHipDeg',''],['drapeHipDeg','NaN'],['drapeHipDeg','180.01'],['drapeHipDeg','-181'],
-    ['drapeLegFraction','-0.01'],['drapeLegFraction','1.01'],['maxSettleSteps',''],['maxSettleSteps','1.5'],['maxSettleSteps','257'],
+    ['drapeLegFraction','-0.01'],['drapeLegFraction','1.01'],['maxSettleSteps','1.5'],['maxSettleSteps','257'],
     ['bodyArmDeg',''],['bodyArmDeg','NaN'],['bodyArmDeg','-1'],['bodyArmDeg','181']]) {
     const q=await prepare();q.e[id].value=value;await q.e.chooseMaterials.handlers.click();
     assert.equal(q.popups.length,0,'Invalid configured sources must not open a defaulted material tab');
   }
+  const blank=await prepare();blank.e.maxSettleSteps.value='';await blank.e.chooseMaterials.handlers.click();
+  assert.equal(send(blank).drapeSettings.max_settle_steps,0,'Materials keeps the fixed schedule unless a limit is named');
   for(const [id,event] of [['selfContact','change'],['twoStart','change'],['drapeLegs','change'],['drapeLegFraction','input'],['maxSettleSteps','input'],
     ['drapeHipDeg','input'],['splitTimeSteps','change'],['timeMaxHalvings','input'],['timeMaxTrials','input']]) {
     const q=await prepare();await q.e.chooseMaterials.handlers.click();await q.e[id].handlers[event]();
@@ -27825,7 +27831,7 @@ test('opt-in Newton strategy, Generalized-alpha integrator, microclimate and low
   assert.equal((await dwSend({ type: 'init', pkg: './pkg/' })).type, 'ready');
   await dwSend({ type: 'body', request: 2, bytes: new Uint8Array([1]).buffer });
   await dwSend({ type: 'run', request: 3, req: {} });
-  assert.equal((await dwSend({ type: 'fold', request: 4, round: 3, body: 2 })).type, 'folded');
+  assert.equal((await dwSend({ type: 'fold', request: 4, round: 3, body: 2, maxSettleSteps: 0 })).type, 'folded');
   assert.equal(dwCalls.at(-1).path, 'legacy');
   const dwCfg = await dwSend({ type: 'fold', request: 5, round: 3, body: 2,
     newtonStrategy: { kind: 'trust_region_steihaug', initial_radius: 0.05, max_radius: 0.5, min_radius: 1e-12, cg_iters: 0 },
@@ -30005,7 +30011,7 @@ test('opt-in thumb_pose wires fail-closed across both workbenches, workers, stud
   assert.equal((await dwSend({ type: 'init', pkg: './pkg/' })).type, 'ready');
   await dwSend({ type: 'body', request: 2, bytes: new Uint8Array([1]).buffer });
   await dwSend({ type: 'run', request: 3, req: {} });
-  assert.equal((await dwSend({ type: 'fold', request: 4, round: 3, body: 2 })).type, 'folded');
+  assert.equal((await dwSend({ type: 'fold', request: 4, round: 3, body: 2, maxSettleSteps: 0 })).type, 'folded');
   assert.equal(dCalls.at(-1).path, 'legacy');
   assert.equal((await dwSend({ type: 'fold', request: 5, round: 3, body: 2, thumbPose: validThumb })).type, 'folded');
   assert.equal(dCalls.at(-1).path, 'configured');
@@ -31437,7 +31443,7 @@ test('elastic_hold_steps routes end-to-end across both workers, both workbenches
     await send({type:'body',request:2,bytes:new Uint8Array([1]).buffer});
     await send({type:'run',request:3,req:{}});
     const fold=extra=>send({type:'fold',request:4,round:3,body:2,...extra});
-    assert.equal((await fold({elasticHoldSteps:0})).type,'folded');assert.equal(calls.at(-1),'legacy');
+    assert.equal((await fold({elasticHoldSteps:0,maxSettleSteps:0})).type,'folded');assert.equal(calls.at(-1),'legacy');
     const ok=await fold({elasticHoldSteps:6});assert.equal(ok.type,'folded',ok.message);
     assert.equal(calls.at(-1).settings.elastic_hold_steps,6);
     assert.equal(JSON.parse(ok.settingsText).elastic_hold_steps,6);

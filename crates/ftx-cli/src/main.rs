@@ -1343,30 +1343,16 @@ fn cmd_validate(args: &Args) -> Result<(Value, i32, String), Refusal> {
     Ok((result, rep.exit_code(), text))
 }
 
-/// Gravity steps a drape on the ordinary schedule may add while its cloth still moves. An adult's sleeves can
-/// creep for some 70 steps after the schedule ends; a garment already at rest takes none.
-const SETTLE_STEPS: usize = 150;
-
-/// The settling allowance of a drape that names neither `--drape` nor `--max-settle-steps`. None for a
-/// history material or a fixed-budget solver, whose rest a speed cannot show, or for a two-start comparison.
+/// The settling allowance: what `--max-settle-steps` says, or as needed when neither it nor `--drape` is
+/// given. A two-start comparison keeps the fixed schedule, because unequal runs would not compare.
 fn settle_steps(args: &Args, opts: &DrapeOptions, keeps_history: bool) -> usize {
-    let fixed_budget = matches!(
-        opts.newton_strategy,
-        NewtonStrategy::Nedo {
-            polish: NedoPolish::FixedIterations,
-            ..
-        } | NewtonStrategy::SubspaceVbd {
-            polish: NedoPolish::FixedIterations,
-            ..
-        }
-    );
     let named = ["drape", "max-settle-steps", "two-start-sew"]
         .iter()
         .any(|name| args.options.contains_key(*name));
-    if named || keeps_history || fixed_budget {
+    if named {
         opts.max_settle_steps
     } else {
-        SETTLE_STEPS
+        opts.settle_as_needed(keeps_history)
     }
 }
 
@@ -2833,8 +2819,15 @@ fn append_drape_constitutive_summary(
             shortened["nominal_intervals"].as_u64(),
             shortened["accepted_substeps"].as_u64(),
         ) {
+            let why = match shortened["stalled_intervals"].as_u64() {
+                None => "the straight line to their end cut through the body",
+                Some(stalled) if stalled == steps => "the solver stalled on the whole step",
+                Some(_) => {
+                    "the solver stalled on the whole step or the straight line to its end cut through the body"
+                }
+            };
             text.push_str(&format!(
-                "shorter steps: {steps} step(s) repeated in {parts} parts, because the straight line to their end cut through the body\n"
+                "shorter steps: {steps} step(s) repeated in {parts} parts, because {why}\n"
             ));
         }
         if let Some((subdivided, nominal, accepted, trials)) = time_sub {
@@ -3920,7 +3913,11 @@ mod tests {
             let args = parse(&args.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap();
             settle_steps(&args, &drape_options(&args).unwrap(), keeps_history)
         };
-        assert_eq!(allowed(&["round"], false), SETTLE_STEPS);
+        assert_eq!(allowed(&["round"], false), 150);
+        assert_eq!(
+            allowed(&["round", "--newton-strategy", "nedo-fixed"], false),
+            0
+        );
         assert_eq!(allowed(&["round"], true), 0);
         assert_eq!(allowed(&["round", "--drape", "36"], false), 0);
         assert_eq!(allowed(&["round", "--two-start-sew", "18"], false), 0);
