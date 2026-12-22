@@ -5245,7 +5245,7 @@ All at `9a7b1fbe` unless stated.
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
 | Release build of `ftx` and `ftx-materials` | Pass |
 | Workspace tests, release mode | Not finished when this section was committed |
-| `wasm-release` build of the serial engine | Not finished when this section was committed |
+| `wasm-release` build of the serial engine | Pass: 23,215,248 bytes packaged, under the 26,214,400 limit; has `ensure_motion_self_contact`. Threads and SIMD not built |
 | Pinned Anny and NeDO suite, `tools/run_anny_tests.sh` | Not run; last complete pass December 11 |
 | Materials page suite, 6144 MB heap | 696 pass, 0 fail, 97 skipped |
 | Photo page suite | 170 pass, 0 fail, 19 skipped |
