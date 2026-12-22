@@ -1,9 +1,10 @@
 //! Skin folds of a posed clothing collider. Skinning gives no flesh contact, so a baby's lips, a full arm
 //! against the chest or a full bust can push a few millimetres into the skin beside it, and a collider that
-//! crosses itself has no inside or outside for cloth. Where that happens both sides retreat along their own
-//! inward normals until they clear, as pressed flesh does. The move is bounded and reported; a deeper overlap
-//! is left as it was, for the consumer's surface audit to refuse. A skin that does not cross itself is
-//! returned unchanged, bit for bit. The displayed and measured skin never moves.
+//! crosses itself has no inside or outside for cloth. Where that happens both sides give way until they
+//! clear: a bulge sinks, a crease fills, and flat skin retreats inward. (Moving every vertex inward along its
+//! own normal closes a tight crease, such as the corner of the lips, on itself.) The move is bounded and
+//! reported; a deeper overlap is left as it was, for the consumer's surface audit to refuse. A skin that does
+//! not cross itself is returned unchanged, bit for bit. The displayed and measured skin never moves.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +22,12 @@ pub const MAX_FOLD_MOVE_M: f64 = 5e-3;
 const STEP_M: f64 = 2.5e-4;
 /// A vertex beside a moved one follows it, less this fraction of their distance, so no crater forms.
 const SPREAD: f64 = 0.5;
+/// How far a crossing vertex heads inward as well as toward the mean of its neighbours, in mean edge
+/// lengths. It decides the direction only where the skin is flat and that mean is the vertex itself.
+const INWARD: f64 = 0.5;
+/// Twice the steps a straight move to [`MAX_FOLD_MOVE_M`] takes. A vertex may turn as it goes, so its
+/// distance alone does not end the search.
+const MAX_STEPS: usize = 40;
 
 /// Where and how far a collider was pressed in to stop it crossing itself.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -84,7 +91,7 @@ pub fn clothing_collider(
     Ok(skin)
 }
 
-/// Moves the crossing parts of a closed surface inward until nothing crosses. Returns how far each vertex
+/// Moves the crossing parts of a closed surface apart until nothing crosses. Returns how far each vertex
 /// went, or `None`, with `vertices` untouched, when nothing crossed or [`MAX_FOLD_MOVE_M`] is not enough.
 fn press_apart(
     vertices: &mut [Vec3],
@@ -95,57 +102,67 @@ fn press_apart(
         return Ok(None);
     }
     let start = vertices.to_vec();
-    let mut normals = vec![Vec3::ZERO; start.len()];
     let mut beside: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for t in triangles {
-        let [a, b, c] = t.map(|i| start[i]);
-        let area = (b - a).cross(c - a);
+    let mut around: Vec<Vec<usize>> = vec![Vec::new(); start.len()];
+    for (f, t) in triangles.iter().enumerate() {
         for k in 0..3 {
-            normals[t[k]] += area;
+            around[t[k]].push(f);
             beside
                 .entry(t[k])
                 .or_default()
                 .extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
         }
     }
-    for n in &mut normals {
-        let length = n.norm();
-        if length > 0.0 {
-            *n = *n / length;
-        }
-    }
-    let mut depth = vec![0.0f64; start.len()];
+    let mut shift = vec![Vec3::ZERO; start.len()];
     let mut moved = start.clone();
     let mut crossings = crossings.to_vec();
+    let mut steps = 0;
     while !crossings.is_empty() {
+        if steps == MAX_STEPS {
+            return Ok(None);
+        }
+        steps += 1;
         let pressed: BTreeSet<usize> = crossings
             .iter()
             .flat_map(|&[a, b]| [triangles[a], triangles[b]])
             .flatten()
             .collect();
         for &v in &pressed {
-            depth[v] += STEP_M;
+            let (at, near) = (moved[v], &beside[&v]);
+            let (mut toward, mut reach) = (Vec3::ZERO, 0.0);
+            for &u in near {
+                toward += moved[u] - at;
+                reach += (moved[u] - at).norm();
+            }
+            let mut normal = Vec3::ZERO;
+            for &f in &around[v] {
+                let [a, b, c] = triangles[f].map(|i| moved[i]);
+                normal += (b - a).cross(c - a);
+            }
+            let way = (toward - normal.normalized() * (INWARD * reach)) / near.len() as f64;
+            shift[v] += way.normalized() * STEP_M;
         }
         let mut pending: Vec<usize> = pressed.into_iter().collect();
         while let Some(v) = pending.pop() {
+            let gone = shift[v].norm();
             for &u in &beside[&v] {
-                let follow = depth[v] - SPREAD * (start[v] - start[u]).norm();
-                if follow > depth[u] {
-                    depth[u] = follow;
+                let follow = gone - SPREAD * (start[v] - start[u]).norm();
+                if follow > shift[u].norm() + 1e-12 {
+                    shift[u] = shift[v] * (follow / gone);
                     pending.push(u);
                 }
             }
         }
-        if depth.iter().any(|&d| d > MAX_FOLD_MOVE_M + 1e-12) {
+        if shift.iter().any(|s| s.norm() > MAX_FOLD_MOVE_M + 1e-12) {
             return Ok(None);
         }
-        for (v, &d) in depth.iter().enumerate() {
-            moved[v] = start[v] - normals[v] * d;
+        for (v, &s) in shift.iter().enumerate() {
+            moved[v] = start[v] + s;
         }
         crossings = self_crossings(&moved, triangles, DEFAULT_POSE_AUDIT_PAIR_BUDGET)?.1;
     }
     vertices.copy_from_slice(&moved);
-    Ok(Some(depth))
+    Ok(Some(shift.iter().map(|s| s.norm()).collect()))
 }
 
 #[cfg(test)]

@@ -68,37 +68,73 @@ fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
         "upper_arm",
         "crotch_height",
     ];
+    // The nine-reading tape's fitted lengths. On this baby the corner of the lips is a crease too tight
+    // to clear by moving every vertex inward.
+    const CORE: [&str; 8] = [
+        "stature",
+        "chest",
+        "waist",
+        "hip",
+        "shoulder_length",
+        "back_neck_to_waist",
+        "arm_length",
+        "crotch_height",
+    ];
     let path = default_model_path().expect("no model path (set FTX_ANNY_MODEL or HOME)");
     let m = AnnyModel::load(&path, false).unwrap_or_else(|r| panic!("{r}"));
+    // Years, gender, the readings' names and values (mm), and whether the posed skin crosses itself.
+    type Case<'a> = (f64, f64, &'a [&'a str], &'a [f64], bool);
     // Invented round numbers, nobody's measurements.
-    for (years, gender, values, crosses) in [
+    let cases: [Case; 5] = [
         (
             4.0 / 12.0,
             0.5,
-            [620.0, 415.0, 410.0, 425.0, 140.0, 220.0],
+            &NAMES,
+            &[620.0, 415.0, 410.0, 425.0, 140.0, 220.0],
             true,
         ),
-        (1.0, 0.5, [740.0, 465.0, 460.0, 480.0, 155.0, 280.0], true),
-        (2.5, 0.5, [920.0, 540.0, 530.0, 580.0, 157.0, 372.0], false),
+        (
+            4.0 / 12.0,
+            0.5,
+            &CORE,
+            &[620.0, 415.0, 410.0, 425.0, 55.0, 165.0, 205.0, 220.0],
+            true,
+        ),
+        (
+            1.0,
+            0.5,
+            &NAMES,
+            &[740.0, 465.0, 460.0, 480.0, 155.0, 280.0],
+            true,
+        ),
+        (
+            2.5,
+            0.5,
+            &NAMES,
+            &[920.0, 540.0, 530.0, 580.0, 157.0, 372.0],
+            false,
+        ),
         (
             40.0,
             1.0,
-            [1620.0, 1120.0, 980.0, 1160.0, 350.0, 735.0],
+            &NAMES,
+            &[1620.0, 1120.0, 980.0, 1160.0, 350.0, 735.0],
             true,
         ),
-    ] {
+    ];
+    for (years, gender, names, values, crosses) in cases {
         let wearer = Wearer {
             years,
             gender,
             stature_mm: values[0],
             weight_kg: None,
         };
-        let targets: Vec<TapeTarget> = NAMES
+        let targets: Vec<TapeTarget> = names
             .iter()
             .zip(values)
             .map(|(name, value_mm)| TapeTarget {
                 name: (*name).to_string(),
-                value_mm,
+                value_mm: *value_mm,
                 sigma_mm: Some(5.0),
             })
             .collect();
