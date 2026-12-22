@@ -1,4 +1,4 @@
-import { exhibits, project, repo, workbenches } from "./links";
+import { exhibitGroups, project, repo, workbenches } from "./links";
 import "./site.css";
 
 const year = 2026;
@@ -12,12 +12,12 @@ export default function SiteFooter() {
           files your printer, projector, cutter or knitting machine needs. Free, with public source code, and it all runs on your device.</p>
       </div>
       <nav className="ft-foot-nav" aria-label="Site map">
-        <div className="ft-foot-index"><h2 className="mono">All {exhibits.length} exhibits</h2>
-          <ul>{exhibits.map(item => <li key={item.href}><a href={item.href}>{item.label}</a></li>)}</ul></div>
+        <div className="ft-foot-index" id="exhibits">{exhibitGroups.map(group => <div key={group.name}><h2 className="mono">{group.name}</h2>
+          <ul>{group.items.map(item => <li key={item.href}><a href={item.href}>{item.label}</a></li>)}</ul></div>)}</div>
         <div><h2 className="mono">Workbenches</h2>
           <ul>{workbenches.map(item => <li key={item.href}><a href={item.href}>{item.label}</a></li>)}
-            <li><a href="/workbench/calibration/calib-sheet-a4.pdf">Calibration sheet · A4</a></li>
-            <li><a href="/workbench/calibration/calib-sheet-letter.pdf">Calibration sheet · Letter</a></li></ul></div>
+            <li><a href="/workbench/calibration/calib-sheet-a4.pdf">Calibration sheet, A4</a></li>
+            <li><a href="/workbench/calibration/calib-sheet-letter.pdf">Calibration sheet, Letter</a></li></ul></div>
         <div><h2 className="mono">The project</h2>
           <ul>{project.map(item => <li key={item.href}><a href={item.href}>{item.label}</a></li>)}
             <li><a href={repo}>Source on GitHub</a></li>

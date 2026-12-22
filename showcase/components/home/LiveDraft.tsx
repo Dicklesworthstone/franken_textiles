@@ -66,7 +66,8 @@ function Mat({ summary, extent, plotKey }: { summary: Summary; extent: [number, 
       <pattern id="ld-grid10" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="#e2dacb" strokeWidth=".4"/></pattern>
       <pattern id="ld-grid50" width="50" height="50" patternUnits="userSpaceOnUse"><rect width="50" height="50" fill="url(#ld-grid10)"/><path d="M50 0H0V50" fill="none" stroke="#c9bea9" strokeWidth=".7"/></pattern>
     </defs>
-    <rect x="-10" y="-10" width={W + 20} height={H + 20} fill="url(#ld-grid50)"/>
+    {/* far past the view box on every side: the mat is wider than the pattern, and its grid should be too */}
+    <rect x="-3000" y="-3000" width={W + 6000} height={H + 6000} fill="url(#ld-grid50)"/>
     <g ref={host} key={plotKey} className="ld-plot" dangerouslySetInnerHTML={{ __html: inner }}/>
     <g className="ld-ruler" aria-hidden="true"><path d={`M0 ${H + 4}h100`}/><path d={`M0 ${H + 1}v6M100 ${H + 1}v6M50 ${H + 2.5}v3`}/></g>
   </svg>;
@@ -179,27 +180,26 @@ export default function LiveDraft() {
   const seamsOk = shown ? shown.seams.filter(s => s.status === "PASS").length : 0;
   const pointsOk = shown ? shown.points.filter(p => p.status === "IN_BAND").length : 0;
   const checks = shown ? /(\d+)\/(\d+)/.exec(shown.exports.checks) : null;
-  const engineLine = state === "ready" ? "Engine live in this tab"
+  const engineLine = state === "ready" ? "Drafting live in this tab"
     : state === "loading" ? (loaded
       ? (loaded[0] > loaded[1]
-        ? `Loading engine ${(loaded[0] / 1e6).toFixed(1)} MB`
-        : `Loading engine ${(loaded[0] / 1e6).toFixed(1)} / ${(loaded[1] / 1e6).toFixed(1)} MB`)
-      : "Loading engine…")
-    : state === "failed" ? "Engine unavailable: showing its build-time round" : "Engine standby: build-time round from the same engine";
+        ? `Getting ready: ${(loaded[0] / 1e6).toFixed(1)} MB loaded`
+        : `Getting ready: ${(loaded[0] / 1e6).toFixed(1)} of ${(loaded[1] / 1e6).toFixed(1)} MB`)
+      : "Getting ready…")
+    : state === "failed" ? "The live version could not start here. This pattern was drafted earlier." : "Pick a garment or a height to start";
   const age = shown?.stature === stature ? Math.round(shown.age_months) : ageFor(stature);
 
   const stale = !!shown && shown.stature !== stature;
   const staleMessage = !stale ? null
     : busy ? `Drafting ${stature} cm…`
-    : state === "failed" ? `Engine unavailable for ${stature} cm`
+    : state === "failed" ? `${stature} cm cannot be drafted here`
     : error ? `Could not draft ${stature} cm`
     : `Drafting ${stature} cm…`;
   return <div className="ld" ref={box} data-state={state} data-busy={busy || undefined}>
     <div className="ld-top">
       <span className="ld-led" aria-hidden="true"/>
-      <span className="micro">ftx-wasm · {opening?.engine.replace("ftx-wasm-interface/", "") ?? "…"}</span>
       <span className="ld-engine" role="status">{engineLine}</span>
-      <span className="ld-ms micro">{isLive && shown?.engine_ms ? `Round ${Math.round(shown.engine_ms)} ms` : busy ? "Drafting…" : ""}</span>
+      <span className="ld-ms micro">{isLive && shown?.engine_ms ? `Drafted, checked and exported in ${Math.round(shown.engine_ms)} ms` : busy ? "Drafting…" : ""}</span>
     </div>
 
     <div className="ld-body">
@@ -226,7 +226,7 @@ export default function LiveDraft() {
       <div className="ld-stage">
         <div className="ld-matbox" data-stale={stale || undefined}>
           {shown ? <Mat summary={shown} extent={extent} plotKey={plotKey}/> : <div className="ld-mat ld-empty"/>}
-          <span className="ld-tag micro">{shown ? `${shown.stature} cm · ${isLive ? "drafted live" : "drafted at build"}` : ""}</span>
+          <span className="ld-tag micro">{shown ? `${shown.stature} cm · ${isLive ? "drafted just now" : "drafted earlier"}` : ""}</span>
           {staleMessage && <span className="ld-wait micro" role="status">{staleMessage}</span>}
         </div>
         <ol className="ld-pipe" key={stamp} aria-label="What the engine just did">

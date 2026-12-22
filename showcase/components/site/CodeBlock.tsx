@@ -19,7 +19,7 @@ export default function CodeBlock({ title, code }: { title: string; code: string
   return <figure className="ft-code">
     <figcaption className="mono"><span>{title}</span>
       <button type="button" className="ft-copy" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button></figcaption>
-    <pre tabIndex={0}><code>{lines.map((line, index) => <span key={index} className={line.startsWith("#") ? "c" : line.startsWith(">") ? "o" : undefined}>
+    <pre><code>{lines.map((line, index) => <span key={index} className={line.startsWith("#") ? "c" : line.startsWith(">") ? "o" : undefined}>
       {line.startsWith(">") ? line.slice(2) : line}{"\n"}</span>)}</code></pre>
   </figure>;
 }

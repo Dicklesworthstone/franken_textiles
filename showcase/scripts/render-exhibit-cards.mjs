@@ -33,6 +33,7 @@ const captures = [
   ["measuring", "/measuring/", ".ms-photo-frame", 1, false],
   ["altering", "/altering/", ".al-drawing", 1, false],
   ["fitting", "/fitting/", ".fi-canvas", 1, false],
+  ["geometry-video", "/experiments/geometry-video/", ".gv-viewport-3d canvas", .72, false],
   ...["zouave", "zouave-turban", "hussar-dolman", "hussar-pelisse", "prussian-tunic", "generals-tunic",
     "dress-tunic", "viking", "landsknecht", "renaissance-dress"]
     .map(id => ["outfit-" + id, "/wardrobe/outfits/" + id + "/", ".mk-canvas canvas", 1, true]),
@@ -133,7 +134,7 @@ try {
     const stage = page.locator(selector).first();
     await stage.waitFor();
     // The 3D views' zoom buttons and drag hint sit over the canvas; a card shows the scene alone.
-    await page.addStyleTag({ content: ".view-tools,.view-hint,.fi-turn{display:none!important}" });
+    await page.addStyleTag({ content: ".view-tools,.view-hint,.fi-turn,.gv-viewport-note,nextjs-portal{display:none!important}" });
     await page.evaluate(() => document.fonts.ready);
     if (name.startsWith("outfit-")) {
       // Two views of the same recording. Keep every pixel of the full height, from plume to sole.

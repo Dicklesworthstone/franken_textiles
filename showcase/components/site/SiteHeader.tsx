@@ -2,7 +2,7 @@
 
 import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { exhibits, homeSections, primary, project, repo, workbenches } from "./links";
+import { exhibitGroups, exhibits, homeSections, primary, project, repo, workbenches } from "./links";
 import "./site.css";
 
 export function Mark() {
@@ -15,7 +15,7 @@ function current(pathname: string, href: string, inSheet = false) {
   const section = /^\/sections\/([a-z-]+)\/(?:#([a-z-]+))?$/.exec(href);
   if (section) {
     const anchor = section[2] ?? section[1];
-    // In the full menu sheet, Skirt atelier, Trouser study, A4 tile assembly, Jacket sewing order and Drape gallery each have their own exact entries.
+    // In the full menu sheet, the skirt, trouser, tiling, sewing and drape gallery pages each have their own exact entries.
     if (anchor === "drape-room") return !inSheet && pathname !== "/studies/tiling/" && pathname !== "/studies/sewing/" && (pathname.startsWith("/studies/") || pathname === "/sections/studies/");
     if (anchor === "wardrobe") {
       return inSheet
@@ -136,9 +136,10 @@ export default function SiteHeader({ skipTo = "#main" }: { skipTo?: string }) {
       <div className="wrap ft-sheet-body">
         <section aria-labelledby="sheet-exhibits"><h2 id="sheet-exhibits" className="mono">The exhibition</h2>
           {/* Each still is fetched only once the sheet is shown: a closed dialog is not rendered. */}
-          <ul>{exhibits.map(item => <li key={item.href}><a href={item.href} aria-current={mark(item.href, true)}>
-            {item.thumb && <img src={`/media/index/${item.thumb}.webp`} alt="" width={330} height={220} loading="lazy" decoding="async"/>}
-            <strong>{item.label}</strong><small>{item.note}</small></a></li>)}</ul>
+          <div className="ft-sheet-groups">{exhibitGroups.map(group => <div key={group.name}><h3>{group.name}</h3>
+            <ul>{group.items.map(item => <li key={item.href}><a href={item.href} aria-current={mark(item.href, true)}>
+              {item.thumb && <img src={`/media/index/${item.thumb}.webp`} alt="" width={330} height={220} loading="lazy" decoding="async"/>}
+              <strong>{item.label}</strong><small>{item.note}</small></a></li>)}</ul></div>)}</div>
         </section>
         <section aria-labelledby="sheet-tools"><h2 id="sheet-tools" className="mono">Workbenches · run on your device</h2>
           <ul>{workbenches.map(item => <li key={item.href}><a href={item.href}><strong>{item.label}</strong><small>{item.note}</small></a></li>)}</ul>

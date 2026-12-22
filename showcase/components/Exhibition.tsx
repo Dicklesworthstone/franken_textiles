@@ -8,7 +8,7 @@ import TraceReveal from "../components/TraceReveal";
 import { experiments, type Rig } from "../components/materialExperiments";
 import InlineFilm, { PlaybackMark, filmFile } from "../components/InlineFilm";
 import GarmentPatterns from "./GarmentPatterns";
-import { OUTFITS } from "./wardrobe/outfits";
+import CostumeWall from "./wardrobe/CostumeWall";
 import DrapeRoom from "./DrapeRoom";
 import ConstructionStudy,{constructionFilms} from "./construction/ConstructionStudy";
 import {ExhibitionCover} from "./site/ExhibitionCover";
@@ -248,12 +248,14 @@ export default function Exhibition({section}: {section?: string}) {
     <SiteHeader skipTo="#exhibition"/>
     <main id="exhibition">
       {!section && <><ExhibitionCover/><Home/></>}
-      {section==="wardrobe"&&<ConstructionStudy choices={["sundress","eased","blue","yellow","column","flare","fez"]}/>}
       {section==="studies"&&<ConstructionStudy choices={["bolero","trousers","ensemble"]}/>}
       {show("studies") && <DrapeRoom/>}
       {show("wardrobe") && <section id="wardrobe" className="paper wardrobe-gallery"><div className="wrap collection">
-        <div className="section-top"><div><p className="kicker">Interactive garments</p><Heading className="section-title"><a href="/sections/wardrobe/">The wardrobe<span>.</span></a></Heading></div>
-          <p>Take a garment off the rail. Turn it around, change the figure, or look beneath a layer.</p></div>
+        <div className="section-top"><div><p className="kicker">Clothes to turn around and print</p><Heading className="section-title"><a href="/sections/wardrobe/">The wardrobe<span>.</span></a></Heading></div>
+          <p>Ten children’s costumes, head to toe. Open one to see it sewn, choose a size and print the patterns.</p></div>
+        <CostumeWall/>
+        <div className="section-top wardrobe-studies"><h2>Two garments, close up</h2>
+          <p>Turn them around, change the figure, or look beneath a layer.</p></div>
         <div className="material-pair">{wardrobe.map(s=><article key={s.id} data-reveal>
           <div className="material-cover"><InlineFilm id={"construction-"+(s.id==="hussar"?"blue":"sundress")} title={s.title}/>
             <a className="card-open" aria-label={"Explore "+s.title} href={`/wardrobe/${s.id}/`}><span className="launch"><Arrow diagonal/></span></a></div>
@@ -289,16 +291,8 @@ export default function Exhibition({section}: {section?: string}) {
             <span className="thermal-callout-cta">Compare the two <Arrow diagonal/></span>
           </a>
         </div>
-        <div className="outfit-rail" data-reveal>
-          <p className="kicker">Children’s costumes</p>
-          <h3>Ten costumes, from pattern to drape</h3>
-          <div className="material-callouts outfit-callouts">{OUTFITS.map(o=><a key={o.id} className="thermal-callout" href={`/wardrobe/outfits/${o.id}/`}>
-            <CalloutStill name={`costume-${o.id}-study`}/>
-            <div><span className="mono">{o.detail}</span><h4>{o.title}</h4></div>
-            <span className="thermal-callout-cta">Get the patterns <Arrow diagonal/></span>
-          </a>)}</div>
-        </div>
       </div></section>}
+      {section==="wardrobe"&&<ConstructionStudy choices={["sundress","eased","blue","yellow","column","flare","fez"]}/>}
       {(show("studio") || studio) && <LabBench initialStation={studio} heading={Heading}/>}
       {show("materials") && <section className="material-gallery" id="materials"><div className="wrap">
         <div className="section-top"><div><p className="kicker">Material studies</p><Heading className="section-title"><a href="/sections/materials/">Cloth under load<span>.</span></a></Heading></div>

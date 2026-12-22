@@ -3,41 +3,60 @@ export { repo } from "../../app/studies";
 export const siteName = "FrankenTextiles";
 export const siteOrigin = process.env.FTX_SITE_ORIGIN ?? "https://franken-textiles.com";
 
+/** The release installers (install.sh and install.ps1 at the root of the repository). */
+export const install = {
+  unix: "curl -fsSL https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh | bash",
+  bodyModel: "curl -fsSL https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh | bash -s -- --body-model",
+  windows: "irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 | iex",
+};
+
 // `thumb` names the entry's still under /media/index/ (made by scripts/render-exhibit-cards.mjs).
 export interface SiteLink { href: string; label: string; note: string; thumb?: string }
 
-export const exhibits: SiteLink[] = [
-  { href: "/live/", thumb: "live", label: "Live cloth", note: "Drag any limb and watch the bolero, dolman, sundress, or trousers follow on your graphics card" },
-  { href: "/studies/skirt/", thumb: "skirt", label: "Skirt atelier", note: "Compare two hems on fitted adult forms" },
-  { href: "/studies/wrap-skirt/", thumb: "wrap-skirt", label: "Wrap skirt overlap", note: "Check front overlap, tie reach, and neutral vs seated Anny slices" },
-  { href: "/measuring/", thumb: "measuring", label: "Measuring", note: "See which measurements a garment needs, measure from a photo, and find a point on a child who won't stand still" },
-  { href: "/altering/", thumb: "altering", label: "Altering", note: "Lengthen, widen or ease a bolero piece and watch every seam and ease check run again" },
-  { href: "/fitting/", thumb: "fitting", label: "Fitting the body", note: "Fit a child's 3D body to a tape measure, from a few readings to a full set" },
-  { href: "/sections/studies/#drape-room", thumb: "drape-room", label: "Drape room", note: "Sew five flat pieces onto a fitted body" },
-  { href: "/studies/pose/", thumb: "pose", label: "Posing room", note: "Drag an arm and the solver sews the bolero on again in your browser" },
-  { href: "/studies/trousers/", thumb: "trousers", label: "Trouser study", note: "Bend knees, test elastic grip, and slice through sewn folds" },
-  { href: "/how-it-works/#visual-fitting", thumb: "visual-fitting", label: "Visual fitting", note: "Trace rendered pixels back to flat pattern edges" },
-  { href: "/sections/wardrobe/", thumb: "wardrobe", label: "Wardrobe", note: "A sundress, Swedish hussars of 1761 and 1765, and ten children’s costumes to print" },
-  { href: "/wardrobe/sundress/redraft/", thumb: "redraft", label: "Sundress ease redraft", note: "Redraft the sundress after a bust or waist ease warning and pin both outlines" },
-  { href: "/wardrobe/sundress/compare/", thumb: "sundress-compare", label: "Compare two dress drapes", note: "Compare two independently accepted native drapes of one fixed sundress under one camera and scale" },
-  { href: "/wardrobe/hussar/embroidery/", thumb: "embroidery", label: "Hussar embroidery trace", note: "Trace registered Tajima DST stitches onto the solved 3D dolman chest" },
-  { href: "/wardrobe/waistcoat/", thumb: "waistcoat", label: "1780s waistcoat", note: "Separate silk fronts, linen lining, and welt pockets from V&A 256-1880" },
-  { href: "/wardrobe/waistcoat/inside-out/", thumb: "inside-out", label: "Lined garment inside out", note: "Rotate shell, facing, and lining together with invariant native seam indices" },
-  { href: "/sections/studio/", thumb: "studios", label: "Studios", note: "Draft a pattern, lay it on the roll, follow the needle, or repair a seam" },
-  { href: "/studies/tiling/", thumb: "tiling", label: "A4 tile assembly", note: "Assemble a real tiled A4 PDF on a virtual floor with alignment diamonds" },
-  { href: "/studies/sewing/", thumb: "sewing", label: "Jacket sewing order", note: "Play all ten native sewing operations across the flat cut and 3D bolero" },
-  { href: "/sections/materials/", thumb: "materials", label: "Materials", note: "Pull and twist cloth between two grips" },
-  { href: "/experiments/thermal/", thumb: "thermal", label: "Thermal sandwich", note: "Stack measured neoprene & leather sheets with live steady conduction" },
-  { href: "/experiments/wash/", thumb: "wash", label: "Wash & shrink", note: "Apply measured warp/weft denim shrinkage or compute a pre-wash recut" },
-  { href: "/experiments/friction/", thumb: "friction", label: "Friction sled", note: "Inspect retained normal & tangential reactions across the stick-to-slip threshold" },
-  { href: "/knitting/", thumb: "knitting", label: "Knitting", note: "Watch one yarn become a shaped sweater front, replay its machine program and plan a dyed yarn" },
-  { href: "/experiments/dye-regimes/", thumb: "dye-regimes", label: "Dyeing regimes", note: "Compare circular vs flatbed boustrophedon yarn-dyeing drift, wicking, and 5-regime Pareto tradeoffs" },
-  { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "Multiscale knit bridge", note: "Link an illustrated stockinette loop to a homogenized jamming hull and a drafted toddler pullover" },
-  { href: "/experiments/geometry-video/", label: "Geometry Video 2D-DCT", note: "Pack flat sewing panels into a 64×64 video atlas and inspect live per-panel 2D-DCT spectra and zero-crack seam welding" },
-  { href: "/sections/studies/#studies", thumb: "drape-gallery", label: "Drape gallery", note: "Follow panels from the board to the sewn garment" },
-  { href: "/sections/tracing/", thumb: "tracing", label: "Tracing", note: "Recover cut lines from a drawn pattern sheet" },
-  { href: "/sections/films/", thumb: "films", label: "Films", note: "Watch the garments, material rigs and workshops" },
+/** The exhibition, by what a visitor comes for. The menu and the footer show the groups; `exhibits` is all of them. */
+export const exhibitGroups: { name: string; items: SiteLink[] }[] = [
+  { name: "Clothes", items: [
+    { href: "/sections/wardrobe/", thumb: "wardrobe", label: "Wardrobe", note: "A sundress, two hussar uniforms and ten children’s costumes, all to print" },
+    { href: "/studies/skirt/", thumb: "skirt", label: "Skirt atelier", note: "Two hems compared on fitted adult forms" },
+    { href: "/studies/wrap-skirt/", thumb: "wrap-skirt", label: "Wrap skirt", note: "How far the front overlaps and the ties reach, standing and seated" },
+    { href: "/studies/trousers/", thumb: "trousers", label: "Trousers", note: "Bend the knees, test the elastic, and look inside the folds" },
+    { href: "/wardrobe/waistcoat/", thumb: "waistcoat", label: "1780s waistcoat", note: "Silk fronts, linen lining and welt pockets, after one in the V&A" },
+    { href: "/wardrobe/waistcoat/inside-out/", thumb: "inside-out", label: "Waistcoat inside out", note: "Turn the shell, facings and lining together" },
+    { href: "/wardrobe/hussar/embroidery/", thumb: "embroidery", label: "Hussar embroidery", note: "Follow the machine’s stitches across the jacket’s chest" },
+    { href: "/wardrobe/sundress/redraft/", thumb: "redraft", label: "Sundress, refitted", note: "Redraft the dress after a warning at the bust or waist, and compare the outlines" },
+    { href: "/wardrobe/sundress/compare/", thumb: "sundress-compare", label: "One dress, two figures", note: "The same sundress on two bodies, from one camera at one scale" },
+  ] },
+  { name: "Measure and draft", items: [
+    { href: "/measuring/", thumb: "measuring", label: "Measuring", note: "What a garment needs, from a tape or a photo, even on a child who won’t stand still" },
+    { href: "/fitting/", thumb: "fitting", label: "Fitting the body", note: "Fit a child’s 3D body to a tape measure, from a few readings to a full set" },
+    { href: "/altering/", thumb: "altering", label: "Altering", note: "Lengthen, widen or ease a piece and watch every check run again" },
+    { href: "/how-it-works/#visual-fitting", thumb: "visual-fitting", label: "Fitting by eye", note: "Shorten a sleeve by looking: any pixel leads back to its pattern edge" },
+    { href: "/sections/tracing/", thumb: "tracing", label: "Tracing", note: "Recover the cut lines from a drawn pattern sheet" },
+    { href: "/sections/studio/", thumb: "studios", label: "Studios", note: "Draft a pattern, lay it on the roll, follow the needle, or repair a seam" },
+    { href: "/studies/tiling/", thumb: "tiling", label: "A4 tile assembly", note: "Lay a printed pattern’s pages together on the floor" },
+  ] },
+  { name: "Sew and drape", items: [
+    { href: "/live/", thumb: "live", label: "Live cloth", note: "Drag any limb and watch the clothes follow on your graphics card" },
+    { href: "/sections/studies/#drape-room", thumb: "drape-room", label: "Drape room", note: "Sew five flat pieces onto a fitted body" },
+    { href: "/studies/pose/", thumb: "pose", label: "Posing room", note: "Drag an arm and the jacket is sewn on again, in your browser" },
+    { href: "/studies/sewing/", thumb: "sewing", label: "Jacket sewing order", note: "All ten steps, on the flat pieces and on the jacket" },
+    { href: "/sections/studies/#studies", thumb: "drape-gallery", label: "Drape gallery", note: "Follow the pieces from the board to the sewn garment" },
+    { href: "/sections/films/", thumb: "films", label: "Films", note: "The garments, the test rigs and the workshops in motion" },
+    { href: "/experiments/geometry-video/", thumb: "geometry-video", label: "Cloth as video", note: "How a moving garment is packed into a small video, and unpacked with every seam closed" },
+  ] },
+  { name: "Fabric", items: [
+    { href: "/sections/materials/", thumb: "materials", label: "Materials", note: "Pull and twist cloth between two grips" },
+    { href: "/experiments/thermal/", thumb: "thermal", label: "Thermal sandwich", note: "Stack measured sheets and read the heat through each layer" },
+    { href: "/experiments/wash/", thumb: "wash", label: "Wash and shrink", note: "See what a wash takes off a piece, and cut it larger to allow for it" },
+    { href: "/experiments/friction/", thumb: "friction", label: "Friction sled", note: "Pull one cloth over another until it slips" },
+  ] },
+  { name: "Knit and dye", items: [
+    { href: "/knitting/", thumb: "knitting", label: "Knitting", note: "Watch one yarn become a shaped sweater front, then plan its colours" },
+    { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "From loop to pullover", note: "One knitted loop, how far it lets the fabric stretch, and a toddler’s pullover drafted from it" },
+    { href: "/experiments/dye-regimes/", thumb: "dye-regimes", label: "Dyeing methods", note: "Five ways to dye a yarn along its length, compared" },
+  ] },
 ];
+export const exhibits: SiteLink[] = exhibitGroups.flatMap(group => group.items);
 
 // The workbenches are plain HTML files staged into public/workbench/. Cloudflare serves them without
 // the extension and redirects the .html form; `next dev` only knows the file names.
@@ -46,26 +65,26 @@ export const workbench = (page: "index" | "trace" | "materials" | "photo" | "kni
   published ? (page === "index" ? "/workbench/" : `/workbench/${page}`) : `/workbench/${page}.html`;
 
 export const workbenches: SiteLink[] = [
-  { href: workbench("index"), label: "Pattern drafting", note: "Draft to measurements, walk the seams, print at full scale" },
+  { href: workbench("index"), label: "Pattern drafting", note: "Draft to measurements, check the seams, print at full scale" },
   { href: workbench("trace"), label: "Pattern tracing", note: "Turn a scanned sheet into checked pieces" },
-  { href: workbench("materials"), label: "Material studies", note: "Bind cloth to a pattern and compare alternatives" },
+  { href: workbench("materials"), label: "Material studies", note: "Try several cloths on one pattern and compare them" },
   { href: workbench("photo"), label: "Photo measurements", note: "Measure from a photo with a sheet of paper in frame" },
-  { href: workbench("knit"), label: "Knitting & dyeing", note: "Generate calibration swatches, draft shaped panels, verify Knitout/KCode, and test yarn-dyeing drift" },
+  { href: workbench("knit"), label: "Knitting & dyeing", note: "Knit swatches and shaped panels, write the machine file, plan the dye" },
 ];
 
 export const project: SiteLink[] = [
   { href: "/how-it-works/", label: "How it works", note: "From a tape measure to cut cloth, step by step" },
-  { href: "/get-started/", label: "Get started", note: "Open a workbench or build the command-line tool" },
+  { href: "/get-started/", label: "Get started", note: "Open a workbench, or install the command-line tool" },
 ];
 
 // The named sections of the home page, in reading order: `id` is the section's anchor there. The menu's
-// "On this page" list is drawn from this.
+// "On this page" list and the page rail are drawn from this.
 export const homeSections = [
   ["construction", "Sew it before you cut it"],
-  ["live", "Draft a pattern live"],
-  ["pipeline", "Tape measure to cut cloth"],
   ["garments", "Sewn in simulation"],
+  ["live", "Draft a pattern live"],
   ["pose", "Pose the body"],
+  ["pipeline", "Tape measure to cut cloth"],
   ["capabilities", "Everything in the box"],
   ["agent", "Built for an AI that can see"],
   ["compare", "Why it is different"],
@@ -73,5 +92,6 @@ export const homeSections = [
   ["workbenches", "Get started"],
 ] as const;
 
-// Header shows the five core destinations; the full exhibition index lives in the menu and the footer.
-export const primary = exhibits.filter(item => ["Drape room", "Wardrobe", "Studios", "Materials", "Knitting", "Films"].includes(item.label));
+// Header shows the six core destinations; the full exhibition index lives in the menu and the footer.
+export const primary = ["Drape room", "Wardrobe", "Studios", "Materials", "Knitting", "Films"]
+  .map(label => exhibits.find(item => item.label === label)!);

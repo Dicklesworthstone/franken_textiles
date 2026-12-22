@@ -34,7 +34,7 @@ function Tape({ y, name, cm }: { y: number; name: string; cm: number }) {
     <text x={-22} y={36} textAnchor="end">{name}</text>
     <rect width={cm * u} height={54} className="pa-tape"/>
     {ticks.map(t => <path key={t} d={`M${t * u} 54v${t % 10 ? -12 : -24}`} className="pa-tick"/>)}
-    <text x={cm * u + 16} y={37} className="pa-value">{cm}</text>
+    <text x={cm * u + 16} y={37} className="pa-value">{cm} cm</text>
   </g>;
 }
 
@@ -48,7 +48,7 @@ const art = {
   fit: <svg viewBox="-396 36 828 552">
     <path d={body} className="pa-body"/>
     {tapes.map(([cm, d, y]) => <g key={cm}><path d={d} className="pa-loop"/>
-      <path d={`M112 ${y}H268`} className="pa-lead"/><text x={280} y={y + 12} className="pa-value">{cm}</text></g>)}
+      <path d={`M112 ${y}H322`} className="pa-lead"/><text x={334} y={y + 12} className="pa-value">{cm}</text></g>)}
   </svg>,
   draft: <svg viewBox="0 0 747 498">
     <Piece d={sleeve} x={148} y={82}/><Piece d={front} x={306} y={368}/><Piece d={back} x={522} y={368}/>

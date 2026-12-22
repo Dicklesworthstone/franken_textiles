@@ -30,7 +30,7 @@ const structured = {
   url: siteOrigin,
   description: "Makes sewing patterns that demonstrably sew together and fit a specific body, and writes the files people and machines need to make them.",
   applicationCategory: "DesignApplication",
-  operatingSystem: "Any modern web browser; command-line tool built from source with Rust",
+  operatingSystem: "Any modern web browser; command-line tool for macOS, Linux and Windows",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   codeRepository: repo,
   license: `${repo}/blob/main/LICENSE`,

@@ -2,21 +2,30 @@ import type { Metadata } from "next";
 import SitePage from "../../components/site/SitePage";
 import BoleroReplay from "../../components/BoleroReplay";
 import CodeBlock from "../../components/site/CodeBlock";
-import { repo, workbenches } from "../../components/site/links";
+import { install, repo, workbenches } from "../../components/site/links";
 
 export const metadata: Metadata = {
   title: "Get started · FrankenTextiles",
-  description: "Open a FrankenTextiles workbench in your browser with nothing to install, or build the ftx command-line tool and draft, check and export a first sewing pattern.",
+  description: "Open a FrankenTextiles workbench in your browser with nothing to install, or install the ftx command-line tool with one line and draft, check and export a first sewing pattern.",
   alternates: { canonical: "/get-started/" },
 };
 
 const thumbs = ["drafting.webp", "trace-review.webp", "material-rig.webp", "photo-example-sleeve.jpg", "knit-workbench.webp"];
 
+const unix = `
+${install.unix}
+`;
+const windows = `
+${install.windows}
+`;
 const build = `
 git clone ${repo}
 cd franken_textiles
 cargo build --release -p ftx-cli
 export PATH="$PWD/target/release:$PATH"
+`;
+const bodyModel = `
+${install.bodyModel}
 `;
 const draft = `
 # reference measurements for a synthetic 92 cm wearer, from population data
@@ -78,7 +87,7 @@ export default function GetStarted() {
   return <SitePage>
     <section className="ft-hero"><div className="wrap ft-hero-grid">
       <div><p className="kicker">Get started</p>
-        <h1>Open a workbench, or <em>build the tool</em>.</h1></div>
+        <h1>Open a workbench, or <em>install the tool</em>.</h1></div>
       <div><p className="ft-lead">The workbenches run in your browser and need nothing installed. The command-line tool runs the same Rust code
         on your own machine and writes every file a sewist, a copy shop or a cutting service asks for.</p>
         <div className="ft-hero-actions"><a className="primary" href="#workbenches">In your browser <span aria-hidden="true" className="arrow"/></a>
@@ -96,9 +105,16 @@ export default function GetStarted() {
 
     <section className="ft-block" id="command-line"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">Command line</p><h2>A first pattern in four steps.</h2>
-        <p>You need Git and Rust. The repository pins its own Rust version, and <code>rustup</code> fetches it on the first build.</p></div>
+        <p>One line installs <code>ftx</code> on macOS, Linux or Windows. Each release is signed, and the installer checks every download before it installs it.</p></div>
       <div className="ft-stack">
-        <div><p className="ft-step-label"><b>01</b><span>Get the source and build the tool.</span></p><CodeBlock title="Build" code={build}/></div>
+        <div><p className="ft-step-label"><b>01</b><span>Install the tool.</span></p>
+          <div className="ft-stack">
+            <CodeBlock title="macOS and Linux" code={unix}/>
+            <CodeBlock title="Windows · PowerShell" code={windows}/>
+            <details className="ft-more"><summary>Build it from source instead</summary>
+              <p>You need Git and Rust. The repository pins its own Rust version, and <code>rustup</code> fetches it on the first build.</p>
+              <CodeBlock title="Build" code={build}/></details>
+          </div></div>
         <div><p className="ft-step-label"><b>02</b><span>Draft a bolero from synthetic reference measurements.</span></p>
           <CodeBlock title="Draft" code={draft}/></div>
         <div><p className="ft-step-label"><b>03</b><span>Check it flat: every seam walked, every fit point compared with the body. Then look at it, with every corner and edge named for the alteration commands.</span></p>
@@ -122,11 +138,12 @@ export default function GetStarted() {
     <section className="ft-block"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">In three dimensions</p><h2>Sew it in simulation.</h2></div>
       <div className="ft-stack">
-        <div className="ft-prose"><p>Replay the gallery’s five-piece bolero on its 52 cm chest form, from the gallery cut and its
-          checked starting placements. Convert the pinned body model once with
-          {" "}<a href={repo + "/tree/main/tools/body-model"}>the body-model instructions</a>, and point <code>FTX_ANNY_MODEL</code> at
-          it if it lives elsewhere.</p></div>
-        <BoleroReplay chest={52} angle={35} repository/>
+        <div className="ft-prose"><p>Sewing needs a body. The installer fetches the body model, a 145 MB download, once:</p></div>
+        <CodeBlock title="Body model · macOS and Linux" code={bodyModel}/>
+        <div className="ft-prose"><p>Then replay the gallery’s five-piece bolero on its 52 cm chest form, from the gallery cut and its
+          checked starting placements. If you keep the model somewhere else, point <code>FTX_ANNY_MODEL</code> at it, or
+          {" "}<a href={repo + "/tree/main/tools/body-model"}>convert it yourself</a>.</p></div>
+        <div className="ft-prose"><BoleroReplay chest={52} angle={35}/></div>
         <div className="ft-prose"><p>The output folder holds the report and <code>fold_viewer.html</code>, a single page that replays the
           fold in three dimensions.</p></div>
       </div>
@@ -136,7 +153,7 @@ export default function GetStarted() {
       <div className="ft-block-head"><p className="kicker">Materials &amp; heat</p><h2>Inspect fabrics and run thermal studies.</h2>
         <p>Every record carries its source and its original observations.</p></div>
       <div className="ft-stack">
-        <div className="ft-prose"><p>Browse the 449 built-in records (linen, muslin, habotai silk, 33 Sperl 2022 knits, 10 Wang 2011 specimens, bovine leather groups and laundered denim pairs), or run the self-contained transient heat example.</p></div>
+        <div className="ft-prose"><p>Browse the 449 built-in records (linen, muslin, habotai silk, 33 Sperl 2022 knits, 10 Wang 2011 specimens, bovine leather groups and laundered denim pairs), or run the transient heat example, whose input file is in the <a href={repo}>source repository</a>.</p></div>
         <CodeBlock title="Sourced textile catalog & transient heat" code={materialsDemo}/>
       </div>
     </div></section>
