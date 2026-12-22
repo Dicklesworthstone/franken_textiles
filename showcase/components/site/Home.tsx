@@ -1,66 +1,41 @@
 import LiveDraft from "../home/LiveDraft";
 import LivePose from "../home/LivePose";
-import { repo, workbench } from "./links";
+import { exhibits, install, repo, workbench } from "./links";
+import CostumeWall from "../wardrobe/CostumeWall";
+import PipelineArt, { type Step } from "../home/PipelineArt";
 import "./home.css";
 
-// The home page below its opening (components/home/Hero.tsx, via ExhibitionCover): the live engine first, the live
-// figure (cloth solved on the visitor's GPU) second, then the pipeline, the garments, everything else it does, why it is different, the files it writes and
-// how to start. Paper and ink like the rest of the site, with one dark band for the assistant loop; every number
-// and command on it is real.
-
-const pipeline = [
-  { n: "01", title: "Measure", sub: "Tape or photo", text: "A few tape readings, a size chart, or a photo with a sheet of A4 in frame.", img: "/media/index/measuring.webp", href: "/measuring/" },
-  { n: "02", title: "Fit the body", sub: "Anny body model", text: "A parametric body, newborn to adult, fitted to the tape.", img: "/media/index/fitting.webp", href: "/fitting/" },
-  { n: "03", title: "Draft", sub: "Made to measure", text: "Pieces with seam allowances, grain lines and notches.", img: "/media/home/pattern.webp", href: workbench("index") },
-  { n: "04", title: "Check", sub: "Seams walked", text: "Seam lengths, notches and ease bands. A bad seam is drawn red and named.", img: "/fittings/flat-check-labels.webp", href: "/how-it-works/#flat-check" },
-  { n: "05", title: "Sew", sub: "Cloth physics", text: "The flat pieces are sewn round the body and settle with contact and friction.", img: "/media/index/drape-room.webp", href: "/sections/studies/#drape-room" },
-  { n: "06", title: "Make", sub: "Print or cut", text: "Tiled pages, a copy-shop sheet, projector, plotter, cutter and embroidery files.", img: "/media/index/tiling.webp", href: "/studies/tiling/" },
-] as const;
+// The home page below its opening (components/home/Hero.tsx, via ExhibitionCover): the clothes first, then the live
+// engine, the live figure (cloth solved on the visitor's GPU), the pipeline, what else it does, the assistant loop, why
+// it is different, the files it writes and how to start. Paper and ink like the rest of the site, with one dark band
+// for the assistant loop; every number and command on it is real.
 
 const garments = [
-  { image: "sundress", name: "Garden sundress", note: "Four pieces, gathered at the waist", tags: ["4 pieces", "gathers"], href: "/wardrobe/sundress/", pdf: "/sundress/pattern-A4.pdf" },
-  { image: "blue", name: "Hussar jacket, 1761", note: "A braided Swedish cavalry dolman", tags: ["historical", "braid"], href: "/wardrobe/hussar/", pdf: "/patterns/hussar-blue.pdf" },
-  { image: "flare", name: "Flared skirt", note: "Six gores with 168 cm of sweep", tags: ["6 gores", "adult form"], href: "/studies/skirt/", pdf: "/atelier/flare.pdf" },
-  { image: "ensemble", name: "Bolero and trousers", note: "Two garments sewn and draped together", tags: ["12 pieces", "cloth on cloth"], href: "/sections/studies/?outfit=joint#drape-room", pdf: "/patterns/bolero.pdf" },
-  { image: "trousers", name: "Gathered trousers", note: "Elastic waist and cuffs, standing and in a squat", tags: ["elastic", "posed"], href: "/studies/trousers/", pdf: "/patterns/trousers.pdf" },
-  { image: "bolero", name: "Zouave bolero", note: "A cropped jacket in five pieces", tags: ["5 pieces", "set-in sleeves"], href: "/sections/studies/#drape-room", pdf: "/patterns/bolero.pdf" },
+  { image: "sundress", name: "Garden sundress", note: "Four pieces, gathered at the waist", href: "/wardrobe/sundress/", pdf: "/sundress/pattern-A4.pdf" },
+  { image: "blue", name: "Hussar jacket, 1761", note: "A braided Swedish cavalry dolman", href: "/wardrobe/hussar/", pdf: "/patterns/hussar-blue.pdf" },
+  { image: "flare", name: "Flared skirt", note: "Six gores with 168 cm of sweep", href: "/studies/skirt/", pdf: "/atelier/flare.pdf" },
+  { image: "ensemble", name: "Bolero and trousers", note: "Two garments draped together", href: "/sections/studies/?outfit=joint#drape-room", pdf: "/patterns/bolero.pdf" },
+  { image: "trousers", name: "Gathered trousers", note: "Elastic waist and cuffs", href: "/studies/trousers/", pdf: "/patterns/trousers.pdf" },
+  { image: "bolero", name: "Zouave bolero", note: "A cropped jacket in five pieces", href: "/sections/studies/#drape-room", pdf: "/patterns/bolero.pdf" },
 ] as const;
 
-type Icon = "ruler" | "check" | "cloth" | "body" | "camera" | "scissors" | "pose" | "flask" | "trace" | "print" | "needle" | "yarn";
-const capabilities: { icon: Icon; tag: string; title: string; text: string; href: string }[] = [
-  { icon: "ruler", tag: "Drafting", title: "Made to measure", text: "Drafting programs turn tape readings or a size chart into finished pieces, ready to print.", href: workbench("index") },
-  { icon: "check", tag: "Validation", title: "Every seam checked", text: "Each seam is walked against its partner and every ease point held to its band, before any cloth is cut.", href: "/how-it-works/#flat-check" },
-  { icon: "cloth", tag: "Simulation", title: "Real cloth physics", text: "A contact cloth solver with barrier contact and Coulomb friction sews the pieces on and lets them hang.", href: "/sections/studies/#drape-room" },
-  { icon: "body", tag: "Bodies", title: "Newborn to adult", text: "The Anny parametric body model, fitted to a tape measure and posed like a doll.", href: "/fitting/" },
-  { icon: "camera", tag: "Measuring", title: "Measure from a photo", text: "A sheet of A4 in the frame sets the scale. Drag two points, read a length.", href: "/measuring/" },
-  { icon: "scissors", tag: "Alteration", title: "Alter and re-check", text: "Lengthen, widen or ease a piece; every seam and ease check runs again in milliseconds.", href: "/altering/" },
-  { icon: "pose", tag: "Posing", title: "Pose the body", text: "Drag an arm and the solver sews the jacket on again, live in your browser.", href: "/studies/pose/" },
-  { icon: "flask", tag: "Materials", title: "A fabric lab", text: "Stretch, twist, wash and heat cloth on virtual test rigs and see what changes.", href: "/sections/materials/" },
-  { icon: "trace", tag: "Tracing", title: "Trace any sheet", text: "Turn a drawn or scanned pattern sheet into checked, editable pieces.", href: "/sections/tracing/" },
-  { icon: "print", tag: "Printing", title: "Print anywhere", text: "Tiled A4 or Letter with alignment marks, one A0 copy-shop sheet, or a projector file.", href: "/studies/tiling/" },
-  { icon: "needle", tag: "Machines", title: "Cutters & embroidery", text: "DXF-AAMA for cutting services, HPGL for plotters and cutters, Tajima DST for braid.", href: "/wardrobe/hussar/embroidery/" },
-  { icon: "yarn", tag: "Knitting", title: "Knit and dye", text: "Shape a sweater front, write the machine program and plan a dyed yarn.", href: "/knitting/" },
+const pipeline: { step: Step; title: string; text: string; href: string }[] = [
+  { step: "measure", title: "Measure", text: "A few tape readings, a size chart, or a photo with a sheet of A4 in frame.", href: "/measuring/" },
+  { step: "fit", title: "Fit the body", text: "A 3D body, newborn to adult, takes on those measurements.", href: "/fitting/" },
+  { step: "draft", title: "Draft", text: "Every piece is drawn to size, with seam allowances, grain lines and notches.", href: workbench("index") },
+  { step: "check", title: "Check", text: "Each seam is measured against its partner. One that will not match is drawn in red.", href: "/how-it-works/#flat-check" },
+  { step: "sew", title: "Sew", text: "The pieces are sewn round the body and settle the way cloth does.", href: "/sections/studies/#drape-room" },
+  { step: "make", title: "Make", text: "Print at home or at a copy shop, project it, or send it to a cutter.", href: "/studies/tiling/" },
 ];
 
-const icons: Record<Icon, string> = {
-  ruler: "M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
-  check: "M4 12l5 5L20 6M3 3h6M3 21h6",
-  cloth: "M4 5c4 2 12 2 16 0v14c-4 2-12 2-16 0zM4 12c4 2 12 2 16 0",
-  body: "M12 3a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM7 21l2-8-3-3 6-1 6 1-3 3 2 8",
-  camera: "M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z",
-  scissors: "M6 6a2.5 2.5 0 1 1 0 .1M6 18a2.5 2.5 0 1 1 0-.1M8 7l12 10M8 17 20 7",
-  pose: "M12 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 7v7l-3 7M12 14l3 7M12 9l6-5M12 9 6 12",
-  flask: "M9 3h6M10 3v6l-6 10h16L14 9V3M7 15h10",
-  trace: "M4 20c3-8 6-12 16-16M4 4v4M4 4h4M20 20v-4M20 20h-4",
-  print: "M7 9V3h10v6M5 9h14v8H5zM8 14h8v7H8z",
-  needle: "M20 4 6 18M18 4l2 2M5 19l-1 1M8 16c-3 0-4 2-4 4",
-  yarn: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM5 8c5 0 10 3 14 9M4 13c5-1 10 1 13 6M9 3.6c2 4 6 7 11 7",
-};
-
-const explore = [
-  ["/sections/wardrobe/", "Wardrobe"], ["/sections/studies/", "Drape room"], ["/sections/studio/", "Studios"],
-  ["/sections/materials/", "Materials"], ["/sections/tracing/", "Tracing"], ["/sections/films/", "Films"],
-  ["/knitting/", "Knitting"], ["/how-it-works/", "How it works"], ["/get-started/", "Get started"],
+// What the pipeline above does not already open.
+const rooms = [
+  { image: "/media/index/altering.webp", title: "Alter a pattern", text: "Lengthen, widen or ease a piece, and every seam is checked again at once.", href: "/altering/" },
+  { image: "/media/index/tracing.webp", title: "Trace a paper sheet", text: "A drawn or scanned pattern becomes checked pieces you can edit.", href: "/sections/tracing/" },
+  { image: "/media/index/sewing.webp", title: "Follow the sewing order", text: "Ten steps, played on the flat pieces and on the jacket together.", href: "/studies/sewing/" },
+  { image: "/media/index/materials.webp", title: "Test a fabric", text: "Stretch, twist, wash and warm cloth on virtual test rigs.", href: "/sections/materials/" },
+  { image: "/media/home/blue.webp", title: "Stitch the braid", text: "Embroidery files for a hussar’s chest, followed stitch by stitch.", href: "/wardrobe/hussar/embroidery/" },
+  { image: "/media/index/knitting.webp", title: "Knit and dye", text: "Shape a sweater front, write the machine program, plan a dyed yarn.", href: "/knitting/" },
 ] as const;
 
 const compareCols = ["Paper patterns", "Pattern CAD", "3D garment apps", "FrankenTextiles"] as const;
@@ -110,6 +85,7 @@ const agentCmd: [string, string][] = [
   ["✓", "ROUND STATUS: CONVERGED"],
 ];
 const startCmd = [
+  install.unix,
   "ftx measure reference --stature-mm 920 --age-months 30 --out m.json",
   "ftx draft zouave_bolero --measurements m.json --out bolero",
   "ftx preview bolero/pattern.json --labels --out bolero/names.png",
@@ -125,9 +101,25 @@ function Head({ id, tag, title, accent, after = ".", text }: { id: string; tag: 
 
 export default function Home() {
   return <div className="lb">
+    <section className="lb-sec lb-alt lb-garments" id="garments" aria-labelledby="garments-title"><div className="wrap">
+      <Head id="garments-title" tag="The wardrobe" title="Sewn in" accent="simulation"
+        text="Ten children’s costumes, cut from full-size patterns and sewn on by the cloth solver. Open one to turn it around, watch it being sewn, and print it."/>
+      <CostumeWall/>
+      <h3 className="lb-sub">Dresses, trousers and a cavalry jacket</h3>
+      <ul className="lb-garment-list">{garments.map(g => <li key={g.name} data-reveal>
+        <a className="lb-garment" href={g.href}>
+          <span className="lb-garment-img"><img src={`/media/home/${g.image}.webp`} alt="" width={960} height={1200} loading="lazy" decoding="async"/></span>
+          <strong>{g.name}</strong>
+          <span className="lb-garment-note">{g.note}</span>
+        </a>
+        <a className="lb-pdf" href={g.pdf} download aria-label={`${g.name}: pattern PDF`}>Pattern PDF ↓</a>
+      </li>)}</ul>
+      <p className="lb-after"><a className="lb-link" href="/sections/wardrobe/">The whole wardrobe →</a></p>
+    </div></section>
+
     <section className="lb-sec lb-live" id="live" aria-labelledby="live-title"><div className="wrap">
-      <Head id="live-title" tag="Live engine · not a video" title="Draft a real pattern." accent="Right here"
-        text="This is the project’s own Rust engine, compiled to WebAssembly and running in your tab. Pick a garment and a child’s height: it drafts every piece, walks every seam, checks the ease on the body and writes the print and machine files. Download any of them."/>
+      <Head id="live-title" tag="Try it now" title="Draft a real pattern." accent="Right here"
+        text="Pick a garment and slide to a child’s height. Your browser drafts every piece, measures every seam, checks the fit and writes the files. Download any of them."/>
       <LiveDraft/>
     </div></section>
 
@@ -148,46 +140,32 @@ export default function Home() {
     </div></section>
 
     <section className="lb-sec" id="pipeline" aria-labelledby="pipeline-title"><div className="wrap">
-      <Head id="pipeline-title" tag="The pipeline" title="Tape measure to" accent="cut cloth" text="Six steps, one engine, all on your own computer."/>
-      <ol className="lb-pipe">{pipeline.map(s => <li key={s.n} data-reveal>
+      <Head id="pipeline-title" tag="How it works" title="Tape measure to" accent="cut cloth"
+        text="One jacket for a child 92 cm tall, from the tape to the printed page. Each step opens the room where it happens."/>
+      <ol className="lb-pipe">{pipeline.map((s, i) => <li key={s.step} data-reveal>
         <a href={s.href}>
-          <span className="lb-pipe-img"><img src={s.img} alt="" loading="lazy" decoding="async"/></span>
-          <span className="lb-pipe-n micro">{s.n} · {s.sub}</span>
-          <strong>{s.title}</strong>
+          <PipelineArt step={s.step}/>
+          <strong><span className="lb-pipe-n">{i + 1}</span>{s.title}</strong>
           <span className="lb-pipe-text">{s.text}</span>
         </a>
       </li>)}</ol>
     </div></section>
 
-    <section className="lb-sec lb-alt lb-garments" id="garments" aria-labelledby="garments-title"><div className="wrap">
-      <Head id="garments-title" tag="The wardrobe" title="Sewn in" accent="simulation"
-        text="Every garment here began as a flat pattern and was sewn onto a body by the solver. Open one to turn it around, or print its pattern."/>
-      <ul className="lb-garment-list">{garments.map(g => <li key={g.name} data-reveal>
-        <a className="lb-garment" href={g.href}>
-          <span className="lb-garment-img"><img src={`/media/home/${g.image}.webp`} alt="" width={960} height={1200} loading="lazy" decoding="async"/></span>
-          <strong>{g.name}</strong>
-          <span className="lb-garment-tags micro">{g.tags.join(" · ")}</span>
-          <span className="lb-garment-note">{g.note}</span>
-        </a>
-        <a className="lb-pdf" href={g.pdf} download>Pattern PDF ↓</a>
-      </li>)}</ul>
-      <p className="lb-after"><a className="lb-link" href="/sections/wardrobe/">The whole wardrobe →</a></p>
-    </div></section>
-
-    <section className="lb-sec" id="capabilities" aria-labelledby="cap-title"><div className="wrap">
-      <Head id="cap-title" tag="Everything in the box" title="A whole pattern room," accent="in one tab"
-        text="Twelve rooms, one engine. Each opens on a working example."/>
-      <ul className="lb-caps">{capabilities.map(c => <li key={c.title} data-reveal>
-        <a href={c.href}>
-          <svg className="lb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={icons[c.icon]}/></svg>
-          <span className="micro">{c.tag}</span>
-          <strong>{c.title}</strong>
-          <span className="lb-cap-text">{c.text}</span>
-          <span className="lb-cap-go" aria-hidden="true">→</span>
+    <section className="lb-sec lb-alt lb-more" id="capabilities" aria-labelledby="cap-title"><div className="wrap lb-more-grid">
+      <div data-reveal>
+        <p className="lb-tag micro">Everything in the box</p>
+        <h2 id="cap-title">A whole pattern room, <em>in one tab</em>.</h2>
+        <p className="lb-intro">Change a pattern, trace one, try a cloth, or knit the thing instead. Every room opens on a working example.</p>
+        <p className="lb-also">Also here: the <a href="/sections/studies/">drape room</a>, the <a href="/sections/studio/">studios</a> and
+          the <a href="/sections/films/">films</a>.</p>
+        <p><a className="lb-link" href="#exhibits">All {exhibits.length} rooms and studies →</a></p>
+      </div>
+      <ul className="lb-rooms">{rooms.map(r => <li key={r.href} data-reveal>
+        <a href={r.href}>
+          <img src={r.image} alt="" width={330} height={220} loading="lazy" decoding="async"/>
+          <span><strong>{r.title}</strong><span>{r.text}</span></span>
         </a>
       </li>)}</ul>
-      <nav className="lb-explore" aria-label="Explore the exhibition"><span className="micro">Explore</span>
-        {explore.map(([href, label]) => <a key={href} href={href}>{label}</a>)}</nav>
     </div></section>
 
     <section className="lb-sec lb-agent" id="agent" aria-labelledby="agent-title"><div className="wrap lb-split lb-split-agent">
@@ -217,11 +195,12 @@ export default function Home() {
     <section className="lb-sec" id="compare" aria-labelledby="compare-title"><div className="wrap">
       <Head id="compare-title" tag="Why it is different" title="Everything, in" accent="one place"
         text="Patterns, bodies, physics and machine files usually live in separate tools. Here they share one engine."/>
-      <div className="lb-table-wrap" role="region" aria-label="Capabilities compared" tabIndex={0} data-reveal>
-        <table className="lb-table">
-          <thead><tr><th scope="col"><span className="micro">Capability</span></th>{compareCols.map(c => <th key={c} scope="col" data-us={c === "FrankenTextiles" || undefined}>{c}</th>)}</tr></thead>
-          <tbody>{compareRows.map(([label, ...marks]) => <tr key={label}><th scope="row">{label}</th>
-            {marks.map((m, i) => <td key={i} data-us={i === 3 || undefined}><span className="lb-mark" data-mark={m} role="img" aria-label={markText[m]} title={markText[m]}/></td>)}</tr>)}</tbody>
+      {/* On a phone the rows are laid out as grids, which drops a table's built-in meaning in some browsers: the roles keep it. */}
+      <div className="lb-table-wrap" data-reveal>
+        <table className="lb-table" role="table" aria-label="Capabilities compared">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><span className="micro">Capability</span></th>{compareCols.map(c => <th key={c} role="columnheader" scope="col" data-us={c === "FrankenTextiles" || undefined}>{c}</th>)}</tr></thead>
+          <tbody role="rowgroup">{compareRows.map(([label, ...marks]) => <tr key={label} role="row"><th role="rowheader" scope="row">{label}</th>
+            {marks.map((m, i) => <td key={i} role="cell" data-us={i === 3 || undefined}><span className="lb-mark" data-mark={m} role="img" aria-label={markText[m]} title={markText[m]}/></td>)}</tr>)}</tbody>
         </table>
       </div>
       <p className="lb-legend micro" aria-hidden="true"><span className="lb-mark" data-mark="yes"/>Yes <span className="lb-mark" data-mark="part"/>Partly <span className="lb-mark" data-mark="no"/>No</p>
@@ -236,7 +215,7 @@ export default function Home() {
 
     <section className="lb-sec lb-start" id="workbenches" aria-labelledby="start-title"><div className="wrap">
       <Head id="start-title" tag="Get started" title="Start" accent="making" after="."
-        text="Five workbenches open in your browser with a working example. Or build the ftx command-line tool from source."/>
+        text="Five workbenches open in your browser on a working example. Or install the command-line tool, ftx, on macOS, Linux or Windows with one line."/>
       <ul className="lb-tools">{tools.map(t => <li key={t.page} data-reveal>
         <a href={workbench(t.page)}>
           <span className="lb-tool-img"><img src={t.image} alt="" loading="lazy" decoding="async"/></span>
@@ -246,13 +225,14 @@ export default function Home() {
       </li>)}</ul>
       <div className="lb-start-cli" data-reveal>
         <div className="lb-term">
-          <div className="lb-term-bar"><span className="micro">Command line</span></div>
+          <div className="lb-term-bar"><span className="micro">Install, then draft a first jacket</span></div>
           <pre tabIndex={0}>{startCmd.map(line => <span key={line} className="lb-t-cmd"><span className="lb-t-k" aria-hidden="true">$</span>{line}{"\n"}</span>)}</pre>
         </div>
         <div className="lb-start-links">
           <a className="lb-btn" href="/get-started/">Get started <span aria-hidden="true" className="arrow"/></a>
           <a className="lb-link" href="/how-it-works/">How it works</a>
           <a className="lb-link" href={repo}>Source on GitHub <span aria-hidden="true" className="arrow arrow-diagonal"/></a>
+          <p className="lb-start-note">Built in Rust: over 700,000 lines of it, with more than 5,000 tests.</p>
         </div>
       </div>
     </div></section>
