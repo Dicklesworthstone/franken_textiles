@@ -23,6 +23,10 @@ async function compressed() {
 // One core stays with the page; past six the solve gets no faster (measured on an 8-core machine).
 const poolSize = () => Math.min(6, (navigator.hardwareConcurrency || 4) - 1);
 
+// The engine may grow to 4 GiB for an adult's garment in the workbench. The posing room's bolero needs far
+// less, and a phone may refuse to reserve that much address space, so this page asks for 1 GiB at most.
+const sharedMemory = () => new WebAssembly.Memory({ initial: 1024, maximum: 16384, shared: true });
+
 async function load(identify) {
   const count = poolSize();
   if (count < 2) throw Error("too few cores for a solver pool");
@@ -36,7 +40,7 @@ async function load(identify) {
     }
     digest = source.clone().arrayBuffer().then(fingerprintBytes).catch(() => null);
   }
-  await wasm.default({ module_or_path: source });
+  await wasm.default({ module_or_path: source, memory: sharedMemory() });
   await wasm.initThreadPool(count);
   fingerprint = digest ? await digest : null;
   threads = count;

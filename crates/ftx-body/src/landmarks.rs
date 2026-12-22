@@ -22,7 +22,7 @@
 //! | head frame | origin the posed `head` bone head; up local +Y, front local +Z, lat local +X; crown is the greatest axial coordinate of head-descendant skin vertices |
 //! | upper-arm radius r | median distance of upper-arm vertices from the arm axis; `tip_h = 0.8·r` as the reference |
 //! | leg_R / leg_L frame | origin (corresponding hip-joint x, y_c, crotch + 25 mm), up from that ankle to hip joint |
-//! | section radius | torso: farthest torso vertex from the axis within ±10 mm of h; arm: 1.15·r of that arm; leg: farthest same-leg vertex from its axis within ±10 mm of h, and same-half torso vertices when within 20 mm below the origin or above (the pelvis) |
+//! | section radius | torso: farthest torso vertex from the axis within ±10 mm of h; arm: 1.15·r of that arm; leg: farthest same-leg vertex from its axis within ±10 mm of h, and same-half torso vertices when within 20 mm below the origin or above (the pelvis). Torso and leg: a height between two rows of vertices more than 20 mm apart takes the wider row |
 //!
 //! Frames are meant to be taken on the standing A-pose body; other poses are reached by a pose ramp.
 
@@ -140,6 +140,28 @@ fn axial(p: Vec3, o: Vec3, u: Vec3) -> (f64, f64) {
     let d = p - o;
     let h = d.dot(u);
     ((d - u * h).norm(), h)
+}
+
+/// Half-height of the slab a section radius is read from (mm).
+const SLAB: f64 = 10.0;
+
+/// The section radius at a height with no vertex within [`SLAB`], from `(distance from axis, height)` pairs
+/// (mm). The model has the same vertices at every size, so an adult's rows can lie more than 20 mm apart;
+/// between two rows the skin is no farther out than the wider of them. Past the last row there is no body: 0.
+fn between_rows(points: impl Iterator<Item = (f64, f64)> + Clone, h: f64) -> f64 {
+    let heights = points.clone().map(|(_, ph)| ph);
+    let below = heights
+        .clone()
+        .filter(|ph| *ph < h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let above = heights.filter(|ph| *ph > h).fold(f64::INFINITY, f64::min);
+    if !below.is_finite() || !above.is_finite() {
+        return 0.0;
+    }
+    points
+        .filter(|(_, ph)| (below - SLAB..=above + SLAB).contains(ph))
+        .map(|(d, _)| d)
+        .fold(0.0, f64::max)
 }
 
 fn descendants(parents: &[i64], root: usize) -> Vec<bool> {
@@ -530,15 +552,19 @@ impl BodyFrames {
     /// Largest distance from the part axis to the body near height `h` (mm; see the module table).
     #[must_use]
     pub fn section_radius(&self, part: &str, h: f64) -> f64 {
-        const SLAB: f64 = 10.0;
         match part {
             "torso" => {
                 let z = self.floor_z + h;
-                self.torso_points
-                    .iter()
-                    .filter(|p| (p.z - z).abs() <= SLAB)
-                    .map(|p| (p.x * p.x + (p.y - self.torso.origin.y).powi(2)).sqrt())
-                    .fold(0.0, f64::max)
+                let points = self.torso_points.iter().map(|p| {
+                    let d = (p.x * p.x + (p.y - self.torso.origin.y).powi(2)).sqrt();
+                    (d, p.z)
+                });
+                let r = points
+                    .clone()
+                    .filter(|(_, pz)| (pz - z).abs() <= SLAB)
+                    .map(|(d, _)| d)
+                    .fold(0.0, f64::max);
+                if r > 0.0 { r } else { between_rows(points, z) }
             }
             "arm_R" => 1.15 * self.upper_arm_radius,
             "arm_L" => 1.15 * self.upper_arm_radius_l,
@@ -566,7 +592,11 @@ impl BodyFrames {
                         .map(|p| axial(*p, f.origin, f.up).0)
                         .fold(r, f64::max);
                 }
-                r
+                if r > 0.0 {
+                    r
+                } else {
+                    between_rows(points.iter().map(|p| axial(*p, f.origin, f.up)), h)
+                }
             }
             _ => 0.0,
         }
@@ -648,6 +678,35 @@ mod tests {
         assert_eq!(frames.landmark_h("leg_R", "knee"), None);
         assert_eq!(frames.landmark_h("leg_L", "knee"), None);
         assert_eq!(frames.landmark_h("torso", "knee"), Some(200.0));
+
+        // An adult's skin rows, 50 mm apart: a height between two rows takes the wider one, a height near a
+        // row keeps that row, and past the last row there is no limb.
+        let rows = |out: f64| {
+            [(0.0, 90.0), (-50.0, 80.0), (-100.0, 60.0)]
+                .map(|(z, r)| Vec3::new(out * r, 0.0, z))
+                .to_vec()
+        };
+        let tall = BodyFrames {
+            leg_r: up_z,
+            leg_l: up_z,
+            torso_points: rows(1.0),
+            leg_points: rows(-1.0),
+            leg_points_l: rows(1.0),
+            ..frames
+        };
+        for part in ["leg_R", "leg_L", "torso"] {
+            for (h, want) in [
+                (-50.0, 80.0),
+                (-59.0, 80.0),
+                (-75.0, 80.0),
+                (-91.0, 60.0),
+                (-111.0, 0.0),
+                (11.0, 0.0),
+                (f64::NAN, 0.0),
+            ] {
+                assert_eq!(tall.section_radius(part, h), want, "{part} at {h}");
+            }
+        }
     }
 
     #[test]

@@ -1771,11 +1771,17 @@ impl IndependentBodyFrames {
         match part {
             "torso" => {
                 let z = self.floor_z + h;
-                self.torso_pts
+                let near = self
+                    .torso_pts
                     .iter()
                     .filter(|p| (p.z - z).abs() <= 10.0)
                     .map(|p| p.x.hypot(p.y - self.torso.origin.y))
-                    .fold(0.0, f64::max)
+                    .fold(0.0, f64::max);
+                if near > 0.0 {
+                    return near;
+                }
+                let row = |p: &Vec3| (p.z, p.x.hypot(p.y - self.torso.origin.y));
+                indep_wider_row(self.torso_pts.iter().map(row).collect(), z)
             }
             "arm_R" => 1.15 * self.upper_arm_radius,
             "arm_L" => 1.15 * self.upper_arm_radius_l,
@@ -1803,11 +1809,32 @@ impl IndependentBodyFrames {
                         .map(|p| indep_line_radial_and_h(*p, fr.origin, fr.up).0)
                         .fold(best, f64::max);
                 }
-                best
+                if best > 0.0 {
+                    return best;
+                }
+                let row = |p: &Vec3| {
+                    let (r, ph) = indep_line_radial_and_h(*p, fr.origin, fr.up);
+                    (ph, r)
+                };
+                indep_wider_row(pts.iter().map(row).collect(), h)
             }
             _ => 0.0,
         }
     }
+}
+
+/// The section radius between two rows of vertices, from `(height, radius)` rows in mm: the wider of the
+/// nearest row below and the nearest above, each read 10 mm deep; 0 past either end.
+fn indep_wider_row(mut rows: Vec<(f64, f64)>, h: f64) -> f64 {
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let split = rows.partition_point(|row| row.0 < h);
+    let (below, above) = rows.split_at(split);
+    let (Some(last), Some(first)) = (below.last(), above.first()) else {
+        return 0.0;
+    };
+    let lower = below.iter().rev().take_while(|row| last.0 - row.0 <= 10.0);
+    let upper = above.iter().take_while(|row| row.0 - first.0 <= 10.0);
+    lower.chain(upper).map(|row| row.1).fold(0.0, f64::max)
 }
 
 fn max_frame_diff(a: Frame, b: Frame) -> f64 {

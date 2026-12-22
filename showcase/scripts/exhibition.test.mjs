@@ -1900,7 +1900,11 @@ test("pose engine fingerprints follow actual initialization bytes and threaded f
       fingerprintBytes: single.fingerprintBytes, singleSha256: () => "b".repeat(64),
       getSingleThreaded: async ({ identify }) => { assert.equal(identify, true); return {}; },
       fetch: async () => new Response(gzipSync(compressed)),
-      threadedModule: { default: async ({ module_or_path: source }) => { await source.arrayBuffer(); },
+      threadedModule: { default: async ({ module_or_path: source, memory }) => {
+        assert.equal(Object.prototype.toString.call(memory.buffer), "[object SharedArrayBuffer]");
+        assert.throws(() => memory.grow(16384 - 1024 + 1), /maximum/i, "the posing room stays within 1 GiB");
+        await source.arrayBuffer();
+      },
         initThreadPool: async () => { if (poolFails) throw Error("pool unavailable"); } },
     });
     await loader.getStudioEngine({ identify: true });
