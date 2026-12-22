@@ -5235,6 +5235,16 @@ warmup and five retained runs.
 Every run settled with no gating flags and a clean contact audit. The plan names a laptop, and this
 is a desktop running a build 719 commits old. The harness default is twenty runs.
 
+**December 22, `v0.1.1`.** The same machine and script with the published `aarch64-apple-darwin` binary
+(commit `a7c7b657`, SHA-256 prefix `ce519540`), now at the script's defaults of three warmups and twenty
+retained runs. The machine was shared: the load average was 2.9 at the start and 7.1 at the end, with no
+thermal or performance warning. A laptop is still untimed.
+
+| Garment | p50 | p95 | Range | Budget |
+|---|---:|---:|---:|---:|
+| Bolero | 7.22 s | 7.48 s | 6.98–7.76 s | 60 s |
+| Trousers | 27.23 s | 30.88 s | 26.63–31.81 s | 60 s |
+
 ### What ran
 
 All at `9a7b1fbe` unless stated.
