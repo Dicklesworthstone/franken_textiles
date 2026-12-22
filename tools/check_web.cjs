@@ -1500,7 +1500,7 @@ async function tracingEdits(browser, origin) {
     const holdReturn=route=>{releaseReturn=route;arrivedReturn();};await context.route(returnFilter,holdReturn);
     const returnWaiting=directMaterial.waitForEvent("popup");await directMaterial.click("#openPatternWorkbench");await returnParked;
     await directMaterial.click("#assign");await releaseReturn.continue();await context.unroute(returnFilter,holdReturn);const staleReturn=await returnWaiting;
-    await staleReturn.waitForFunction(()=>document.getElementById("traceImportText").textContent.startsWith("Material binding changed")&&!document.getElementById("go").disabled);
+    await staleReturn.waitForFunction(()=>document.getElementById("traceImportText").textContent.startsWith("The source changed before transfer")&&!document.getElementById("go").disabled);
     assert.equal(await staleReturn.isVisible("#results"),false);await staleReturn.close();
     await directMaterial.click("#clearRoundImport");assert.equal(await directMaterial.isDisabled("#bind"),true);
     assert.equal(await directMaterial.locator('a[download="cut-plan.json"]').count(),0);await directMaterial.close();

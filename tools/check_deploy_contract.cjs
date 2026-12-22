@@ -164,6 +164,7 @@ function startMockSite(opts = {}) {
       res.writeHead(200, {
         "Content-Type": "application/javascript",
         "Cache-Control": "public, max-age=0, must-revalidate, no-transform",
+        "Cross-Origin-Embedder-Policy": "require-corp",
       });
       return res.end(`const STAMP="${workerStamp}"; import("./pkg/ftx_wasm.js?v=${workerRev}");`);
     }
@@ -176,7 +177,7 @@ function startMockSite(opts = {}) {
       "Content-Security-Policy": "default-src 'self' data: blob:",
       "Cache-Control": "public, max-age=0, must-revalidate, no-transform",
     };
-    if (url === "/studies/pose/") {
+    if (url === "/studies/pose/" || (url.startsWith("/workbench/") && !(opts.oneThread && url === "/workbench/materials"))) {
       baseHeaders["Cross-Origin-Opener-Policy"] = "same-origin";
       baseHeaders["Cross-Origin-Embedder-Policy"] = "require-corp";
     }
@@ -216,6 +217,7 @@ test("check-deploy.sh passes on valid mock site and fails closed on stale stamp,
     [{ jsBody: GOOD_JS.replace("ensure_motion_self_contact", "old_method") }, /pkg-threads\/ftx_wasm\.js missing WebDrapeSession\.ensure_motion_self_contact/],
     [{ jsBody: GOOD_JS.replace("WebDrapeSession", "OtherSession") }, /pkg\/ftx_wasm\.js missing WebDrapeSession\.ensure_motion_self_contact/],
     [{ htmlWindow: true }, /FAIL  SHA-256 \/exhibits\/bolero\.fp32z/],
+    [{ oneThread: true }, /FAIL  \/workbench\/materials opener policy/],
   ]) {
     const { server, url } = await startMockSite(options);
     try {

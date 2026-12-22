@@ -132,8 +132,14 @@ esac
 check "films answer byte-range requests (needed by Safari)" 206 "$(code -H 'Range: bytes=0-99' "$site/media/bolero.mp4")"
 check "wasm content type" "application/wasm" "$(header content-type "$site/workbench/pkg/ftx_wasm_bg.wasm")"
 check "live simd wasm content type" "application/wasm" "$(header content-type "$site/live/engine/wasm/ftx_wasm_bg.wasm")"
-# The posing room's threaded engine needs a cross-origin isolated page and the same embedder policy on
-# every worker script it starts (public/_headers); without them it quietly runs on one thread.
+# The threaded engine needs a cross-origin isolated page and the same embedder policy on every worker script
+# it starts (public/_headers); without them the posing room and the Pattern Workbench quietly run on one
+# thread. The other workbenches need the same policies, or they lose the window that hands them work.
+for wpath in /workbench/ /workbench/materials /workbench/photo /workbench/trace /workbench/knit; do
+  check "$wpath opener policy" "same-origin" "$(header cross-origin-opener-policy "$site$wpath")"
+  check "$wpath embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site$wpath")"
+done
+check "workbench worker embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/workbench/worker.js")"
 check "posing room opener policy" "same-origin" "$(header cross-origin-opener-policy "$site/studies/pose/")"
 check "posing room embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/studies/pose/")"
 check "posing worker embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/labs/pose-worker.mjs")"

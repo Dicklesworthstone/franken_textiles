@@ -398,6 +398,35 @@ function checkEdit(current, msg, edit) {
 
 let dead = false; // set when the module traps: its memory and handles can no longer be trusted
 
+function checkStamp(engine) {
+  if ((typeof engine.initSync === "function" || "wasm_interface_stamp" in engine) &&
+      (typeof engine.wasm_interface_stamp !== "function" || engine.wasm_interface_stamp() !== "ftx-wasm-interface/2026-12-08.1")) {
+    throw new Error("Stale web/pkg bundle: rebuild web/pkg via ./tools/build_web.sh");
+  }
+}
+
+// The threaded engine computes the single-threaded one's drape bit for bit. It needs shared memory, which a
+// browser grants only to a cross-origin isolated page: the public site is one, a plain local server is not.
+// One core stays with the page; past six threads the solve gets no faster. A pool worker that fails to load
+// never answers, so the pool has 15 s to start: drafting waits for this too.
+async function threadedEngine(pkg, revision) {
+  const threads = self.crossOriginIsolated ? Math.min(6, (navigator.hardwareConcurrency || 4) - 1) : 0;
+  if (threads < 2) return null;
+  let timer;
+  try {
+    const dir = pkg.replace(/pkg\/$/, "pkg-threads/"), engine = await import(dir + "ftx_wasm.js" + revision);
+    await engine.default({ module_or_path: dir + "ftx_wasm_bg.wasm" + revision });
+    checkStamp(engine);
+    await Promise.race([engine.initThreadPool(threads),
+      new Promise((_, refuse) => { timer = setTimeout(refuse, 15000, Error("The solver threads did not start")); })]);
+    return { engine, threads };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 onmessage = async (ev) => {
   const msg = ev.data;
   if (dead) {
@@ -408,15 +437,17 @@ onmessage = async (ev) => {
       postMessage({ type: "progress", text: "Loading FrankenTextiles…" });
       // Load bindings and module from the same numerical-engine revision.
       const revision = "?v=2026-12-08.1";
-      ftx = await import(msg.pkg + "ftx_wasm.js" + revision);
-      await ftx.default({ module_or_path: msg.pkg + "ftx_wasm_bg.wasm" + revision });
-      if ((typeof ftx.initSync === "function" || "wasm_interface_stamp" in ftx) &&
-          (typeof ftx.wasm_interface_stamp !== "function" || ftx.wasm_interface_stamp() !== "ftx-wasm-interface/2026-12-08.1")) {
-        throw new Error("Stale web/pkg bundle: rebuild web/pkg via ./tools/build_web.sh");
+      const threaded = await threadedEngine(msg.pkg, revision);
+      if (threaded) ftx = threaded.engine;
+      else {
+        ftx = await import(msg.pkg + "ftx_wasm.js" + revision);
+        await ftx.default({ module_or_path: msg.pkg + "ftx_wasm_bg.wasm" + revision });
+        checkStamp(ftx);
       }
       const info = JSON.parse(ftx.program_info());
       return postMessage({ type: "ready", info, sheetDictionaries: JSON.parse(ftx.calibration_dictionaries()),
-        dxf: "every export built in", version: "FrankenTextiles, WebAssembly" });
+        dxf: "every export built in",
+        version: "FrankenTextiles, WebAssembly" + (threaded ? `, ${threaded.threads} threads` : "") });
     }
     if (msg.type === "fields") {
       const rows = JSON.parse(ftx.form_fields(JSON.stringify(msg.args), clock().today));

@@ -27,9 +27,10 @@ if [ -f web/pkg/ftx_wasm_bg.wasm ] && ! cmp -s web/pkg/ftx_wasm_bg.wasm "$dest/p
   exit 1
 fi
 echo "staged $dest/pkg ($serial_size bytes, gzip $(wc -c < "$dest/pkg/ftx_wasm_bg.wasm.gz"))"
-# The posing room's threaded engine (ftx-wasm `threads`, public/labs/studio-engine-threads.mjs): std rebuilt
-# with atomics into shared memory (1 GiB at most), in its own target directory. It only runs where the page
-# is cross-origin isolated (_headers); everywhere else the page uses pkg/.
+# The threaded engine of the posing room and the Pattern Workbench (ftx-wasm `threads`,
+# public/labs/studio-engine-threads.mjs, web/worker.js): std rebuilt with atomics into shared memory (1 GiB
+# at most), in its own target directory. It only runs where the page is cross-origin isolated (_headers);
+# everywhere else the page uses pkg/.
 threads="${FTX_WASM_THREADS_ARTIFACT:-${CARGO_TARGET_DIR:-target}/threads/wasm32-unknown-unknown/wasm-release/ftx_wasm.wasm}"
 if [ -z "${FTX_WASM_THREADS_ARTIFACT:-}" ]; then
   # Pass rustflags via Cargo --config rather than RUSTFLAGS env so remote build wrappers (e.g. RCH)

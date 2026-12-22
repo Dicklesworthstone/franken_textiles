@@ -767,6 +767,13 @@ tape form NOT_READY, a refused stature, and with `--model` both garments folded 
 These sizes, timings and viewer digests describe the historical browser checks of 2026-10-13;
 they are not benchmarks or acceptance of a newer artifact under the numerical settling gate.
 
+On a cross-origin isolated page with at least three cores, `worker.js` loads the threaded engine from
+`pkg-threads/` beside `pkg/` instead (at most six threads, one core left to the page) and the page says how many
+threads it runs. Its drapes are the single-threaded engine's bit for bit. The public site sends the isolation
+headers for all of `/workbench/`; a plain local server does not, and then, or if the threaded engine is missing,
+stale or cannot start its pool, the page uses `pkg/`. The other workbenches always use `pkg/`: the threaded
+engine's memory is capped at 1 GiB, which layered studies have not been measured against.
+
 The workshop withdraws round downloads on measurement, garment or style edits, and withdraws only
 the drape when the body model or self-contact setting changes. Worker replies and fold source
 documents carry request identities; superseded replies and asynchronous file reads cannot publish

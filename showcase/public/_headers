@@ -46,17 +46,22 @@
   Strict-Transport-Security: max-age=15552000
   Content-Security-Policy: default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
 
-# The posing room runs the solver on several threads (public/labs/studio-engine-threads.mjs). Threads
-# need shared memory, which a browser grants only to a cross-origin isolated page, and every worker
-# script the page starts must carry the same embedder policy. Everything here is same-origin (see the
-# content policy above), so require-corp blocks nothing. Without isolation the page uses one thread.
+# The posing room and the Pattern Workbench run the solver on several threads
+# (public/labs/studio-engine-threads.mjs, workbench/worker.js). Threads need shared memory, which a
+# browser grants only to a cross-origin isolated page, and every worker script the page starts must
+# carry the same embedder policy. Everything here is same-origin (see the content policy above), so
+# require-corp blocks nothing. Without isolation the page uses one thread. The workbenches hand work to
+# each other through window.opener, which survives only between pages with the same policies, so all of
+# /workbench/ has them. State each header once per path: two matching rules join into an invalid value.
 /studies/pose/
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
 /labs/pose-worker.mjs
   Cross-Origin-Embedder-Policy: require-corp
-/workbench/pkg-threads/*
+/workbench/*
+  Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
+/workbench/pkg-threads/*
   Cache-Control: public, no-cache, no-transform
 
 # Share-card routes have no file extension, so their type is stated here.

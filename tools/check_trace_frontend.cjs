@@ -434,6 +434,53 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
   }
 });
 
+test('the workbench worker runs the threaded engine on an isolated page and one thread wherever it cannot start', async () => {
+  const revision = '?v=2026-12-08.1', stamp = 'ftx-wasm-interface/2026-12-08.1';
+  const run = async ({ isolated = true, cores = 8, missing = false, threadStamp = stamp, pool = async () => {} }) => {
+    const sent = [], loaded = [], pools = [];
+    const context = vm.createContext({ JSON, Date, TextDecoder, Uint8Array, WebAssembly, Error, Promise, clearTimeout: () => {},
+      setTimeout: (late, ms, ...args) => { assert.equal(ms, 15000); setImmediate(late, ...args); },
+      navigator: { hardwareConcurrency: cores }, self: { crossOriginIsolated: isolated }, onmessage: null, postMessage: m => sent.push(m) });
+    const engine = async (name, values) => {
+      const module = new vm.SyntheticModule(Object.keys(values), function () {
+        for (const [k, v] of Object.entries(values)) this.setExport(k, v);
+      }, { context });
+      await module.link(() => {}); await module.evaluate();
+      return module;
+    };
+    const mod = new vm.SourceTextModule(read('worker.js'), { context, importModuleDynamically: spec => {
+      const threaded = spec === './pkg-threads/ftx_wasm.js' + revision;
+      assert.ok(threaded || spec === './pkg/ftx_wasm.js' + revision, spec);
+      if (threaded && missing) throw Error('404');
+      const dir = threaded ? './pkg-threads/' : './pkg/';
+      return engine(dir, {
+        default: async options => { assert.equal(options.module_or_path, dir + 'ftx_wasm_bg.wasm' + revision); loaded.push(dir); },
+        initSync: () => {}, wasm_interface_stamp: () => threaded ? threadStamp : stamp,
+        program_info: () => JSON.stringify({ dir }), calibration_dictionaries: () => '[]',
+        ...(threaded ? { initThreadPool: count => { pools.push(count); return pool(); } } : {}),
+      });
+    } });
+    await mod.link(() => {}); await mod.evaluate();
+    await context.onmessage({ data: { type: 'init', pkg: './pkg/', request: 1 } });
+    const ready = sent.at(-1); assert.equal(ready.type, 'ready', ready.message);
+    return { dir: ready.info.dir, version: ready.version, pools, loaded };
+  };
+  for (const [cores, threads] of [[3, 2], [4, 3], [8, 6], [64, 6]]) {
+    const got = await run({ cores });
+    assert.deepEqual([got.dir, got.version, got.pools, got.loaded],
+      ['./pkg-threads/', `FrankenTextiles, WebAssembly, ${threads} threads`, [threads], ['./pkg-threads/']]);
+  }
+  for (const [name, options, pools] of [
+    ['a plain local server', { isolated: false }, []], ['two cores', { cores: 2 }, []], ['no threaded engine', { missing: true }, []],
+    ['a stale threaded engine', { threadStamp: 'ftx-wasm-interface/stale' }, []],
+    ['a refused pool', { pool: async () => { throw Error('no shared memory'); } }, [6]],
+    ['a pool worker that never answers', { pool: () => new Promise(() => {}) }, [6]],
+  ]) {
+    const got = await run(options);
+    assert.deepEqual([got.dir, got.version, got.pools, got.loaded.at(-1)], ['./pkg/', 'FrankenTextiles, WebAssembly', pools, './pkg/'], name);
+  }
+});
+
 test('blank crop slots and empty area fraction are refused instead of coercing to zero', async () => {
   const p = await pageModule(); p.select();
   p.e.crop.value = '10,,200,200';
