@@ -146,6 +146,77 @@ impl Worst {
     }
 }
 
+/// The cup size, which the package exposes with `all_phenotypes=True`: the breast shapes the sixteen
+/// reference cases never use.
+#[test]
+#[ignore = "needs the converted Anny model (tools/body-model/convert_anny.py)"]
+fn the_cup_size_matches_the_package() {
+    let m = model();
+    let fx: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/oracle/body/anny-0.6.1-cupsize.json"
+    ))
+    .unwrap();
+    let vertices = fixture()["model"]["selected_vertices"].clone();
+    let labels = &m.data().header.labels.blendshapes;
+    let mut worst = Worst::default();
+    let cases = fx["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 4);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let get = |k: &str| case["phenotype"][k].as_f64().unwrap();
+        let mut params = m.params(Phenotype {
+            gender: get("gender"),
+            age: get("age"),
+            muscle: get("muscle"),
+            weight: get("weight"),
+            height: get("height"),
+            proportions: get("proportions"),
+        });
+        params.cupsize = get("cupsize");
+        let want = case["breast_coefficients"].as_object().unwrap();
+        let got: Vec<_> = labels
+            .iter()
+            .zip(m.coefficients(&params).unwrap())
+            .filter(|(label, c)| label.starts_with("breast:") && *c != 0.0)
+            .collect();
+        assert_eq!(got.len(), want.len(), "{name}");
+        for (label, c) in got {
+            worst.rel(
+                &format!("{name} {label}"),
+                c,
+                want[label.as_str()].as_f64().unwrap(),
+            );
+        }
+        let rest = m.rest(&params).unwrap().vertices;
+        let w = &case["rest_vertices"];
+        for (vertex, index) in vertices.as_object().unwrap() {
+            worst.point(
+                &format!("{name} {vertex}"),
+                rest[index.as_u64().unwrap() as usize],
+                v3(&w["selected"][vertex]),
+            );
+        }
+        let (lo, hi) = bbox(&rest);
+        worst.point(&format!("{name} bbox_min"), lo, v3(&w["bbox_min"]));
+        worst.point(&format!("{name} bbox_max"), hi, v3(&w["bbox_max"]));
+        for (key, got) in ["sum", "sum_sq", "index_weighted"]
+            .iter()
+            .zip(checksums(&rest))
+        {
+            worst.rel(
+                &format!("{name} {key}"),
+                got,
+                w["checksums"][key].as_f64().unwrap(),
+            );
+        }
+    }
+    println!(
+        "cup size: worst {:.3e} m, {:.3e} relative",
+        worst.metres, worst.relative
+    );
+    assert!(worst.failures.is_empty(), "{}", worst.failures.join("\n"));
+}
+
 #[test]
 #[ignore = "needs the converted Anny model (tools/body-model/convert_anny.py)"]
 fn sixteen_reference_cases_match_the_package() {

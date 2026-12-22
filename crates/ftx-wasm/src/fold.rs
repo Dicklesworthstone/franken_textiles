@@ -1144,6 +1144,7 @@ mod tests {
         let fit = TapeFit {
             params: BodyParams {
                 phenotype: Default::default(),
+                cupsize: 0.5,
                 local_changes: vec![],
             },
             readings: std::array::from_fn(|i| {

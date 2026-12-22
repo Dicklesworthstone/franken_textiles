@@ -260,9 +260,14 @@ fn positive(value: &Value, name: &str) -> Result<f64, Refusal> {
 
 fn parameters(params: &BodyParams) -> Value {
     let p = params.phenotype;
-    json!({"provenance":"MODEL_FIT", "phenotype":{"age":p.age,"gender":p.gender,
+    let mut out = json!({"provenance":"MODEL_FIT", "phenotype":{"age":p.age,"gender":p.gender,
         "height":p.height,"weight":p.weight,"muscle":p.muscle,"proportions":p.proportions},
-        "local_changes":params.local_changes})
+        "local_changes":params.local_changes});
+    // Recorded only when the fit moved it off the package's average.
+    if params.cupsize != 0.5 {
+        out["phenotype"]["cupsize"] = json!(params.cupsize);
+    }
+    out
 }
 
 /// An owned, fixed posed body shared by all study alternatives. No material enters body fitting.

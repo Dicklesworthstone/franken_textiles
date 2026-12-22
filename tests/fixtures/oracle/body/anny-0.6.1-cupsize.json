@@ -1,0 +1,421 @@
+{
+ "schema": "ftx-anny-cupsize/1",
+ "meta": {
+  "anny_version": "0.6.1",
+  "torch_version": "2.13.0+cpu",
+  "numpy_version": "2.4.3",
+  "python_version": "3.14.4",
+  "machine": "x86_64",
+  "system": "Linux",
+  "model_call": "as anny-0.6.1-reference.json, with all_phenotypes=True"
+ },
+ "cases": [
+  {
+   "name": "woman_max_cup",
+   "description": "woman, 30 y, largest cup",
+   "phenotype": {
+    "gender": 1.0,
+    "age": 0.7857,
+    "muscle": 0.5,
+    "weight": 0.5,
+    "height": 0.5,
+    "proportions": 0.5,
+    "cupsize": 1.0
+   },
+   "breast_coefficients": {
+    "breast:female-young-averagemuscle-averageweight-maxcup-averagefirmness": 0.6429000000000002,
+    "breast:female-old-averagemuscle-averageweight-maxcup-averagefirmness": 0.3570999999999997
+   },
+   "rest_vertices": {
+    "selected": {
+     "first_vertex": [
+      -0.03434269833333333,
+      -0.14830635333333314,
+      0.836279875
+     ],
+     "nose_tip": [
+      0.0,
+      -0.17636994833333317,
+      0.7955708516666667
+     ],
+     "top_of_head": [
+      0.0,
+      -0.06203444333333311,
+      0.9451735200000002
+     ],
+     "right_hand_outermost": [
+      -0.549752025,
+      -0.3006291383333334,
+      0.13049405500000008
+     ],
+     "right_elbow_near_joint": [
+      -0.373390745,
+      -0.027401869999999894,
+      0.39270232833333335
+     ],
+     "back_or_buttock_rearmost": [
+      -0.06786023166666667,
+      0.09354294666666671,
+      0.1096307633333333
+     ],
+     "sole_lowest": [
+      -0.15344542,
+      -0.18516946333333356,
+      -0.8188558416666667
+     ],
+     "left_hand_outermost": [
+      0.549752025,
+      -0.3006291383333334,
+      0.13049405500000008
+     ],
+     "waist_front": [
+      0.019200211666666668,
+      -0.1446082983333333,
+      0.27257605833333337
+     ],
+     "left_knee_near_joint": [
+      0.17718167166666668,
+      -0.08188852166666674,
+      -0.2920393233333334
+     ],
+     "tongue_first": [
+      0.0,
+      -0.14422074333333318,
+      0.7620237533333335
+     ],
+     "left_eye_first": [
+      0.027764561666666666,
+      -0.14711183166666647,
+      0.8340686066666667
+     ],
+     "last_vertex": [
+      -0.0271729,
+      -0.11556036166666647,
+      0.8327742866666668
+     ]
+    },
+    "bbox_min": [
+     -0.549752025,
+     -0.36135588499999993,
+     -0.8188558416666667
+    ],
+    "bbox_max": [
+     0.549752025,
+     0.09354294666666671,
+     0.9451735200000002
+    ],
+    "checksums": {
+     "sum": 1423.0649526983348,
+     "sum_sq": 6661.113323730378,
+     "index_weighted": 2118.5895014168827
+    }
+   }
+  },
+  {
+   "name": "heavy_woman_large_cup",
+   "description": "woman, 40 y (age 0.7987), heavier, little muscle, cup 0.75: between two cup and two weight anchors",
+   "phenotype": {
+    "gender": 1.0,
+    "age": 0.7987,
+    "muscle": 0.3,
+    "weight": 0.8,
+    "height": 0.45,
+    "proportions": 0.5,
+    "cupsize": 0.75
+   },
+   "breast_coefficients": {
+    "breast:female-young-minmuscle-averageweight-maxcup-averagefirmness": 0.04831200000000001,
+    "breast:female-young-minmuscle-maxweight-maxcup-averagefirmness": 0.07246800000000005,
+    "breast:female-young-averagemuscle-averageweight-maxcup-averagefirmness": 0.072468,
+    "breast:female-young-averagemuscle-maxweight-maxcup-averagefirmness": 0.10870200000000005,
+    "breast:female-old-minmuscle-averageweight-maxcup-averagefirmness": 0.03168799999999998,
+    "breast:female-old-minmuscle-maxweight-maxcup-averagefirmness": 0.047531999999999984,
+    "breast:female-old-averagemuscle-averageweight-maxcup-averagefirmness": 0.04753199999999996,
+    "breast:female-old-averagemuscle-maxweight-maxcup-averagefirmness": 0.07129799999999997
+   },
+   "rest_vertices": {
+    "selected": {
+     "first_vertex": [
+      -0.03391161785333333,
+      -0.14778821445333315,
+      0.7826093622000001
+     ],
+     "nose_tip": [
+      0.0,
+      -0.17545826625333316,
+      0.7423105879866667
+     ],
+     "top_of_head": [
+      0.0,
+      -0.06305648237333313,
+      0.8903395369600002
+     ],
+     "right_hand_outermost": [
+      -0.53472769364,
+      -0.2935107594533334,
+      0.09695790492000006
+     ],
+     "right_elbow_near_joint": [
+      -0.3677280638,
+      -0.02723124727999991,
+      0.35322252113333336
+     ],
+     "back_or_buttock_rearmost": [
+      -0.07546844582666667,
+      0.10537994386666671,
+      0.07434013045333332
+     ],
+     "sole_lowest": [
+      -0.15274412528,
+      -0.18160751933333355,
+      -0.8186086848666667
+     ],
+     "left_hand_outermost": [
+      0.53472769364,
+      -0.2935107594533334,
+      0.09695790492000006
+     ],
+     "waist_front": [
+      0.023715315866666673,
+      -0.1650453928933333,
+      0.2205917282933334
+     ],
+     "left_knee_near_joint": [
+      0.18251750590666668,
+      -0.07945653694666674,
+      -0.3126097542933334
+     ],
+     "tongue_first": [
+      0.0,
+      -0.1436227044533332,
+      0.7093796243733335
+     ],
+     "left_eye_first": [
+      0.02740301846666667,
+      -0.14659121566666647,
+      0.7804723625066666
+     ],
+     "last_vertex": [
+      -0.026888388160000002,
+      -0.11545901174666649,
+      0.7791621340266668
+     ]
+    },
+    "bbox_min": [
+     -0.53472769364,
+     -0.35283786883999996,
+     -0.8186086848666667
+    ],
+    "bbox_max": [
+     0.53472769364,
+     0.10537994386666671,
+     0.8903395369600002
+    ],
+    "checksums": {
+     "sum": 955.305594994855,
+     "sum_sq": 6089.155283899381,
+     "index_weighted": 1443.0241446114635
+    }
+   }
+  },
+  {
+   "name": "girl_12y_small_cup",
+   "description": "girl, age 0.466 = 12 y, cup 0.2",
+   "phenotype": {
+    "gender": 1.0,
+    "age": 0.466,
+    "muscle": 0.5,
+    "weight": 0.5,
+    "height": 0.5,
+    "proportions": 0.5,
+    "cupsize": 0.2
+   },
+   "breast_coefficients": {
+    "breast:female-child-averagemuscle-averageweight-mincup-averagefirmness": 0.3612,
+    "breast:female-young-averagemuscle-averageweight-mincup-averagefirmness": 0.23879999999999993
+   },
+   "rest_vertices": {
+    "selected": {
+     "first_vertex": [
+      -0.032976599999999995,
+      -0.12156619999999986,
+      0.6043331000000001
+     ],
+     "nose_tip": [
+      0.0,
+      -0.14686636666666655,
+      0.5671575000000001
+     ],
+     "top_of_head": [
+      0.0,
+      -0.037844666666666506,
+      0.7062445333333336
+     ],
+     "right_hand_outermost": [
+      -0.4754965666666666,
+      -0.24445640000000007,
+      -0.017114233333333367
+     ],
+     "right_elbow_near_joint": [
+      -0.31965730000000003,
+      -0.0008319333333332854,
+      0.20974019999999996
+     ],
+     "back_or_buttock_rearmost": [
+      -0.05738203333333334,
+      0.08165150000000002,
+      -0.01963406666666672
+     ],
+     "sole_lowest": [
+      -0.13387646666666667,
+      -0.1516304000000002,
+      -0.8211941666666667
+     ],
+     "left_hand_outermost": [
+      0.4754965666666666,
+      -0.24445640000000007,
+      -0.017114233333333367
+     ],
+     "waist_front": [
+      0.0167225,
+      -0.12023666666666666,
+      0.10667560000000004
+     ],
+     "left_knee_near_joint": [
+      0.15866166666666667,
+      -0.07423253333333343,
+      -0.3713826333333334
+     ],
+     "tongue_first": [
+      0.0,
+      -0.11716559999999991,
+      0.5349473
+     ],
+     "left_eye_first": [
+      0.026233866666666668,
+      -0.12040959999999985,
+      0.6010416666666666
+     ],
+     "last_vertex": [
+      -0.025051766666666666,
+      -0.08972696666666655,
+      0.5993011333333333
+     ]
+    },
+    "bbox_min": [
+     -0.4754965666666666,
+     -0.2972511666666667,
+     -0.8211941666666667
+    ],
+    "bbox_max": [
+     0.4754965666666666,
+     0.08165150000000002,
+     0.7062445333333336
+    ],
+    "checksums": {
+     "sum": -292.6155394866664,
+     "sum_sq": 4393.002984091156,
+     "index_weighted": -519.1932378551998
+    }
+   }
+  },
+  {
+   "name": "man_max_cup",
+   "description": "man, 30 y, largest cup: there are no male breast shapes",
+   "phenotype": {
+    "gender": 0.0,
+    "age": 0.7857,
+    "muscle": 0.5,
+    "weight": 0.5,
+    "height": 0.5,
+    "proportions": 0.5,
+    "cupsize": 1.0
+   },
+   "breast_coefficients": {},
+   "rest_vertices": {
+    "selected": {
+     "first_vertex": [
+      -0.036339083333333334,
+      -0.15259133666666644,
+      0.9585630900000001
+     ],
+     "nose_tip": [
+      0.0,
+      -0.1785418499999998,
+      0.9092088900000002
+     ],
+     "top_of_head": [
+      0.0,
+      -0.0647720133333331,
+      1.0766195066666668
+     ],
+     "right_hand_outermost": [
+      -0.6164505,
+      -0.33403314000000006,
+      0.2133373933333334
+     ],
+     "right_elbow_near_joint": [
+      -0.41778561333333336,
+      -0.010773223333333224,
+      0.49260613333333336
+     ],
+     "back_or_buttock_rearmost": [
+      -0.06805335166666668,
+      0.1087125183333334,
+      0.1873107116666666
+     ],
+     "sole_lowest": [
+      -0.17624462333333335,
+      -0.1924292600000002,
+      -0.8184880366666667
+     ],
+     "left_hand_outermost": [
+      0.6164505,
+      -0.33403314000000006,
+      0.2133373933333334
+     ],
+     "waist_front": [
+      0.020811016666666668,
+      -0.14863285333333326,
+      0.34313258
+     ],
+     "left_knee_near_joint": [
+      0.20458043333333334,
+      -0.042156666666666724,
+      -0.24716011333333338
+     ],
+     "tongue_first": [
+      0.0,
+      -0.14412967333333318,
+      0.8726344300000001
+     ],
+     "left_eye_first": [
+      0.02952533666666667,
+      -0.15142181999999976,
+      0.9570768466666666
+     ],
+     "last_vertex": [
+      -0.027625146666666666,
+      -0.1177561099999998,
+      0.9581062933333334
+     ]
+    },
+    "bbox_min": [
+     -0.6164505,
+     -0.3982244766666666,
+     -0.8208913600000001
+    ],
+    "bbox_max": [
+     0.6164505,
+     0.1087125183333334,
+     1.0766195066666668
+    ],
+    "checksums": {
+     "sum": 2538.0537887733344,
+     "sum_sq": 8345.94962106563,
+     "index_weighted": 3765.323609897972
+    }
+   }
+  }
+ ]
+}

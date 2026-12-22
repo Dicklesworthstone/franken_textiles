@@ -829,9 +829,35 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
     Ok((entry, code, text))
 }
 
-/// One line for the largest known miss between the draped body and its targets, among the measurements
-/// this garment is judged by (all of them when the fit spec names none the body was fitted to).
+/// A fitted reading this far (mm) from its target can by itself put a garment cut to the target in the wrong place.
+const BODY_MISS_MM: f64 = 20.0;
+
+/// Puts a badly fitted body first among a refused drape's repairs. A sleeve cut for a 575 mm arm bunches
+/// over the hands of a body whose arm is 504 mm, and nothing done to the garment would clear it.
+pub(super) fn name_body_miss(mut refusal: Refusal, body: &Value, spec: &Value) -> Refusal {
+    if let Some((miss, text)) = largest_body_miss(body, spec)
+        && miss.abs() > BODY_MISS_MM
+    {
+        refusal.repairs.insert(
+            0,
+            format!(
+                "Check the fitted body before the garment: its {text}. The garment is cut for the target, \
+                 so it was draped on a body it does not match. Check that reading and the others near it."
+            ),
+        );
+    }
+    refusal
+}
+
 fn body_miss_line(body: &Value, spec: &Value) -> Option<String> {
+    largest_body_miss(body, spec)
+        .map(|(_, text)| format!("\nSIM body: {text}; all residuals are in report.html"))
+}
+
+/// The largest known miss (mm, body less target) between the draped body and its targets, among the
+/// measurements this garment is judged by (all of them when the fit spec names none the body was fitted to),
+/// and the words for it.
+fn largest_body_miss(body: &Value, spec: &Value) -> Option<(f64, String)> {
     let judged: Vec<&str> = spec["points"]
         .as_array()
         .into_iter()
@@ -851,8 +877,8 @@ fn body_miss_line(body: &Value, spec: &Value) -> Option<String> {
         .find(|(name, _)| judged.contains(name))
         .or(known.first())?;
     let miss = row["residual_mm"].as_f64()?;
-    Some(format!(
-        "\nSIM body: {} is {:.1} mm {} its target ({:.1} vs {:.1} mm, {}); all residuals are in report.html",
+    let text = format!(
+        "{} is {:.1} mm {} its target ({:.1} vs {:.1} mm, {})",
         name.replace('_', " "),
         miss.abs(),
         if miss < 0.0 { "under" } else { "over" },
@@ -861,7 +887,8 @@ fn body_miss_line(body: &Value, spec: &Value) -> Option<String> {
         row["target_provenance"]
             .as_str()
             .unwrap_or("source not recorded"),
-    ))
+    );
+    Some((miss, text))
 }
 
 /// Format round-level simulation flags and any opt-in drape diagnostics without changing default output.
@@ -1998,6 +2025,20 @@ mod tests {
         assert_eq!(
             super::body_miss_line(&json!({"readings_mm":{}}), &json!({"points":[]})),
             None
+        );
+        // A refused drape names the miss first when it is large, and stays as it was when it is not.
+        let refused = |spec: Value| {
+            let refusal =
+                ftx_core::Refusal::new(ftx_core::RefusalCode::IntersectingStart, "crosses")
+                    .repair("look at the stills");
+            super::name_body_miss(refusal, &body, &spec).repairs
+        };
+        let chest = refused(json!({"points":[{"body":"chest"}]}));
+        assert_eq!((chest.len(), chest[1].as_str()), (2, "look at the stills"));
+        assert!(chest[0].contains("its chest is 22.7 mm under its target"));
+        assert_eq!(
+            refused(json!({"points":[{"body":"across_back"}]})),
+            ["look at the stills"]
         );
     }
 

@@ -17,7 +17,11 @@ committed. Moving the pin means new parity fixtures and keeping the old results.
 
 Fixtures from this pin: `capture_anny_reference.py` (forward model, 16 cases) and `capture_anny_poses.py`
 (drape poses, nappy and skin shell, 10 cases), both into `tests/fixtures/oracle/body/`. Re-running
-`capture_anny_poses.py` gave identical bytes.
+`capture_anny_poses.py` gave identical bytes. `capture_anny_reference.py OUT.json --cupsize` adds four rest
+bodies with the cup size exposed. They were captured on 2026-12-22 on Linux x86_64 with Python 3.14, Torch 2.13.0
+and NumPy 2.4.3 from the wheel above, after its RECORD check. That environment splits six quads differently
+(see below), so the file holds vertices only. Its man, on whom the cup does nothing, has exactly the checksums
+of `adult_man` in the main reference.
 
 ## Reproduced conversion environment (2026-10-20, `ftx-eju`)
 

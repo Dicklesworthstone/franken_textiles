@@ -110,6 +110,14 @@ When LM stalls, an already evaluated finite-difference probe may resume the solv
 reduces the complete weighted measurement-plus-prior objective by the existing relative gain
 threshold. This handles a zero central derivative at a shape kink without changing priors, bounds,
 target uncertainties or ordinary LM steps; ties use fixed parameter and positive/negative order.
+If a fitted reading is still more than `STUCK_SIGMAS` effective scales from its target, a second solve starts
+again from the average build with every measurement scale loosened 16 times, then 4, then not at all, and the
+answer with the lower objective is kept. For a woman of 12 or more that second solve may also move the cup size
+(`BodyParams::cupsize`, prior 0.5 ± 0.5, bounded to [0, 1]). The package's default holds the cup at average,
+where no breast shape acts, and a full bust could then come only from weight, which also thickens the neck and
+shortens the shoulders and arms. `TapeFit.free` keeps its 23 entries; `ftx` lists `cupsize` in `fit.free` only
+when it moved. A direct solve without such a miss is returned as it was, bit for bit. Both thresholds are
+fitting policies, not anatomy.
 Previously recorded G1b results (`tests/fit_tape.rs`, before the bounded-step correction):
 all 21 measurements drawn from the model itself (1.5, 2.5,
 4 and 30 years, local changes up to ±0.3) are recovered within 1.5 mm (the gate asks 3 mm girths, 2 mm
@@ -238,9 +246,10 @@ clothing proxy preserves retained source vertices exactly and identifies synthet
 consumers still require the strict full-surface intersection audit.
 `clothing_collider` (`skin_folds.rs`) is what every drape, placement, knit drape, browser fold and fitted
 study collides with: the `clothing_skin_with_limbs` surface, and where that posed surface crosses itself
-(a baby's lips, an arm pressed into the chest) both sides retreat along their own inward normals until
-nothing crosses, neighbours following smoothly. No vertex moves more than `MAX_FOLD_MOVE_M` (5 mm); a
-deeper overlap is returned unmoved for the audit to refuse. A surface that does not cross itself is
+(a baby's lips, an arm pressed into the chest) both sides give way until nothing crosses, neighbours following
+smoothly: a bulge sinks, a crease fills and flat skin retreats inward. No vertex moves more than
+`MAX_FOLD_MOVE_M` (5 mm); a deeper overlap, or one not cleared in `MAX_STEPS` steps, is returned unmoved for the
+audit to refuse. A surface that does not cross itself is
 returned bit for bit. `SkinMesh::folds` and `body_contact_proxy.skin_folds` record the crossing pairs, the
 vertices moved, the largest move and the bones; `source_vertices_moved` is then true. Displayed and
 measured skin never move, and nothing here models flesh, pressure or comfort. Tests: `skin_folds::tests`

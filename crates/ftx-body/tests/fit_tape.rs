@@ -300,8 +300,9 @@ fn the_reference_toddler_is_fitted() {
     }
 }
 
-/// Builds far from the average the solve starts from, invented and mutually plausible. Solved directly, the
-/// fuller woman stops with her arm 71 mm short and her neck base 82 mm large, though a far better body exists.
+/// Builds far from the average the solve starts from, invented and mutually plausible. With an average cup
+/// the fuller woman's bust could only come from weight: her arm ended 71 mm short and her neck base 82 mm
+/// large. The other two never needed the cup, so theirs must not move.
 #[test]
 #[ignore = "needs the converted Anny model"]
 fn a_full_tape_far_from_the_average_build_is_not_left_stuck() {
@@ -356,12 +357,14 @@ fn a_full_tape_far_from_the_average_build_is_not_left_stuck() {
                 .collect();
             misses.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
             println!(
-                "{name}, sigma {sigma:?}: {} iterations, {:.1} kg, {:.1?}",
+                "{name}, sigma {sigma:?}: {} iterations, {:.1} kg, cup {:.3}, {:.1?}",
                 fit.iterations,
                 fit.mass_kg,
+                fit.params.cupsize,
                 &misses[..6]
             );
             assert!(misses[0].0.abs() < 45.0, "{name}: {misses:?}");
+            assert_eq!(fit.params.cupsize != 0.5, name.starts_with("fuller"));
         }
     }
 }

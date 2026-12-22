@@ -258,7 +258,9 @@ average muscle/weight = 1. Non-zero coefficients: `universal:female-{baby,child}
 ### 2.4 Inert and foldable rows in this configuration
 
 - **Breast rows are always 0**: cupsize = firmness = 0.5 puts all weight on `averagecup-averagefirmness`, which has
-  no file. A port fixed to these six phenotypes can drop rows 408–623.
+  no file. A port fixed to these six phenotypes can drop rows 408–623. The package exposes the cup size with
+  `all_phenotypes=True`; the port does too (`BodyParams::cupsize`, 0.5 unless the tape fit moves it), checked
+  on the four rest bodies of `anny-0.6.1-cupsize.json`. Firmness stays at 0.5.
 - **Race rows always combine as (1/3)·Σ_race**: they can be folded into 10 per-(gender, age) rows. Folding changes
   results only by rounding (~1e-16 m).
 

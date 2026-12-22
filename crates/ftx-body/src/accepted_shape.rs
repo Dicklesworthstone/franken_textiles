@@ -269,6 +269,8 @@ impl AcceptedShape {
                 gender,
                 ..Phenotype::default()
             },
+            // The photo fit has no cup parameter, so its shapes keep the package's average.
+            cupsize: 0.5,
             local_changes: vec![0.0; labels.len()],
         };
         let fixed = config["fixed_shape"]

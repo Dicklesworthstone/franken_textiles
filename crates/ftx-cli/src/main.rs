@@ -679,9 +679,10 @@ fn body_json(w: &Wearer, fit: &TapeFit, measurements: &Value) -> serde_json::Map
                 // What the target rests on (tape, photo, chart); null when the file does not say.
                 "target_provenance": measurements["fused"][&r.name]["primary_provenance"],
             })))),
-            "free": named(&mut FREE.iter().zip(fit.free).map(|(n, v)| {
-                ((*n).to_string(), json!((v * 1e4).round() / 1e4))
-            })),
+            // The cup is listed only when the fit moved it off the package's average.
+            "free": named(&mut FREE.iter().zip(fit.free)
+                .chain((fit.params.cupsize != 0.5).then_some((&"cupsize", fit.params.cupsize)))
+                .map(|(n, v)| ((*n).to_string(), json!((v * 1e4).round() / 1e4)))),
             "weight_kg": fit.mass_comparison(w, measurements).map(|mut row| {
                 row["body_kg"] = json!(kg(fit.mass_kg));
                 row
@@ -1340,6 +1341,33 @@ fn cmd_validate(args: &Args) -> Result<(Value, i32, String), Refusal> {
         write_regular_atomic(path, body.as_bytes())?;
     }
     Ok((result, rep.exit_code(), text))
+}
+
+/// Gravity steps a drape on the ordinary schedule may add while its cloth still moves. An adult's sleeves can
+/// creep for some 70 steps after the schedule ends; a garment already at rest takes none.
+const SETTLE_STEPS: usize = 150;
+
+/// The settling allowance of a drape that names neither `--drape` nor `--max-settle-steps`. None for a
+/// history material or a fixed-budget solver, whose rest a speed cannot show, or for a two-start comparison.
+fn settle_steps(args: &Args, opts: &DrapeOptions, keeps_history: bool) -> usize {
+    let fixed_budget = matches!(
+        opts.newton_strategy,
+        NewtonStrategy::Nedo {
+            polish: NedoPolish::FixedIterations,
+            ..
+        } | NewtonStrategy::SubspaceVbd {
+            polish: NedoPolish::FixedIterations,
+            ..
+        }
+    );
+    let named = ["drape", "max-settle-steps", "two-start-sew"]
+        .iter()
+        .any(|name| args.options.contains_key(*name));
+    if named || keeps_history || fixed_budget {
+        opts.max_settle_steps
+    } else {
+        SETTLE_STEPS
+    }
 }
 
 /// Validate settings before reading files, fitting the body or creating outputs.
@@ -2194,7 +2222,7 @@ fn cmd_drape_bound(
             "res",
         ],
     )?;
-    let opts = drape_options(args)?;
+    let mut opts = drape_options(args)?;
     let nedo_weights = load_nedo_weights(args, &opts)?;
     let pair = two_start::options(args, &opts)?;
     let pose = drape_pose(args)?;
@@ -2273,6 +2301,7 @@ fn cmd_drape_bound(
     let material_probe = Pattern::new(pat.clone());
     ftx_drape::garment::simulation_scope(&material_probe)?;
     let material = ftx_drape::material::resolve(&material_probe, &opts)?;
+    opts.max_settle_steps = settle_steps(args, &opts, material.keeps_history());
     let patch_source = if args.options.contains_key("audit-patch") {
         let record =
             ftx_pattern::textile_import::resolve_fabric(&pat["fabric"])?.ok_or_else(|| {
@@ -2413,7 +2442,8 @@ fn cmd_drape_bound(
     .map_err(|refusal| {
         let region = parse_displayed_body_triangle_id(&refusal.message)
             .and_then(|ti| displayed_triangle_limb_region(&model, &full, ti));
-        limb_collider_hint(refusal, region, hands, feet)
+        let refusal = limb_collider_hint(refusal, region, hands, feet);
+        round::name_body_miss(refusal, &Value::Object(description.clone()), &spec)
     })?;
     run.report["body_contact_proxy"] =
         skin.contact_proxy_basis_with_rest_and_skinning(&rest_skin, skinning);
@@ -3453,6 +3483,7 @@ mod tests {
         let fit = TapeFit {
             params: ftx_body::BodyParams {
                 phenotype: Default::default(),
+                cupsize: 0.5,
                 local_changes: vec![],
             },
             readings: std::array::from_fn(|i| if i == 16 { None } else { Some(100.0004) }),
@@ -3884,6 +3915,17 @@ mod tests {
         assert_eq!(pose.legs, Legs::Seated);
         assert_eq!(pose.leg_fraction, 0.5);
         assert_eq!(drape_options(&args).unwrap().max_settle_steps, 24);
+        // Only the ordinary schedule, on cloth a speed can show at rest, settles without being asked.
+        let allowed = |args: &[&str], keeps_history| {
+            let args = parse(&args.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap();
+            settle_steps(&args, &drape_options(&args).unwrap(), keeps_history)
+        };
+        assert_eq!(allowed(&["round"], false), SETTLE_STEPS);
+        assert_eq!(allowed(&["round"], true), 0);
+        assert_eq!(allowed(&["round", "--drape", "36"], false), 0);
+        assert_eq!(allowed(&["round", "--two-start-sew", "18"], false), 0);
+        assert_eq!(allowed(&["round", "--max-settle-steps", "0"], false), 0);
+        assert_eq!(allowed(&["round", "--max-settle-steps", "24"], false), 24);
         for (flag, value) in [
             ("legs", "kneeling"),
             ("leg-fraction", "NaN"),

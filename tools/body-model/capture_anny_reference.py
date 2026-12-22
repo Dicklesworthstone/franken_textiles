@@ -195,7 +195,20 @@ def to_list(a) -> list:
     return np.asarray(a, dtype=np.float64).tolist()
 
 
-def build_model(cache_dir: str | None):
+# `--cupsize`: the breast shapes, which the default configuration holds at zero (spec 05 §2.4). Vertices only.
+CUPSIZE_CASES = [
+    ("woman_max_cup", "woman, 30 y, largest cup", dict(ADULT_WOMAN, cupsize=1.0)),
+    (
+        "heavy_woman_large_cup",
+        "woman, 40 y (age 0.7987), heavier, little muscle, cup 0.75: between two cup and two weight anchors",
+        dict(P(gender=1.0, age=0.7987, weight=0.8, muscle=0.3, height=0.45), cupsize=0.75),
+    ),
+    ("girl_12y_small_cup", "girl, age 0.466 = 12 y, cup 0.2", dict(P(gender=1.0, age=0.466), cupsize=0.2)),
+    ("man_max_cup", "man, 30 y, largest cup: there are no male breast shapes", dict(ADULT_MAN, cupsize=1.0)),
+]
+
+
+def build_model(cache_dir: str | None, all_phenotypes: bool = False):
     import anny
 
     if cache_dir:
@@ -211,6 +224,7 @@ def build_model(cache_dir: str | None):
             pose_parameterization="local-bone",
             bone_orientation="blender-rootidentity",
             skinning_method="lbs",
+            all_phenotypes=all_phenotypes,
         )
     model.eval()
     return model
@@ -387,6 +401,50 @@ def capture_full_vertices(model, reference_path: str, output: str) -> None:
     print(f"SHA256 {hashlib.sha256(Path(output).read_bytes()).hexdigest()}")
 
 
+def capture_cupsize(cache_dir: str | None, output: str) -> None:
+    """Rest vertices with the cup size exposed (`all_phenotypes=True`), from an installation that matches the wheel."""
+    from convert_anny import verify_installation
+
+    problems = verify_installation()
+    if problems:
+        raise ValueError("; ".join(problems))
+    model = build_model(cache_dir, all_phenotypes=True)
+    cases = []
+    for name, description, phenotype in CUPSIZE_CASES:
+        out, coeffs, _ = run_forward(model, phenotype, {}, {})
+        rest, c = out["rest_vertices"][0].numpy(), coeffs.numpy()
+        labels = model.blendshape_labels
+        cases.append({
+            "name": name,
+            "description": description,
+            "phenotype": phenotype,
+            "breast_coefficients": {labels[i]: float(c[i]) for i in np.flatnonzero(c) if labels[i].startswith("breast:")},
+            "rest_vertices": {
+                "selected": {k: to_list(rest[i]) for k, i in SELECTED_VERTICES.items()},
+                "bbox_min": to_list(rest.min(0)),
+                "bbox_max": to_list(rest.max(0)),
+                "checksums": checksums(rest),
+            },
+        })
+    result = {
+        "schema": "ftx-anny-cupsize/1",
+        "meta": {
+            "anny_version": PINNED_VERSION,
+            "torch_version": torch.__version__,
+            "numpy_version": np.__version__,
+            "python_version": platform.python_version(),
+            "machine": platform.machine(),
+            "system": platform.system(),
+            "model_call": "as anny-0.6.1-reference.json, with all_phenotypes=True",
+        },
+        "cases": cases,
+    }
+    with open(output, "x", encoding="utf-8") as f:
+        json.dump(result, f, indent=1)
+        f.write("\n")
+    print(f"wrote {len(cases)} cup-size cases to {output}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("output", help="path of the JSON file to write")
@@ -395,6 +453,8 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-other-version", action="store_true", help="do not refuse a version other than the pin")
     ap.add_argument("--full-vertices-from", metavar="REFERENCE_JSON",
                     help="write full binary surfaces for this existing sampled oracle instead of new JSON/timings")
+    ap.add_argument("--cupsize", action="store_true",
+                    help="write only the cup-size cases (rest vertices) to a new file instead of the main reference")
     args = ap.parse_args(argv)
 
     import anny
@@ -407,6 +467,9 @@ def main(argv=None) -> int:
 
     default_threads = torch.get_num_threads()
     torch.set_num_threads(1)  # single-threaded reductions: the same bits on every run
+    if args.cupsize:
+        capture_cupsize(args.cache_dir, args.output)
+        return 0
 
     t0 = time.perf_counter()
     model = build_model(args.cache_dir)

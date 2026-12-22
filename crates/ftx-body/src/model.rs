@@ -100,6 +100,9 @@ pub fn anchor_weights(x: f64, anchors: &[f64]) -> Vec<f64> {
 pub struct BodyParams {
     /// Phenotype.
     pub phenotype: Phenotype,
+    /// 0 min … 1 max cup. The package holds it at 0.5 (average), where no breast shape is active; it acts
+    /// only through the female child-to-old shapes.
+    pub cupsize: f64,
     /// Local-change values in label order; ±1 is the authoring range, beyond it extrapolates.
     pub local_changes: Vec<f64>,
 }
@@ -250,6 +253,7 @@ impl AnnyModel {
     pub fn params(&self, phenotype: Phenotype) -> BodyParams {
         BodyParams {
             phenotype,
+            cupsize: self.data.header.phenotype.fixed_value,
             local_changes: vec![0.0; self.data.header.counts.local_changes],
         }
     }
@@ -274,6 +278,7 @@ impl AnnyModel {
             ));
         }
         Refusal::finite("fixed_value", ph.fixed_value)?;
+        Refusal::finite("cupsize", p.cupsize)?;
         for f in &ph.exposed {
             Refusal::finite(f, p.phenotype.value(f).unwrap_or(ph.fixed_value))?;
         }
@@ -312,6 +317,8 @@ impl AnnyModel {
                 })?;
                 let x = if ph.exposed.contains(f) {
                     p.phenotype.value(f).unwrap_or(ph.fixed_value)
+                } else if f == "cupsize" {
+                    p.cupsize
                 } else {
                     ph.fixed_value
                 };

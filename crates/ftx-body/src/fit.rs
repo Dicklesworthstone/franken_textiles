@@ -388,6 +388,15 @@ pub const FREE: [&str; 23] = [
 const N_FREE: usize = FREE.len();
 /// How many of [`FREE`] are phenotype parameters.
 pub const N_PHENOTYPE: usize = 4;
+/// [`FREE`], then the cup size, which only [`fit_tape`]'s second attempt on a grown woman moves.
+const N_WITH_CUP: usize = N_FREE + 1;
+/// From this age (years) a woman's chest reading may be a bust rather than her build. A fitting policy.
+const CUP_FROM_YEARS: f64 = 12.0;
+
+/// Whether free parameter `j` is a phenotype parameter (bounded to [0, 1], prior about 0.5).
+const fn is_phenotype(j: usize) -> bool {
+    j < N_PHENOTYPE || j == N_FREE
+}
 /// Phenotype parameters range over [0, 1]; local changes over [−1, 1], Anny's modelled range.
 const LOCAL_LIMIT: f64 = 1.0;
 /// The fit's tolerance for the weight: 1 % of it (a scale reads that well), at least 0.1 kg.
@@ -945,7 +954,8 @@ pub struct TapeFit {
     pub mass_kg: f64,
     /// The fitted measurements, target against body.
     pub residuals: Vec<TapeResidual>,
-    /// The free parameters' values ([`FREE`] order).
+    /// The free parameters' values ([`FREE`] order). A grown woman's fit may also have moved
+    /// `params.cupsize`.
     pub free: [f64; N_FREE],
     /// Levenberg–Marquardt iterations taken.
     pub iterations: usize,
@@ -1034,7 +1044,7 @@ pub fn fit_tape(
         .map(|f| f.map(|i| i as usize))
         .collect();
     let base = start.phenotype;
-    let params_of = |th: &[f64; N_FREE]| {
+    let params_of = |th: &[f64; N_FREE], cup: f64| {
         let mut p = model.params(Phenotype {
             height: th[0],
             weight: th[1],
@@ -1045,15 +1055,17 @@ pub fn fit_tape(
         for (j, &i) in lc.iter().enumerate() {
             p.local_changes[i] = th[N_PHENOTYPE + j];
         }
+        p.cupsize = cup;
         p
     };
     let requested = std::array::from_fn(|k| rows.iter().any(|row| row.field == k));
     // Keep model/pose/frame admission on every evaluation, but compute only the tape functionals
     // entering the objective. Unrequested diagnostics are evaluated once at the final parameters.
     let read = |th: &[f64; N_FREE],
+                cup: f64,
                 selected: &[bool; N_TAPE]|
      -> Result<[Option<f64>; N_TAPE + 1], Refusal> {
-        let rest = model.rest(&params_of(th))?;
+        let rest = model.rest(&params_of(th, cup))?;
         let anthro = model.anthropometry(&rest);
         let posed = model.pose(&rest, &pose_deltas(model, &rest, pose, 1.0)?)?;
         let frames = BodyFrames::new(model, &posed)?;
@@ -1062,14 +1074,45 @@ pub fn fit_tape(
             if k < N_TAPE { t[k] } else { Some(anthro.mass) }
         }))
     };
+    let average_cup = model.data().header.phenotype.fixed_value;
+    let plain = |th: &[f64; N_FREE]| read(th, average_cup, &requested);
+    let (solution, cup) = if wearer.gender > 0.5 && wearer.years >= CUP_FROM_YEARS {
+        // With an average cup only more weight makes a full bust, and weight also thickens the neck and
+        // shortens the shoulders and arms. So where a grown woman's readings are still far off, the
+        // second attempt may move the cup too.
+        let direct = descend_tape(&rows, average_start(base.height), local_sigma, 1.0, &plain)?;
+        let with_cup = is_stuck(&rows, &direct).then(|| {
+            let start: [f64; N_WITH_CUP] = average_start(base.height);
+            loosened_descent(&rows, start, local_sigma, &|th: &[f64; N_WITH_CUP]| {
+                read(&without_cup(th), th[N_FREE], &requested)
+            })
+        });
+        match with_cup.flatten() {
+            Some(s) if s.cost < direct.cost => (
+                TapeSolution {
+                    free: without_cup(&s.free),
+                    readings: s.readings,
+                    iterations: direct.iterations + s.iterations,
+                    cost: s.cost,
+                },
+                s.free[N_FREE],
+            ),
+            _ => (direct, average_cup),
+        }
+    } else {
+        (
+            optimize_tape(&rows, base.height, local_sigma, plain)?,
+            average_cup,
+        )
+    };
     let TapeSolution {
         free,
         mut readings,
         iterations,
         ..
-    } = optimize_tape(&rows, base.height, local_sigma, |th| read(th, &requested))?;
+    } = solution;
     if requested.iter().any(|requested| !requested) {
-        readings = read(&free, &[true; N_TAPE])?;
+        readings = read(&free, cup, &[true; N_TAPE])?;
     }
     let residuals = rows
         .iter()
@@ -1083,7 +1126,7 @@ pub fn fit_tape(
         })
         .collect();
     Ok(TapeFit {
-        params: params_of(&free),
+        params: params_of(&free, cup),
         readings: std::array::from_fn(|k| readings[k]),
         mass_kg: readings[N_TAPE].expect("mass is always evaluated"),
         residuals,
@@ -1092,8 +1135,8 @@ pub fn fit_tape(
     })
 }
 
-struct TapeSolution {
-    free: [f64; N_FREE],
+struct TapeSolution<const N: usize = N_FREE> {
+    free: [f64; N],
     readings: [Option<f64>; N_TAPE + 1],
     iterations: usize,
     /// The minimized objective: squared scaled residuals plus the priors.
@@ -1104,29 +1147,29 @@ struct TapeSolution {
 // least-squares answer discards the motion assigned to saturated controls without letting the
 // remaining controls compensate. A small active set preserves the ordinary solve exactly when
 // it is interior; hit bounds can be released when their reduced gradient points back inward.
-fn bounded_tape_step(a: &[[f64; N_FREE]], b: &[f64], th: &[f64; N_FREE]) -> Option<[f64; N_FREE]> {
-    let lower: [f64; N_FREE] = std::array::from_fn(|j| {
-        if j < N_PHENOTYPE {
+fn bounded_tape_step<const N: usize>(a: &[[f64; N]], b: &[f64], th: &[f64; N]) -> Option<[f64; N]> {
+    let lower: [f64; N] = std::array::from_fn(|j| {
+        if is_phenotype(j) {
             -th[j]
         } else {
             -LOCAL_LIMIT - th[j]
         }
     });
-    let upper: [f64; N_FREE] = std::array::from_fn(|j| {
-        if j < N_PHENOTYPE {
+    let upper: [f64; N] = std::array::from_fn(|j| {
+        if is_phenotype(j) {
             1.0 - th[j]
         } else {
             LOCAL_LIMIT - th[j]
         }
     });
-    let mut step = [0.0; N_FREE];
+    let mut step = [0.0; N];
     // -1: lower bound, 0: free, +1: upper bound.
-    let mut active = [0_i8; N_FREE];
-    for _ in 0..4 * N_FREE {
+    let mut active = [0_i8; N];
+    for _ in 0..4 * N {
         let mut free_a = a.to_vec();
         let mut free_b = b.to_vec();
         for (i, row) in free_a.iter_mut().enumerate() {
-            for j in 0..N_FREE {
+            for j in 0..N {
                 if active[j] != 0 {
                     free_b[i] -= row[j] * step[j];
                     row[j] = 0.0;
@@ -1137,7 +1180,7 @@ fn bounded_tape_step(a: &[[f64; N_FREE]], b: &[f64], th: &[f64; N_FREE]) -> Opti
             return None;
         }
         let mut trial = lstsq(&free_a, &free_b);
-        for j in 0..N_FREE {
+        for j in 0..N {
             if active[j] != 0 {
                 trial[j] = step[j];
             }
@@ -1147,7 +1190,7 @@ fn bounded_tape_step(a: &[[f64; N_FREE]], b: &[f64], th: &[f64; N_FREE]) -> Opti
         }
         let mut first = None;
         let mut alpha = 1.0;
-        for j in 0..N_FREE {
+        for j in 0..N {
             if active[j] != 0 {
                 continue;
             }
@@ -1167,7 +1210,7 @@ fn bounded_tape_step(a: &[[f64; N_FREE]], b: &[f64], th: &[f64; N_FREE]) -> Opti
             }
         }
         if let Some((j, value, side)) = first {
-            for k in 0..N_FREE {
+            for k in 0..N {
                 step[k] = (step[k] + alpha * (trial[k] - step[k])).clamp(lower[k], upper[k]);
             }
             step[j] = value;
@@ -1182,7 +1225,7 @@ fn bounded_tape_step(a: &[[f64; N_FREE]], b: &[f64], th: &[f64; N_FREE]) -> Opti
             .collect();
         let mut release = None;
         let mut largest = 0.0;
-        for j in 0..N_FREE {
+        for j in 0..N {
             if active[j] == 0 {
                 continue;
             }
@@ -1218,59 +1261,83 @@ const STUCK_SIGMAS: f64 = 10.0;
 /// How far the residual scales are loosened, stage by stage, when it did.
 const LOOSENED: [f64; 3] = [16.0, 4.0, 1.0];
 
-// The direct solve starts from an average build. On a build far from it, one reading (a full bust) can
-// bend the first steps toward parameters no small step leaves. When a reading is still far off, solve again
-// with every scale loosened and tighten in stages, each from the last: the prior holds the body in shape
-// until the readings agree on a direction. Keep whichever answer has the lower objective. A direct answer
-// without a large miss is returned as it is.
+/// The [`FREE`] part of a solution that also moved the cup.
+fn without_cup(th: &[f64; N_WITH_CUP]) -> [f64; N_FREE] {
+    std::array::from_fn(|j| th[j])
+}
+
+/// An average build at this height parameter: every solve starts here.
+fn average_start<const N: usize>(height: f64) -> [f64; N] {
+    std::array::from_fn(|j| match j {
+        0 => height,
+        _ if is_phenotype(j) => 0.5,
+        _ => 0.0,
+    })
+}
+
+fn is_stuck(rows: &[TapeRow], solution: &TapeSolution) -> bool {
+    rows.iter().any(|row| {
+        solution.readings[row.field]
+            .is_some_and(|v| (v - row.target).abs() > STUCK_SIGMAS * row.sigma)
+    })
+}
+
+// The direct solve starts from an average build. On a build far from it, one reading can bend the first
+// steps toward parameters no small step leaves. When a reading is still far off, solve again more loosely
+// and keep whichever answer has the lower objective. A direct answer without a large miss is returned as
+// it is.
 fn optimize_tape(
     rows: &[TapeRow],
     initial_height: f64,
     local_sigma: f64,
     read: impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
 ) -> Result<TapeSolution, Refusal> {
-    let start = std::array::from_fn(|j| match j {
-        0 => initial_height,
-        _ if j < N_PHENOTYPE => 0.5,
-        _ => 0.0,
-    });
+    let start = average_start(initial_height);
     let direct = descend_tape(rows, start, local_sigma, 1.0, &read)?;
-    let stuck = rows.iter().any(|row| {
-        direct.readings[row.field]
-            .is_some_and(|v| (v - row.target).abs() > STUCK_SIGMAS * row.sigma)
-    });
-    if !stuck {
+    if !is_stuck(rows, &direct) {
         return Ok(direct);
     }
-    let (mut free, mut iterations) = (start, direct.iterations);
-    let mut staged = None;
-    for loosen in LOOSENED {
-        let Ok(stage) = descend_tape(rows, free, local_sigma, loosen, &read) else {
-            return Ok(direct);
-        };
-        free = stage.free;
-        iterations += stage.iterations;
-        staged = Some(stage);
-    }
-    Ok(match staged {
-        Some(staged) if staged.cost < direct.cost => TapeSolution {
-            iterations,
-            ..staged
+    Ok(match loosened_descent(rows, start, local_sigma, &read) {
+        Some(looser) if looser.cost < direct.cost => TapeSolution {
+            iterations: direct.iterations + looser.iterations,
+            ..looser
         },
         _ => direct,
     })
 }
 
+// Solve with every residual scale loosened, then tighten in stages, each from the last: the prior holds
+// the body in shape until the readings agree on a direction. None when a stage refuses.
+fn loosened_descent<const N: usize>(
+    rows: &[TapeRow],
+    start: [f64; N],
+    local_sigma: f64,
+    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
+) -> Option<TapeSolution<N>> {
+    let (mut free, mut iterations) = (start, 0);
+    let mut last = None;
+    for loosen in LOOSENED {
+        let stage = descend_tape(rows, free, local_sigma, loosen, read).ok()?;
+        free = stage.free;
+        iterations += stage.iterations;
+        last = Some(stage);
+    }
+    last.map(|stage| TapeSolution {
+        iterations,
+        ..stage
+    })
+}
+
 // The same bounded LM solve serves actual model readings and independent analytic controls. Keep
 // target scales in both residual and Jacobian rows; scaling only one changes the fitted optimum.
-fn descend_tape(
+fn descend_tape<const N: usize>(
     rows: &[TapeRow],
-    start: [f64; N_FREE],
+    start: [f64; N],
     local_sigma: f64,
     loosen: f64,
-    read: &impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
-) -> Result<TapeSolution, Refusal> {
-    let pheno = |j: usize| j < N_PHENOTYPE;
+    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
+) -> Result<TapeSolution<N>, Refusal> {
+    let pheno = is_phenotype;
     let prior = |j: usize| if pheno(j) { 0.5 } else { 0.0 };
     let tau = |j: usize| {
         if pheno(j) {
@@ -1279,7 +1346,7 @@ fn descend_tape(
             local_sigma
         }
     };
-    let clamp = |th: [f64; N_FREE]| -> [f64; N_FREE] {
+    let clamp = |th: [f64; N]| -> [f64; N] {
         std::array::from_fn(|j| {
             if pheno(j) {
                 th[j].clamp(0.0, 1.0)
@@ -1291,13 +1358,13 @@ fn descend_tape(
     // residual vector: the measurements, then the priors
     let available = |reading: Option<f64>| reading.is_some_and(|v| v.is_finite() && v > 0.0);
     let admitted = |r: &[Option<f64>; N_TAPE + 1]| rows.iter().all(|row| available(r[row.field]));
-    let resid = |th: &[f64; N_FREE], r: &[Option<f64>; N_TAPE + 1]| -> Vec<f64> {
+    let resid = |th: &[f64; N], r: &[Option<f64>; N_TAPE + 1]| -> Vec<f64> {
         rows.iter()
             .map(|row| {
                 (r[row.field].expect("requested readings are admitted") - row.target)
                     / (row.sigma * loosen)
             })
-            .chain((0..N_FREE).map(|j| (th[j] - prior(j)) / tau(j)))
+            .chain((0..N).map(|j| (th[j] - prior(j)) / tau(j)))
             .collect()
     };
     let cost = |r: &[f64]| r.iter().map(|x| x * x).sum::<f64>();
@@ -1332,10 +1399,10 @@ fn descend_tape(
         iterations += 1;
         // Jacobian of the measurement rows by central differences (each reading is continuous in the
         // parameters, kinked where a landmark's extreme vertex changes)
-        let mut jac = vec![[0.0; N_FREE]; rows.len()];
+        let mut jac = vec![[0.0; N]; rows.len()];
         let mut probe = None;
         let mut probe_cost = c;
-        for j in 0..N_FREE {
+        for j in 0..N {
             let (mut up, mut dn) = (th, th);
             up[j] += FD_STEP;
             dn[j] -= FD_STEP;
@@ -1375,19 +1442,19 @@ fn descend_tape(
         let mut improved = false;
         while lambda < 1e10 {
             // [J; I/τ; √λ I] Δ = [−r_meas; −r_prior; 0]
-            let mut a: Vec<[f64; N_FREE]> = jac.clone();
-            a.extend((0..N_FREE).map(|j| {
-                let mut row = [0.0; N_FREE];
+            let mut a: Vec<[f64; N]> = jac.clone();
+            a.extend((0..N).map(|j| {
+                let mut row = [0.0; N];
                 row[j] = 1.0 / tau(j);
                 row
             }));
-            a.extend((0..N_FREE).map(|j| {
-                let mut row = [0.0; N_FREE];
+            a.extend((0..N).map(|j| {
+                let mut row = [0.0; N];
                 row[j] = lambda.sqrt();
                 row
             }));
             let mut b: Vec<f64> = r.iter().map(|x| -x).collect();
-            b.extend(std::iter::repeat_n(0.0, N_FREE));
+            b.extend(std::iter::repeat_n(0.0, N));
             let Some(step) = bounded_tape_step(&a, &b, &th) else {
                 lambda *= 4.0;
                 continue;
@@ -1398,9 +1465,7 @@ fn descend_tape(
                 let res = resid(&trial, &rt);
                 let ct = cost(&res);
                 if ct < c {
-                    let moved = (0..N_FREE)
-                        .map(|j| (trial[j] - th[j]).abs())
-                        .fold(0.0, f64::max);
+                    let moved = (0..N).map(|j| (trial[j] - th[j]).abs()).fold(0.0, f64::max);
                     let gain = c - ct;
                     (th, readings, r, c) = (trial, rt, res, ct);
                     lambda = (lambda / 3.0).max(1e-9);

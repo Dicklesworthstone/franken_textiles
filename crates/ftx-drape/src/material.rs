@@ -269,6 +269,31 @@ pub struct MaterialInputs {
     mechanics: Option<Mechanics>,
 }
 
+impl MaterialInputs {
+    /// Whether any piece's cloth remembers its strain (relaxation, permanent set or yarn slip), so that a
+    /// quiet garment may still be changing and [`DrapeOptions::max_settle_steps`] is refused.
+    #[must_use]
+    pub fn keeps_history(&self) -> bool {
+        fn any<T>(one: &Option<T>, pieces: &Option<Vec<Option<T>>>) -> bool {
+            pieces
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(one))
+                .iter()
+                .any(Option::is_some)
+        }
+        any(&self.relaxation, &self.piece_relaxations)
+            || any(&self.membrane_plasticity, &self.piece_membrane_plasticities)
+            || any(&self.plasticity, &self.piece_plasticities)
+            || self
+                .piece_knits
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(&self.knit))
+                .iter()
+                .flatten()
+                .any(|k| k.hysteresis.is_some())
+    }
+}
+
 /// Resolves `pattern.fabric` for every ordinary drape consumer. Material selection supersedes caller
 /// thickness/friction ONLY; barrier width, penalty, friction regularization and self-contact enablement
 /// stay numerical run options. Body offset = t/2; same-cloth offset = t, not twice t.
