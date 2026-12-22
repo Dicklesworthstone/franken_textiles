@@ -5257,8 +5257,14 @@ All at `9a7b1fbe` unless stated.
 | `check-deploy.sh` on the public site | **Fail**: 119 pass, 3 fail, the same three as December 15. After the `a7c7b657` site was deployed that evening: 119 pass, 0 fail |
 | Public sitemap | 55 of 55 URLs return 200 |
 
-Not run: optional feature combinations, a signed install of a new candidate, browser or GPU timing on
-the M4, physical-lab work, a wearer trial and G5.
+Not run: optional feature combinations, browser or GPU timing on the M4, physical-lab work, a wearer
+trial and G5.
+
+**December 22: `v0.1.1` published.** Built from `a7c7b657`. All 20 public files match their checksums and
+signatures. The installer passed with `--require-signature` on Linux x86-64, Apple silicon and Windows x64.
+The published Linux x86-64 and Apple silicon builds drape the reference bolero and trousers with no gating
+flags. The Intel Mac (under Rosetta), Linux arm64 (under emulation) and Windows x64 archives draft and
+export with identical pattern files. The Windows ARM64 archive was unpacked but not run.
 
 ### What to do next
 
