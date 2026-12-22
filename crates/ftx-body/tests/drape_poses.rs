@@ -421,7 +421,7 @@ fn dqs_reduces_volume_collapse_on_deep_seated_and_squat_poses() {
 fn the_hand_colliders_keep_source_vertices_and_close_trim_openings() {
     use ftx_body::{
         DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, age_parameter_for_years, clothing_skin,
-        clothing_skin_with_hands,
+        clothing_skin_with_hands, displayed_triangle_limb_region,
     };
 
     let path = default_model_path().expect("no model path (set FTX_ANNY_MODEL or HOME)");
@@ -441,6 +441,25 @@ fn the_hand_colliders_keep_source_vertices_and_close_trim_openings() {
         let rest = m.rest(&params).unwrap();
         let deltas = pose_deltas(&m, &rest, &Pose::drape(), 1.0).unwrap();
         let posed = m.pose(&rest, &deltas).unwrap();
+
+        // A crossing is reported at the forearm only between elbow and wrist: past the wrist it is the hand.
+        let skin = skin_mesh(&rest.vertices, &m.data().faces).unwrap();
+        for (side, name) in [("R", "right forearm"), ("L", "left forearm")] {
+            let head =
+                |bone: &str| rest.bone_heads[m.bone_index(&format!("{bone}.{side}")).unwrap()];
+            let (elbow, wrist) = (head("lowerarm01"), head("wrist"));
+            let along = wrist - elbow;
+            let mut named = 0;
+            for (i, tri) in skin.triangles.iter().enumerate() {
+                if displayed_triangle_limb_region(&m, &skin, i) == Some(name) {
+                    let centre = tri.iter().fold(Vec3::ZERO, |s, &v| s + skin.vertices[v]) / 3.0;
+                    let t = (centre - elbow).dot(along) / along.dot(along);
+                    assert!((-0.3..1.15).contains(&t), "{label} {name}: {t}");
+                    named += 1;
+                }
+            }
+            assert!(named > 100, "{label} {name}: {named} triangles");
+        }
 
         // Asking for the reference collider is asking for `clothing_skin`.
         let wrist = clothing_skin(&m, &posed.vertices).unwrap();

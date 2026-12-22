@@ -16,7 +16,7 @@ members = ["crates/ftx-core", "crates/ftx-body", "crates/ftx-pattern", "crates/f
 # - crates/ftx-conformance oracle fixtures, differential, property and determinism tests
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT"
 authors = ["FrankenTextiles Contributors"]

@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-body"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-core",
  "serde",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-body",
  "ftx-core",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-conformance"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-core",
  "ftx-drape",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-drape"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "frankentorch-core",
  "frankentorch-kernel-cpu",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-export"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-core",
  "ftx-pattern",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-measure"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-core",
  "serde",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-pattern"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-core",
  "serde",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-trace"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-core",
  "ftx-pattern",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "ftx-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ftx-body",
  "ftx-core",

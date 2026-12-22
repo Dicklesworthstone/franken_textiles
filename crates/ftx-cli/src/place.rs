@@ -938,8 +938,13 @@ fn tight_instances<'a>(rows: impl Iterator<Item = (&'a str, &'a Value)>) -> Vec<
 }
 
 /// What a start refusal tells its reader to open, with the counts behind the two warning colours taken
-/// from the placement report written beside the stills.
-fn start_repair(dir: &Path, placement: &Value) -> String {
+/// from the placement report written beside the stills. `limb` names the hand, forearm or foot that owns a
+/// triangle of the displayed body, where one does.
+fn start_repair(
+    dir: &Path,
+    placement: &Value,
+    limb: &dyn Fn(usize) -> Option<&'static str>,
+) -> String {
     let dir = dir.display();
     let mut text = format!(
         "Look at {dir}/start/still_*.png (the pre-sewn start) and {dir}/wrap/still_*.png (each piece on \
@@ -984,10 +989,38 @@ fn start_repair(dir: &Path, placement: &Value) -> String {
         }
         text.push(')');
     }
+    text.push('.');
+    // The marks do not show cloth that crosses the skin between its vertices: sleeve ends crossing both
+    // wrists once went unseen beside the yellow armpits in the same pictures.
+    let crossed = &placement["display_contact"]["start"];
+    let pieces: Vec<&str> = crossed["cloth_instances"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(triangle) = crossed["refusal"]["message"]
+        .as_str()
+        .and_then(super::parse_displayed_body_triangle_id)
+        && !pieces.is_empty()
+    {
+        let place = match limb(triangle) {
+            Some(arm @ ("right hand" | "left hand" | "right forearm" | "left forearm")) => format!(
+                ", at the {arm}. If that is the end of a sleeve, the sleeve may be too long for this \
+                 body: compare it with the body's shoulder and arm lengths."
+            ),
+            Some(limb) => format!(", at the {limb}."),
+            None => ".".to_string(),
+        };
+        text.push_str(&format!(
+            " The first cloth found crossing the body is in {}{place}",
+            pieces.join(" and ")
+        ));
+    }
     // A start is also refused with both counts at zero: the drape's admission tests thickness, the marks
     // test only penetration and crossing.
     text.push_str(&format!(
-        ". A start is also refused for layers that only touch (with cloth contact on) and for cloth too \
+        " A start is also refused for layers that only touch (with cloth contact on) and for cloth too \
          near the body with no vertex inside it; neither carries a mark, so go by the refusal's message \
          for those. {dir}/placement.json \
          lists each piece's angles, heights and radius. No dynamics ran: this is not a drape or a fit."
@@ -1004,6 +1037,7 @@ pub(super) fn start_stills(
     staging: &Staging,
     out: &Path,
     size: (usize, usize),
+    limb: &dyn Fn(usize) -> Option<&'static str>,
 ) -> Refusal {
     let dir = out.join("refused");
     if std::fs::create_dir(&dir).is_ok()
@@ -1016,7 +1050,9 @@ pub(super) fn start_stills(
             json!({"phase":"placement", "accepted_steps":0}),
             size,
         );
-        refusal.repairs.insert(0, start_repair(&dir, &placement));
+        refusal
+            .repairs
+            .insert(0, start_repair(&dir, &placement, limb));
     }
     refusal
 }
@@ -2349,7 +2385,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
 
         let size = (420, 300);
-        let shown = super::start_stills(refusal(), &staging, &out, size);
+        let shown = super::start_stills(refusal(), &staging, &out, size, &|_| None);
         assert_eq!(shown.code, RefusalCode::IntersectingStart);
         assert_eq!(shown.message, "cloth triangles 3 and 9 intersect");
         assert_eq!(shown.repairs.len(), 2, "{:?}", shown.repairs);
@@ -2411,8 +2447,14 @@ mod tests {
 
         // Already drawn, or nowhere to draw it: the refusal comes back exactly as it was.
         for unchanged in [
-            super::start_stills(refusal(), &staging, &out, size),
-            super::start_stills(refusal(), &staging, &out.join("missing/parent"), size),
+            super::start_stills(refusal(), &staging, &out, size, &|_| None),
+            super::start_stills(
+                refusal(),
+                &staging,
+                &out.join("missing/parent"),
+                size,
+                &|_| None,
+            ),
         ] {
             assert_eq!(unchanged.repairs, ["separate the layers"]);
         }
@@ -2433,6 +2475,7 @@ mod tests {
                 ]},
                 "body_surface": {"admitted": true},
             }),
+            &|_| None,
         );
         assert!(crossing.starts_with("Look at out/refused/start/still_*.png"));
         assert!(crossing.contains("out/refused/wrap/still_*.png"));
@@ -2458,6 +2501,7 @@ mod tests {
                 "body_surface": {"admitted": false, "refusal": {"code": "budget_exceeded",
                     "message": "body surface audit exceeds its 1000000 candidate-pair budget"}},
             }),
+            &|_| None,
         );
         // The body comes before the cloth marks: nothing after it repairs a pose.
         assert!(pose.contains(
@@ -2467,6 +2511,35 @@ mod tests {
              refused for layers that only touch"
         ));
         assert!(!pose.contains("yellow"));
+
+        // Where the start crosses the body, the piece and the limb are named.
+        let at = |limb: Option<&'static str>, message: &str| {
+            super::start_repair(
+                dir,
+                &json!({
+                    "start": {"vertices_inside_body": 0},
+                    "cloth_contact": {"crossing_triangle_pairs": 0, "by_pieces": []},
+                    "body_surface": {"admitted": true},
+                    "display_contact": {"start": {"crossing_free": false, "cloth_instances": ["sleeve.R"],
+                        "refusal": {"message": message}}},
+                }),
+                &|triangle| limb.filter(|_| triangle == 6124),
+            )
+        };
+        let body = "physical frame 87: cloth triangle 2937 crosses displayed body triangle 6124";
+        assert!(at(Some("right forearm"), body).contains(
+            "(0 pair(s)). The first cloth found crossing the body is in sleeve.R, at the right forearm. \
+             If that is the end of a sleeve, the sleeve may be too long for this body: compare it with \
+             the body's shoulder and arm lengths. A start is also refused"
+        ));
+        assert!(
+            at(Some("left foot"), body).contains("sleeve.R, at the left foot. A start is also")
+        );
+        assert!(
+            at(None, body).contains("crossing the body is in sleeve.R. A start is also refused")
+        );
+        let cloth = "physical frame 87: cloth triangle 2937 crosses cloth triangle 12";
+        assert!(!at(Some("right hand"), cloth).contains("crossing the body"));
     }
 
     #[test]

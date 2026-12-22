@@ -831,64 +831,77 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
 /// A fitted reading this far (mm) from its target can by itself put a garment cut to the target in the wrong place.
 const BODY_MISS_MM: f64 = 20.0;
+/// How many such readings a refusal names. A fit that misses one badly usually misses its neighbours too.
+const BODY_MISSES_NAMED: usize = 3;
 
-/// Puts a badly fitted body first among a refused drape's repairs. A sleeve cut for a 575 mm arm bunches
-/// over the hands of a body whose arm is 504 mm, and nothing done to the garment would clear it.
+/// Puts a badly fitted body first among a refused drape's repairs. A sleeve cut for a 125 mm shoulder and a
+/// 575 mm arm reaches over the hands of a body whose shoulder is 92 mm and arm 564, and nothing done to the
+/// garment would clear it.
 pub(super) fn name_body_miss(mut refusal: Refusal, body: &Value, spec: &Value) -> Refusal {
-    if let Some((miss, text)) = largest_body_miss(body, spec)
-        && miss.abs() > BODY_MISS_MM
+    let misses = body_misses(body, spec);
+    if misses
+        .first()
+        .is_none_or(|(miss, _)| miss.abs() <= BODY_MISS_MM)
     {
-        refusal.repairs.insert(
-            0,
-            format!(
-                "Check the fitted body before the garment: its {text}. The garment is cut for the target, \
-                 so it was draped on a body it does not match. Check that reading and the others near it."
-            ),
-        );
+        return refusal;
     }
+    let named: Vec<&str> = misses
+        .iter()
+        .filter(|(miss, _)| miss.abs() > BODY_MISS_MM)
+        .take(BODY_MISSES_NAMED)
+        .map(|(_, text)| text.as_str())
+        .collect();
+    refusal.repairs.insert(
+        0,
+        format!(
+            "Check the fitted body before the garment: its {}. The garment is cut for the {}, so it was \
+             draped on a body it does not match. Take {} again with a tape. If nothing changes, the body \
+             model cannot match this wearer there and the drape cannot judge this garment: go by the flat \
+             checks and a muslin.",
+            named.join("; its "),
+            if named.len() == 1 { "target" } else { "targets" },
+            if named.len() == 1 { "that reading" } else { "those readings" },
+        ),
+    );
     refusal
 }
 
+/// The first of [`body_misses`]: the largest among the measurements this garment is judged by, or of all of
+/// them when the fit spec names none the body was fitted to.
 fn body_miss_line(body: &Value, spec: &Value) -> Option<String> {
-    largest_body_miss(body, spec)
+    body_misses(body, spec)
+        .first()
         .map(|(_, text)| format!("\nSIM body: {text}; all residuals are in report.html"))
 }
 
-/// The largest known miss (mm, body less target) between the draped body and its targets, among the
-/// measurements this garment is judged by (all of them when the fit spec names none the body was fitted to),
-/// and the words for it.
-fn largest_body_miss(body: &Value, spec: &Value) -> Option<(f64, String)> {
+/// The known misses (mm, body less target) between the draped body and its targets, and the words for each:
+/// the measurements this garment is judged by, largest first, then the others, largest first.
+fn body_misses(body: &Value, spec: &Value) -> Vec<(f64, String)> {
     let judged: Vec<&str> = spec["points"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|point| point["body"].as_str())
         .collect();
-    let known: Vec<_> = report::tape_misses(body)
-        .into_iter()
-        .filter(|(_, row)| {
-            ["residual_mm", "body_mm", "target_mm"]
-                .iter()
-                .all(|key| row[*key].is_number())
+    let mut rows = report::tape_misses(body);
+    rows.sort_by_key(|(name, _)| !judged.contains(name)); // Stable: each part stays largest first.
+    rows.into_iter()
+        .filter_map(|(name, row)| {
+            let miss = row["residual_mm"].as_f64()?;
+            let text = format!(
+                "{} is {:.1} mm {} its target ({:.1} vs {:.1} mm, {})",
+                name.replace('_', " "),
+                miss.abs(),
+                if miss < 0.0 { "under" } else { "over" },
+                row["body_mm"].as_f64()?,
+                row["target_mm"].as_f64()?,
+                row["target_provenance"]
+                    .as_str()
+                    .unwrap_or("source not recorded"),
+            );
+            Some((miss, text))
         })
-        .collect();
-    let (name, row) = known
-        .iter()
-        .find(|(name, _)| judged.contains(name))
-        .or(known.first())?;
-    let miss = row["residual_mm"].as_f64()?;
-    let text = format!(
-        "{} is {:.1} mm {} its target ({:.1} vs {:.1} mm, {})",
-        name.replace('_', " "),
-        miss.abs(),
-        if miss < 0.0 { "under" } else { "over" },
-        row["body_mm"].as_f64()?,
-        row["target_mm"].as_f64()?,
-        row["target_provenance"]
-            .as_str()
-            .unwrap_or("source not recorded"),
-    );
-    Some((miss, text))
+        .collect()
 }
 
 /// Format round-level simulation flags and any opt-in drape diagnostics without changing default output.
@@ -2035,7 +2048,14 @@ mod tests {
         };
         let chest = refused(json!({"points":[{"body":"chest"}]}));
         assert_eq!((chest.len(), chest[1].as_str()), (2, "look at the stills"));
-        assert!(chest[0].contains("its chest is 22.7 mm under its target"));
+        // Every large miss is named, the garment's own readings first; the 5.4 mm one is not.
+        assert!(
+            chest[0].contains("its chest is 22.7 mm under its target (517.3 vs 540.0 mm, CHART_PRIOR); its head is 30.0 mm under")
+                && chest[0].contains("Take those readings again with a tape.")
+                && !chest[0].contains("across back"),
+            "{}",
+            chest[0]
+        );
         assert_eq!(
             refused(json!({"points":[{"body":"across_back"}]})),
             ["look at the stills"]

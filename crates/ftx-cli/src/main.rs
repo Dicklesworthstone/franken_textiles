@@ -2422,6 +2422,7 @@ fn cmd_drape_bound(
             },
             &out,
             refusal_size,
+            &|triangle| displayed_triangle_limb_region(&model, &full, triangle),
         ),
         None => refusal,
     })

@@ -240,7 +240,7 @@ a `FootCollider`: `Convex` (canonical CLI/WASM default for `ftx-nts7`) trims eac
 vertex inside a closed, outward 3D convex polyhedron separated `+0.35 mm` distally from the shin cap,
 eliminating the displayed-foot blind spot for ankle-level trousers without toe-web self-intersections;
 `Ankle` retains the legacy ankle-capped collider bit-identically. `displayed_triangle_limb_region` names
-the exact displayed foot or hand crossed by a replay-contact triangle index. The pinned detailed face has
+the exact displayed foot, hand or forearm crossed by a replay-contact triangle index. The pinned detailed face has
 intersections even with correct upstream coordinates. This
 clothing proxy preserves retained source vertices exactly and identifies synthetic cap centres;
 consumers still require the strict full-surface intersection audit.

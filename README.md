@@ -53,7 +53,7 @@ trousers with no gating flags. The Windows ARM64 archive has not been run.
 
 **What the drape covers.** `v0.1.1` is dependable for children about 80 to 128 cm tall; it refuses babies and
 many adults. `main` goes further. On December 22 it draped the drafted bolero and trousers on these invented
-people, from a full tape and from nine ordinary readings (chart sizes for 80 to 128 cm):
+people at the default spacing, from a full tape and from nine ordinary readings (chart sizes for 80 to 128 cm):
 
 | Wearer | Bolero | Trousers |
 |---|---|---|
@@ -61,11 +61,16 @@ people, from a full tape and from nine ordinary readings (chart sizes for 80 to 
 | Children, 80 to 128 cm | settles, same frames as `v0.1.1` | settles, same frames as `v0.1.1` |
 | Child, 140 cm | settles | settles with a firmer elastic |
 | Woman, 165 cm, and man, 178 cm | settles | settles with a firmer elastic |
-| Fuller woman, 162 cm | **fails**: refused, or never comes to rest (`ftx-jn89`) | settles with a firmer elastic |
+| Fuller woman, 162 cm | settles from nine readings; **refused** from a full tape (`ftx-jn89`) | settles with a firmer elastic |
 
 "Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
 `--elastic-ea 45`: the default, 15 N, is a soft band chosen for a small child, and most of the larger trousers slid
-down on it. Adult drapes take many minutes, and `--spacing-mm 18` shortens them.
+down on it. Adult drapes take many minutes. `--spacing-mm 18` shortens them, but the fuller woman's bolero came to
+rest only at the default spacing.
+
+The refused bolero is a limit of the body model: it could not match her taped neck and shoulders, which it missed by
+36 and 33 mm. A bolero cut to those readings starts with its sleeves crossing the body at the wrists and its own back
+at the armpits. The refusal names the readings to check.
 
 The [December 21 reality check](docs/reality-check-2026-10-20.md#2026-12-21-project-reality-check)
 separates the release, this checkout and the public workbenches. On an M4 Pro Mac mini the published `v0.1.1` binary drapes

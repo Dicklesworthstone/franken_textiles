@@ -2262,9 +2262,10 @@ pub fn clothing_skin_with_limbs(
     trimmed_skin(model, vertices, &roots)
 }
 
-/// Classify whether triangle `triangle_index` of the displayed skin belongs to a foot or hand bone
-/// subtree (`"right foot"`, `"left foot"`, `"right hand"`, `"left hand"`), so a displayed-body
-/// crossing refusal can name the actual limb and its repair without guessing.
+/// Classify whether triangle `triangle_index` of the displayed skin belongs to a foot, hand or forearm
+/// bone subtree (`"right foot"`, `"left hand"`, `"right forearm"`, …), so a displayed-body crossing
+/// refusal can name the actual limb and its repair without guessing. A forearm ends at the wrist bone, so
+/// a sleeve end caught just above the hand reads as the forearm.
 #[must_use]
 pub fn displayed_triangle_limb_region(
     model: &AnnyModel,
@@ -2322,6 +2323,9 @@ pub fn displayed_triangle_limb_region(
         ("foot.L", "left foot"),
         ("wrist.R", "right hand"),
         ("wrist.L", "left hand"),
+        // After the hands, which hang from these.
+        ("lowerarm01.R", "right forearm"),
+        ("lowerarm01.L", "left forearm"),
     ] {
         if in_subtree(root) {
             return Some(name);

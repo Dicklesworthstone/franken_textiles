@@ -836,7 +836,9 @@ with the body's reading, the signed difference, the supplied sigma and what the 
 (`target_provenance` in `body.fit.tape.<name>`, null when the measurement file does not say). Rows run
 from the largest miss to the smallest, with unavailable readings first. The round's text output names
 the largest miss among the measurements the fit spec judges. Both are informational: they change no
-flag, exit code, readiness or fit, and they are not a fit claim.
+flag, exit code, readiness or fit, and they are not a fit claim. A refused drape names, first among its
+repairs, up to three readings missed by more than 20 mm. A refused start also names the first piece found
+crossing the displayed body, and the hand, forearm or foot where it crosses.
 
 **Timed strips, cylindrical holders, and draped vapor.** Both native material entry points accept
 `strip-history REQUEST.json`, `cylinder-experiment REQUEST.json`,
