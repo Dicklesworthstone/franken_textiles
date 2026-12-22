@@ -19,9 +19,9 @@ You need a terminal (Terminal on a Mac, any Linux shell, Git Bash on Windows), [
 ## 1. Tape the dress form
 
 Use a form for a child 80 to 112 cm tall, with arms that straighten and swing 35° out from the body. If the form has no
-head, enter the stature its maker gives for that size. Take each of the eleven readings in section 2 three times, to the
-nearest millimetre. `ftx measure catalogue` says how. Hand pass is the widest girth the cuff must pass over. A form has no
-age, so use the age whose chart height matches it.
+head, enter the stature its maker gives for that size. If it has no legs, leave out the `crotch_height` line. Take each of
+the other readings in section 2 three times, to the nearest millimetre. `ftx measure catalogue` says how. Hand pass is the
+widest girth the cuff must pass over. A form has no age, so use the age whose chart height matches it.
 
 If you measure a person instead, keep every file below out of any repository. The usual wearer is a young child.
 
@@ -124,8 +124,10 @@ Take these from the filled sheet:
 Check these first. If any one is true there is **no result**, and nothing may be filled in or estimated:
 
 - A cuff box is empty, or `r + t` is more than 10 mm.
-- The seam difference is not +40 mm, within `t`. Near -40 mm, the labels are swapped. Only the seams can show that. Never
-  swap the numbers because the answer looks better.
+- The three rows of one bolero disagree: with the two cuffs of each row averaged, its largest and smallest differ by more
+  than 10 mm.
+- The seam difference is not +40 mm, within `2 + t` mm. Near -40 mm, the labels are swapped. Only the seams can show that.
+  Never swap the numbers because the answer looks better.
 
 Otherwise the prediction **agrees** if `|observed - predicted|` is at most `2 + r + t` mm, and **disagrees** if it is
 more. The 2 mm covers the cloth.
@@ -138,6 +140,7 @@ A rehearsal with invented readings, `r` = 3 and `t` = 3, so the limit is 8 mm ar
 | The cuffs do not move | +40 mm | 0 mm | Disagrees, 33.6 mm off |
 | Labels swapped while sewing | -40 mm | -31.5 mm | No result. Correct the labels, then measure all six rows again on a new sheet |
 | One cuff box left empty | +40 mm | none | No result |
+| One bolero's three rows are 431, 479 and 453 mm | +40 mm | +33.5 mm | No result: they are 48 mm apart, so the close average is luck |
 
 The hem boxes do not decide the result. Compare each hem's change with its frozen change in the same way, within
 `2 + r + t` mm, and write that beside the result.
