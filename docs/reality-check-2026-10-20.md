@@ -5245,6 +5245,21 @@ thermal or performance warning. A laptop is still untimed.
 | Bolero | 7.22 s | 7.48 s | 6.98–7.76 s | 60 s |
 | Trousers | 27.23 s | 30.88 s | 26.63–31.81 s | 60 s |
 
+**December 22, `v0.1.1` in the browser.** The same Mac mini, headless Chrome 159.0.8154.113 and the release's
+serial engine (WebAssembly SHA-256 prefix `6092ac8e`), run by `tools/check_web.cjs --timings 20`. Fold click to
+finished result, including the body fit; three warmups and twenty retained runs per garment. Every run
+settled with every step converged, no gating flags and one identical report per garment. The machine was
+shared, with a load average between 4 and 15.
+
+| Garment | p50 | p95 | Range | Budget |
+|---|---:|---:|---:|---:|
+| Bolero | 12.12 s | 13.83 s | 11.40–13.84 s | 300 s |
+| Trousers | 47.62 s | 52.83 s | 45.25–53.22 s | 300 s |
+
+The script withheld its own summary, because two checks of the saved viewer failed after the timed runs. They
+pressed End on a closed drop-down, which macOS ignores. The times here come from its retained per-run
+records, and both saved viewers pass the corrected check on that Mac.
+
 ### What ran
 
 All at `9a7b1fbe` unless stated.
