@@ -136,16 +136,78 @@ pub fn draft_on_body(
     }
 }
 
+/// The readings `program` takes from the analytic form that `meas` does not give, in the form's order.
+/// Most of them place the body rather than size the garment: the form is built whole, from the floor up.
+#[must_use]
+pub fn missing_measurements<'a>(
+    program: &str,
+    meas: &Value,
+    style: Option<&'a Value>,
+) -> Vec<&'a str> {
+    const FORM: [&str; 12] = [
+        "stature",
+        "head",
+        "neck_base",
+        "shoulder_length",
+        "shoulder_slope_deg",
+        "back_neck_to_waist",
+        "armscye_depth",
+        "arm_length",
+        "waist_height",
+        "crotch_height",
+        "knee_height",
+        "hip_width",
+    ];
+    const BOLERO: [&str; 5] = ["chest", "across_back", "upper_arm", "wrist", "hand_pass"];
+    const TROUSERS: [&str; 11] = [
+        "chest",
+        "chest_width",
+        "chest_depth",
+        "waist",
+        "waist_width",
+        "hip",
+        "body_rise",
+        "total_crotch_length",
+        "upper_arm",
+        "thigh",
+        "foot_pass",
+    ];
+    let mut names: Vec<&'a str> = match program {
+        "fez" => vec!["head"],
+        "zouave_bolero" => [&FORM[..], &BOLERO[..]].concat(),
+        "zouave_trousers" => [&FORM[..], &TROUSERS[..]].concat(),
+        _ => return Vec::new(),
+    };
+    if program == "zouave_trousers" {
+        names.push(
+            style
+                .and_then(|s| s.get("cuff_level"))
+                .and_then(Value::as_str)
+                .unwrap_or("calf"),
+        );
+        if style.is_some_and(|s| crate::doc::truthy(&s["nappy"])) {
+            names.push("seat_over_nappy");
+        }
+    }
+    names.retain(|name| !form::Meas(meas).has(name));
+    names
+}
+
 /// Runs a drafting program on a measurement document (`fabric-measurements/1` or flat) and style overrides.
 ///
 /// # Errors
 /// `unknown_parameter` for an unknown program or style key; `out_of_range` for a fez style out of its
-/// ranges; `invalid_document` for a missing measurement; `degenerate_geometry` when the draft cannot be built.
+/// ranges; `invalid_document` naming every missing measurement; `degenerate_geometry` when the draft cannot
+/// be built.
 pub fn draft(
     program: &str,
     meas: &Value,
     style: Option<&Value>,
 ) -> Result<(Value, Value), Refusal> {
+    let missing = missing_measurements(program, meas, style);
+    if !missing.is_empty() {
+        return Err(form::missing(&missing, meas));
+    }
     match program {
         "zouave_bolero" => bolero::zouave_bolero(meas, style),
         "zouave_trousers" => trousers::zouave_trousers(meas, style),
@@ -243,6 +305,63 @@ mod tests {
             leg_origin: Vec3::new(-30.0, 0.0, 400.0),
             radius: 100.0,
         }
+    }
+
+    #[test]
+    fn a_draft_names_every_reading_it_lacks_and_needs_no_other() {
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/oracle/draft/body.json"
+        )))
+        .unwrap();
+        let full = &fixture["cases"][0]["input"]["measurements"];
+        let nappy = json!({"nappy": true, "cuff_level": "knee"});
+        for (program, style) in [
+            ("zouave_bolero", None),
+            ("zouave_trousers", None),
+            ("zouave_trousers", Some(&nappy)),
+            ("fez", None),
+        ] {
+            let needed = missing_measurements(program, &json!({}), style);
+            let only: serde_json::Map<String, Value> = needed
+                .iter()
+                .map(|name| ((*name).to_string(), full["fused"][*name].clone()))
+                .collect();
+            let (pattern, spec) = draft(program, &json!({ "fused": only }), style).unwrap();
+            let (want, want_spec) = draft(program, full, style).unwrap();
+            assert_eq!(pattern["pieces"], want["pieces"], "{program}");
+            assert_eq!(spec, want_spec, "{program}");
+            for name in &needed {
+                let mut rest = only.clone();
+                rest.remove(*name);
+                let doc = json!({ "fused": rest });
+                assert_eq!(missing_measurements(program, &doc, style), [*name]);
+                // Asked directly, the program refuses without it too: the list names nothing spare.
+                let direct = match program {
+                    "zouave_bolero" => bolero::zouave_bolero(&doc, style),
+                    "zouave_trousers" => trousers::zouave_trousers(&doc, style),
+                    _ => fez::fez(&doc, style),
+                };
+                assert!(direct.is_err(), "{program} drafts without {name}");
+            }
+            let refusal = draft(program, &json!({ "fused": {} }), style).unwrap_err();
+            for name in &needed {
+                assert!(refusal.message.contains(&format!("'{name}'")), "{refusal}");
+            }
+        }
+    }
+
+    #[test]
+    fn size_charts_are_only_suggested_for_the_heights_they_cover() {
+        let advice = |stature: f64| {
+            draft("fez", &json!({ "stature": stature }), None)
+                .unwrap_err()
+                .repairs
+                .join("\n")
+        };
+        assert!(advice(920.0).contains("ftx measure fuse"));
+        assert!(!advice(1650.0).contains("ftx measure fuse"));
+        assert!(!advice(620.0).contains("ftx measure fuse"));
     }
 
     fn piece<'a>(pattern: &'a Value, id: &str) -> &'a Value {

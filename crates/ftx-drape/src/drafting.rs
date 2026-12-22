@@ -35,6 +35,13 @@ fn passage_evidence(measurements: &Value, name: &str) -> Result<Value, Refusal> 
         invalid(format!(
             "selected-body drafting needs an explicit '{name}' passage value; the body model does not infer it"
         ))
+        .repair(if name == "hand_pass" {
+            "tuck the thumb into the palm and tape round the widest part of the hand, then \
+             ftx measure add FILE --name hand_pass --value 14.3cm --sigma 5mm"
+        } else {
+            "point the toes slightly and tape round the heel and over the top of the instep, then \
+             ftx measure add FILE --name foot_pass --value 20.6cm --sigma 5mm"
+        })
     })?;
     if !value.is_finite() || value <= 0.0 {
         return Err(invalid(format!("'{name}' must be finite and positive")));

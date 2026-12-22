@@ -27,7 +27,8 @@ impl Meas<'_> {
                 .map(|e| e.get("value_mm").unwrap_or_else(|| &e["value_deg"])),
             None => self.0.get(name),
         };
-        v.and_then(Value::as_f64).ok_or_else(|| missing(name))
+        v.and_then(Value::as_f64)
+            .ok_or_else(|| missing(&[name], self.0))
     }
 
     /// Whether the measurement is there (the reference catches its `KeyError` in two places).
@@ -59,12 +60,31 @@ impl super::DraftBody for Meas<'_> {
     }
 }
 
-fn missing(name: &str) -> Refusal {
-    Refusal::new(
+/// The refusal for readings a program needs and `meas` lacks. Size-chart priors are offered only for the
+/// heights they cover (`ftx_measure::priors_for`: 800–1280 mm).
+pub(super) fn missing(names: &[&str], meas: &Value) -> Refusal {
+    let quoted: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
+    let plural = if names.len() == 1 { "" } else { "s" };
+    let refusal = Refusal::new(
         RefusalCode::InvalidDocument,
-        format!("missing measurement '{name}'"),
+        format!("missing measurement{plural} {}", quoted.join(", ")),
     )
-    .repair("measure it, or fuse the file with priors (ftx measure fuse)")
+    .repair(
+        "measure what is missing and add it: ftx measure add FILE --name NAME --value 12.3cm --sigma 5mm \
+         (shoulder_slope_deg is an angle: --value 21deg --sigma 3)",
+    );
+    let stature = meas
+        .get("fused")
+        .unwrap_or(meas)
+        .get("stature")
+        .and_then(|s| s.get("value_mm").unwrap_or(s).as_f64());
+    if stature.is_some_and(|mm| (800.0..=1280.0).contains(&mm)) {
+        refusal.repair(
+            "or let size charts fill the rest, with their wide uncertainty: ftx measure fuse",
+        )
+    } else {
+        refusal
+    }
 }
 
 fn positive(name: &str, value: f64) -> Result<f64, Refusal> {

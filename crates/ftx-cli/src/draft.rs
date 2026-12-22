@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use ftx_core::{Refusal, RefusalCode};
 use ftx_export::PyJson;
 use ftx_pattern::Pattern;
-use ftx_pattern::draft::{PROGRAMS, draft};
+use ftx_pattern::draft::{PROGRAMS, draft, missing_measurements};
 use serde_json::{Value, json};
 
 use super::{Args, bad_input, known_options, make_dir, read_json, required, workspace};
@@ -24,7 +24,24 @@ fn prepare(
     style: Option<&Value>,
 ) -> Result<(Value, Value, Option<BodyDraftEvidence>), Refusal> {
     if !args.options.contains_key("body-fit") && !args.options.contains_key("model") {
-        let (pattern, spec) = draft(program, measurements, style)?;
+        let (pattern, spec) = draft(program, measurements, style).map_err(|refusal| {
+            if missing_measurements(program, measurements, style).is_empty() {
+                return refusal;
+            }
+            let model = ftx_body::default_model_path()
+                .filter(|path| path.is_file())
+                .map_or("PATH".into(), |path| path.display().to_string());
+            refusal.repair(format!(
+                "or draft on a body fitted to the readings you have: add --model {model}. It predicts what \
+                 was not measured (MODEL_FIT, not readings) from the age, the stature and any girths and \
+                 lengths you give{}",
+                match program {
+                    "zouave_bolero" => "; hand_pass must still be measured",
+                    "zouave_trousers" => "; foot_pass must still be measured",
+                    _ => "",
+                }
+            ))
+        })?;
         return Ok((pattern, spec, None));
     }
     let (model, hash, source) = super::body_source::selected_inputs(args)?;
