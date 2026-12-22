@@ -437,7 +437,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
-  const latest = useRef({ ...props, frame, tinted }), began = useRef(0), offered = useRef(false);
+  const latest = useRef({ ...props, frame, tinted }), began = useRef(0), offered = useRef(false), ticking = useRef(0);
   const fail = useRef(() => { setFailed(true); play(false); latest.current.onFailure?.(); });
 
   // Applied trim and accessories are inspected on the dressed frame. Selecting one during a
@@ -453,7 +453,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
     const finish = info && (props.portrait || pickedFigure || (selected && (view?.headwear || view?.footwear || view?.cuffPanel)));
     const index = finish ? info.frames - 1 : frame;
     latest.current = { ...props, frame: index, tinted };
-    if (finish && (playing || frame !== index)) { play(false); setFrame(index); }
+    // Without the cancel, the next tick would queue its own frame after this one and stop the replay part-way.
+    if (finish && (playing || frame !== index)) { cancelAnimationFrame(ticking.current); play(false); setFrame(index); }
     apply.current?.();
   });
 
@@ -475,17 +476,16 @@ export default function SolverDrape(props: SolverDrapeProps) {
     // The flat cut is held long enough to be read, and each new stage a moment, before the frames run on.
     const due: number[] = []; let clock = 0;
     for (let i = 0; i < info.frames; i++) { due.push(clock); clock += i === 0 ? 1500 : stageOf(info, i) !== stageOf(info, i - 1) ? 620 : 150; }
-    let raf = 0;
     const tick = (now: number) => {
       const elapsed = now - began.current; let next = info.frames - 1;
       for (let i = 0; i < info.frames; i++) if (due[i] > elapsed) { next = Math.max(0, i - 1); break; }
       setFrame(next);
-      if (next < info.frames - 1) raf = requestAnimationFrame(tick); else play(false);
+      if (next < info.frames - 1) ticking.current = requestAnimationFrame(tick); else play(false);
     };
     const hidden = () => { if (document.hidden) play(false); };
     document.addEventListener("visibilitychange", hidden);
-    raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); document.removeEventListener("visibilitychange", hidden); };
+    ticking.current = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(ticking.current); document.removeEventListener("visibilitychange", hidden); };
   }, [playing, info]);
   function replay() {
     if (!info) return;

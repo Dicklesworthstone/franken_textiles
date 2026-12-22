@@ -1188,8 +1188,12 @@ test("the hussar wardrobe connects the dressed figure, pattern front and native 
       assert.ok(controls.y+controls.height<=canvas.y+1 && canvas.y+canvas.height<=caption.y+1,
         "The entire cut has its own viewport between the controls and the caption");
     }
+    // Cuff shows the finished jacket, also when it is pressed while the replay is playing.
+    const frame = replay.getByRole("slider",{name:"Sewing replay frame"}), play = replay.locator(".mk-play");
+    await play.click();
+    await p.waitForFunction(slider => Number(slider.value) > 0, await frame.elementHandle());
     await replay.getByRole("button",{name:"Cuff",exact:true}).click();
-    const frame = replay.getByRole("slider",{name:"Sewing replay frame"});
+    await replay.locator(".mk-play[aria-label^='Play']").waitFor();
     assert.equal(await frame.inputValue(), await frame.getAttribute("max"));
     const file=p.getByRole("link",{name:"Download DST"});
     const dst=await file.evaluate(async a=>new Uint8Array(await (await fetch(a.href)).arrayBuffer()).slice(0,3).join(","));
