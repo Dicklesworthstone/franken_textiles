@@ -437,10 +437,12 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
 test('the workbench worker runs the threaded engine on an isolated page and one thread wherever it cannot start', async () => {
   const revision = '?v=2026-12-08.1', stamp = 'ftx-wasm-interface/2026-12-08.1';
   const run = async ({ isolated = true, cores = 8, missing = false, threadStamp = stamp, pool = async () => {} }) => {
-    const sent = [], loaded = [], pools = [];
+    const sent = [], loaded = [], pools = [], scripts = [];
+    class Pool { constructor(script, options) { assert.equal(options.type, 'module'); this.script = script; } }
     const context = vm.createContext({ JSON, Date, TextDecoder, Uint8Array, WebAssembly, Error, Promise, clearTimeout: () => {},
       setTimeout: (late, ms, ...args) => { assert.equal(ms, 15000); setImmediate(late, ...args); },
-      navigator: { hardwareConcurrency: cores }, self: { crossOriginIsolated: isolated }, onmessage: null, postMessage: m => sent.push(m) });
+      Blob, URL: { createObjectURL: blob => blob }, crypto: { randomUUID: () => 'one-page' },
+      navigator: { hardwareConcurrency: cores }, self: { crossOriginIsolated: isolated, Worker: Pool }, onmessage: null, postMessage: m => sent.push(m) });
     const engine = async (name, values) => {
       const module = new vm.SyntheticModule(Object.keys(values), function () {
         for (const [k, v] of Object.entries(values)) this.setExport(k, v);
@@ -457,12 +459,20 @@ test('the workbench worker runs the threaded engine on an isolated page and one 
         default: async options => { assert.equal(options.module_or_path, dir + 'ftx_wasm_bg.wasm' + revision); loaded.push(dir); },
         initSync: () => {}, wasm_interface_stamp: () => threaded ? threadStamp : stamp,
         program_info: () => JSON.stringify({ dir }), calibration_dictionaries: () => '[]',
-        ...(threaded ? { initThreadPool: count => { pools.push(count); return pool(); } } : {}),
+        ...(threaded ? { initThreadPool: count => {
+          pools.push(count); scripts.push(new context.self.Worker('blob:pool', { type: 'module' }).script.text()); return pool();
+        } } : {}),
       });
     } });
     await mod.link(() => {}); await mod.evaluate();
     await context.onmessage({ data: { type: 'init', pkg: './pkg/', request: 1 } });
     const ready = sent.at(-1); assert.equal(ready.type, 'ready', ready.message);
+    // A thread that stops tells the page itself: this worker is waiting for it and cannot.
+    for (const script of await Promise.all(scripts)) {
+      assert.match(script, /^import "blob:pool";\naddEventListener\("unhandledrejection".*BroadcastChannel\("ftx-solver-one-page"\)/);
+    }
+    assert.equal(ready.alarm, ready.info.dir === './pkg-threads/' ? 'ftx-solver-one-page' : undefined);
+    assert.equal(context.self.Worker, Pool);
     return { dir: ready.info.dir, version: ready.version, pools, loaded };
   };
   for (const [cores, threads] of [[3, 2], [4, 3], [8, 6], [64, 6]]) {

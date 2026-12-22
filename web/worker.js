@@ -408,21 +408,32 @@ function checkStamp(engine) {
 // The threaded engine computes the single-threaded one's drape bit for bit. It needs shared memory, which a
 // browser grants only to a cross-origin isolated page: the public site is one, a plain local server is not.
 // One core stays with the page; past six threads the solve gets no faster. A pool worker that fails to load
-// never answers, so the pool has 15 s to start: drafting waits for this too.
+// never answers, so the pool has 15 s to start: drafting waits for this too. A solver thread that stops later
+// leaves the solve, and this worker with it, waiting for ever, so each thread reports to the page itself, on
+// the broadcast channel `alarm`.
 async function threadedEngine(pkg, revision) {
   const threads = self.crossOriginIsolated ? Math.min(6, (navigator.hardwareConcurrency || 4) - 1) : 0;
   if (threads < 2) return null;
+  const Plain = self.Worker, alarm = "ftx-solver-" + crypto.randomUUID();
   let timer;
   try {
     const dir = pkg.replace(/pkg\/$/, "pkg-threads/"), engine = await import(dir + "ftx_wasm.js" + revision);
     await engine.default({ module_or_path: dir + "ftx_wasm_bg.wasm" + revision });
     checkStamp(engine);
+    self.Worker = class extends Plain {
+      constructor(url, options) {
+        super(URL.createObjectURL(new Blob([`import ${JSON.stringify(url)};
+addEventListener("unhandledrejection", (e) => new BroadcastChannel(${JSON.stringify(alarm)}).postMessage(String(e.reason)));`],
+        { type: "text/javascript" })), options);
+      }
+    };
     await Promise.race([engine.initThreadPool(threads),
       new Promise((_, refuse) => { timer = setTimeout(refuse, 15000, Error("The solver threads did not start")); })]);
-    return { engine, threads };
+    return { engine, threads, alarm };
   } catch {
     return null;
   } finally {
+    self.Worker = Plain;
     clearTimeout(timer);
   }
 }
@@ -446,7 +457,7 @@ onmessage = async (ev) => {
       }
       const info = JSON.parse(ftx.program_info());
       return postMessage({ type: "ready", info, sheetDictionaries: JSON.parse(ftx.calibration_dictionaries()),
-        dxf: "every export built in",
+        dxf: "every export built in", alarm: threaded?.alarm,
         version: "FrankenTextiles, WebAssembly" + (threaded ? `, ${threaded.threads} threads` : "") });
     }
     if (msg.type === "fields") {

@@ -72,6 +72,11 @@ The browser page takes these tapes too. Outside 80 to 128 cm no size chart fills
 or load the body model under "Use a fitted body" and let it predict the rest (`ftx draft --model` does the same).
 Predicted readings are estimates, and the hand or foot passage must be measured.
 
+On a site that isolates the page (`showcase/public/_headers`) the browser drape runs on up to six threads, with the
+same result to the last byte. On one 8-core Linux machine in Chrome 130, two runs each way, the 165 cm woman's bolero
+took 124 and 136 s on six threads against 176 and 176 s on one; a 128 cm child's trousers took 296 and 317 s against
+380 and 382 s. A page served by a plain local server uses one thread.
+
 The refused bolero is a limit of the body model: it could not match her taped neck and shoulders, which it missed by
 36 and 33 mm. A bolero cut to those readings starts with its sleeves crossing the body at the wrists and its own back
 at the armpits. The refusal names the readings to check.

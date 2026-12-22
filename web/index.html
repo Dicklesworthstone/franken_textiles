@@ -4106,6 +4106,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       $("sheetDictionaries").replaceChildren(...msg.sheetDictionaries.map((name) => {
         const option = document.createElement("option"); option.value = name; return option;
       }));
+      // A stopped solver thread leaves the worker waiting for it: end the worker and say so.
+      if (msg.alarm) new BroadcastChannel(msg.alarm).onmessage = (stopped) => {
+        if (dead) return;
+        worker.terminate();
+        worker.onmessage({ data: { type: "error", op: folding ? "fold" : "run", fatal: true,
+          message: "the module stopped after an internal error: reload the page", detail: stopped.data } });
+      };
       info = msg.info; ready = true; $("openRound").disabled = false;
       if (!(program in info) && program !== "audit") program = "zouave_bolero";
       renderPrograms(); onProgram();
