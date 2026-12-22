@@ -357,8 +357,11 @@ immediate neighbours. The shared candidate budget covers the skin and cloth quer
 At most eight half-steps are allowed, with displacement bounded by one mesh spacing.
 The replacement must pass the same scene, material and contact checks. The report gives
 the actual start strain and `start_local_repair` gives the number of welded vertices moved
-and largest move in mm. This changes initial placement only. Sewing, trajectory admission
-and numerical settling can still fail.
+and largest move in mm. When that fails and parting the legs was refused, the same repair runs once
+more from the parted legs, for the folds that parting leaves at the crotch fork. There a leg may lie up
+to one mesh spacing past the middle before the clearance is added. The local repair's limit is measured
+from the parted legs, and the leg move keeps its own entry in the report. This changes initial placement
+only. Sewing, trajectory admission and numerical settling can still fail.
 
 **A start relaxed with its layers held apart.** When the start still crosses itself after every repair
 above, `start_scene` relaxes it once more with `start_self_repulsion` at its defaults, or at the

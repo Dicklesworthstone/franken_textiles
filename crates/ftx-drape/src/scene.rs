@@ -1870,7 +1870,7 @@ fn local_start_repair(
             break;
         }
         if !mark_crossed_folds(cloth, &x, &mut active, work)?
-            && moves > 0
+            && (moves > 0 || scene.start_leg_separation.is_some())
             && let Some(start) = start_with_positions(&scene.start, scene, &x, plain)
         {
             match rebuild(&start) {
@@ -1879,7 +1879,9 @@ fn local_start_repair(
                     if distance <= spacing {
                         candidate.start_backtracked_from = scene.start_backtracked_from;
                         candidate.start_layer_separation = scene.start_layer_separation;
-                        candidate.start_local_repair = Some((count, distance / MM));
+                        candidate.start_leg_separation = scene.start_leg_separation;
+                        candidate.start_local_repair =
+                            (count > 0).then_some((count, distance / MM));
                         return Ok(Some(candidate));
                     }
                 }
@@ -2224,28 +2226,68 @@ pub(crate) fn build_scene_resolved_with_options(
                     if next_scene.is_none()
                         && (layer_base.is_some() || (passes.is_empty() && lap_refusal.is_none()))
                     {
-                        let base = layer_base.as_ref().unwrap_or(&scene);
-                        let mut budget =
-                            crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
-                        let work = relaxation.repulsion_work().unwrap_or(&mut budget);
-                        let mut positions = base.solver.x.clone();
-                        if let Some(display) = display_contact.as_deref() {
-                            display.clear_start_band(&mut positions, work)?;
+                        // Parting full legs can leave a knot of crossed triangles at the crotch fork. After
+                        // the start as it lies, resolve such folds from the parted legs, with the limit
+                        // measured from there and the two moves recorded separately. One mesh spacing
+                        // limits how deep a leg lies on the wrong side, before the clearance is added.
+                        let clearance = params.thickness + params.dhat;
+                        let parted = if layer_base.is_none() {
+                            let limit = material.options.spacing * MM + clearance * 0.5;
+                            separated_leg_starts(&scene, clearance, limit, &plain)
+                        } else {
+                            Vec::new()
+                        };
+                        for parted in std::iter::once(None).chain(parted.into_iter().map(Some)) {
+                            let built;
+                            let base = match parted {
+                                None => layer_base.as_ref().unwrap_or(&scene),
+                                Some((start, moved, max_mm)) => {
+                                    match build(scene.mesh.clone(), Some(start), None) {
+                                        Ok(mut legs) => {
+                                            legs.start_backtracked_from =
+                                                scene.start_backtracked_from;
+                                            legs.start_leg_separation = Some((moved, max_mm));
+                                            built = legs;
+                                            &built
+                                        }
+                                        Err(refusal)
+                                            if matches!(
+                                                refusal.code,
+                                                RefusalCode::IntersectingStart
+                                                    | RefusalCode::IntersectingTrajectory
+                                            ) =>
+                                        {
+                                            continue;
+                                        }
+                                        Err(refusal) => return Err(refusal),
+                                    }
+                                }
+                            };
+                            let mut budget =
+                                crate::start::RepulsionWork::new(SelfRepulsionOptions::default());
+                            let work = relaxation.repulsion_work().unwrap_or(&mut budget);
+                            let mut positions = base.solver.x.clone();
+                            if let Some(display) = display_contact.as_deref() {
+                                display.clear_start_band(&mut positions, work)?;
+                            }
+                            next_scene = local_start_repair(
+                                base,
+                                &plain,
+                                &tree,
+                                positions,
+                                material.options.spacing * MM,
+                                work,
+                                |start| {
+                                    let candidate =
+                                        build(scene.mesh.clone(), Some(start.clone()), None)?;
+                                    admit(&candidate, display_contact.as_deref_mut())?;
+                                    Ok(candidate)
+                                },
+                            )?;
+                            if next_scene.is_some() {
+                                break;
+                            }
                         }
-                        next_scene = local_start_repair(
-                            base,
-                            &plain,
-                            &tree,
-                            positions,
-                            material.options.spacing * MM,
-                            work,
-                            |start| {
-                                let candidate =
-                                    build(scene.mesh.clone(), Some(start.clone()), None)?;
-                                admit(&candidate, display_contact.as_deref_mut())?;
-                                Ok(candidate)
-                            },
-                        )?;
                     }
                     if let Some(candidate) = next_scene {
                         scene = candidate;

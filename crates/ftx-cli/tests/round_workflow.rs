@@ -1042,71 +1042,99 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     );
 }
 
-/// Synthetic whole-millimetre readings near the 800 mm chart. The drafted sleeve lies against the back
-/// in the armpit, and every repair of the ordinary start leaves the two crossing.
-#[test]
-#[ignore = "needs the converted Anny asset"]
-fn a_bolero_drafted_from_tape_starts_when_its_sleeve_crosses_the_back() {
-    let (dir, _, _) = setup();
-    let mut tape = json!({"schema": "fabric-measurements/1", "records": [], "fused": {},
-        "wearer": {"label": "synthetic", "age_months": 17.0, "stature_mm": 800.0}});
-    for (name, mm, sigma) in [
-        ("stature", 800.0, 10.0),
-        ("chest", 501.0, 5.0),
-        ("waist", 510.0, 5.0),
-        ("hip", 559.0, 5.0),
-        ("back_neck_to_waist", 195.0, 5.0),
-        ("neck_base", 237.0, 5.0),
-        ("across_back", 197.0, 5.0),
-        ("shoulder_length", 74.0, 5.0),
-        ("arm_length", 281.0, 5.0),
-        ("upper_arm", 144.0, 5.0),
-        ("hand_pass", 130.0, 5.0),
-        ("crotch_height", 325.0, 5.0),
-        ("body_rise", 137.0, 5.0),
-        ("total_crotch_length", 327.0, 5.0),
-        ("thigh", 272.0, 5.0),
-        ("calf", 195.0, 5.0),
-        ("foot_pass", 192.0, 5.0),
-        ("outseam", 458.0, 5.0),
-    ] {
-        let record = ftx_measure::make_record(name, mm, sigma, "MEASURED_TAPE", "", None, "");
-        tape["records"]
-            .as_array_mut()
-            .unwrap()
-            .push(record.unwrap());
-    }
-    save(&dir.join("tape.json"), &tape);
-    let draft = ["draft", "zouave_bolero", "--measurements", "tape.json"];
-    run(&dir, &[&draft[..], &["--out", "cut"]].concat(), 0);
-    let drape = [
-        "drape",
-        "cut/pattern.json",
-        "--measurements",
-        "tape.json",
-        "--self-contact-mm",
-        "2",
-        "--sew",
-        "3",
-        "--drape",
-        "3",
-        "--max-settle-steps",
-        "0",
+/// Drafts from synthetic whole-millimetre tape readings, in the order of `READ`, and drapes six steps.
+fn drape_from_tape(program: &str, age_months: f64, readings: [f64; 18]) -> Value {
+    const READ: [&str; 18] = [
+        "stature",
+        "chest",
+        "waist",
+        "hip",
+        "back_neck_to_waist",
+        "neck_base",
+        "across_back",
+        "shoulder_length",
+        "arm_length",
+        "upper_arm",
+        "hand_pass",
+        "crotch_height",
+        "body_rise",
+        "total_crotch_length",
+        "thigh",
+        "calf",
+        "foot_pass",
+        "outseam",
     ];
+    let (dir, _, _) = setup();
+    let records: Vec<Value> = READ
+        .iter()
+        .zip(readings)
+        .map(|(&name, mm)| {
+            let sigma = if name == "stature" { 10.0 } else { 5.0 };
+            ftx_measure::make_record(name, mm, sigma, "MEASURED_TAPE", "", None, "").unwrap()
+        })
+        .collect();
+    let tape = json!({"schema": "fabric-measurements/1", "records": records, "fused": {},
+        "wearer": {"label": "synthetic", "age_months": age_months, "stature_mm": readings[0]}});
+    save(&dir.join("tape.json"), &tape);
+    let draft = ["draft", program, "--measurements", "tape.json"];
+    run(&dir, &[&draft[..], &["--out", "cut"]].concat(), 0);
     let out = Command::new(ftx_bin())
         .current_dir(&dir)
-        .args(drape)
-        .args(["--out", "sim", "--json"])
+        .args(["drape", "cut/pattern.json", "--measurements", "tape.json"])
+        .args(["--self-contact-mm", "2", "--sew", "3", "--drape", "3"])
+        .args(["--max-settle-steps", "0", "--out", "sim", "--json"])
         .output()
         .unwrap();
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(result["refusal"].is_null(), "{}", result["refusal"]);
-    let report = read(&dir.join("sim/sim_report.json"));
+    read(&dir.join("sim/sim_report.json"))
+}
+
+/// The drafted sleeve lies against the back in the armpit, and every repair of the ordinary start leaves the
+/// two crossing.
+#[test]
+#[ignore = "needs the converted Anny asset"]
+fn a_bolero_drafted_from_tape_starts_when_its_sleeve_crosses_the_back() {
+    let report = drape_from_tape(
+        "zouave_bolero",
+        17.0,
+        [
+            800.0, 501.0, 510.0, 559.0, 195.0, 237.0, 197.0, 74.0, 281.0, 144.0, 130.0, 325.0,
+            137.0, 327.0, 272.0, 195.0, 192.0, 458.0,
+        ],
+    );
     assert_eq!(
         report["start_repulsion_repair"],
         json!({"basis": "layers_held_apart_during_relaxation", "minimum_separation_mm": 4.0})
     );
     assert!(report["numerical"].get("start_self_repulsion").is_none());
+}
+
+/// Full legs cross along the middle, and parting them leaves a few crossed triangles at the crotch fork.
+#[test]
+#[ignore = "needs the converted Anny asset"]
+fn trousers_drafted_from_tape_start_when_parting_the_legs_leaves_a_fold() {
+    let report = drape_from_tape(
+        "zouave_trousers",
+        54.0,
+        [
+            1080.0, 556.0, 575.0, 605.0, 252.0, 242.0, 257.0, 100.0, 381.0, 166.0, 148.0, 448.0,
+            177.0, 468.0, 332.0, 215.0, 214.0, 650.0,
+        ],
+    );
+    let legs = &report["start_repair"];
+    assert!(
+        legs["basis"]
+            .as_str()
+            .is_some_and(|b| b.ends_with("opposing_leg_placement"))
+            && legs["moved_welded_vertices"].as_u64() > Some(0),
+        "{legs}"
+    );
+    assert_eq!(
+        report["start_local_repair"]["basis"],
+        "local_fold_and_display_clearance"
+    );
+    assert!(report.get("start_repulsion_repair").is_none());
 }
 
 #[test]
