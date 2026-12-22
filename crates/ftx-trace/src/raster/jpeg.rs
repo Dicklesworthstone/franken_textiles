@@ -426,6 +426,13 @@ struct Decoder<'a> {
     mpf: Option<&'a [u8]>,
 }
 
+/// The refusal of a sound picture in a JPEG coding this decoder lacks, with the way round it.
+fn not_ported(what: &str) -> String {
+    format!(
+        "JPEG: {what}. The picture itself is fine: open it in an image editor, save it as PNG and use that file"
+    )
+}
+
 /// Decodes a JPEG as Pillow 12.3 does for `Image.open(f).convert("RGB")`, returned as OpenCV's BGR.
 ///
 /// # Errors
@@ -536,13 +543,13 @@ impl<'a> Decoder<'a> {
                     (self.restart_interval, self.jfif, self.adobe) = (0, false, None);
                 }
                 m @ (0xC0..=0xC2) => self.sof(m == 0xC2)?,
-                0xC3 | 0xCB => return Err("JPEG: lossless JPEG is not decoded here".into()),
-                0xC9 | 0xCA => return Err("JPEG: arithmetic coding is not decoded here".into()),
+                0xC3 | 0xCB => return Err(not_ported("lossless JPEG is not decoded here")),
+                0xC9 | 0xCA => return Err(not_ported("arithmetic coding is not decoded here")),
                 0xC5..=0xC8 | 0xCD..=0xCF => {
-                    return Err(format!(
-                        "JPEG: unsupported JPEG process (SOF type 0x{:02x})",
+                    return Err(not_ported(&format!(
+                        "unsupported JPEG process (SOF type 0x{:02x})",
                         self.r.marker
-                    ));
+                    )));
                 }
                 0xDA => {
                     self.sos()?;
@@ -1671,7 +1678,11 @@ fn upsampler(c: &Comp, mh: usize, mv: usize) -> Result<Up, String> {
     } else if mh.is_multiple_of(c.h) && mv.is_multiple_of(c.v) {
         Up::Int(mh / c.h, mv / c.v)
     } else {
-        return Err("JPEG: fractional sampling factors are not implemented".into());
+        // libjpeg-turbo refuses this too (jdsample.c JERR_FRACT_SAMPLE_NOTIMPL).
+        return Err(not_ported(&format!(
+            "a colour channel sampled at {}x{} of {mh}x{mv}, not a whole-number ratio, is not decoded here",
+            c.h, c.v
+        )));
     })
 }
 
@@ -2062,7 +2073,7 @@ mod tests {
             let bytes = frame(sof);
             assert_eq!(
                 decode(&bytes, 40_000_000).unwrap_err(),
-                "JPEG: lossless JPEG is not decoded here"
+                not_ported("lossless JPEG is not decoded here")
             );
             assert!(crate::raster::load_image(&bytes).is_err());
             assert!(crate::raster::image::load_photo_with_limit(&bytes, 40_000_000).is_err());
@@ -2074,7 +2085,7 @@ mod tests {
             let bytes = frame(sof);
             assert_eq!(
                 decode(&bytes, 40_000_000).unwrap_err(),
-                "JPEG: arithmetic coding is not decoded here"
+                not_ported("arithmetic coding is not decoded here")
             );
             assert!(crate::raster::load_image(&bytes).is_err());
             assert!(crate::raster::image::load_photo_with_limit(&bytes, 40_000_000).is_err());
@@ -2086,13 +2097,36 @@ mod tests {
             let bytes = frame(sof);
             assert_eq!(
                 decode(&bytes, 40_000_000).unwrap_err(),
-                format!("JPEG: unsupported JPEG process (SOF type 0x{sof:02x})")
+                not_ported(&format!("unsupported JPEG process (SOF type 0x{sof:02x})"))
             );
             assert!(crate::raster::load_image(&bytes).is_err());
             assert!(crate::raster::image::load_photo_with_limit(&bytes, 40_000_000).is_err());
             assert!(
                 crate::raster::image::load_capture_image_with_limit(&bytes, 40_000_000).is_err()
             );
+        }
+    }
+
+    #[test]
+    fn a_fractional_chroma_ratio_is_refused_with_the_way_round_it() {
+        // Luma 3x1 with chroma 2x1 (GitHub issue 2); whole ratios get past the frame check.
+        let frame = |luma: u8, chroma: u8| -> Vec<u8> {
+            let mut b = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0, 8, 0, 24, 3];
+            for (id, sampling) in [(1, luma), (2, chroma), (3, chroma)] {
+                b.extend([id, sampling, 0]);
+            }
+            b.extend([0xFF, 0xDA, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0, 0xFF, 0xD9]);
+            b
+        };
+        for (luma, chroma) in [(0x31, 0x21), (0x13, 0x12)] {
+            let message = decode(&frame(luma, chroma), 40_000_000).unwrap_err();
+            assert!(message.contains("not a whole-number ratio"), "{message}");
+            assert!(message.contains("save it as PNG"), "{message}");
+        }
+        for (luma, chroma) in [(0x21, 0x11), (0x31, 0x11)] {
+            if let Err(message) = decode(&frame(luma, chroma), 40_000_000) {
+                assert!(!message.contains("whole-number"), "{message}");
+            }
         }
     }
 
