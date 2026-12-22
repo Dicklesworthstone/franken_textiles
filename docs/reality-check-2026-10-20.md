@@ -5216,9 +5216,9 @@ They choose a test; they are not evidence of fit.
 ### The chest shortfall
 
 Earlier sections report the 22.7 mm chest miss as an open limitation of the model. It comes mostly
-from the evidence. Chart values allow the chest ±30 mm, so the fit is free to drift. Entering chest,
-waist, hip, shoulder length, crotch height and back neck to waist as tape readings at 5 mm gives a
-chest miss of 2.0 mm. Crotch height is then 2.8 mm over, back neck to waist 5.1 mm over and shoulder
+from the evidence. Chart values allow the chest ±30 mm, so the fit is free to drift. Entering seven
+tape readings (chest, waist, hip, shoulder length, crotch height and back neck to waist at 5 mm, and
+stature at 10 mm) gives a chest miss of 2.0 mm. Crotch height is then 2.8 mm over, back neck to waist 5.1 mm over and shoulder
 length still 7.4 mm short.
 
 ### Native time on an M4 Pro

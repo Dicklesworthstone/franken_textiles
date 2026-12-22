@@ -825,7 +825,14 @@ directory and link it from the construction review. That review displays the sav
 MODEL_FIT body's signed model-minus-target residuals at their stored precision, keeping
 missing predictions unavailable. Current targets retain their original evidence basis;
 no tolerance, refit, uncertainty estimate or readiness promotion is introduced. Failed
-simulations expose no success/source links. Ordinary tape-fitting output is unchanged.
+simulations expose no success/source links.
+
+A body fitted to a tape or chart gets the same disclosure. `report.html` lists every fitted target
+with the body's reading, the signed difference, the supplied sigma and what the target rests on
+(`target_provenance` in `body.fit.tape.<name>`, null when the measurement file does not say). Rows run
+from the largest miss to the smallest, with unavailable readings first. The round's text output names
+the largest miss among the measurements the fit spec judges. Both are informational: they change no
+flag, exit code, readiness or fit, and they are not a fit claim.
 
 **Timed strips, cylindrical holders, and draped vapor.** Both native material entry points accept
 `strip-history REQUEST.json`, `cylinder-experiment REQUEST.json`,

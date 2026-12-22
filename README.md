@@ -51,7 +51,7 @@ separates the signed release, this checkout and the public workbenches. A source
 920 mm reference bolero's flat round and 183 export checks, then draped it with no flags and a clear
 full-body replay on all 49 physical frames. On an M4 Pro Mac mini the signed `v0.1.0` binary drapes
 the bolero in 12.4 s and the trousers in 42.0 s (medians of five runs), inside the plan's 60 s
-native budget. On chart values alone the fitted body's chest is 22.7 mm under its target. With six
+native budget. On chart values alone the fitted body's chest is 22.7 mm under its target. With seven
 tape readings it is 2.0 mm under, so measure before you cut. No sewn garment has been compared with
 a prediction yet, and no catalogued cloth has a complete set of measured mechanics.
 
@@ -750,7 +750,7 @@ barrier function, deterministic elementary functions) carries a provenance heade
 The installer selects the latest published release. On December 15 the signed Linux x86-64
 `v0.1.0` archive rejected `--feet`, `viewer --export-gv` and `bench-kit --preset`.
 For the command examples on `main`, build both binaries from the repository root and put
-them first on your path. Both builds can report version `0.1.0`.
+them first on your path. `ftx --version` reports `0.1.1` for this source.
 
 ```sh
 cargo build --locked --release -p ftx-cli --bins
