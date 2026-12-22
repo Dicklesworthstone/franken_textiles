@@ -2289,6 +2289,68 @@ pub(crate) fn build_scene_resolved_with_options(
                             }
                         }
                     }
+                    // A full leg can fold over the crotch seam while it relaxes, and parting the finished
+                    // start cannot undo that. Last, part the legs of each earlier checkpoint (latest
+                    // admitted wins), as a layered outfit's garments already are.
+                    if next_scene.is_none()
+                        && passes.is_empty()
+                        && lap_refusal.is_none()
+                        && let Some(owners) = leg_side_owners(&scene)
+                    {
+                        let found = earlier_relaxed_start(
+                            &scene.mesh,
+                            &scene.start,
+                            rejected,
+                            &tree,
+                            &mut relaxation,
+                            |checkpoint: &StartState| {
+                                let mut welded = scene.solver.x.clone();
+                                for (v, &w) in scene.weld.iter().enumerate() {
+                                    welded[w] = checkpoint.relaxed[v];
+                                }
+                                let mut last = Refusal::new(
+                                    RefusalCode::IntersectingStart,
+                                    "this checkpoint has no legs to part",
+                                );
+                                for (positions, moved, max_move) in separate_leg_position_candidates(
+                                    &welded,
+                                    &owners,
+                                    params.thickness + params.dhat,
+                                    material.options.spacing * MM,
+                                ) {
+                                    let Some(start) = start_with_positions(
+                                        checkpoint, &scene, &positions, &plain,
+                                    ) else {
+                                        continue;
+                                    };
+                                    let built = build(scene.mesh.clone(), Some(start), None)
+                                        .and_then(|built| {
+                                            admit(&built, display_contact.as_deref_mut())?;
+                                            Ok(built)
+                                        });
+                                    match built {
+                                        Ok(built) => return Ok((built, moved, max_move / MM)),
+                                        Err(refusal)
+                                            if matches!(
+                                                refusal.code,
+                                                RefusalCode::IntersectingStart
+                                                    | RefusalCode::IntersectingTrajectory
+                                            ) =>
+                                        {
+                                            last = refusal;
+                                        }
+                                        Err(refusal) => return Err(refusal),
+                                    }
+                                }
+                                Err(last)
+                            },
+                        )?;
+                        if let Some((_, (mut candidate, moved, max_mm))) = found {
+                            candidate.start_backtracked_from = Some(rejected);
+                            candidate.start_leg_separation = Some((moved, max_mm));
+                            next_scene = Some(candidate);
+                        }
+                    }
                     if let Some(candidate) = next_scene {
                         scene = candidate;
                     } else {
@@ -3402,6 +3464,109 @@ impl<'a> PhaseAudit<'a> {
         }
         Ok(())
     }
+
+    /// Repeat one interval in 2, 4, 8, then 16 equal parts when its solved end is clear of the displayed
+    /// body but the straight line to it is not: the solver's own path went round, and shorter steps follow
+    /// it. Cloth that really passes through the body is caught at every division. `None`, with the original
+    /// rejected pose kept, leaves the original refusal standing.
+    fn retry_in_shorter_steps(
+        &mut self,
+        scene: &Scene,
+        before: &Solver,
+        k: usize,
+        h: f64,
+    ) -> Option<(Solver, PhaseSubdivision)> {
+        // A witness inside the interval means the end itself passed.
+        let rejected = self.rejected.take();
+        let start = self.previous.clone();
+        let clear_end = rejected.as_ref().is_some_and(|r| r.substep.is_some());
+        let mut trials = 0;
+        for depth in 1..=if clear_end { 4 } else { 0 } {
+            let parts = 1_usize << depth;
+            let mut solver = before.clone();
+            let mut accepted = Vec::with_capacity(parts);
+            self.previous.clone_from(&start);
+            self.previous_s = 0.0;
+            self.remaining = DISPLAY_SWEEP_BUDGET;
+            for part in 1..=parts {
+                if let Some(contact) = solver.contact.as_mut() {
+                    contact.adapt_barrier_stiffness(&solver.x);
+                    if part == 1 {
+                        ramp_thickness(contact, &solver.x, scene.target_thickness);
+                    }
+                }
+                trials += 1;
+                let step_s = h / parts as f64;
+                let end_s = if part == parts {
+                    h
+                } else {
+                    part as f64 * step_s
+                };
+                let Ok(solve) = solver.step(step_s) else {
+                    break;
+                };
+                let speed = max_speed_or_nan(&solver.v);
+                let positions: Vec<_> = scene.weld.iter().map(|&w| solver.x[w]).collect();
+                // A part that ends exactly on the skin only touches it, and the next would leave from the
+                // far side unseen. Each line is therefore also checked 1 µm past its end.
+                let past: Vec<_> = self
+                    .previous
+                    .iter()
+                    .zip(&positions)
+                    .map(|(&p, &q)| {
+                        let length = (q - p).norm();
+                        if length > 0.0 {
+                            q + (q - p) * (1e-6 / length)
+                        } else {
+                            q
+                        }
+                    })
+                    .collect();
+                let faces = &scene.mesh.faces;
+                let clear = solve.converged
+                    && speed.is_finite()
+                    && matches!(
+                        self.display.vertex_piercing(
+                            &self.previous,
+                            &past,
+                            faces,
+                            &mut self.remaining
+                        ),
+                        Ok(None)
+                    )
+                    && self.check(k, end_s, h, &positions, faces).is_ok();
+                if !clear {
+                    break;
+                }
+                accepted.push(PhaseSubstep {
+                    step: AcceptedSubstep {
+                        end_s,
+                        step_s,
+                        depth,
+                        solve,
+                    },
+                    max_speed_m_s: speed,
+                    contact: solver
+                        .contact
+                        .as_ref()
+                        .map(|c| c.accepted_sample(&solver.x)),
+                });
+            }
+            if accepted.len() == parts {
+                self.rejected = None;
+                return Some((
+                    solver,
+                    PhaseSubdivision {
+                        duration_s: h,
+                        trials,
+                        accepted,
+                    },
+                ));
+            }
+        }
+        self.rejected = rejected;
+        None
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3511,6 +3676,7 @@ pub(crate) fn run_phase_audited(
             frame(k, &scene.positions());
             continue;
         }
+        let before = audit.is_some().then(|| scene.solver.clone());
         let saved = scene.solver.contact.as_ref().map(|c| {
             (
                 c.params.thickness,
@@ -3522,7 +3688,7 @@ pub(crate) fn run_phase_audited(
             contact.adapt_barrier_stiffness(&scene.solver.x);
             ramp_thickness(contact, &scene.solver.x, scene.target_thickness);
         }
-        let r: SolveReport = match scene.solver.step(h) {
+        let mut r: SolveReport = match scene.solver.step(h) {
             Ok(r) => r,
             Err(e) => {
                 if let (Some(c), Some((thickness, body_kappa, self_kappa))) =
@@ -3534,20 +3700,43 @@ pub(crate) fn run_phase_audited(
                 return Err(e);
             }
         };
-        rep.steps += 1;
-        rep.iterations += r.iterations;
-        rep.unconverged += usize::from(!r.converged);
-        rep.factorizations += r.factorizations;
-        rep.ccd_limited += r.ccd_limited;
-        rep.halvings += r.halvings;
-        rep.projected_iterations += r.projected_iterations;
-        rep.pcg_iterations += r.pcg_iterations;
-        let step_speed = max_speed_or_nan(&scene.solver.v);
+        let mut step_speed = max_speed_or_nan(&scene.solver.v);
         if !step_speed.is_finite() {
             return Err(Refusal::new(
                 RefusalCode::NonFinite,
                 "cloth velocity became non-finite during drape step",
             ));
+        }
+        let mut time_subdivision = None;
+        if let Some(audit) = audit.as_deref_mut()
+            && let Err(refusal) = audit.check(k, h, h, &scene.positions(), &scene.mesh.faces)
+        {
+            let retried =
+                before.and_then(|before| audit.retry_in_shorter_steps(scene, &before, k, h));
+            let Some((solver, partition)) = retried else {
+                return Err(refusal);
+            };
+            scene.solver = solver;
+            step_speed = 0.0;
+            for part in &partition.accepted {
+                r = part.step.solve;
+                step_speed = step_speed.max(part.max_speed_m_s);
+            }
+            time_subdivision = Some(partition);
+        }
+        let solves: Vec<SolveReport> = match &time_subdivision {
+            Some(partition) => partition.accepted.iter().map(|p| p.step.solve).collect(),
+            None => vec![r],
+        };
+        rep.steps += 1;
+        for r in solves {
+            rep.iterations += r.iterations;
+            rep.unconverged += usize::from(!r.converged);
+            rep.factorizations += r.factorizations;
+            rep.ccd_limited += r.ccd_limited;
+            rep.halvings += r.halvings;
+            rep.projected_iterations += r.projected_iterations;
+            rep.pcg_iterations += r.pcg_iterations;
         }
         rep.samples.push(PhaseStep {
             solve: r,
@@ -3557,13 +3746,9 @@ pub(crate) fn run_phase_audited(
                 .contact
                 .as_ref()
                 .map(|c| c.accepted_sample(&scene.solver.x)),
-            time_subdivision: None,
+            time_subdivision,
         });
-        let positions = scene.positions();
-        if let Some(audit) = audit.as_deref_mut() {
-            audit.check(k, h, h, &positions, &scene.mesh.faces)?;
-        }
-        frame(k, &positions);
+        frame(k, &scene.positions());
     }
     let final_speed = max_speed_or_nan(&scene.solver.v);
     if !final_speed.is_finite() {
@@ -3808,6 +3993,63 @@ mod grain_tests {
                 assert_eq!(scene.solver.x, initial);
             }
         }
+    }
+
+    /// A thrown panel arcs over a small skin face that the straight line between its clear ends passes
+    /// through. The step is repeated in two parts, which follow the arc.
+    #[test]
+    fn a_step_whose_straight_line_cuts_the_body_is_repeated_in_shorter_steps() {
+        use crate::run::GRAVITY;
+        let mut scene = subdivision_scene();
+        let initial = vec![Vec3::ZERO, Vec3::new(0.1, 0., 0.), Vec3::new(0., 0.1, 0.)];
+        let mut solver = Solver::new(
+            scene.solver.model.clone(),
+            initial.clone(),
+            &[[false; 3]; 3],
+            Vec3::new(0., 0., -GRAVITY),
+        );
+        let h = 0.2;
+        // One implicit step lands at its starting height, so the whole line runs along z = 0.
+        solver.v.fill(Vec3::new(5., 0., h * GRAVITY));
+        let post = [
+            Vec3::new(0.5, -0.02, -0.01),
+            Vec3::new(0.5, 0.02, -0.01),
+            Vec3::new(0.5, 0., 0.02),
+        ];
+        let mut display = crate::animation::ReplayContact::new(&post, &[[0, 1, 2]]).unwrap();
+        let mut whole = solver.clone();
+        assert!(whole.step(h).unwrap().converged);
+        assert!(
+            PhaseAudit::new(&mut display, 1, initial.clone())
+                .check(0, h, h, &whole.x, &scene.mesh.faces)
+                .unwrap_err()
+                .message
+                .starts_with("swept vertex")
+        );
+
+        scene.solver = solver;
+        let mut audit = PhaseAudit::new(&mut display, 1, initial);
+        let mut frames = 0;
+        let report = run_phase_audited(
+            &mut scene,
+            1,
+            h,
+            GRAVITY,
+            None,
+            &mut 0,
+            Some(&mut audit),
+            |_, _| frames += 1,
+        )
+        .unwrap();
+        assert!(audit.rejected.is_none());
+        assert_eq!((frames, report.steps, report.samples.len()), (1, 1, 1));
+        let sample = &report.samples[0];
+        let partition = sample.time_subdivision.as_ref().unwrap();
+        assert_eq!((partition.trials, partition.accepted.len()), (2, 2));
+        assert_eq!(partition.accepted[1].step.end_s, h);
+        assert_eq!(sample.solve, partition.accepted[1].step.solve);
+        // Two implicit half steps lose three quarters of h² g where one whole step loses all of it.
+        assert!((scene.solver.x[0].z - 0.25 * h * h * GRAVITY).abs() < 1e-9);
     }
 
     #[test]

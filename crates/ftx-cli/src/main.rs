@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 use ftx_body::{
     AnnyModel, BodyFrames, FREE, FootCollider, HandCollider, HandPose, Legs, Pose, PosedBody,
-    RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer,
+    RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_collider,
     clothing_skin_with_hands, clothing_skin_with_limbs, default_model_path,
     displayed_triangle_limb_region, fit_tape, hand_section_diagnostics, pose_deltas,
     pose_deltas_with_thumbs, skin_mesh, tape_targets,
@@ -2324,7 +2324,7 @@ fn cmd_drape_bound(
     let rest = model.rest(&params)?;
     let rest_skin = clothing_skin_with_limbs(&model, &rest.vertices, hands, feet)?;
     let posed = pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
+    let skin = clothing_collider(&model, &posed.vertices, hands, feet)?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;
     let authored_hand_surface = audit_authored_hands(&model, &posed, &skin, hands, thumbs)
         .transpose()
@@ -2781,6 +2781,32 @@ fn append_drape_constitutive_summary(
         Vec::new()
     };
     if let Some(text) = text {
+        let folds = &report["body_contact_proxy"]["skin_folds"];
+        if let (Some(moved), Some(mm)) = (
+            folds["vertices_moved"].as_u64(),
+            folds["max_move_mm"].as_f64(),
+        ) {
+            let bones: Vec<&str> = folds["bones"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            text.push_str(&format!(
+                "skin folds: the posed body crossed itself ({}), so {moved} collider vertices were pressed in by up to {} mm\n",
+                bones.join(", "),
+                ftx_export::text::fnum(mm, 2)
+            ));
+        }
+        let shortened = &report["numerical"]["shortened_steps"];
+        if let (Some(steps), Some(parts)) = (
+            shortened["nominal_intervals"].as_u64(),
+            shortened["accepted_substeps"].as_u64(),
+        ) {
+            text.push_str(&format!(
+                "shorter steps: {steps} step(s) repeated in {parts} parts, because the straight line to their end cut through the body\n"
+            ));
+        }
         if let Some((subdivided, nominal, accepted, trials)) = time_sub {
             text.push_str(&format!(
                 "time subdivision: {subdivided}/{nominal} intervals subdivided ({accepted} substeps, {trials} trials)\n"

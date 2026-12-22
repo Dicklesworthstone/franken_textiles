@@ -9,6 +9,11 @@ candidate checks are shared by all substeps of one nominal interval. The refusal
 source cloth vertex, incident cloth face and body face, and retains a pose interpolated at the
 volume-ratio crossing time. Existing endpoint checks still cover cloth faces and self-crossings.
 A clean vertex sweep does not certify moving cloth edges, face interiors or swept cloth self-contact.
+When the solved end is clear and only the straight line to it pierces the body, the interval is repeated
+from its start in 2, 4, 8, then 16 equal parts, each converged and audited the same way and 1 µm past its
+end, so cloth that lands on the skin cannot leave from the far side. The first division that is clear
+throughout replaces the step and `numerical.shortened_steps` reports it; otherwise the original refusal
+stands unchanged. Runs with `time_subdivision` keep their own partition and are not repeated.
 
 **FrankenSim-lifted solver, integrator, geometry, adjoint, and microclimate extensions.**
 Five deterministic, `#![forbid(unsafe_code)]`, zero-`libm`, zero-`mul_add` modules adapted from
@@ -360,7 +365,8 @@ the actual start strain and `start_local_repair` gives the number of welded vert
 and largest move in mm. When that fails and parting the legs was refused, the same repair runs once
 more from the parted legs, for the folds that parting leaves at the crotch fork. There a leg may lie up
 to one mesh spacing past the middle before the clearance is added. The local repair's limit is measured
-from the parted legs, and the leg move keeps its own entry in the report. This changes initial placement
+from the parted legs, and the leg move keeps its own entry in the report. Last, the legs of each earlier
+relaxation checkpoint are parted, latest admitted first (`ftx-wmic`). This changes initial placement
 only. Sewing, trajectory admission and numerical settling can still fail.
 
 **A start relaxed with its layers held apart.** When the start still crosses itself after every repair
@@ -455,12 +461,14 @@ thickness-offset gap, additive CCD, lagged smoothed Coulomb friction); and the g
 (`garment.rs`). Placement, pre-sew, the drape schedule and the reference's metrics are described below.
 Optional cloth self-contact adds moving cloth–cloth barriers and independent friction.
 
-**Anny clothing collider.** CLI, portable fold and fitted studies share `ftx_body::clothing_skin_with_limbs`
+**Anny clothing collider.** CLI, portable fold and fitted studies share `ftx_body::clothing_collider`, which is `ftx_body::clothing_skin_with_limbs`
 (defaulting to `HandCollider::Wrist` and `FootCollider::Ankle` in `ftx-scenario-body/1`, which is `ftx_body::clothing_skin`):
 dominant-bone wrist/foot regions (or finger bases/first phalanges under opt-in `palm`/`knuckle`; under opt-in `full` no hand region is capped) and paired `levator05` facial details are replaced by centroid caps.
 The complete detailed source can self-intersect; that negative must still fail `audit_surface`.
 No audit exclusion or tolerance relaxation is applied to the proxy. Retained source coordinates
-are unchanged, and measurement/display geometry remains complete. Reports retain the selected
+are unchanged unless the posed surface crosses itself: then shallow skin folds are pressed apart by at
+most 5 mm and reported (`body_contact_proxy.skin_folds`, `ftx-body` CONTRACT), and a deeper crossing is
+still refused. Measurement/display geometry remains complete. Reports retain the selected
 roots, synthetic cap count, and rest-to-posed volume diagnostics (`rest_volume_m3`, `posed_volume_m3`,
 `volume_change_fraction`, `lbs_volume_loss_advisory`) in `body_contact_proxy` (inside the study body
 report for studies).

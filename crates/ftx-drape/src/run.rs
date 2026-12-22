@@ -2220,6 +2220,21 @@ fn add_numerical_report(
             "nominal_intervals":sew.steps+drape.steps,
             "basis":"Convergence-driven bisection only; every complete nominal interval advances its original duration. One attempted-step allowance covers sewing, gravity and settling. Nominal output frames remain equally spaced; each sample retains its actual accepted partition. Quietness includes every accepted substep speed. Solve energies refer to individual physical steps, never their sum. No time-error, continuous-contact-minimum or physical-fit certificate."
         });
+    } else {
+        let repeated: Vec<_> = sew
+            .samples
+            .iter()
+            .chain(&drape.samples)
+            .filter_map(|sample| sample.time_subdivision.as_ref())
+            .collect();
+        if !repeated.is_empty() {
+            report["numerical"]["shortened_steps"] = json!({
+                "nominal_intervals":repeated.len(),
+                "accepted_substeps":repeated.iter().map(|s| s.accepted.len()).sum::<usize>(),
+                "trials":repeated.iter().map(|s| s.trials).sum::<usize>(),
+                "basis":"these steps ended clear of the displayed body but the straight line to the end cut through it; each was repeated in equal parts whose lines are clear",
+            });
+        }
     }
     if opts.max_settle_steps > 0 {
         let steps = drape.steps - opts.drape_steps;
