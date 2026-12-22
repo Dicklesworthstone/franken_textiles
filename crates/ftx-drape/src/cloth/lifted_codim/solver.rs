@@ -655,6 +655,38 @@ fn dot_slice(a: &[f64], b: &[f64]) -> f64 {
     s
 }
 
+/// Descent direction for a point where the exact Hessian `K` gave no acceptable step: solves
+/// `(K + s * diag(sum_j |K_ij|)) d = -r` for the first decade `s` above `*shift` that leaves the
+/// matrix positive definite, and stores that `s`. A row sum carries its row's own units, so
+/// positions and rotations are never mixed. From `s = 1` on the matrix is diagonally dominant;
+/// `None` past `s = 10` means shorter steps were already tried in every such direction.
+fn shifted_descent(
+    k: &SymCsr,
+    neg_r: &[f64],
+    shift: &mut f64,
+    opts: &LdltOptions,
+) -> Result<Option<Vec<f64>>, CodimError> {
+    let sym = SymbolicLdlt::analyze(k, DirectOrdering::Amd)?;
+    while *shift < 10.0 {
+        *shift = if *shift == 0.0 { 1e-4 } else { *shift * 10.0 };
+        let mut shifted = k.clone();
+        for r in 0..k.nrows {
+            let (cols, vals) = k.row(r);
+            let Ok(d) = cols.binary_search(&r) else {
+                return Ok(None);
+            };
+            let row_sum = vals.iter().fold(0.0, |sum, v| sum + v.abs());
+            shifted.vals[k.row_ptr[r] + d] += *shift * row_sum;
+        }
+        if let Ok(factor) = sym.factor(&shifted, opts)
+            && factor.inertia().negative == 0
+        {
+            return Ok(Some(factor.solve(neg_r)));
+        }
+    }
+    Ok(None)
+}
+
 /// Solve a coupled [`RodNetwork`] equilibrium using load-stepped implicit
 /// damped Newton + CCD step capping + Armijo backtracking + outer lagged
 /// friction loop, committing `SectionHistory` strictly upon step acceptance.
@@ -762,7 +794,7 @@ pub fn solve_network<M: DetMath, B: CodimContactBridge>(
                 total_newton_iters += 1;
                 let neg_r: Vec<f64> = r_free.iter().map(|x| -x).collect();
 
-                let delta_free = if follower_active {
+                let mut delta_free = if follower_active {
                     let mut kmat = vec![0.0_f64; n_free * n_free];
                     for &(r, c, v) in &eval.hess_triplets {
                         let fr = free_dof_map[r];
@@ -826,69 +858,84 @@ pub fn solve_network<M: DetMath, B: CodimContactBridge>(
                     }
                 };
 
-                let delta_full = scatter_free_vec(&delta_free, &free_dof_map);
+                // The exact Newton step first. Where it is no descent direction, or no fraction of
+                // it lowers the energy, the Hessian is stabilized instead of giving up.
+                let mut shift = 0.0;
+                'step: loop {
+                    let delta_full = scatter_free_vec(&delta_free, &free_dof_map);
 
-                // Compute CCD penetration-free cap on full step.
-                let mut ccd_probe = network.clone();
-                ccd_probe.apply_increment::<M>(&delta_full, 1.0)?;
-                let alpha_ccd = bridge.ccd_max_step(network, &ccd_probe, &layout)?;
-                if !alpha_ccd.is_finite() || alpha_ccd <= 0.0 {
-                    return Err(CodimError::NewtonStalled {
-                        iters: total_newton_iters,
-                        residual: r_norm,
-                    });
-                }
-                let capped_alpha = if alpha_ccd < 1.0 {
-                    min_ccd_alpha = min_ccd_alpha.min(0.99 * alpha_ccd);
-                    0.99 * alpha_ccd
-                } else {
-                    1.0
-                };
-
-                let dir_deriv = dot_slice(&r_free, &delta_free);
-                let use_energy_armijo = !follower_active && dir_deriv < 0.0;
-                let mut alpha = capped_alpha;
-                let mut accepted = false;
-
-                for _ in 0..cfg.max_line_search_iters {
-                    let mut trial = network.clone();
-                    trial.apply_increment::<M>(&delta_full, alpha)?;
-                    if let Ok(t_eval) = evaluate_network::<M, B>(
-                        &trial,
-                        bridge,
-                        &layout,
-                        &outer_start_positions,
-                        load_scale,
-                    ) {
-                        let rt_free = extract_free_vec(&t_eval.grad_full, &free_dof_map, n_free);
-                        let rt_norm = M::sqrt(dot_slice(&rt_free, &rt_free));
-                        let ok = if use_energy_armijo {
-                            t_eval.energy_j <= eval.energy_j + cfg.armijo_c1 * alpha * dir_deriv
-                                || (rt_norm < r_norm
-                                    && t_eval.energy_j
-                                        <= eval.energy_j + 1e-12 * eval.energy_j.abs().max(1.0))
-                        } else {
-                            rt_norm < r_norm
-                        };
-                        if ok {
-                            // Strictly commit histories & DER reference frames ONLY on acceptance.
-                            trial.cosserat_histories = t_eval.next_cosserat_hist;
-                            trial.der_edge_histories = t_eval.next_der_edge_hist;
-                            trial.der_joint_histories = t_eval.next_der_joint_hist;
-                            trial.commit_der_frames::<M>()?;
-                            *network = trial;
-                            accepted = true;
-                            break;
-                        }
+                    // Compute CCD penetration-free cap on full step.
+                    let mut ccd_probe = network.clone();
+                    ccd_probe.apply_increment::<M>(&delta_full, 1.0)?;
+                    let alpha_ccd = bridge.ccd_max_step(network, &ccd_probe, &layout)?;
+                    if !alpha_ccd.is_finite() || alpha_ccd <= 0.0 {
+                        return Err(CodimError::NewtonStalled {
+                            iters: total_newton_iters,
+                            residual: r_norm,
+                        });
                     }
-                    alpha *= 0.5;
-                }
+                    let capped_alpha = if alpha_ccd < 1.0 {
+                        min_ccd_alpha = min_ccd_alpha.min(0.99 * alpha_ccd);
+                        0.99 * alpha_ccd
+                    } else {
+                        1.0
+                    };
 
-                if !accepted {
-                    return Err(CodimError::NewtonStalled {
-                        iters: total_newton_iters,
-                        residual: r_norm,
-                    });
+                    let dir_deriv = dot_slice(&r_free, &delta_free);
+                    let use_energy_armijo = !follower_active && dir_deriv < 0.0;
+                    let mut alpha = capped_alpha;
+
+                    for _ in 0..cfg.max_line_search_iters {
+                        let mut trial = network.clone();
+                        trial.apply_increment::<M>(&delta_full, alpha)?;
+                        if let Ok(t_eval) = evaluate_network::<M, B>(
+                            &trial,
+                            bridge,
+                            &layout,
+                            &outer_start_positions,
+                            load_scale,
+                        ) {
+                            let rt_free =
+                                extract_free_vec(&t_eval.grad_full, &free_dof_map, n_free);
+                            let rt_norm = M::sqrt(dot_slice(&rt_free, &rt_free));
+                            let ok = if use_energy_armijo {
+                                t_eval.energy_j <= eval.energy_j + cfg.armijo_c1 * alpha * dir_deriv
+                                    || (rt_norm < r_norm
+                                        && t_eval.energy_j
+                                            <= eval.energy_j + 1e-12 * eval.energy_j.abs().max(1.0))
+                            } else {
+                                rt_norm < r_norm
+                            };
+                            if ok {
+                                // Strictly commit histories & DER reference frames ONLY on acceptance.
+                                trial.cosserat_histories = t_eval.next_cosserat_hist;
+                                trial.der_edge_histories = t_eval.next_der_edge_hist;
+                                trial.der_joint_histories = t_eval.next_der_joint_hist;
+                                trial.commit_der_frames::<M>()?;
+                                *network = trial;
+                                break 'step;
+                            }
+                        }
+                        alpha *= 0.5;
+                    }
+
+                    let shifted = if follower_active || cfg.use_pcg_fallback {
+                        None
+                    } else {
+                        let k = build_free_sym_csr(&eval.hess_triplets, &free_dof_map, n_free)?;
+                        shifted_descent(&k, &neg_r, &mut shift, &cfg.ldlt_options)?
+                    };
+                    eprintln!(
+                        "TRACE it={total_newton_iters} r={r_norm:.3e} E={:.6e} dd={dir_deriv:.3e} shift={shift:.0e}",
+                        eval.energy_j
+                    );
+                    let Some(direction) = shifted else {
+                        return Err(CodimError::NewtonStalled {
+                            iters: total_newton_iters,
+                            residual: r_norm,
+                        });
+                    };
+                    delta_free = direction;
                 }
             }
 
