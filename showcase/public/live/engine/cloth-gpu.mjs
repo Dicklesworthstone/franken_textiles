@@ -465,21 +465,29 @@ fn main(@builtin(local_invocation_index) li: u32) {
 }`;
 
 const VBD = STRUCTS + PRINCIPAL + SELF_FNS + /* wgsl */ `
-// ranges[c/2] holds colour c's (start, count) in .xy (even c) or .zw (odd c); at most 32 colours
-struct Sweeps { iterations: u32, colours: u32, colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32,
-  epBase: u32, pad0: u32, pad1: u32, pad2: u32, ranges: array<vec4u, 16> };
+// where each table starts in topo and coef
+struct Layout { colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32, epBase: u32, cornerBase: u32,
+  firstBase: u32, pad0: u32, pad1: u32, pad2: u32 };
+// one colour: its vertices in the colour lists, their element corners in the corner list, and the colour solved just
+// before it, whose new positions are still to be published to xSnap (prevCount 0: none)
+struct Colour { start: u32, count: u32, corner: u32, corners: u32, prevStart: u32, prevCount: u32, pad0: u32, pad1: u32 };
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<uniform> P: Phys;
-@group(0) @binding(2) var<uniform> V: Sweeps;
+@group(0) @binding(2) var<uniform> V: Layout;
 @group(0) @binding(3) var<storage, read_write> x: array<vec4f>;
 @group(0) @binding(4) var<storage, read> xt: array<vec4f>;       // x̃.xyz, mass in w
 @group(0) @binding(5) var<storage, read> xPrev: array<vec4f>;
 @group(0) @binding(6) var<storage, read> inc: array<u32>;        // element CSR | edge CSR | edge endpoints (as VERTEX)
-@group(0) @binding(7) var<storage, read> topo: array<u32>;       // tri (v0, v1, v2, material) | hinge (4) | elastic (2) | colour lists
+// tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour | their element corners, colour by colour |
+// each colour-ordered vertex's first corner within its colour
+@group(0) @binding(7) var<storage, read> topo: array<u32>;
 @group(0) @binding(8) var<storage, read> coef: array<vec4f>;     // tri g (2 per tri, area in [1].z) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA)
 @group(0) @binding(9) var<storage, read> contact: array<vec4f>;
-// Colour-start positions [n] followed by the substep's Rayleigh references [T, H].
+// Colour-start positions [n], the substep's Rayleigh references [T, H], then three scratch rows per block: a colour's
+// element corners before its solve, every vertex's exterior block before the rigid translation.
 @group(0) @binding(10) var<storage, read_write> xSnap: array<vec4f>;
+@group(0) @binding(11) var<uniform> Q: Colour;
+fn scratchRow(k: u32) -> u32 { return C.n + C.T + C.H + 3u * k; }
 fn selfTriPointSnap(k: u32) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
   return b.x * xSnap[u32(t.x)].xyz + b.y * xSnap[u32(t.y)].xyz + b.z * xSnap[u32(t.z)].xyz;
@@ -565,27 +573,26 @@ fn indices(base: u32) -> vec4u {
 }
 // xPrev is immutable through all colours and sweeps, including a NeDO polish.
 // Only the reference is shared. The current strain and angle change at every corner.
-fn dampingReference(li: u32) {
-  if (P.d.y > 0.0) {
-    for (var t = li; t < C.T; t += 256u) {
-      let v = indices(4u * t);
-      let mb = V.matBase + 3u * v.w;
-      let eff = vbdTriStrainPrev(v.xyz, coef[2u * t].zw, coef[2u * t + 1u].xy,
-                                 coef[mb].w, coef[mb + 1u].w, coef[mb + 2u].w);
-      xSnap[C.n + t] = vec4f(eff, 0.0);
-    }
+@compute @workgroup_size(64)
+fn damping(@builtin(global_invocation_id) id: vec3u) {
+  let t = id.x;
+  if (P.d.y > 0.0 && t < C.T) {
+    let v = indices(4u * t);
+    let mb = V.matBase + 3u * v.w;
+    let eff = vbdTriStrainPrev(v.xyz, coef[2u * t].zw, coef[2u * t + 1u].xy,
+                               coef[mb].w, coef[mb + 1u].w, coef[mb + 2u].w);
+    xSnap[C.n + t] = vec4f(eff, 0.0);
   }
-  if (P.d.z > 0.0) {
-    for (var h = li; h < C.H; h += 256u) {
-      let v = indices(V.hingeBase + 4u * h);
-      let k = coef[V.hkBase + h];
-      if ((C.flags & 2u) != 0u) {
-        xSnap[C.n + C.T + h] = vec4f(vbdDihedralPrev(v, k.y), 0.0, 0.0);
-      } else {
-        let x0 = xPrev[v.x].xyz;
-        let s = k.y * (xPrev[v.y].xyz - x0) + k.z * (xPrev[v.z].xyz - x0) + k.w * (xPrev[v.w].xyz - x0);
-        xSnap[C.n + C.T + h] = vec4f(s, 0.0);
-      }
+  let h = id.x;
+  if (P.d.z > 0.0 && h < C.H) {
+    let v = indices(V.hingeBase + 4u * h);
+    let k = coef[V.hkBase + h];
+    if ((C.flags & 2u) != 0u) {
+      xSnap[C.n + C.T + h] = vec4f(vbdDihedralPrev(v, k.y), 0.0, 0.0);
+    } else {
+      let x0 = xPrev[v.x].xyz;
+      let s = k.y * (xPrev[v.y].xyz - x0) + k.z * (xPrev[v.z].xyz - x0) + k.w * (xPrev[v.w].xyz - x0);
+      xSnap[C.n + C.T + h] = vec4f(s, 0.0);
     }
   }
 }
@@ -709,23 +716,42 @@ fn elastic(s: u32, j: u32) -> Blk {
   let h = kk * (g2 * outer(u, u) + (g1 / l) * (I3 - outer(u, u)));
   return Blk(select(-f, f, j == 1u), h);
 }
-// one block-descent step of vertex i
-fn relax(i: u32) {
+// The elements around one colour's vertices, one invocation per corner, into the scratch rows (block columns, gradient
+// in w). A vertex has about twenty of them, and evaluated one after another they set the time of the whole colour.
+// The same dispatch publishes the colour solved before: elements read x, contacts read xSnap's positions, and the two
+// halves write different rows.
+@compute @workgroup_size(64)
+fn elements(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < Q.corners) {
+    let e = topo[V.cornerBase + Q.corner + id.x];
+    let nt = 3u * C.T;
+    let nh = nt + 4u * C.H;
+    var b: Blk;
+    if (e < nt) { b = membrane(e / 3u, e % 3u); }
+    else if (e < nh) { b = hinge((e - nt) / 4u, (e - nt) % 4u); }
+    else { b = elastic((e - nh) / 2u, (e - nh) % 2u); }
+    let k = scratchRow(id.x);
+    xSnap[k] = vec4f(b.h[0], b.g.x);
+    xSnap[k + 1u] = vec4f(b.h[1], b.g.y);
+    xSnap[k + 2u] = vec4f(b.h[2], b.g.z);
+  }
+  if (id.x < Q.prevCount) {
+    let i = topo[V.colourBase + Q.prevStart + id.x];
+    xSnap[i] = x[i];
+  }
+}
+// one block-descent step of vertex i, whose elements start at the scratch block numbered first
+fn relax(i: u32, first: u32) {
   let xi = x[i].xyz;
   let t = xt[i];
   let mh = t.w * P.a.x;
   // f = −∂G/∂x_i, H = ∂²G/∂x_i² (Gauss–Newton)
   var f = -mh * (xi - t.xyz) + t.w * P.b.xyz;
   var H = mh * I3;
-  let nt = 3u * C.T;
-  let nh = nt + 4u * C.H;
-  for (var j = inc[i]; j < inc[i + 1u]; j++) {
-    let e = inc[C.n + 1u + j];
-    var b: Blk;
-    if (e < nt) { b = membrane(e / 3u, e % 3u); }
-    else if (e < nh) { b = hinge((e - nt) / 4u, (e - nt) % 4u); }
-    else { b = elastic((e - nh) / 2u, (e - nh) % 2u); }
-    f -= b.g; H += b.h;
+  for (var j = 0u; j < inc[i + 1u] - inc[i]; j++) {
+    let k = scratchRow(first + j);
+    let a = xSnap[k]; let b = xSnap[k + 1u]; let c = xSnap[k + 2u];
+    f -= vec3f(a.w, b.w, c.w); H += mat3x3f(a.xyz, b.xyz, c.xyz);
   }
   let r = P.a.z; let kc = P.a.w;
   let c0 = contact[3u * i];
@@ -990,106 +1016,78 @@ fn reducedStep(li: u32, f: vec3f, d: vec3f, o: vec3f) -> vec3f {
 // Coarse correction: the Newton step of G restricted to a rigid translation of the whole cloth (Σ of the external
 // blocks), at most a tenth of the vertex step cap. Gauss–Seidel carries a garment's support from its contacts to the
 // far cloth slowly; without this a garment hung from an elastic waistband slid down as a whole between sweeps.
-fn translate(li: u32, snapshot: bool) {
+// The blocks are evaluated over many workgroups; one workgroup then adds them up in a fixed order and moves the cloth.
+@compute @workgroup_size(64)
+fn blocks(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= C.n) { return; }
+  let b = exterior(id.x);
+  let k = scratchRow(id.x);
+  xSnap[k] = vec4f(b.g, 0.0);
+  xSnap[k + 1u] = vec4f(b.h[0][0], b.h[1][1], b.h[2][2], 0.0);
+  xSnap[k + 2u] = vec4f(b.h[1][0], b.h[2][0], b.h[2][1], 0.0);
+}
+// This pass visits every vertex, so with cloth-cloth contact it also publishes the next sweep's snapshot.
+override SNAPSHOT: bool = false;
+@compute @workgroup_size(256)
+fn translate(@builtin(local_invocation_index) li: u32) {
   var f = vec3f(0.0); var d = vec3f(0.0); var o = vec3f(0.0);
   for (var j = li; j < C.n; j += 256u) {
-    let b = exterior(j);
-    f += b.g;
-    d += vec3f(b.h[0][0], b.h[1][1], b.h[2][2]);
-    o += vec3f(b.h[1][0], b.h[2][0], b.h[2][1]);
+    let k = scratchRow(j);
+    f += xSnap[k].xyz; d += xSnap[k + 1u].xyz; o += xSnap[k + 2u].xyz;
   }
   var dx = reducedStep(li, f, d, o);
   let len = length(dx);
   let cap = 0.1 * P.c.w;
   if (len > cap) { dx *= cap / len; }
-  // Finish the neighbours' midpoint reads before replacing any positions.
-  storageBarrier();
   let valid = finite3(dx);
   for (var j = li; j < C.n; j += 256u) {
     var p = x[j];
     if (valid) { p = vec4f(p.xyz + dx, p.w); x[j] = p; }
-    if (snapshot) { xSnap[j] = p; }
+    if (SNAPSHOT) { xSnap[j] = p; }
   }
-  storageBarrier();
-  workgroupBarrier();
 }
-// Every sweep of one substep in a single workgroup: a colour's vertices spread over the 256 invocations, then a storage
-// barrier before the next colour reads them; then the rigid-translation correction. One dispatch per substep, however
-// many sweeps and colours.
+// The first sweep's starting positions and snapshot (cloth-cloth contact, or a limited prediction).
 @compute @workgroup_size(256)
-fn main(@builtin(local_invocation_index) li: u32) {
-  let selfContact = (C.flags & 4u) != 0u;
-  let coarse = (C.flags & 16u) != 0u;
-  if (P.d.y > 0.0 || P.d.z > 0.0) {
-    dampingReference(li);
-    storageBarrier();
-  }
-  // Initialise once. Translation already visits every vertex, so it can
-  // publish the next sweep's snapshot without another full mesh read.
+fn prepare(@builtin(local_invocation_index) li: u32) {
   let limitStart = (C.flags & 32u) != 0u;
-  if (selfContact || limitStart) {
-    var motion: RigidStep;
-    if (limitStart) { motion = rigidStep(li); }
-    for (var j = li; j < C.n; j += 256u) {
-      var p = x[j];
-      if (limitStart) {
-        // Only the initial iterate changes. Inertia, swept contact and
-        // the solved velocity all use the unmodified physical inputs.
-        let shift = motion.shift + cross(motion.spin, xPrev[j].xyz - motion.centre);
-        let delta = (p.xyz - xPrev[j].xyz) - shift;
-        let len = length(delta);
-        // An edge shorter than the step radius can reverse in free flight.
-        // Back off when the projected closing motion exceeds a third of
-        // its current length. Use immutable targets for both endpoints:
-        // neighbours may already be writing their starting guesses to x.
-        var radius = P.c.w;
-        for (var k = inc[C.eBase + j]; k < inc[C.eBase + j + 1u]; k++) {
-          let other = inc[C.eBase + C.n + 2u + 2u * k];
-          let edge = xPrev[j].xyz - xPrev[other].xyz;
-          let projected = dot(edge, xt[j].xyz - xt[other].xyz);
-          let length2 = dot(edge, edge);
-          let closing = length2 - projected;
-          if (3.0 * closing > length2) { radius = min(radius, len * length2 / (3.0 * closing)); }
-        }
-        if (len > radius) {
-          p = vec4f(xPrev[j].xyz + shift + delta * (radius / len), p.w);
-          x[j] = p;
-        }
+  var motion: RigidStep;
+  if (limitStart) { motion = rigidStep(li); }
+  for (var j = li; j < C.n; j += 256u) {
+    var p = x[j];
+    if (limitStart) {
+      // Only the initial iterate changes. Inertia, swept contact and
+      // the solved velocity all use the unmodified physical inputs.
+      let shift = motion.shift + cross(motion.spin, xPrev[j].xyz - motion.centre);
+      let delta = (p.xyz - xPrev[j].xyz) - shift;
+      let len = length(delta);
+      // An edge shorter than the step radius can reverse in free flight.
+      // Back off when the projected closing motion exceeds a third of
+      // its current length. Use immutable targets for both endpoints:
+      // neighbours may already be writing their starting guesses to x.
+      var radius = P.c.w;
+      for (var k = inc[C.eBase + j]; k < inc[C.eBase + j + 1u]; k++) {
+        let other = inc[C.eBase + C.n + 2u + 2u * k];
+        let edge = xPrev[j].xyz - xPrev[other].xyz;
+        let projected = dot(edge, xt[j].xyz - xt[other].xyz);
+        let length2 = dot(edge, edge);
+        let closing = length2 - projected;
+        if (3.0 * closing > length2) { radius = min(radius, len * length2 / (3.0 * closing)); }
       }
-      if (selfContact) { xSnap[j] = p; }
-    }
-    storageBarrier();
-    workgroupBarrier();
-  }
-  for (var k = 0u; k < V.iterations; k++) {
-    let nextSweep = k + 1u < V.iterations;
-    // For NeDO's polish, alternate around colour zero. This propagates
-    // reactions across folds both ways without repeating the last group
-    // at a sweep boundary. Standalone VBD (bit 8) starts from a different
-    // predictor and has lower peak forces with the original order.
-    let reverse = selfContact && (C.flags & 8u) == 0u && (k & 1u) != 0u;
-    for (var visit = 0u; visit < V.colours; visit++) {
-      let c = select(visit, V.colours - visit, reverse && visit != 0u);
-      let r = V.ranges[c / 2u];
-      let odd = (c & 1u) == 1u;
-      let start = select(r.x, r.z, odd);
-      let count = select(r.y, r.w, odd);
-      for (var j = li; j < count; j += 256u) { relax(topo[V.colourBase + start + j]); }
-      // These colour updates share only storage buffers. The workgroup
-      // arrays belong to the separate rigid-motion reductions.
-      storageBarrier();
-      // All same-colour contact reactions have finished reading the old
-      // snapshot. Publish exactly those changes for the next colour.
-      if (selfContact && (visit + 1u < V.colours || (!coarse && nextSweep))) {
-        for (var j = li; j < count; j += 256u) {
-          let i = topo[V.colourBase + start + j];
-          xSnap[i] = x[i];
-        }
-        storageBarrier();
+      if (len > radius) {
+        p = vec4f(xPrev[j].xyz + shift + delta * (radius / len), p.w);
+        x[j] = p;
       }
     }
-    if (coarse) { translate(li, selfContact && nextSweep); }
+    xSnap[j] = p;
   }
+}
+// One colour of one sweep. Its vertices share no element, and they read opposing cloth from the colour-start snapshot,
+// so the result does not depend on how they are spread over workgroups.
+@compute @workgroup_size(64)
+fn colour(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= Q.count) { return; }
+  let o = Q.start + id.x;
+  relax(topo[V.colourBase + o], topo[V.firstBase + o]);
 }`;
 
 const VERTEX = STRUCTS + SELF_FNS + /* wgsl */ `
@@ -1521,6 +1519,25 @@ export function colourVertices(n, tris, hinges, elastics) {
   return { order, ranges, colour };
 }
 
+/**
+ * The element corners around each colour's vertices, listed colour by colour in the vertices' colour order and in each
+ * vertex's own CSR order, so a sweep adds them up as the vertex would. `first` is each colour-ordered vertex's offset
+ * within its colour, `ranges` each colour's (start, count) in `list`.
+ */
+function colourCorners({ order, ranges }, inc, n) {
+  const list = new Uint32Array(inc[n]), first = new Uint32Array(n), out = [];
+  let end = 0;
+  for (const [start, count] of ranges) {
+    const from = end;
+    for (let o = start; o < start + count; o++) {
+      first[o] = end - from;
+      for (let j = inc[order[o]]; j < inc[order[o] + 1]; j++) list[end++] = inc[n + 1 + j];
+    }
+    out.push([from, end - from]);
+  }
+  return { list, first, ranges: out };
+}
+
 function positiveF32(value) {
   if (!Number.isFinite(value)) return false;
   const f = Math.fround(value);
@@ -1645,13 +1662,15 @@ export class ClothSim {
     device.queue.writeBuffer(this.inc, 0, incData);
     if (sweeping) {
       this.colours = colourVertices(n, model.tris, model.hinges, model.elastics);
-      if (this.colours.ranges.length > 32) throw new Error(`block descent supports 32 vertex colours, this garment needs ${this.colours.ranges.length}`);
-      // topo = [tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour], coef (vec4) = [tri g (2) |
-      // Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA, -, -)]
+      this.corners = colourCorners(this.colours, incVertex, n);
+      // topo = [tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour | their element corners | first
+      // corner per vertex], coef (vec4) = [tri g (2) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) |
+      // (rest, EA, -, -)]
       const M = model.materials.length;
-      this.vbdLayout = { hingeBase: 4 * T, elBase: 4 * T + 4 * H, colourBase: 4 * T + 4 * H + 2 * nEl,
+      const colourBase = 4 * T + 4 * H + 2 * nEl, cornerBase = colourBase + n;
+      this.vbdLayout = { hingeBase: 4 * T, elBase: 4 * T + 4 * H, colourBase, cornerBase, firstBase: cornerBase + this.corners.list.length,
         matBase: 2 * T, hkBase: 2 * T + 3 * M, hwBase: 2 * T + 3 * M + H, epBase: 2 * T + 3 * M + H + Math.ceil(H / 4) };
-      this.topo = buf((this.vbdLayout.colourBase + n) * 4);
+      this.topo = buf((this.vbdLayout.firstBase + n) * 4);
       this.coef = buf((this.vbdLayout.epBase + nEl) * 16);
     }
     this.upload(model);
@@ -1685,7 +1704,6 @@ export class ClothSim {
       tri: pipe(TRI, "cloth-tri"), hinge: pipe(HINGE, "cloth-hinge"), elastic: pipe(ELASTIC, "cloth-elastic"),
       vertex: pipe(VERTEX, "cloth-vertex"), coll: pipe(COLLIDERS, "cloth-colliders"), begin: pipe(BEGIN, "cloth-begin"),
       end: pipe(END, "cloth-end"), diag: pipe(DIAG, "cloth-diag"),
-      ...(sweeping ? { vbd: pipe(VBD, "cloth-vbd") } : {}),
       ...(this.net ? { track: pipe(GUARD, "cloth-guard"), finish: pipe(GUARD, "cloth-guard-finish", { MODE: 1 }) } : {}),
       ...(this.net && o.measure ? { measure: pipe(GUARD, "cloth-guard-measure", { MODE: 2 }) } : {}),
     };
@@ -1720,12 +1738,42 @@ export class ClothSim {
       }
     }
     if (sweeping) {
-      // every sweep of a substep in one single-workgroup dispatch; the uniform holds the sweep count, the layout offsets
-      // and the colour ranges
-      this.sweeps = buf(48 + 16 * 16, U);
-      this.xSnap = buf((n + T + H) * 16);
-      this.writeSweeps();
-      this.passes.vbd = [{ p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, this.sweeps], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf], [10, this.xSnap]]), n: 1 }];
+      const L = this.vbdLayout, colours = this.colours.ranges, corners = this.corners.ranges;
+      const layout = buf(48, U);
+      device.queue.writeBuffer(layout, 0, new Uint32Array([L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase,
+        L.cornerBase, L.firstBase, 0, 0, 0]));
+      this.xSnap = buf((n + T + H + 3 * Math.max(n, ...corners.map(r => r[1]))) * 16);
+      const bound = [this.counts, this.phys, layout, this.x, this.xt, this.xPrev, this.inc, this.topo, this.coef, this.contactBuf, this.xSnap];
+      const module = device.createShaderModule({ code: VBD, label: "cloth-vbd" });
+      // each entry point with the bindings it uses
+      const entry = (entryPoint, bindings, constants) => {
+        const pipeline = device.createComputePipeline({ label: `cloth-vbd-${entryPoint}`, layout: "auto",
+          compute: { module, entryPoint, ...(constants ? { constants } : {}) } });
+        return (count, size, colour) => ({ p: pipeline, n: Math.ceil(count / size),
+          g: group(pipeline, [...bindings.map(b => [b, bound[b]]), ...(colour ? [[11, colour]] : [])]) });
+      };
+      const uniform = (c, prev) => {
+        const b = buf(32, U);
+        device.queue.writeBuffer(b, 0, new Uint32Array([...colours[c], ...corners[c], ...(prev < 0 ? [0, 0] : colours[prev]), 0, 0]));
+        return b;
+      };
+      const elements = entry("elements", [0, 1, 2, 3, 7, 8, 10]), colour = entry("colour", [0, 1, 2, 3, 4, 5, 6, 7, 9, 10]);
+      const published = new Map();
+      this.sweepParts = {
+        damping: entry("damping", [0, 1, 2, 5, 7, 8, 10])(Math.max(T, H), 64),
+        prepare: entry("prepare", [0, 1, 3, 4, 5, 6, 10])(1, 1),
+        blocks: entry("blocks", [0, 1, 3, 4, 5, 6, 9, 10])(n, 64),
+        translate: entry("translate", [0, 1, 3, 10])(1, 1),
+        translateSnapshot: entry("translate", [0, 1, 3, 10], { SNAPSHOT: 1 })(1, 1),
+        colour: colours.map(([, count], c) => colour(count, 64, uniform(c, -1))),
+        // colour c's elements, publishing colour prev's new positions first (-1: none)
+        elements: (c, prev) => {
+          const key = `${c} ${prev}`;
+          if (!published.has(key)) published.set(key, elements(Math.max(corners[c][1], prev < 0 ? 0 : colours[prev][1]), 64, uniform(c, prev)));
+          return published.get(key);
+        },
+      };
+      this.passes.vbd = this.sweepPasses();
     }
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
@@ -1737,14 +1785,43 @@ export class ClothSim {
   /** Block-descent sweeps per substep: the solver's iterations, or NeDO's polish. */
   get sweepCount() { return this.solver === "vbd" ? this.iterations : this.polish; }
 
-  /** The block-descent uniform: sweeps per substep, layout offsets, colour ranges (re-written when the count changes). */
-  writeSweeps() {
-    const L = this.vbdLayout, ranges = this.colours.ranges;
-    const u = new Uint32Array(12 + 4 * 16);
-    u.set([this.sweepCount, ranges.length, L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase], 0);
-    ranges.forEach(([start, count], c) => u.set([start, count], 12 + 2 * c));
-    this.device.queue.writeBuffer(this.sweeps, 0, u);
-    this.sweepsWritten = this.sweepCount;
+  /**
+   * Every pass of one substep's block descent, in order. Per colour: its elements over many workgroups, then its vertices;
+   * per sweep, the rigid-translation correction. WebGPU orders dispatches that share a buffer, so each colour sees the
+   * one before it.
+   */
+  sweepPasses() {
+    const w = this.sweepParts, colours = this.colours.ranges.length, sweeps = this.sweepCount, list = [];
+    const self = (this.flags & 4) !== 0, coarse = (this.flags & 16) !== 0;
+    if (this.rayleighMem > 0 || this.rayleighBend > 0) list.push(w.damping);
+    if (self || (this.flags & 32)) list.push(w.prepare);
+    let unpublished = -1;
+    for (let k = 0; k < sweeps; k++) {
+      // For NeDO's polish, alternate around colour zero. This propagates
+      // reactions across folds both ways without repeating the last group
+      // at a sweep boundary. Standalone VBD (bit 8) starts from a different
+      // predictor and has lower peak forces with the original order.
+      const reverse = self && !(this.flags & 8) && (k & 1) === 1;
+      for (let visit = 0; visit < colours; visit++) {
+        const c = reverse && visit > 0 ? colours - visit : visit;
+        list.push(w.elements(c, unpublished), w.colour[c]);
+        // Same-colour contact reactions read the old snapshot, so the
+        // new positions are published only once the colour has finished.
+        unpublished = self ? c : -1;
+      }
+      if (coarse) {
+        list.push(w.blocks, self && k + 1 < sweeps ? w.translateSnapshot : w.translate);
+        unpublished = -1;
+      }
+    }
+    this.sweepsListed = sweeps;
+    return list;
+  }
+
+  /** The block-descent passes, listed again when the sweep count changed. */
+  encodeSweeps(pass) {
+    if (this.sweepCount !== this.sweepsListed) this.passes.vbd = this.sweepPasses();
+    this.encodePasses(pass, this.passes.vbd);
   }
 
   writePhys(gravity) {
@@ -1828,11 +1905,13 @@ export class ClothSim {
     }
     if (this.vbdLayout) {
       const L = this.vbdLayout;
-      const topo = new Uint32Array(L.colourBase + n);
+      const topo = new Uint32Array(L.firstBase + n);
       topo.set(tri, 0);
       if (H > 0) topo.set(model.hinges, L.hingeBase);
       if (nEl > 0) topo.set(model.elastics, L.elBase);
       topo.set(this.colours.order, L.colourBase);
+      topo.set(this.corners.list, L.cornerBase);
+      topo.set(this.corners.first, L.firstBase);
       device.queue.writeBuffer(this.topo, 0, topo);
       const coef = new Float32Array(4 * (L.epBase + nEl));
       coef.set(triG, 0);
@@ -1866,9 +1945,8 @@ export class ClothSim {
     this.encodePasses(pass, this.passes.begin);
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
     if (this.solver === "vbd" || (vbdOnly && this.passes.vbd)) {
-      if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
       this.self?.encodeGrid(pass);
-      this.encodePasses(pass, this.passes.vbd);
+      this.encodeSweeps(pass);
       if (this.self?.truncate) this.self.encodeSolved(pass);
     } else {
       // NeDO as production runs it: guarded neural passes (each gradient pass also gives G, GUARD keeps the best
@@ -1894,8 +1972,7 @@ export class ClothSim {
             pass.dispatchWorkgroupsIndirect(groups, 16 * j);
           }
         }
-        if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
-        this.encodePasses(pass, this.passes.vbd);
+        this.encodeSweeps(pass);
         if (this.self?.truncate) this.self.encodeSolved(pass, true);
       }
       if (this.passes.measure) { this.encodePasses(pass, this.passes.gradient); this.encodePasses(pass, this.passes.measure); }

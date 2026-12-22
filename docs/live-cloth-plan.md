@@ -878,7 +878,8 @@ move. The checkpoint (`2026-12-05.pt`) was trained at `dt = 1/300 s`, `tri_ke = 
    per substep (dt = 1/300 s by default, adaptive count):
      lerp body to substep pose ─▶ contact planes per cloth vertex (closest body point, sign, motion)
      inertial predictor x̃ = x + h·v (+ gravity in the predictor) ─▶ candidate
-     default, vertex block descent (cloth-gpu.mjs VBD): one dispatch, one workgroup, 10 sweeps; per sweep each
+     default, vertex block descent (cloth-gpu.mjs VBD): 12-14 sweeps, two dispatches per colour (its elements, then
+       its vertices) spread over as many workgroups as they fill; per sweep each
        vertex colour in turn: per vertex the 3×3 Newton step on G (inertia, membrane, hinges, elastics, body
        penalty at the vertex and its edge midpoints, lagged friction at both), storage barrier between colours
      or (solver: "nedo") per NeDO iteration (k = 3..10):
@@ -1167,10 +1168,9 @@ certified drape):
   picture.
 - **Chebyshev acceleration was tried and dropped.** With ρ = 0.9 (Wang 2015, as in the VBD paper) it went
   unstable with contact after 0.1 s.
-- **Cost.** The kernel runs every sweep of a substep in one single-workgroup dispatch, with a storage barrier
-  between vertex colours: 9 colours on the bolero. Per sweep it does a few thousand flops per vertex, against the
-  network's 102,500 multiply-adds per vertex per pass. Speed on real GPUs is what `/live/bench/` measures; none is
-  claimed here.
+- **Cost.** Per sweep it does a few thousand flops per vertex, against the network's 102,500 multiply-adds per vertex
+  per pass. Until 2026-12-21 every sweep of a substep ran in one single-workgroup dispatch, which a GPU puts on one
+  core; see "Measured on a real GPU" for the change and the timings.
 
 ### Checked against production (2026-12-08)
 
@@ -1342,3 +1342,36 @@ Checks (SwiftShader, correctness only; probes `energy-fd.mjs`, `hold-probe.mjs`,
   The dolman's 16 % is the test raising its shoulders to 100°, outside anything production baked.
 
 Not measured: any real-GPU cost (`/live/bench/` has the rows).
+
+### Measured on a real GPU (2026-12-21, ftx-fo6l)
+
+`/live/bench/` on a Mac mini Mac16,11 (Apple M4 Pro, 20 GPU cores, macOS 26.2, mains power, Chrome 159.0.8154.113
+headless, WebGPU adapter `apple / metal-3`), three passes each, 30 frames per row after 6 warm-up frames. "Before" is
+the deployed engine, byte-identical to commit 40c56e0a. Milliseconds per displayed frame of 1/60 s, minimum to maximum
+of the three passes:
+
+| Scene (block descent unless named) | Before | After | Cloth speed after |
+|---|---|---|---|
+| bolero, cloth-cloth contact | 20.6-20.8 | 15.3-15.4 | 1.08-1.09x real time |
+| sundress, cloth-cloth contact | 34.8-35.5 | 14.6 | 1.14x |
+| trousers, cloth-cloth contact | 57.2-57.6 | 26.8-27.6 | 0.60-0.62x |
+| bolero, no cloth-cloth contact | 17.5 | 12.8-12.9 | 1.29-1.30x |
+| bolero, NeDO with polish | 25.7-26.1 | 20.4-20.7 | 0.80-0.82x |
+| sheet of 4,096 vertices over a sphere | 23.8 | 6.9-7.0 | 2.38-2.43x |
+
+- **Why it was slow.** One workgroup runs on one GPU core. Spreading each colour over workgroups halved the trousers
+  (57 to 30 ms) but slowed the bolero from 20.7 to 22-24 ms: an empty dependent dispatch costs 1.3 us there, and a
+  colour step cost 14-25 us, set by one vertex working through its twenty or so elements in turn.
+- **The change.** Each colour's elements are evaluated in parallel, one invocation per corner, and then gathered per
+  vertex. The same dispatch publishes the previous colour's positions, and the blocks of the rigid-translation
+  correction are evaluated in parallel before one workgroup adds them up in the old order.
+- **Same cloth.** On that GPU, all sampled positions of the two engines agree bit for bit: four garments with
+  cloth-cloth contact, the bolero without it and the bolero under NeDO, 8 settling frames and then 40 frames of raising
+  and lowering the arms, sampled every tenth.
+- **Checked on that GPU too.** `LIVE_GPU=1` runs the live test suites on the machine's own adapter. The cloth,
+  self-contact, gradient and NeDO suites pass there (21 tests, seconds instead of minutes). Two-second scripted motions
+  with every frame audited on the CPU pass for the bolero in cotton shirting, linen and silk under both solvers and for
+  the sundress: no vertex inside the form, no cloth edge through the cloth.
+- **Not claimed.** These rows time the solver's own steps, not a visitor's frame rate with drawing and dragging. No
+  phone and no other desktop GPU has been measured. The trousers are still below real time: the remaining cost is
+  mostly the dispatches of nine colours, twelve sweeps and five substeps, so fewer colours is the next thing to try.

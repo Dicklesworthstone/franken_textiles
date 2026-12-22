@@ -8,7 +8,7 @@
 // (`ftx-posable-body/1` header with `rig`, and its arrays) and the garment (`ftx-live-garment/1` from
 // WebDrapeSession.live_export, plus display topology).
 
-import { ClothSim } from "./cloth-gpu.mjs?strain=1";
+import { ClothSim } from "./cloth-gpu.mjs?corners=1";
 import { legacyCompression } from "./cloth-mesh.mjs";
 import { BodyCollider } from "./body-gpu.mjs?contact=3"; // in-place swept grid
 import { parseFtxnedo } from "./nedo-weights.mjs";

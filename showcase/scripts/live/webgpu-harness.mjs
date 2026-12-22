@@ -53,8 +53,10 @@ export async function startServer() {
 export async function launchWebGpu() {
   return chromium.launch({
     executablePath: process.env.CHROMIUM_EXECUTABLE || chromium.executablePath(),
-    args: ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
-      "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--disable-vulkan-surface"],
+    // LIVE_GPU=1 runs the same tests on the machine's own GPU (Chrome on macOS or Windows).
+    args: process.env.LIVE_GPU === "1" ? ["--enable-gpu"]
+      : ["--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
+        "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--disable-vulkan-surface"],
   });
 }
 

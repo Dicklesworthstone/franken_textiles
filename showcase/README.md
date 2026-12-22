@@ -2,7 +2,7 @@
 
 A Next.js sewing studio that runs FrankenTextiles on the visitor's device.
 
-- **Drag a live figure on your GPU.** At `/live/`, drag any limb of the child or adult tailor's form and watch the bolero, dolman, sundress, or gathered trousers respond in real time via the WebGPU vertex-block-descent preview engine (`public/live/engine/`), with "Check this pose" handing any pose back to the certified WASM solver and `/live/bench/` measuring real visitor-GPU timings.
+- **Drag a live figure on your GPU.** At `/live/`, drag any limb of the child or adult tailor's form and watch the bolero, dolman, sundress, or gathered trousers respond as you drag, via the WebGPU vertex-block-descent preview engine (`public/live/engine/`), with "Check this pose" handing any pose back to the certified WASM solver and `/live/bench/` measuring real visitor-GPU timings.
 - **Knit and dye yarn.** At `/knitting/`, `/experiments/multiscale-knit/`, and `/experiments/dye-regimes/`, inspect shaped V-bed machine knitting, replay Knitout/KCode instructions, and compare continuous yarn-dyeing regimes.
 - **Change the skirt cut.** At `/studies/skirt/`, compare column and flared skirts graded to the selected adult waist. Inspect the bound edge up close, then compare the body and garment sections on the same horizontal plane. Each published size has its own native trajectory, flat source and full-size A4 pattern.
 - **Change the wearer and raise the arms.** The drape room on the homepage and `/sections/studies/` shows
