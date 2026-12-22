@@ -598,8 +598,8 @@ test("the full-hand bolero links to the matching editable draft and keeps strain
     });
     const sleeve = page.getByRole("row", { name: /Sleeve length over arm length/ });
     const cuff = page.getByRole("row", { name: /Sleeve hem passes the hand/ });
-    assert.equal(await sleeve.locator("td").nth(2).innerText(), "355");
-    assert.equal(await cuff.locator("td").nth(2).innerText(), "201.7");
+    assert.equal(await sleeve.locator('td[data-column="Finished"]').innerText(), "355");
+    assert.equal(await cuff.locator('td[data-column="Finished"]').innerText(), "201.7");
     assert.ok(await page.locator("#draftPdf").isVisible());
     assert.deepEqual(await page.evaluate(() => ["program", "stature", "bodyMode"]
       .map(key => JSON.parse(localStorage.getItem("fab-wb-" + key)))), ["fez", "116", "tape"]);
