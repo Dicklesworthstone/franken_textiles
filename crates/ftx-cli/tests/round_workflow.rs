@@ -1042,6 +1042,73 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     );
 }
 
+/// Synthetic whole-millimetre readings near the 800 mm chart. The drafted sleeve lies against the back
+/// in the armpit, and every repair of the ordinary start leaves the two crossing.
+#[test]
+#[ignore = "needs the converted Anny asset"]
+fn a_bolero_drafted_from_tape_starts_when_its_sleeve_crosses_the_back() {
+    let (dir, _, _) = setup();
+    let mut tape = json!({"schema": "fabric-measurements/1", "records": [], "fused": {},
+        "wearer": {"label": "synthetic", "age_months": 17.0, "stature_mm": 800.0}});
+    for (name, mm, sigma) in [
+        ("stature", 800.0, 10.0),
+        ("chest", 501.0, 5.0),
+        ("waist", 510.0, 5.0),
+        ("hip", 559.0, 5.0),
+        ("back_neck_to_waist", 195.0, 5.0),
+        ("neck_base", 237.0, 5.0),
+        ("across_back", 197.0, 5.0),
+        ("shoulder_length", 74.0, 5.0),
+        ("arm_length", 281.0, 5.0),
+        ("upper_arm", 144.0, 5.0),
+        ("hand_pass", 130.0, 5.0),
+        ("crotch_height", 325.0, 5.0),
+        ("body_rise", 137.0, 5.0),
+        ("total_crotch_length", 327.0, 5.0),
+        ("thigh", 272.0, 5.0),
+        ("calf", 195.0, 5.0),
+        ("foot_pass", 192.0, 5.0),
+        ("outseam", 458.0, 5.0),
+    ] {
+        let record = ftx_measure::make_record(name, mm, sigma, "MEASURED_TAPE", "", None, "");
+        tape["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(record.unwrap());
+    }
+    save(&dir.join("tape.json"), &tape);
+    let draft = ["draft", "zouave_bolero", "--measurements", "tape.json"];
+    run(&dir, &[&draft[..], &["--out", "cut"]].concat(), 0);
+    let drape = [
+        "drape",
+        "cut/pattern.json",
+        "--measurements",
+        "tape.json",
+        "--self-contact-mm",
+        "2",
+        "--sew",
+        "3",
+        "--drape",
+        "3",
+        "--max-settle-steps",
+        "0",
+    ];
+    let out = Command::new(ftx_bin())
+        .current_dir(&dir)
+        .args(drape)
+        .args(["--out", "sim", "--json"])
+        .output()
+        .unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(result["refusal"].is_null(), "{}", result["refusal"]);
+    let report = read(&dir.join("sim/sim_report.json"));
+    assert_eq!(
+        report["start_repulsion_repair"],
+        json!({"basis": "layers_held_apart_during_relaxation", "minimum_separation_mm": 4.0})
+    );
+    assert!(report["numerical"].get("start_self_repulsion").is_none());
+}
+
 #[test]
 #[ignore = "needs the converted Anny asset"]
 fn a_simulated_round_shows_what_the_fitted_body_missed_and_tape_narrows_it() {
@@ -1084,7 +1151,8 @@ fn a_simulated_round_shows_what_the_fitted_body_missed_and_tape_narrows_it() {
             .current_dir(&dir)
             .args(["round", ws, "--pattern", "p.json", "--measurements"])
             .args([measurements, "--as-of", "2026-10-13"])
-            .args(["--sim", "--sew", "2", "--drape", "0"])
+            .args(["--sim", "--sew", "3", "--drape", "3"])
+            .args(["--max-settle-steps", "0"])
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);

@@ -754,6 +754,9 @@ pub struct Scene {
     pub start_layer_separation: Option<(usize, f64)>,
     /// Local fold and display clearance recovery, as welded vertices moved and maximum move (mm).
     pub start_local_repair: Option<(usize, f64)>,
+    /// The separation (m) at which the layers were held through a second relaxation, when the ordinary start
+    /// and its repairs all crossed. Unset when the caller asked for self-repulsion.
+    pub start_repulsion_repair: Option<f64>,
     /// Start repairs that were tried and refused, in words, for the refusal of the start they could not replace.
     pub start_repairs_refused: Vec<String>,
     /// The cloth offset the contact ramps up to (m).
@@ -2871,6 +2874,7 @@ fn build_scene_inner(
         start_lap_separation: None,
         start_layer_separation: None,
         start_local_repair: None,
+        start_repulsion_repair: None,
         start_repairs_refused: Vec::new(),
         target_thickness: contact.thickness,
         solver,
@@ -3605,6 +3609,7 @@ mod grain_tests {
             start_lap_separation: None,
             start_layer_separation: None,
             start_local_repair: None,
+            start_repulsion_repair: None,
             start_repairs_refused: Vec::new(),
             target_thickness: 0.,
             solver,

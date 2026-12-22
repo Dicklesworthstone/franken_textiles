@@ -3244,6 +3244,7 @@ pub(crate) mod tests {
                 start_lap_separation: None,
                 start_layer_separation: None,
                 start_local_repair: None,
+                start_repulsion_repair: None,
                 start_repairs_refused: Vec::new(),
                 target_thickness: material.options.contact.thickness,
                 solver: s,

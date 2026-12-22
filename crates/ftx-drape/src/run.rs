@@ -31,7 +31,7 @@ use crate::scene::{
     Fabric, PartFrames, PhaseAudit, PhaseReport, RefusedSubstep, RejectedEndpoint, Scene,
     SceneBuildOptions, casings_at_cut_length, elastic_casings, run_phase_audited,
 };
-use crate::start::{SelfRepulsionOptions, edge_strain, face_edges};
+use crate::start::{MM, SelfRepulsionOptions, edge_strain, face_edges};
 use crate::stepping::SubdivisionOptions;
 
 /// Standard gravity (m/s²) of the drape phase.
@@ -1299,10 +1299,6 @@ fn start_scene(
         .self_contact
         .map(|_| crate::animation::ReplayContact::new(body.display.0, body.display.1))
         .transpose()?;
-    let scene_options = SceneBuildOptions {
-        construction: opts.construction,
-        start_self_repulsion: opts.start_self_repulsion,
-    };
     let cleared_frames = AnkleClearedFrames::for_mesh(pattern, &mesh, body.frames);
     if cleared_frames.max_lift() > 0.0 {
         progress(&format!(
@@ -1310,20 +1306,64 @@ fn start_scene(
             cleared_frames.max_lift()
         ));
     }
-    let mut scene = crate::scene::build_scene_resolved_with_options(
-        pattern,
-        mesh,
-        &cleared_frames,
-        body.collision,
-        material,
-        elastics,
-        display_contact.as_mut(),
-        scene_options,
-        start,
-    )?;
+    let recorded = start.is_some();
+    let mut build = |mesh, start, start_self_repulsion| {
+        crate::scene::build_scene_resolved_with_options(
+            pattern,
+            mesh,
+            &cleared_frames,
+            body.collision,
+            material,
+            elastics,
+            display_contact.as_mut(),
+            SceneBuildOptions {
+                construction: opts.construction,
+                start_self_repulsion,
+            },
+            start,
+        )
+    };
+    let mut scene = build(mesh, start, opts.start_self_repulsion)?;
     if let Some(p) = opts.self_contact {
         let mut crossing = None;
-        if let Err(mut refusal) = scene.solver.enable_self_contact_observed(p, &mut crossing) {
+        let mut enabled = scene.solver.enable_self_contact_observed(p, &mut crossing);
+        // Every repair of the ordinary start failed. Relax once more with the layers held apart, as
+        // `start_self_repulsion` does on request. Two garments, or a declared layer or lap that was
+        // refused, stay refused: a start without crossings could have that cloth on the wrong side.
+        let one_garment = {
+            let garment = |id: &String| id.split_once("::").map(|(garment, _)| garment.to_owned());
+            let first = scene.mesh.instances.first().and_then(garment);
+            scene.mesh.instances.iter().all(|id| garment(id) == first)
+        };
+        if matches!(&enabled, Err(e) if e.code == RefusalCode::IntersectingStart)
+            && one_garment
+            && !recorded
+            && opts.start_self_repulsion.is_none()
+            && scene.start_repairs_refused.is_empty()
+        {
+            let mut repulsion = SelfRepulsionOptions::default();
+            repulsion.min_separation_m = repulsion.min_separation_m.max(p.thickness + p.dhat);
+            let apart_mm = repulsion.min_separation_m / MM;
+            progress(&format!(
+                "start: cloth layers cross; relaxing again with layers held {apart_mm:.1} mm apart"
+            ));
+            let again = build(scene.mesh.clone(), None, Some(repulsion)).and_then(|mut apart| {
+                apart.solver.enable_self_contact_observed(p, &mut None)?;
+                Ok(apart)
+            });
+            match again {
+                Ok(mut apart) => {
+                    apart.start_repulsion_repair = Some(repulsion.min_separation_m);
+                    scene = apart;
+                    enabled = Ok(());
+                }
+                Err(e) => scene.start_repairs_refused.push(format!(
+                    "The start relaxed with its layers held {apart_mm:.1} mm apart was refused too: {}",
+                    e.message
+                )),
+            }
+        }
+        if let Err(mut refusal) = enabled {
             if refusal.code == RefusalCode::IntersectingStart {
                 let crossing_faces = crossing.and_then(|[a, b]| {
                     // The solver retains the source face order after removing collapsed welds.
@@ -2609,6 +2649,21 @@ fn add_run_fields(
             .expect("metrics flags exist")
             .push(json!(
                 "local folds or display clearance required a repaired starting placement"
+            ));
+    }
+    if let Some(separation_m) = scene.start_repulsion_repair {
+        o.insert(
+            "start_repulsion_repair".into(),
+            json!({
+                "basis": "layers_held_apart_during_relaxation",
+                "minimum_separation_mm": separation_m / MM,
+            }),
+        );
+        o.get_mut("flags")
+            .and_then(Value::as_array_mut)
+            .expect("metrics flags exist")
+            .push(json!(
+                "crossing layers required a starting placement relaxed with the layers held apart"
             ));
     }
     if let Some((moves, max_mm)) = scene.start_layer_separation {

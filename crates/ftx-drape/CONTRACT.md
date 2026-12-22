@@ -360,6 +360,13 @@ the actual start strain and `start_local_repair` gives the number of welded vert
 and largest move in mm. This changes initial placement only. Sewing, trajectory admission
 and numerical settling can still fail.
 
+**A start relaxed with its layers held apart.** When the start still crosses itself after every repair
+above, `start_scene` relaxes it once more with `start_self_repulsion` at its defaults, or at the
+contact thickness plus `dhat` when that is larger. A start that was admitted before is untouched, bit
+for bit. The replacement passes the same admission, and the report gives `start_repulsion_repair`. It
+is not tried on a recorded start, on an outfit of two or more garments, or after a lapped front was
+refused: such a start could be free of crossings with that cloth on the wrong side.
+
 **Optional convergence-driven subdivision.** `DrapeOptions.time_subdivision` connects the existing
 transactional `Solver::step_subdivided` to ordinary sewing, gravity and settling. Explicit
 `max_halvings` and `max_trials` bound the whole run; every requested base interval needs at least
