@@ -235,7 +235,17 @@ eliminating the displayed-foot blind spot for ankle-level trousers without toe-w
 the exact displayed foot or hand crossed by a replay-contact triangle index. The pinned detailed face has
 intersections even with correct upstream coordinates. This
 clothing proxy preserves retained source vertices exactly and identifies synthetic cap centres;
-consumers still require the strict full-surface intersection audit. `SkinMesh::audit_self_intersections`
+consumers still require the strict full-surface intersection audit.
+`clothing_collider` (`skin_folds.rs`) is what every drape, placement, knit drape, browser fold and fitted
+study collides with: the `clothing_skin_with_limbs` surface, and where that posed surface crosses itself
+(a baby's lips, an arm pressed into the chest) both sides retreat along their own inward normals until
+nothing crosses, neighbours following smoothly. No vertex moves more than `MAX_FOLD_MOVE_M` (5 mm); a
+deeper overlap is returned unmoved for the audit to refuse. A surface that does not cross itself is
+returned bit for bit. `SkinMesh::folds` and `body_contact_proxy.skin_folds` record the crossing pairs, the
+vertices moved, the largest move and the bones; `source_vertices_moved` is then true. Displayed and
+measured skin never move, and nothing here models flesh, pressure or comfort. Tests: `skin_folds::tests`
+and `tests/drape_poses.rs::the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult`.
+`SkinMesh::audit_self_intersections`
 evaluates exact `ftx_core::intersection::indexed_triangle_pair` crossings/contacts over a deterministic
 median-split AABB BVH in lexicographic `(a, b)` face order within an explicit candidate-pair budget.
 `SkinMesh::pose_geometry_against_rest` and `body_pose_geometry_json` report `rest_volume_m3`,

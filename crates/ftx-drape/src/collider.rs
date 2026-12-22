@@ -101,7 +101,9 @@ pub fn audit_surface(
                     ),
                 )
                 .repair(
-                    "use a nonintersecting body pose or repair the source collider; no vertices were moved",
+                    "use a nonintersecting body pose or repair the source collider; no vertices were moved. \
+                     Skin folds up to a few millimetres deep are already pressed apart; for a deeper armpit \
+                     fold hold the arms wider (--arm-deg 45 or 55)",
                 ));
             }
         }

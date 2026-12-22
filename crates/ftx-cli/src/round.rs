@@ -1137,7 +1137,7 @@ fn publish_ws_qualification(ws: &Path, staged: &Path, current: &Path) -> Result<
 /// `ftx qualify`: run the three known-answer chest bands (`-20`, `0`, `+20` mm ease) at zero
 /// gravity (`--sew 70 --drape 0`) and write `qualify.json` (`fabric-qualify/1`, spec 04 §7.1).
 pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> {
-    use ftx_body::{BodyFrames, Pose, clothing_skin_with_limbs, skin_mesh};
+    use ftx_body::{BodyFrames, Pose, clothing_collider, clothing_skin_with_limbs, skin_mesh};
     use ftx_drape::animation::{mesh_map, pc2, seam_colours, strain_colours};
     use ftx_drape::qualify::{
         DEFAULT_BAND_HEIGHT_MM, QUALIFY_DRAPE_STEPS, QUALIFY_EASES, QUALIFY_SEW_STEPS,
@@ -1278,7 +1278,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     let rest = model.rest(&params)?;
     let rest_skin = clothing_skin_with_limbs(&model, &rest.vertices, hands, feet)?;
     let posed = super::pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
+    let skin = clothing_collider(&model, &posed.vertices, hands, feet)?;
     let authored_hand_surface =
         super::audit_authored_hands(&model, &posed, &skin, hands, thumbs).transpose()?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;

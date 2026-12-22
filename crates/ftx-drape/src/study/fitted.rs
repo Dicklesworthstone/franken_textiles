@@ -5,9 +5,10 @@ use ftx_body::drape::ArmPose;
 use ftx_body::{
     Affine, AnnyModel, BodyFrames, BodyParams, DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider,
     HandCollider, HandPose, Legs, NappyOccupancy, Pose, RestBody, SkinMesh, SkinningMode,
-    TAPE_FIELDS, ThumbPose, Wearer, accepted_shape::AcceptedShape, clothing_skin_with_hands,
-    clothing_skin_with_limbs, fit_tape, joint_rotations, partial_tape_readings, pose_deltas,
-    pose_deltas_with_thumbs, pose_rotation_vectors_with_thumbs, skin_mesh, tape_targets,
+    TAPE_FIELDS, ThumbPose, Wearer, accepted_shape::AcceptedShape, clothing_collider,
+    clothing_skin_with_hands, clothing_skin_with_limbs, fit_tape, joint_rotations,
+    partial_tape_readings, pose_deltas, pose_deltas_with_thumbs, pose_rotation_vectors_with_thumbs,
+    skin_mesh, tape_targets,
 };
 use ftx_core::{Mat3, Refusal, Vec3, det};
 use ftx_pattern::{instance::PyError, validate::BodyMeasure};
@@ -458,7 +459,7 @@ impl FittedBody {
             None => pose_deltas(model, &rest, &pose, 1.0)?,
         };
         let posed = model.pose_with_skinning(&rest, &deltas, request.skinning)?;
-        let collision = clothing_skin_with_limbs(
+        let collision = clothing_collider(
             model,
             &posed.vertices,
             request.hand_collider,
@@ -737,7 +738,7 @@ impl FittedBody {
                         *vertex += displacement;
                     }
                 }
-                let skin = clothing_skin_with_limbs(
+                let skin = clothing_collider(
                     model,
                     &posed.vertices,
                     self.hand_collider,

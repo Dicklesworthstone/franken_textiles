@@ -16,8 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftx_body::{
-    BodyFrames, FootCollider, HandCollider, SkinningMode, ThumbPose, clothing_skin_with_limbs,
-    skin_mesh,
+    BodyFrames, FootCollider, HandCollider, SkinningMode, ThumbPose, clothing_collider, skin_mesh,
 };
 use ftx_core::intersection::{indexed_triangle_pair, validate_mesh};
 use ftx_core::{Refusal, RefusalCode, Vec3};
@@ -1354,7 +1353,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         body_source::prepare_bound(args, Some(&meas), None)?;
     let rest = model.rest(&params)?;
     let posed = super::pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
+    let skin = clothing_collider(&model, &posed.vertices, hands, feet)?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;
     let thumb_audit = super::audit_authored_hands(&model, &posed, &skin, hands, thumbs);
     let frames = BodyFrames::new(&model, &posed)?;

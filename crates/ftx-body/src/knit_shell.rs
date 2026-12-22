@@ -717,6 +717,7 @@ fn audit_open_shell(vertices: &[Vec3], triangles: &[[u32; 3]]) -> Result<(), Ref
         triangles: triangles.iter().map(|t| t.map(|v| v as usize)).collect(),
         source_vertex: Vec::new(),
         trim_roots: Vec::new(),
+        folds: None,
         report: SkinReport {
             shells_dropped: 0,
             triangles_dropped: 0,

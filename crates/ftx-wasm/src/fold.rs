@@ -5,7 +5,7 @@
 use ftx_body::drape::ArmPose;
 use ftx_body::{
     AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider, HandCollider,
-    HandPose, Legs, Pose, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer,
+    HandPose, Legs, Pose, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_collider,
     clothing_skin_with_hands, clothing_skin_with_limbs, fit_tape, hand_section_diagnostics,
     pose_deltas, pose_deltas_with_thumbs, skin_mesh, tape_targets,
 };
@@ -730,8 +730,8 @@ fn fold_on_source(
     let posed = model
         .pose_with_skinning(&rest, &deltas, skinning)
         .map_err(m)?;
-    let skin = clothing_skin_with_limbs(model, &posed.vertices, hand_collider, foot_collider)
-        .map_err(m)?;
+    let skin =
+        clothing_collider(model, &posed.vertices, hand_collider, foot_collider).map_err(m)?;
     let authored_hand_surface = thumb_pose
         .filter(|thumbs| *thumbs != ThumbPose::default())
         .map(|_| {

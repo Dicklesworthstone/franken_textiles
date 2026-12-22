@@ -25,6 +25,7 @@ pub mod knit_shell;
 pub mod landmarks;
 pub mod model;
 mod selected;
+pub mod skin_folds;
 pub mod tape;
 
 pub use data::{AnnyData, default_model_path};
@@ -51,3 +52,4 @@ pub use model::{
     anchor_weights,
 };
 pub use selected::SelectedPose;
+pub use skin_folds::{FoldRepair, MAX_FOLD_MOVE_M, clothing_collider};

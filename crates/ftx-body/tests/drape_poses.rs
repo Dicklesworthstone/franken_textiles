@@ -51,6 +51,95 @@ fn point(what: &str, got: Vec3, want: Vec3, fails: &mut Vec<String>) -> f64 {
     d
 }
 
+/// Babies' lips and armpits and a full bust press into the skin beside them at the drape pose. The collider
+/// clears those folds within its bound; a body that does not cross itself keeps the same collider.
+#[test]
+#[ignore = "needs the converted Anny model (tools/body-model/convert_anny.py)"]
+fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
+    use ftx_body::{
+        FootCollider, HandCollider, MAX_FOLD_MOVE_M, TapeTarget, Wearer, clothing_collider,
+        clothing_skin_with_limbs, fit_tape,
+    };
+    const NAMES: [&str; 6] = [
+        "stature",
+        "chest",
+        "waist",
+        "hip",
+        "upper_arm",
+        "crotch_height",
+    ];
+    let path = default_model_path().expect("no model path (set FTX_ANNY_MODEL or HOME)");
+    let m = AnnyModel::load(&path, false).unwrap_or_else(|r| panic!("{r}"));
+    // Invented round numbers, nobody's measurements.
+    for (years, gender, values, crosses) in [
+        (
+            4.0 / 12.0,
+            0.5,
+            [620.0, 415.0, 410.0, 425.0, 140.0, 220.0],
+            true,
+        ),
+        (1.0, 0.5, [740.0, 465.0, 460.0, 480.0, 155.0, 280.0], true),
+        (2.5, 0.5, [920.0, 540.0, 530.0, 580.0, 157.0, 372.0], false),
+        (
+            40.0,
+            1.0,
+            [1620.0, 1120.0, 980.0, 1160.0, 350.0, 735.0],
+            true,
+        ),
+    ] {
+        let wearer = Wearer {
+            years,
+            gender,
+            stature_mm: values[0],
+            weight_kg: None,
+        };
+        let targets: Vec<TapeTarget> = NAMES
+            .iter()
+            .zip(values)
+            .map(|(name, value_mm)| TapeTarget {
+                name: (*name).to_string(),
+                value_mm,
+                sigma_mm: Some(5.0),
+            })
+            .collect();
+        let pose = Pose::drape();
+        let fit = fit_tape(&m, &wearer, &targets, &pose).unwrap_or_else(|r| panic!("{r}"));
+        let rest = m.rest(&fit.params).unwrap();
+        let posed = m
+            .pose(&rest, &pose_deltas(&m, &rest, &pose, 1.0).unwrap())
+            .unwrap();
+        let (hands, feet) = (HandCollider::Convex, FootCollider::Convex);
+        let raw = clothing_skin_with_limbs(&m, &posed.vertices, hands, feet).unwrap();
+        let collider = clothing_collider(&m, &posed.vertices, hands, feet).unwrap();
+        let count = |skin: &ftx_body::SkinMesh| {
+            skin.audit_self_intersections(1_000_000)
+                .unwrap()
+                .intersecting_pairs
+        };
+        println!(
+            "{years:.2} y: {} crossing pairs, {:?}",
+            count(&raw),
+            collider.folds
+        );
+        assert_eq!(count(&raw) > 0, crosses, "{years} y");
+        assert_eq!(count(&collider), 0, "{years} y");
+        assert_eq!(collider.triangles, raw.triangles);
+        assert_eq!(collider.source_vertex, raw.source_vertex);
+        assert_eq!(collider.folds.is_some(), crosses);
+        if crosses {
+            let worst = raw
+                .vertices
+                .iter()
+                .zip(&collider.vertices)
+                .map(|(a, b)| (*a - *b).norm())
+                .fold(0.0, f64::max);
+            assert!(worst > 0.0 && worst <= MAX_FOLD_MOVE_M + 1e-9, "{worst}");
+        } else {
+            assert_eq!(collider.vertices, raw.vertices);
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs the converted Anny model (tools/body-model/convert_anny.py)"]
 fn drape_poses_match_the_package() {

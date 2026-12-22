@@ -873,6 +873,17 @@ anatomical, facial-contact or empirical fit claim. The original elastic ladder, 
 wedge, two-start and fitted digest assertions pass unchanged with this proxy. Reports retain the
 selected roots and synthetic cap count; a failed cap remains a refusal.
 
+**Skin folds (native, `clothing_collider`).** Linear blend skinning has no flesh contact, so away from the
+2.5-year-old the retained skin can still cross itself in the 35° drape pose. Measured on 2026-12-22 on
+synthetic bodies: the lips of a 62 cm and a 74 cm baby (at most 0.5 mm deep, at every arm angle), and the
+front armpit of a baby and of a fuller 162 cm adult, where the arm presses into the chest (1–2 mm typical,
+8 mm the most measured). The drape collider is this section's surface with such folds pressed apart: every
+vertex of a crossing triangle retreats along its inward normal in 0.25 mm steps, its neighbours following
+by at least the retreat less half their distance, until the surface no longer crosses itself. The bound is 5 mm
+per vertex; past it the surface is returned unmoved and the ordinary strict audit refuses it. A surface
+with no crossing is returned unchanged, bit for bit, so the results above are unaffected. The move is
+reported, not a claim about how flesh deforms.
+
 **Hand colliders (native, opt-in).** The default collider is capped at `wrist.R/L`, so no hand takes
 part in contact, while the full-body trajectory check (04 §9.1) tests cloth against the complete display
 skin. A sleeve cuff that reaches the hand therefore passes through it and is refused. Three opt-in

@@ -1319,6 +1319,8 @@ pub struct SkinMesh {
     pub source_vertex: Vec<usize>,
     /// Bone roots selected for removal and centroid capping, in policy order.
     pub trim_roots: Vec<String>,
+    /// How [`crate::clothing_collider`] pressed shallow skin folds apart, when the posed skin crossed itself.
+    pub folds: Option<crate::skin_folds::FoldRepair>,
     /// Checks.
     pub report: SkinReport,
 }
@@ -1455,18 +1457,116 @@ fn build_bvh(
     idx
 }
 
+/// Candidate pairs tested and every triangle pair `[a, b]` (`a < b`, lexicographic) that meets beyond a
+/// shared indexed vertex or edge.
+pub(crate) fn self_crossings(
+    vertices: &[Vec3],
+    triangles: &[[usize; 3]],
+    max_pairs: usize,
+) -> Result<(usize, Vec<[usize; 2]>), Refusal> {
+    validate_mesh(vertices, triangles)?;
+    let mut crossings = Vec::new();
+    if triangles.len() < 2 {
+        return Ok((0, crossings));
+    }
+    let mut boxes = Vec::with_capacity(triangles.len());
+    let mut mids = Vec::with_capacity(triangles.len());
+    for t in triangles {
+        let [a, b, c] = t.map(|i| vertices[i]);
+        let lo = Vec3::new(
+            a.x.min(b.x).min(c.x),
+            a.y.min(b.y).min(c.y),
+            a.z.min(b.z).min(c.z),
+        );
+        let hi = Vec3::new(
+            a.x.max(b.x).max(c.x),
+            a.y.max(b.y).max(c.y),
+            a.z.max(b.z).max(c.z),
+        );
+        boxes.push((lo, hi));
+        mids.push((lo + hi) * 0.5);
+    }
+    let mut order: Vec<usize> = (0..triangles.len()).collect();
+    let mut nodes = Vec::with_capacity(triangles.len() / 2 + 2);
+    let root = build_bvh(&mut order, 0, &boxes, &mids, &mut nodes);
+    let mut stack = Vec::with_capacity(64);
+    let mut candidates = Vec::new();
+    let mut pairs_tested = 0usize;
+    for (a, &bounds) in boxes.iter().enumerate() {
+        candidates.clear();
+        stack.clear();
+        stack.push(root);
+        while let Some(node_idx) = stack.pop() {
+            let node = nodes[node_idx];
+            if !box_overlaps(bounds, (node.lo, node.hi)) {
+                continue;
+            }
+            match node.kind {
+                BvhKind::Leaf { start, end } => {
+                    for &b in &order[start..end] {
+                        if b > a && box_overlaps(bounds, boxes[b]) {
+                            candidates.push(b);
+                        }
+                    }
+                }
+                BvhKind::Branch { left, right } => {
+                    stack.push(right);
+                    stack.push(left);
+                }
+            }
+        }
+        candidates.sort_unstable();
+        for &b in &candidates {
+            if pairs_tested == max_pairs {
+                return Err(Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    format!(
+                        "skin self-intersection audit exceeds its {max_pairs} candidate-pair budget"
+                    ),
+                )
+                .repair("increase the explicit audit budget or inspect a smaller surface"));
+            }
+            pairs_tested += 1;
+            if indexed_triangle_pair(vertices, triangles[a], triangles[b]).is_some() {
+                crossings.push([a, b]);
+            }
+        }
+    }
+    Ok((pairs_tested, crossings))
+}
+
 impl SkinMesh {
     /// Explicit scope of the collision approximation; this does not qualify physical contact.
     #[must_use]
     pub fn contact_proxy_basis(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut basis = serde_json::json!({
             "policy": "dominant_bone_region_caps/1",
             "selected_trim_roots": self.trim_roots,
             "generated_cap_vertices": self.source_vertex.iter().filter(|&&i| i == usize::MAX).count(),
-            "source_vertices_moved": false,
+            "source_vertices_moved": self.folds.is_some(),
             "physical_qualification": false,
             "scope": "clothing collision only; full measurement and display skin retained; no hand, foot or facial-contact qualification"
-        })
+        });
+        if let Some(folds) = &self.folds {
+            basis["skin_folds"] = serde_json::json!(folds);
+        }
+        basis
+    }
+
+    /// Area, volume and smallest triangle again, after vertices moved. The topology is unchanged.
+    pub(crate) fn remeasure(&mut self) {
+        let origin = self.vertices[self.triangles[0][0]];
+        let (mut volume, mut area, mut min_area) = (0.0, 0.0, f64::INFINITY);
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| self.vertices[i] - origin);
+            volume += a.cross(b).dot(c) / 6.0;
+            let ar = 0.5 * (b - a).cross(c - a).norm();
+            area += ar;
+            min_area = min_area.min(ar);
+        }
+        self.report.volume = volume;
+        self.report.area = area;
+        self.report.min_triangle_area = min_area;
     }
 
     /// [`Self::contact_proxy_basis`] augmented with rest-vs-posed enclosed-volume change diagnostics
@@ -1525,88 +1625,11 @@ impl SkinMesh {
                 "skin self-intersection audit requires a positive candidate-pair budget",
             ));
         }
-        validate_mesh(&self.vertices, &self.triangles)?;
-        if self.triangles.len() < 2 {
-            return Ok(SkinIntersectionAudit {
-                pairs_tested: 0,
-                intersecting_pairs: 0,
-                first_intersecting_pair: None,
-            });
-        }
-        let mut boxes = Vec::with_capacity(self.triangles.len());
-        let mut mids = Vec::with_capacity(self.triangles.len());
-        for t in &self.triangles {
-            let [a, b, c] = t.map(|i| self.vertices[i]);
-            let lo = Vec3::new(
-                a.x.min(b.x).min(c.x),
-                a.y.min(b.y).min(c.y),
-                a.z.min(b.z).min(c.z),
-            );
-            let hi = Vec3::new(
-                a.x.max(b.x).max(c.x),
-                a.y.max(b.y).max(c.y),
-                a.z.max(b.z).max(c.z),
-            );
-            boxes.push((lo, hi));
-            mids.push((lo + hi) * 0.5);
-        }
-        let mut order: Vec<usize> = (0..self.triangles.len()).collect();
-        let mut nodes = Vec::with_capacity(self.triangles.len() / 2 + 2);
-        let root = build_bvh(&mut order, 0, &boxes, &mids, &mut nodes);
-        let mut stack = Vec::with_capacity(64);
-        let mut candidates = Vec::new();
-        let mut pairs_tested = 0usize;
-        let mut intersecting_pairs = 0usize;
-        let mut first_intersecting_pair = None;
-        for (a, &bounds) in boxes.iter().enumerate() {
-            candidates.clear();
-            stack.clear();
-            stack.push(root);
-            while let Some(node_idx) = stack.pop() {
-                let node = nodes[node_idx];
-                if !box_overlaps(bounds, (node.lo, node.hi)) {
-                    continue;
-                }
-                match node.kind {
-                    BvhKind::Leaf { start, end } => {
-                        for &b in &order[start..end] {
-                            if b > a && box_overlaps(bounds, boxes[b]) {
-                                candidates.push(b);
-                            }
-                        }
-                    }
-                    BvhKind::Branch { left, right } => {
-                        stack.push(right);
-                        stack.push(left);
-                    }
-                }
-            }
-            candidates.sort_unstable();
-            for &b in &candidates {
-                if pairs_tested == max_pairs {
-                    return Err(Refusal::new(
-                        RefusalCode::BudgetExceeded,
-                        format!(
-                            "skin self-intersection audit exceeds its {max_pairs} candidate-pair budget"
-                        ),
-                    )
-                    .repair("increase the explicit audit budget or inspect a smaller surface"));
-                }
-                pairs_tested += 1;
-                if indexed_triangle_pair(&self.vertices, self.triangles[a], self.triangles[b])
-                    .is_some()
-                {
-                    intersecting_pairs += 1;
-                    if first_intersecting_pair.is_none() {
-                        first_intersecting_pair = Some([a, b]);
-                    }
-                }
-            }
-        }
+        let (pairs_tested, crossings) = self_crossings(&self.vertices, &self.triangles, max_pairs)?;
         Ok(SkinIntersectionAudit {
             pairs_tested,
-            intersecting_pairs,
-            first_intersecting_pair,
+            intersecting_pairs: crossings.len(),
+            first_intersecting_pair: crossings.first().copied(),
         })
     }
 
@@ -1786,6 +1809,7 @@ pub fn skin_mesh(vertices: &[Vec3], faces: &[[u32; 3]]) -> Result<SkinMesh, Refu
         triangles: tris,
         source_vertex: source,
         trim_roots: Vec::new(),
+        folds: None,
         report: SkinReport {
             shells_dropped,
             triangles_dropped,
