@@ -210,6 +210,78 @@ fn imported_body(out: &mut String, body: &Value) {
     }
 }
 
+/// `body.fit.tape` of a tape- or chart-fitted body, largest miss first. A target whose reading or
+/// residual is missing sorts ahead of every known miss: it is unknown, not zero.
+pub(super) fn tape_misses(body: &Value) -> Vec<(&str, &Value)> {
+    let size = |row: &Value| {
+        row["residual_mm"]
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .map_or(f64::INFINITY, f64::abs)
+    };
+    let mut rows: Vec<_> = body["fit"]["tape"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, row)| (name.as_str(), row))
+        .collect();
+    rows.sort_by(|a, b| size(b.1).total_cmp(&size(a.1)).then(a.0.cmp(b.0)));
+    rows
+}
+
+/// The table a body fitted to a tape or a chart owes its reader. Informational: it gates nothing.
+fn tape_body(out: &mut String, body: &Value) {
+    if body["shape_source"]["kind"] == "accepted_multi_frame_fit" {
+        return; // `imported_body` compares that shape with the current targets.
+    }
+    let rows: Vec<Value> = tape_misses(body)
+        .into_iter()
+        .map(|(name, row)| {
+            serde_json::json!({
+                "name": name.replace('_', " "),
+                "target_mm": row["target_mm"],
+                "body_mm": row["body_mm"],
+                "residual_mm": row["residual_mm"].as_f64().map(|v| format!("{v:+.1}")),
+                "sigma_mm": row["sigma_mm"],
+                "evidence": row["target_provenance"],
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    out.push_str("<h3>Body used for draping — MODEL_FIT</h3>\
+        <p>The garment was draped on a body fitted to your measurements, not on the measurements \
+        themselves. Where that body is smaller than its target the garment looks looser than it was cut, \
+        and where it is larger, tighter. A size-chart value (CHART_PRIOR) allows a wide miss; a tape \
+        reading of the same place narrows it. This table does not change measurement readiness or \
+        certify garment fit.</p>");
+    table(
+        out,
+        "Body-fitting residuals, largest first — millimetres",
+        &Value::Array(rows),
+        &[
+            ("name", "Measurement"),
+            ("target_mm", "Target"),
+            ("body_mm", "MODEL_FIT body"),
+            ("residual_mm", "Body − target"),
+            ("sigma_mm", "Supplied σ"),
+            ("evidence", "Target from"),
+        ],
+    );
+    if let Some(missing) = body["tape_evaluation"]["unavailable_fields"]
+        .as_array()
+        .filter(|fields| !fields.is_empty())
+    {
+        let names: Vec<String> = missing.iter().map(cell).collect();
+        let _ = write!(
+            out,
+            "<p>The model could not be measured at: {}. Missing predictions are not zero.</p>",
+            names.join(", ")
+        );
+    }
+}
+
 fn validation_body(out: &mut String, body: &Value) {
     if !body.is_object() {
         return;
@@ -588,6 +660,7 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
         let sim = &entry["sim"];
         if sim.is_object() {
             imported_body(&mut out, &sim["body"]);
+            tape_body(&mut out, &sim["body"]);
             out.push_str(&crate::two_start::review_html(sim));
             let _ = write!(
                 out,
@@ -1234,6 +1307,46 @@ mod tests {
             text.is_empty(),
             "ordinary tape body gained an image-fit basis"
         );
+    }
+
+    #[test]
+    fn a_tape_fitted_body_lists_every_miss_largest_first_with_its_evidence() {
+        let body = json!({"fit":{"tape":{
+            "across_back":{"target_mm":225.7,"body_mm":231.1,"residual_mm":5.4,"sigma_mm":15.9,
+                "target_provenance":"MEASURED_TAPE"},
+            "chest":{"target_mm":540.0,"body_mm":517.3,"residual_mm":-22.728,"sigma_mm":30.0,
+                "target_provenance":"CHART_PRIOR"},
+            "waist":{"target_mm":530.0,"body_mm":null,"residual_mm":null,"sigma_mm":null}}},
+            "tape_evaluation":{"status":"PARTIAL","unavailable_fields":["head"]}});
+        let html = render(
+            Path::new("."),
+            &[
+                json!({"round":0,"basis":{"measurements":"READY_REFERENCE"},"sim":{"settled":true,
+                "gating":[],"advisory":[],"body":body}}),
+            ],
+        )
+        .unwrap();
+        let rows = [
+            "<td>waist</td><td>530</td><td>—</td><td>—</td><td>—</td><td>—</td>",
+            "<td>chest</td><td>540</td><td>517.3</td><td>-22.7</td><td>30</td><td>CHART_PRIOR</td>",
+            "<td>across back</td><td>225.7</td><td>231.1</td><td>+5.4</td><td>15.9</td><td>MEASURED_TAPE</td>",
+        ];
+        let at: Vec<usize> = rows
+            .iter()
+            .map(|row| {
+                html.find(row)
+                    .unwrap_or_else(|| panic!("missing {row}\n{html}"))
+            })
+            .collect();
+        assert!(at.is_sorted(), "largest miss first: {at:?}");
+        assert!(html.contains("could not be measured at: head"));
+        // An imported shape keeps its own table and gains no second one.
+        let mut imported = body.clone();
+        imported["shape_source"] = json!({"kind":"accepted_multi_frame_fit"});
+        let mut out = String::new();
+        tape_body(&mut out, &imported);
+        tape_body(&mut out, &json!({"readings_mm":{"stature":920}}));
+        assert!(out.is_empty(), "{out}");
     }
 
     #[test]

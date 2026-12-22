@@ -1041,3 +1041,76 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
         aq["rows"],
     );
 }
+
+#[test]
+#[ignore = "needs the converted Anny asset"]
+fn a_simulated_round_shows_what_the_fitted_body_missed_and_tape_narrows_it() {
+    let (dir, chart, _) = setup_program("zouave_bolero-920");
+    // The same values as tape readings of the synthetic wearer; no private data.
+    let mut taped = chart.clone();
+    taped["wearer"]["reference"] = json!(false);
+    taped["wearer"]["label"] = json!("synthetic tape-measured test wearer");
+    taped["taken_on"] = json!("2026-10-13");
+    for record in taped["records"].as_array_mut().unwrap() {
+        let name = record["name"].as_str().unwrap().to_string();
+        let sigma = match name.as_str() {
+            "stature" => 10.0,
+            "chest" | "waist" | "hip" | "shoulder_length" | "crotch_height"
+            | "back_neck_to_waist" => 5.0,
+            _ => continue,
+        };
+        let value = record["value_mm"].as_f64().unwrap();
+        *record = ftx_measure::make_record(
+            &name,
+            value,
+            sigma,
+            "MEASURED_TAPE",
+            "synthetic tape check",
+            None,
+            "",
+        )
+        .unwrap();
+    }
+    save(
+        &dir.join("taped.json"),
+        &ftx_measure::fuse(&taped, true).unwrap(),
+    );
+    let mut misses = Vec::new();
+    for (ws, measurements, evidence) in [
+        ("chart", "m.json", "CHART_PRIOR"),
+        ("tape", "taped.json", "MEASURED_TAPE"),
+    ] {
+        let out = Command::new(ftx_bin())
+            .current_dir(&dir)
+            .args(["round", ws, "--pattern", "p.json", "--measurements"])
+            .args([measurements, "--as-of", "2026-10-13"])
+            .args(["--sim", "--sew", "2", "--drape", "0"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            matches!(out.status.code(), Some(0 | 2)),
+            "{text}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let tape =
+            read(&dir.join(ws).join("rounds/000/sim/sim_report.json"))["body"]["fit"]["tape"]
+                .clone();
+        eprintln!("{ws}: {tape}");
+        let chest = &tape["chest"];
+        assert_eq!(chest["target_provenance"], evidence);
+        let html = std::fs::read_to_string(dir.join(ws).join("report.html")).unwrap();
+        for (name, row) in tape.as_object().unwrap() {
+            let shown = format!("<td>{:+.1}</td>", row["residual_mm"].as_f64().unwrap());
+            let start = html
+                .find(&format!("<td>{}</td>", name.replace('_', " ")))
+                .unwrap_or_else(|| panic!("{ws}: {name} is not in report.html"));
+            let line = &html[start..start + html[start..].find("</tr>").unwrap()];
+            assert!(line.contains(&shown), "{ws}: {name} {shown} not in {line}");
+        }
+        assert!(text.contains("\nSIM body: "), "{text}");
+        misses.push(chest["residual_mm"].as_f64().unwrap());
+    }
+    assert!((misses[0] + 22.7).abs() < 1.0, "chart chest {misses:?}");
+    assert!(misses[1].abs() < 5.0, "taped chest {misses:?}");
+}

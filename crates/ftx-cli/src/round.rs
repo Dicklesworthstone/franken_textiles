@@ -803,6 +803,9 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
     }
     if let Some(sim) = &sim {
         append_round_sim_text(&mut text, sim);
+        if let Some(line) = body_miss_line(&sim["body"], &spec) {
+            text.push_str(&line);
+        }
     }
     text.push_str(&format!("\nROUND STATUS: {state} (flat: {}; sim: {sim_basis}; exports: {export_basis}; measurements: {})\nround dir: {}",
         validation.status(), ready["status"].as_str().unwrap_or("NOT_CHECKED"), rd.display()));
@@ -824,6 +827,41 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
         2
     };
     Ok((entry, code, text))
+}
+
+/// One line for the largest known miss between the draped body and its targets, among the measurements
+/// this garment is judged by (all of them when the fit spec names none the body was fitted to).
+fn body_miss_line(body: &Value, spec: &Value) -> Option<String> {
+    let judged: Vec<&str> = spec["points"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|point| point["body"].as_str())
+        .collect();
+    let known: Vec<_> = report::tape_misses(body)
+        .into_iter()
+        .filter(|(_, row)| {
+            ["residual_mm", "body_mm", "target_mm"]
+                .iter()
+                .all(|key| row[*key].is_number())
+        })
+        .collect();
+    let (name, row) = known
+        .iter()
+        .find(|(name, _)| judged.contains(name))
+        .or(known.first())?;
+    let miss = row["residual_mm"].as_f64()?;
+    Some(format!(
+        "\nSIM body: {} is {:.1} mm {} its target ({:.1} vs {:.1} mm, {}); all residuals are in report.html",
+        name.replace('_', " "),
+        miss.abs(),
+        if miss < 0.0 { "under" } else { "over" },
+        row["body_mm"].as_f64()?,
+        row["target_mm"].as_f64()?,
+        row["target_provenance"]
+            .as_str()
+            .unwrap_or("source not recorded"),
+    ))
 }
 
 /// Format round-level simulation flags and any opt-in drape diagnostics without changing default output.
@@ -1922,6 +1960,39 @@ mod tests {
                 "expected unknown-option refusal for {argv:?}, got: {err}"
             );
         }
+    }
+
+    #[test]
+    fn round_text_names_the_largest_body_miss_the_garment_is_judged_by() {
+        let body = json!({"fit":{"tape":{
+            "head":{"target_mm":483.8,"body_mm":453.8,"residual_mm":-30.0},
+            "neck_base":{"target_mm":250.0,"body_mm":null,"residual_mm":null},
+            "chest":{"target_mm":540.0,"body_mm":517.3,"residual_mm":-22.728,
+                "target_provenance":"CHART_PRIOR"},
+            "across_back":{"target_mm":225.7,"body_mm":231.1,"residual_mm":5.4}}}});
+        let line = |spec: Value| super::body_miss_line(&body, &spec);
+        assert_eq!(
+            line(json!({"points":[{"body":"across_back"},{"body":"chest"},{"body":"neck_base"}]}))
+                .unwrap(),
+            "\nSIM body: chest is 22.7 mm under its target (517.3 vs 540.0 mm, CHART_PRIOR); \
+             all residuals are in report.html"
+        );
+        assert!(
+            line(json!({"points":[{"body":"across_back"}]}))
+                .unwrap()
+                .contains(
+                    "across back is 5.4 mm over its target (231.1 vs 225.7 mm, source not recorded)"
+                )
+        );
+        assert!(
+            line(json!({"points":[]}))
+                .unwrap()
+                .contains("head is 30.0 mm under")
+        );
+        assert_eq!(
+            super::body_miss_line(&json!({"readings_mm":{}}), &json!({"points":[]})),
+            None
+        );
     }
 
     #[test]

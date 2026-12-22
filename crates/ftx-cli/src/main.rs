@@ -676,6 +676,8 @@ fn body_json(w: &Wearer, fit: &TapeFit, measurements: &Value) -> serde_json::Map
                 "sigma_mm": r.sigma_mm,
                 "effective_sigma_mm": r.effective_sigma_mm,
                 "normalized_residual": (r.body_mm - r.target_mm) / r.effective_sigma_mm,
+                // What the target rests on (tape, photo, chart); null when the file does not say.
+                "target_provenance": measurements["fused"][&r.name]["primary_provenance"],
             })))),
             "free": named(&mut FREE.iter().zip(fit.free).map(|(n, v)| {
                 ((*n).to_string(), json!((v * 1e4).round() / 1e4))
@@ -3442,8 +3444,13 @@ mod tests {
         let body = Value::Object(body_json(
             &wearer,
             &fit,
-            &json!({"wearer":{"weight_kg":10.0001,"bmi":16}}),
+            &json!({"wearer":{"weight_kg":10.0001,"bmi":16},
+                "fused":{"waist":{"primary_provenance":"MEASURED_TAPE"}}}),
         ));
+        assert_eq!(
+            body["fit"]["tape"]["waist"]["target_provenance"],
+            "MEASURED_TAPE"
+        );
         let mass = &body["fit"]["weight_kg"];
         assert_eq!(mass["target_source"], "wearer.weight_kg");
         assert_eq!(mass["body_kg"], 10.0);
