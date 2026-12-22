@@ -76,6 +76,13 @@ impl Wearer {
     pub fn from_measurements(meas: &Value) -> Result<Self, Refusal> {
         let bad = |m: &str| Refusal::new(RefusalCode::InvalidDocument, m);
         let w = &meas["wearer"];
+        if w["age_months"].is_null() {
+            return Err(
+                bad("the measurement file gives no wearer age, and the body model needs one")
+                    .repair("set wearer.age_months in the measurement file (`ftx measure init` takes --age-months)")
+                    .repair("a dress form has no age: give the age whose chart height is the form's"),
+            );
+        }
         let months = w["age_months"]
             .as_f64()
             .filter(|x| x.is_finite() && *x >= 0.0)

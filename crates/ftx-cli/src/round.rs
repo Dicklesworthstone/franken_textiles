@@ -882,6 +882,12 @@ fn append_round_sim_text(text: &mut String, sim: &Value) {
             }
         ));
     }
+    for repair in sim["refusal"]["repairs"].as_array().into_iter().flatten() {
+        text.push_str(&format!(
+            "\nSIM repair: {}",
+            repair.as_str().unwrap_or_default()
+        ));
+    }
     let mut diagnostics = String::new();
     super::append_drape_constitutive_summary(sim, Some(&mut diagnostics), None);
     for line in diagnostics.lines() {
@@ -2011,6 +2017,15 @@ mod tests {
             default_text,
             "\nSIM gating flags: none\nSIM advisory flags: none"
         );
+
+        let refusal = ftx_body::fit::Wearer::from_measurements(&json!({"wearer": {}})).unwrap_err();
+        let mut refused_text = String::new();
+        super::append_round_sim_text(
+            &mut refused_text,
+            &json!({"gating": [refusal.message], "advisory": [], "refusal": refusal}),
+        );
+        assert!(refused_text.contains("no wearer age"));
+        assert!(refused_text.contains("\nSIM repair: set wearer.age_months"));
 
         let mut opt_in_text = String::new();
         super::append_round_sim_text(

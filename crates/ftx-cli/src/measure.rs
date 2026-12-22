@@ -292,6 +292,16 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 )?]);
             }
             checked(&d)?;
+            if d["wearer"]["age_months"].is_null() {
+                // The height chart ends at 24.5 and 72.5 months and holds its ends beyond them.
+                let chart = match h.map(ftx_measure::age_from_stature).transpose()? {
+                    Some(age) if age > 24.5 && age < 72.5 => {
+                        format!("; the height chart gives about {age:.0}")
+                    }
+                    _ => String::new(),
+                };
+                eprintln!("no --age-months given: draping on a body needs one{chart}");
+            }
             d
         }
         "add" => {
