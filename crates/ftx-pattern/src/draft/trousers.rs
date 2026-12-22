@@ -13,6 +13,9 @@ use super::builder::{
 use super::form::{Meas, landmarks};
 use crate::Pattern;
 
+/// The loosest cuff the leg-ease check accepts, over the girth the cuff sits at.
+const CUFF_FIT_MAX_MM: i32 = 45;
+
 /// The trousers' style defaults (`TROUSER_DEFAULTS`).
 #[must_use]
 pub fn defaults() -> Value {
@@ -152,10 +155,19 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
         })?
         .to_string();
     let cuff_body = positive(&cuff_level, m.get(&cuff_level)?)?;
+    let foot_pass = m.get("foot_pass")?;
     let cuff_len = positive(
         "cuff length",
-        (cuff_body + sf(&s, "cuff_ease")?).max(m.get("foot_pass")? + 15.0),
+        (cuff_body + sf(&s, "cuff_ease")?).max(foot_pass + 15.0),
     )?;
+    // Passing over the foot is a minimum. The reference caps it at 60 mm, which refuses its own cuff once the
+    // leg is much larger than the foot opening (an adult calf), so there the leg's own ease band sets the cap.
+    let loosest = cuff_body + f64::from(CUFF_FIT_MAX_MM) - foot_pass;
+    let pass_hi = if loosest > 60.0 {
+        json!(round(loosest, 1))
+    } else {
+        json!(60)
+    };
     let gather = positive("leg_gather", sf(&s, "leg_gather")?)?;
     let hem_total = positive("hem total", cuff_len * gather)?;
     let (hem_f, hem_b) = (0.47 * hem_total, 0.53 * hem_total);
@@ -505,9 +517,9 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
              "body": "waist", "target_mm": [round(-0.12 * waist, 1), round(-0.05 * waist, 1), -5.0],
              "label": "Relaxed elastic vs waist (must be shorter to hold)"},
             {"id": "cuff_pass", "kind": "path", "refs": ["cuff.R/bottom"], "body": "foot_pass",
-             "target_mm": [10, 25, 60], "label": "Cuff passes over the foot"},
+             "target_mm": [10, 25, pass_hi], "label": "Cuff passes over the foot"},
             {"id": "cuff_fit", "kind": "path", "refs": ["cuff.R/bottom"], "body": cuff_level,
-             "target_mm": [10, 25, 45], "label": format!("Cuff ease at the {cuff_level}")},
+             "target_mm": [10, 25, CUFF_FIT_MAX_MM], "label": format!("Cuff ease at the {cuff_level}")},
             {"id": "leg_blouse", "kind": "vertical", "instance": "tr_front.R", "from": "waist_side", "to": "hem_side",
              "body": "waist_height", "body_offset_mm": num(-round(z_cuff_top, 1)), "target_mm": [15, 40, 80],
              "label": format!("Leg length blousing over the {cuff_level} cuff")},
@@ -552,6 +564,36 @@ mod tests {
             let err = zouave_trousers(&meas, Some(&bad_style)).unwrap_err();
             assert_eq!(err.code, RefusalCode::OutOfRange, "style={bad_style}");
         }
+    }
+
+    #[test]
+    fn a_cuff_over_a_large_calf_passes_its_own_flat_checks() {
+        // An adult leg: the calf is larger than the opening the foot needs. Invented round numbers.
+        let mut meas = sample_meas();
+        for (name, value) in [("calf", 405.0), ("foot_pass", 325.0)] {
+            meas["fused"][name]["value_mm"] = json!(value);
+        }
+        let (pattern, spec) = zouave_trousers(&meas, None).unwrap();
+        let report = serde_json::to_value(crate::validate::validate(
+            &Pattern::new(pattern),
+            &spec,
+            &crate::validate::Measurements(meas),
+        ))
+        .unwrap();
+        let points = report["points"].as_array().unwrap();
+        for (id, ease) in [("cuff_pass", 105.0), ("cuff_fit", 25.0)] {
+            let point = points.iter().find(|p| p["id"] == id).unwrap();
+            assert_eq!(point["status"], "IN_BAND", "{point}");
+            assert!(
+                (point["ease_mm"].as_f64().unwrap() - ease).abs() < 0.2,
+                "{point}"
+            );
+        }
+        // The reference's own cap stands wherever the foot and the leg are close in size.
+        let (_, spec) = zouave_trousers(&sample_meas(), None).unwrap();
+        let points = spec["points"].as_array().unwrap();
+        let pass = points.iter().find(|p| p["id"] == "cuff_pass").unwrap();
+        assert_eq!(pass["target_mm"], json!([10, 25, 60]));
     }
 
     #[test]
