@@ -760,6 +760,16 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
+    if args == ["--version"] {
+        // The same form as `ftx --version`: a published build also names itself.
+        match option_env!("FTX_BUILD_INFO") {
+            Some(build) if !build.is_empty() => {
+                println!("ftx-materials {} ({build})", env!("CARGO_PKG_VERSION"));
+            }
+            _ => println!("ftx-materials {}", env!("CARGO_PKG_VERSION")),
+        }
+        return ExitCode::SUCCESS;
+    }
     match run(&args) {
         Ok(value) => match serde_json::to_string_pretty(&value) {
             Ok(text) => {
