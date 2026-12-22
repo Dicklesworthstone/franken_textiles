@@ -1055,6 +1055,7 @@ adopting an evaluated design retains them for the next explicit check.</p>
 </div>
 <button id="exports" data-command="exports" disabled>Validate &amp; regenerate exports</button>
 <label id="bodySources">Local converted body model (.ftxbody) <input id="body" type="file" accept=".ftxbody"></label>
+<p class="note">No model yet? <a href="https://github.com/Dicklesworthstone/franken_textiles/releases/download/body-model-anny-0.6.1/anny-0.6.1-default.ftxbody">Download anny-0.6.1-default.ftxbody</a> (145 MiB, once).</p>
 <p id="receivedBodyNote" class="note" hidden></p><div id="receivedBodyFiles" class="links"></div>
 <details><summary>Reuse an accepted image-fit shape for body checks and draping</summary>
 <label>Accepted fit JSON <input id="bodyFitFile" type="file" accept=".json,application/json"></label>
@@ -1131,6 +1132,7 @@ on the wearer's left and right. Select the preview or accepted body source below
 </details>
 <label>Maximum extra settling steps <input id="maxSettleSteps" type="number" min="0" max="256" step="1" value="0"></label>
 <label>Elastic hold window (steps) <input id="elasticHoldSteps" type="number" min="0" max="512" step="1" value="0"></label>
+<label>Elastic stiffness where none is measured (N) <input id="drapeElasticEa" type="number" min="0" step="any" value="15"></label>
 <label><input id="splitTimeSteps" type="checkbox"> Split stalled time steps</label>
 <label>Maximum halvings <input id="timeMaxHalvings" type="number" min="0" max="16" step="1" value="8" disabled></label>
 <label>Maximum step trials <input id="timeMaxTrials" type="number" min="1" max="65535" step="1" value="4096" disabled></label>

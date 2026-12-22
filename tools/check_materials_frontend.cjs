@@ -3374,7 +3374,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
   e.drapeHemWidthMm.value='20';e.drapeHemMassMult.value='2.5';e.drapeHemBendMult.value='5';
   e.drapeSeamWidthMm.value='10';e.drapeSeamMassMult.value='2';e.drapeSeamBendMult.value='3';
   e.drapeRepulsionMm.value='4';e.drapeRepulsionStiffness.value='0.5';e.drapeRepulsionPeriod.value='5';e.drapeRepulsionMaxChecks.value='32000000';
-  e.guidedScenarioElasticHold.value='0';
+  e.guidedScenarioElasticHold.value='0';e.drapeElasticEa.value='15';
   e.guidedScenarioSubdivisionHalvings.value='8';e.guidedScenarioSubdivisionTrials.value='4096';
   e.guidedScenarioNewtonStrategy.value='projected';e.guidedScenarioNedoIterations.value='8';e.guidedScenarioIntegrator.value='implicit_euler';e.guidedScenarioRhoInf.value='0';
   e.guidedScenarioStaticTolMm.value='0.001';e.guidedScenarioStaticMaxNewton.value='300';
@@ -8502,6 +8502,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   e.drapeAirWindX.value='0';e.drapeAirWindY.value='0';e.drapeAirWindZ.value='0';
   e.drapeRayleighMembraneS.value='0';e.drapeRayleighBendingS.value='0';
   e.drapeStickSlipMus.value='0.5';e.drapeStickSlipMuk.value='0.3';e.drapeStickSlipV.value='0.02';
+  e.drapeElasticEa.value='15';
   if(e.drapeSelfStickSlipMus){e.drapeSelfStickSlipMus.value='0.45';e.drapeSelfStickSlipMuk.value='0.25';e.drapeSelfStickSlipV.value='0.02';}
   e.drapeMeshMinMm.value='6';e.drapeMeshCvt.value='6';
   e.drapeHemWidthMm.value='20';e.drapeHemMassMult.value='2.5';e.drapeHemBendMult.value='5';
@@ -31579,6 +31580,80 @@ test('elastic_hold_steps routes end-to-end across both workers, both workbenches
       assert.equal(p.current().messages.length,before,`guided scenario must refuse ${JSON.stringify(bad)}`);
     }
   }
+});
+
+test('a named elastic stiffness reaches the engine from both workbenches, survives both handoffs and refuses what no elastic can have', async () => {
+  assert.match(fs.readFileSync(path.join(__dirname,'../crates/ftx-drape/src/scene.rs'),'utf8'),/pub const ELASTIC_EA: f64 = 15\.0;/,
+    'the pages show 15 N as the default and leave it out of the settings');
+  for(const page of ['index.html','materials.html'])assert.match(read(page),/id="drapeElasticEa"[^>]* value="15"/);
+  const refused=[-1,NaN,Infinity,'45',null];
+  {
+    const calls=[],fold=()=>({report:()=>'{"gating":[]}',viewer:()=>'<html/>',free(){}});
+    const w=await workerModule({bindings:{default:async()=>{},WebBody:class{free(){}},
+      fold_up:()=>{calls.push('legacy');return fold();},
+      fold_up_configured:(_body,_pattern,_measurements,_fit,raw)=>{calls.push(JSON.parse(raw));return fold();}}});
+    const base={type:'fold',bytes:new ArrayBuffer(1),pattern:'{}',measurements:'{}',fit:'{}',selfContactMm:2};
+    assert.equal((await w.send({...base,elasticEaN:15})).type,'result');assert.equal(calls.at(-1),'legacy');
+    for(const ea of [0,45]) {
+      const out=await w.send({...base,elasticEaN:ea});
+      assert.equal(out.type,'result',out.message);assert.equal(calls.at(-1).elastic_ea_n,ea);
+      assert.equal(JSON.parse(out.files.find(f=>f.name==='fold-settings.json').text).elastic_ea_n,ea);
+    }
+    const before=calls.length;
+    for(const bad of refused)assert.match((await w.send({...base,elasticEaN:bad})).message,/Elastic stiffness/);
+    assert.equal(calls.length,before);
+  }
+  // Pattern Workbench: 15 stays out of the message, 45 goes to the worker and over to Materials.
+  const p=draftingPage();await p.e.go.handlers.click();
+  p.result(undefined,{roundSources:{pattern:'{"pieces":[{"placement":{"part":"torso"}}]}',measurements:'{}',fit:'{}'}});
+  p.e.bodyFile.files=[new Blob([new Uint8Array([1,2,3])])];await p.e.bodyFile.handlers.change();
+  p.emit({type:'bodyReady',request:p.last('body').request});
+  const folded=()=>p.emit({type:'folded',request:p.last('fold').request,report:{gating:[]},reportText:'{"gating":[]}',viewer:'<html/>'});
+  const urls=p.live.size;
+  await p.e.foldGo.handlers.click();assert.equal(Object.hasOwn(p.last('fold'),'elasticEaN'),false);folded();
+  assert.ok(p.live.size>urls);
+  p.e.drapeElasticEa.value='45';await p.e.drapeElasticEa.handlers.input();
+  assert.equal(p.live.size,urls,'a changed elastic must retire the shown fold');
+  await p.e.foldGo.handlers.click();assert.equal(p.last('fold').elasticEaN,45);folded();
+  const sent=p.messages.length;
+  for(const bad of ['','-1','soft']) {
+    p.e.drapeElasticEa.value=bad;await p.e.foldGo.handlers.click();
+    assert.equal(p.messages.length,sent,`the page must refuse ${JSON.stringify(bad)}`);
+  }
+  p.e.drapeElasticEa.value='45';await p.e.chooseMaterials.handlers.click();
+  const popup=p.popups.at(-1),token=new URL(popup.url).searchParams.get('roundImport');
+  await p.windowEvents.message({origin:'https://unit.invalid',source:popup,data:{type:'ftx-round-sources-ready',token}});
+  const handoff=popup.messages[0].data;assert.equal(handoff.drapeSettings.elastic_ea_n,45);
+  const mp=await pageModule({roundToken:token});
+  await mp.windowEvents.message({origin:'https://unit.invalid',source:mp.opener,data:handoff});
+  assert.equal(mp.e.drapeElasticEa.value,'45');
+  const badToken='e'.repeat(32),mpBad=await pageModule({roundToken:badToken});
+  await mpBad.windowEvents.message({origin:'https://unit.invalid',source:mpBad.opener,
+    data:{...handoff,token:badToken,drapeSettings:{...handoff.drapeSettings,elastic_ea_n:-1}}});
+  assert.match(mpBad.e.roundImportText.textContent,/refused/i);assert.equal(mpBad.e.drapeElasticEa.value,'15');
+
+  // Materials: the same in the other direction.
+  const m=await pageModule();await m.load();
+  await m.e.bind.onclick();m.emit({pattern:{pieces:[{id:'front'}]},pattern_json:checkedPattern,pieces:[],pattern_sha256:'ac'.repeat(32)});
+  m.select('measurements',checkedPrimary);m.e.measurements.handlers.change();m.select('fit',checkedFit);m.e.fit.handlers.change();
+  m.e.body.files=[new Blob([new Uint8Array([1,3,5])])];m.e.body.handlers.change();
+  const before=m.current().messages.length;
+  for(const bad of ['','-1','soft']) {
+    m.e.drapeElasticEa.value=bad;await m.e.fold.onclick();
+    assert.equal(m.current().messages.length,before,`Materials must refuse ${JSON.stringify(bad)}`);
+  }
+  m.e.drapeElasticEa.value='45';await m.e.fold.onclick();
+  const foldMsg=m.current().messages.at(-1);assert.equal(foldMsg.type,'fold');assert.equal(foldMsg.elasticEaN,45);
+  m.current().emit({type:'result',request:foldMsg.request,result:{status:'REVIEW'},files:[],reportText:'{}',
+    evaluatedInputs:{pattern:foldMsg.pattern,fit:foldMsg.fit,measurements:checkedEffective}});
+  checkedAction(m).onclick();
+  const back=m.popups.at(-1),backToken=new URL(back.url).searchParams.get('materialImport');
+  await m.windowEvents.message({origin:'https://unit.invalid',source:back.target,data:{type:'ftx-material-pattern-ready',token:backToken}});
+  const ret=back.messages[0].data;assert.equal(ret.evaluatedInputs.drapeSettings.elastic_ea_n,45);
+  m.e.drapeElasticEa.value='15';m.e.drapeElasticEa.handlers.input();assert.equal(section(m,'fold').hidden,true);
+  const dp=draftingPage({materialToken:backToken});
+  await dp.windowEvents.message({origin:'https://unit.invalid',source:dp.opener,data:ret});
+  assert.equal(dp.e.drapeElasticEa.value,'45');
 });
 
 test('Pattern Workbench export options invalidate stale round downloads while preserving body association', async () => {

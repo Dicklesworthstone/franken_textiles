@@ -172,15 +172,18 @@ impl Priors {
     }
 }
 
+/// The statures the size charts cover (mm): toddlers and young children.
+pub const CHART_STATURE_MM: std::ops::RangeInclusive<f64> = 800.0..=1280.0;
+
 /// All 35 priors when age is given, 34 otherwise (stature is then the conditioning input).
-/// Coverage is deliberately limited to 800–1280 mm. Every result remains `CHART_PRIOR`.
+/// Coverage is deliberately limited to [`CHART_STATURE_MM`]. Every result remains `CHART_PRIOR`.
 pub fn priors_for(
     stature_mm: f64,
     age_months: Option<f64>,
     sex: Option<&str>,
 ) -> Result<Value, Refusal> {
     Refusal::finite("stature_mm", stature_mm)?;
-    if !(800.0..=1280.0).contains(&stature_mm) {
+    if !CHART_STATURE_MM.contains(&stature_mm) {
         return Err(invalid(
             "chart priors cover stature 80–128 cm (toddlers and young children); measure everything else",
         ));

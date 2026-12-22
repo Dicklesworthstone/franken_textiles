@@ -8,8 +8,8 @@ use ftx_core::py;
 use ftx_export::text::safe_name;
 use ftx_export::{Ctx, ExportOptions, PyJson, Target, check_files, export_targets};
 use ftx_measure::{
-    canonical_name, catalogue, fuse, garment_checks, make_record, readiness, reference_wearer,
-    round_readiness, unit, validate as validate_measurements,
+    CHART_STATURE_MM, canonical_name, catalogue, fuse, garment_checks, make_record, readiness,
+    reference_wearer, round_readiness, unit, validate as validate_measurements,
 };
 use ftx_pattern::draft::{self, PROGRAMS};
 use ftx_pattern::round::round_status;
@@ -43,6 +43,14 @@ const KEY_FILES: [(&str, &str); 8] = [
 const BROWSER_SIM: &str =
     "not run (the Blender fold-up needs the command line: `fab round WS --sim`)";
 const FLAT_ONLY: &str = "not applicable (no piece has a fold-up placement; judged flat)";
+
+/// The statures the page takes (mm).
+const STATURE_MM: std::ops::RangeInclusive<f64> = 500.0..=2200.0;
+
+/// What a reader can do about readings no chart fills; the names are the page's own labels.
+const PREDICT_THE_REST: &str = ". Measure them, or open “Use a fitted body”, load the body model and tick “Use \
+    this body for drafting and flat checks”: it predicts them from the readings you have (predictions, not \
+    measurements). The hand or foot passage must still be measured.";
 
 /// A finished round: what the page shows, the files written (`/`-separated paths) and their zip.
 #[derive(Clone, Debug)]
@@ -170,10 +178,11 @@ fn must_first(mut rows: Vec<Value>) -> Vec<Value> {
 
 /// `form_fields(program, stature_cm, age_months, nappies)`: the tape measurements a garment needs (musts
 /// first), with how to take each and its chart value; for someone else's pattern (no or an unknown program)
-/// what any of the programs needs.
+/// what any of the programs needs. Outside the charts' statures no row has a chart value, and the readings
+/// the draft itself needs follow, because no chart fills them.
 ///
 /// # Errors
-/// A stature or age the charts do not cover.
+/// A stature outside 50–220 cm, or an age the charts do not cover at a stature they do.
 pub fn form_fields(
     program: Option<&str>,
     stature_cm: f64,
@@ -194,7 +203,15 @@ pub fn form_fields(
         }
         return Ok(must_first(union));
     };
-    let mut reference = reference_wearer(stature_cm * 10.0, age_months, None, None).map_err(msg)?;
+    let stature = stature_cm * 10.0;
+    let charted = CHART_STATURE_MM.contains(&stature) || !STATURE_MM.contains(&stature);
+    // The chart body only says which readings the garment needs, and a nominal child says the same.
+    let mut reference = if charted {
+        reference_wearer(stature, age_months, None, None)
+    } else {
+        reference_wearer(1000.0, None, None, None)
+    }
+    .map_err(msg)?;
     reference["wearer"]["nappies"] = json!(nappies);
     let (pattern, _) = draft::draft(program, &reference, None).map_err(msg)?;
     let mut rows = Vec::new();
@@ -213,11 +230,21 @@ pub fn form_fields(
                 v["value_deg"].as_f64()
             } else {
                 v["value_mm"].as_f64().map(|x| x / 10.0)
-            };
+            }
+            .filter(|_| charted);
             rows.push(
                 json!({"name": name, "role": item["role"], "unit": if deg { "deg" } else { "cm" },
                 "how": catalogue()[&name]["how"], "chart": chart.map(|c| py::round(c, 1))}),
             );
+        }
+    }
+    if !charted {
+        for name in draft::missing_measurements(program, &json!({}), None) {
+            if !seen.iter().any(|s| s == name) {
+                rows.push(json!({"name": name, "role": "should",
+                    "unit": if unit(name) == "deg" { "deg" } else { "cm" },
+                    "how": catalogue()[name]["how"], "chart": null}));
+            }
         }
     }
     Ok(must_first(rows))
@@ -318,7 +345,7 @@ fn base_body_file(body: &PyJson, today: &str) -> Result<Value, String> {
         return Err(format!("unknown body mode {}", py::repr_str(&mode)));
     }
     let stature = number(&get("stature_cm"))? * 10.0;
-    if !(500.0..=2200.0).contains(&stature) {
+    if !STATURE_MM.contains(&stature) {
         return Err(format!(
             "stature {} cm: enter centimetres (50–220)",
             py_g(stature / 10.0)
@@ -629,7 +656,11 @@ fn run_selected(
             draft_validation = Some((drafted.validation, drafted.validation_table));
             (drafted.pattern, drafted.fit_spec)
         } else {
-            draft::draft(&program, &meas, style.as_ref()).map_err(msg)?
+            draft::draft(&program, &meas, style.as_ref()).map_err(|refusal| {
+                let short =
+                    !draft::missing_measurements(&program, &meas, style.as_ref()).is_empty();
+                msg(refusal) + if short { PREDICT_THE_REST } else { "" }
+            })?
         };
         let dd = PyJson::from_value(&d);
         (d, dd, Some(s))
@@ -882,6 +913,39 @@ mod tests {
         ] {
             assert_eq!(py_g(x), s);
         }
+    }
+
+    #[test]
+    fn a_baby_and_an_adult_get_every_row_the_draft_needs_and_no_chart_value() {
+        use super::{draft, form_fields, run};
+        use serde_json::json;
+        const TODAY: &str = "2026-10-13";
+        for program in super::PROGRAMS {
+            let child = form_fields(Some(program), 92.0, None, false, TODAY).unwrap();
+            assert!(child.iter().all(|row| !row["chart"].is_null()), "{program}");
+            for (stature, age) in [(62.0, Some(4.0)), (165.0, Some(360.0)), (178.0, None)] {
+                let rows = form_fields(Some(program), stature, age, false, TODAY).unwrap();
+                assert!(rows.iter().all(|row| row["chart"].is_null()), "{program}");
+                let named = |name: &str| rows.iter().filter(|r| r["name"] == name).count();
+                for row in &child {
+                    assert_eq!(named(row["name"].as_str().unwrap()), 1, "{program}");
+                }
+                for name in draft::missing_measurements(program, &json!({}), None) {
+                    assert_eq!(named(name), usize::from(name != "stature"), "{name}");
+                }
+            }
+        }
+        for stature in [49.0, 221.0, f64::NAN] {
+            assert!(form_fields(Some("fez"), stature, None, false, TODAY).is_err());
+        }
+        let short = r#"{"program":"zouave_bolero","body":{"mode":"tape","stature_cm":165,"age_months":360,
+            "tape":{"chest":90,"hand_pass":20.5}}}"#;
+        let refusal = run(short, TODAY, "2026-10-13T12:00").unwrap_err();
+        assert!(
+            refusal.starts_with("missing measurements 'head', "),
+            "{refusal}"
+        );
+        assert!(refusal.ends_with("must still be measured."), "{refusal}");
     }
 
     #[test]

@@ -1244,6 +1244,12 @@ self.onmessage = async ({ data: msg }) => {
           }
           if (msg.elasticHoldSteps > 0) settings.elastic_hold_steps = msg.elasticHoldSteps;
         }
+        if (msg.elasticEaN !== undefined) {
+          if (typeof msg.elasticEaN !== "number" || !Number.isFinite(msg.elasticEaN) || msg.elasticEaN < 0) {
+            throw Error("Elastic stiffness must be a finite number of newtons, zero or more (0 is no elastic).");
+          }
+          if (msg.elasticEaN !== 15) settings.elastic_ea_n = msg.elasticEaN;
+        }
         if (msg.staticEquilibrium !== undefined) {
           const value = msg.staticEquilibrium;
           if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -1444,7 +1450,8 @@ self.onmessage = async ({ data: msg }) => {
         const configured = (!imported && settings.arm_abduction_deg !== 35) ||
           settings.legs !== "standing" || settings.leg_fraction !== 1 || settings.hip_abduction_deg !== undefined || skinning !== "lbs" ||
           handCollider !== "convex" || footCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
-          settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||
+          settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.elastic_ea_n !== undefined ||
+          settings.time_subdivision !== undefined ||
           settings.newton_strategy !== undefined || settings.integrator !== undefined ||
           settings.step_s !== undefined || settings.sew_steps !== undefined ||
           settings.drape_steps !== undefined || settings.newton_tol_m_s !== undefined ||

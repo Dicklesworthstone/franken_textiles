@@ -306,6 +306,10 @@ pub struct FoldSettings {
     /// Report-only elastic casing hold window over the last N accepted gravity steps (0 disables).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub elastic_hold_steps: usize,
+    /// Stiffness EA (N) of the elastic in every casing that names no measured one; 0 is no elastic
+    /// ([`DrapeOptions::elastic_ea`], omitted when using its default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elastic_ea_n: Option<f64>,
     /// Optional nominal step duration in seconds (omitted when using the default `1/24 s`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_s: Option<f64>,
@@ -385,6 +389,7 @@ impl Default for FoldSettings {
             thumb_pose: None,
             max_settle_steps: None,
             elastic_hold_steps: 0,
+            elastic_ea_n: None,
             step_s: None,
             sew_steps: None,
             drape_steps: None,
@@ -581,6 +586,7 @@ fn fold_on_source(
         thumb_pose,
         max_settle_steps,
         elastic_hold_steps,
+        elastic_ea_n,
         step_s,
         sew_steps,
         drape_steps,
@@ -628,6 +634,7 @@ fn fold_on_source(
         tol: newton_tol_m_s.unwrap_or(defaults.tol),
         max_settle_steps: max_settle_steps.unwrap_or(0),
         elastic_hold_steps,
+        elastic_ea: elastic_ea_n.unwrap_or(defaults.elastic_ea),
         static_equilibrium,
         time_subdivision,
         newton_strategy,
@@ -908,6 +915,25 @@ mod tests {
             ..DrapeOptions::default()
         };
         assert!(validate_browser_schedule(&invalid_opts, None).is_err());
+    }
+
+    #[test]
+    fn configured_fold_keeps_a_named_elastic_apart_from_the_default_one() {
+        let default = serde_json::to_value(FoldSettings::default()).unwrap();
+        assert!(default.get("elastic_ea_n").is_none());
+        for ea in [0.0, 15.0, 45.0] {
+            let mut configured = default.clone();
+            configured["elastic_ea_n"] = json!(ea);
+            let parsed: FoldSettings = serde_json::from_value(configured.clone()).unwrap();
+            assert_eq!(parsed.elastic_ea_n, Some(ea));
+            assert_eq!(serde_json::to_value(parsed).unwrap(), configured);
+        }
+        // The shared solver check refuses what no elastic can have.
+        let opts = DrapeOptions {
+            elastic_ea: -1.0,
+            ..DrapeOptions::default()
+        };
+        assert!(validate_browser_schedule(&opts, None).is_err());
     }
 
     #[test]

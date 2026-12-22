@@ -702,6 +702,8 @@ async function directAlterations(browser, origin) {
     for(const program of ["fez","zouave_trousers"]){
       await tapeDraft.check('input[name="program"][value="'+program+'"]');
       await tapeDraft.click("#go");await settled(tapeDraft);
+      assert.match(await tapeDraft.textContent("#resBasis"),
+        program==="fez" ? /sim: not applicable/ : /sim: not run yet \(“Fold it up on the selected body”, below\)/);
       const one=await worksheet(tapeDraft,program);
       if(program==="fez"){
         await one.fill('textarea[aria-label="head body readings in mm"]',"490\n510");
@@ -719,6 +721,26 @@ async function directAlterations(browser, origin) {
       await one.close();
     }
     await tapeDraft.close();
+    // An adult is off the size chart: every reading is asked for, none is guessed, and the refusal says what to do.
+    const adults=await browser.newContext({userAgent});
+    const adult=await adults.newPage();adult.on("pageerror", e => errors.push(String(e)));
+    await adult.goto(origin+"/?blank=1");await adult.waitForFunction(()=>!document.getElementById("go").disabled);
+    await adult.check('input[name="program"][value="zouave_bolero"]');
+    await adult.check('input[name="bodyMode"][value="tape"]');
+    await adult.locator('#tapeRows input[data-name="chest"]:not([placeholder=""])').waitFor();
+    assert.ok(await adult.isVisible("#onChart") && !await adult.isVisible("#offChart"));
+    await adult.fill("#age","360");await adult.fill("#stature","165");await adult.locator("#stature").blur();
+    await adult.locator("#offChart").waitFor();assert.ok(!await adult.isVisible("#onChart"));
+    for (const name of ["chest","hand_pass","neck_base"]) {
+      assert.equal(await adult.getAttribute('#tapeRows input[data-name="'+name+'"]',"placeholder"),"");
+    }
+    await adult.fill('#tapeRows input[data-name="chest"]',"90");await adult.click("#go");
+    await adult.locator("#errorBox:not(.hidden)").waitFor();
+    assert.match(await adult.textContent("#errorText"),/^missing measurements 'head', .*Use a fitted body/s);
+    assert.ok(!await adult.isVisible("#draftFromBody"));await adult.click("#toFittedBody");
+    assert.ok(await adult.isVisible("#draftFromBody"));
+    await adults.close();
+    console.log("PASS an adult's tape form lists every reading without a chart value and names the fitted-body way out");
     console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");
     // Packing the same pieces on different shelves only changes their translations.
     await drafted.fill("#style",JSON.stringify(style));
@@ -809,8 +831,11 @@ async function directAlterations(browser, origin) {
       await drafted.locator("#foldSettingsStatus").filter({hasText:expected}).waitFor();
     };
     await restore({...defaults,arm_pose:{left_abduction_deg:33,right_abduction_deg:40},
-      skinning:"dqs",legs:"seated",leg_fraction:0.4,hip_abduction_deg:6,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
+      skinning:"dqs",legs:"seated",leg_fraction:0.4,hip_abduction_deg:6,elastic_ea_n:45,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
     assert.equal(await drafted.inputValue("#drapeArmRight"),"40");
+    assert.equal(await drafted.inputValue("#drapeElasticEa"),"45");
+    await restore({...defaults,elastic_ea_n:-1},/Elastic stiffness/);
+    assert.equal(await drafted.inputValue("#drapeElasticEa"),"45");
     assert.ok(await drafted.isDisabled("#bodyArmDeg"));
     assert.equal(await drafted.inputValue("#drapeSkinning"),"dqs");
     await restore({...defaults,mesh:{cvt_iterations:100}},/cvt_iterations/);
@@ -829,6 +854,7 @@ async function directAlterations(browser, origin) {
     assert.equal(await drafted.inputValue("#drapeSkinning"),"lbs");
     assert.equal(await drafted.inputValue("#drapeLegs"),"standing");
     assert.equal(await drafted.inputValue("#drapeHipDeg"),"0");
+    assert.equal(await drafted.inputValue("#drapeElasticEa"),"15");
     assert.ok(await drafted.isDisabled("#foldReference") && longZip.equals(await savedZip(drafted)));
     console.log("PASS fold settings restore editable controls before body selection and refuse partial or unrelated changes");
     if (model) {

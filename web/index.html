@@ -218,8 +218,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <div id="personBox">
       <div class="row">
         <label>Height (cm) <input type="number" id="stature" value="92" min="50" max="220" step="0.1"></label>
-        <label>Age (months, optional) <input type="number" id="age" value="30" min="0" max="240" step="1"></label>
-        <label>Sex (optional) <select id="sex"><option value="">not given</option><option value="F">girl</option><option value="M">boy</option></select></label>
+        <label>Age (months, optional) <input type="number" id="age" value="30" min="0" max="1200" step="1"></label>
+        <label>Sex (optional) <select id="sex"><option value="">not given</option><option value="F">girl or woman</option><option value="M">boy or man</option></select></label>
         <label id="nappyBox"><input type="checkbox" id="nappies"> wears nappies <small>(seat and rise drafted over them)</small></label>
       </div>
     </div>
@@ -229,8 +229,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <label>BMI (kg/m², if weight is unknown) <input type="number" id="bmi" min="0" step="any"></label>
       </div>
       <p class="mut">Tape measurements in cm (degrees where marked). <span class="must">●</span> = needed for this
-        garment; the rest improve it. Empty boxes fall back to the size chart for this height, shown greyed, and the
-        check below says which ones still need measuring.</p>
+        garment; the rest improve it. <span id="onChart">Empty boxes fall back to the size chart for this height,
+        shown greyed, and the check below says which ones still need measuring.</span>
+        <span id="offChart" hidden>The size chart covers 80 to 128 cm, so at this height nothing fills an empty box.
+        Measure every row. Or measure what you can, open <a id="toFittedBody" href="#selectedBodySection">Use a fitted
+        body</a>, load the body model and tick <b>Use this body for drafting and flat checks</b>: it predicts the rest
+        from the age, the height and what you measured. A bolero still needs the hand passage and trousers the foot
+        passage.</span></p>
       <div class="scroll"><table class="tape"><tbody id="tapeRows"></tbody></table></div>
     </div>
     <div id="fileBox" class="hidden"><label>measurements.json <input type="file" id="measFile" accept=".json,application/json"></label></div>
@@ -292,8 +297,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <p>Load the converted body model to draft, check targets or drape a garment. The model fits the
         current tape evidence, or reuses an accepted image-fit shape below. All files stay local.</p>
       <p class="row"><label>Body model <input type="file" id="bodyFile" accept=".ftxbody" disabled></label></p>
-      <p class="mut">Use <code>anny-0.6.1-default.ftxbody</code>, made with
-        <code>tools/body-model/convert_anny.py</code>, or the exact model used for the accepted fit.</p>
+      <p class="mut">No model yet? <a href="https://github.com/Dicklesworthstone/franken_textiles/releases/download/body-model-anny-0.6.1/anny-0.6.1-default.ftxbody">Download
+        anny-0.6.1-default.ftxbody</a> (145 MiB, once), then choose it here. <code>install.sh --body-model</code> saves
+        the same file. For an accepted fit, use the exact model it was made with.</p>
       <details><summary>Reuse an accepted image-fit shape</summary>
         <p>Choose the saved <code>ftx-body-fit/1</code> report. Its model must match, and its accepted
           shape is reused without tape refitting. Image-frame poses are not used for drafting or draping.</p>
@@ -562,7 +568,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <label>Hand pose <select id="drapeHandPose"><option value="open">Open (default)</option><option value="tucked">Tucked (long-sleeve donning)</option></select></label>
         <label>Thumb pose JSON <input id="drapeThumbPose" type="text" placeholder='{"left_rotation_vector_rad":[0,0,0],"right_rotation_vector_rad":[0,0,0]}'></label>
         <label>Maximum extra settling steps <input id="maxSettleSteps" type="number" min="0" max="256" step="1" placeholder="as needed"></label>
-        <label>Elastic hold window (steps) <input id="elasticHoldSteps" type="number" min="0" max="512" step="1" value="0"></label></p>
+        <label>Elastic hold window (steps) <input id="elasticHoldSteps" type="number" min="0" max="512" step="1" value="0"></label>
+        <label>Elastic stiffness (N) <input id="drapeElasticEa" type="number" min="0" step="any" value="15">
+          <small>15 is a soft band for a small child. Adult trousers stayed up at 45. 0 is no elastic.</small></label></p>
       <p class="row"><label>Newton solver <select id="drapeNewtonStrategy"><option value="projected">Projected Newton (default)</option><option value="adaptive_ilu">Adaptive ILU-PCG</option><option value="trust_region">Trust-region Steihaug</option><option value="nedo">NeDO + Projected Newton polish (local weights)</option><option value="nedo_fixed">NeDO fixed-budget rollout (local weights, no Newton certificate)</option></select></label>
         <label>Integrator <select id="drapeIntegrator"><option value="implicit_euler">Implicit Euler (default)</option><option value="generalized_alpha">Generalized-α</option></select></label>
         <label>Spectral radius ρ<sub>∞</sub> (0–1) <input id="drapeRhoInf" type="number" min="0" max="1" step="0.05" value="0" disabled></label></p>
@@ -848,7 +856,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
                                                  nappies: $("nappies").checked && nappyGarment() } });
   }
   function renderFields() {
-    const saved = store.get("tape", {});
+    const saved = store.get("tape", {}), offChart = fields.length > 0 && fields.every(f => f.chart == null);
+    $("onChart").hidden = offChart; $("offChart").hidden = !offChart;
     $("tapeRows").innerHTML = fields.map((f) => `<tr><td>${f.role === "must" ? '<span class="must">●</span> ' : ""}${esc(human(f.name))}
       <details><summary class="mut" style="font-size:12px">how</summary><small>${esc(f.how)}</small></details></td>
       <td><input type="number" step="0.1" min="0" data-name="${esc(f.name)}" value="${esc(saved[f.name] ?? "")}"
@@ -1720,7 +1729,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
     $("resTitle").textContent = res.title;
     $("resStatus").textContent = res.status; $("resStatus").className = "pill " + res.status;
-    $("resBasis").textContent = Object.entries(res.basis).map(([k, v]) => `${k}: ${v}`).join(" · ");
+    // The engine keeps the reference's own words, which send the reader to a command line this page does not need.
+    $("resBasis").textContent = Object.entries(res.basis).map(([k, v]) => `${k}: ${k === "sim" && v.startsWith("not run (")
+      ? "not run yet (“Fold it up on the selected body”, below)" : v}`).join(" · ");
     $("resDraftBody").hidden = !res.validation_body;
     $("resDraftBody").textContent = res.validation_body
       ? (res.draft_body ? "Draft and flat validation use " : "Flat validation uses ")
@@ -2035,6 +2046,23 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   function setElasticHoldSteps(value, drapeSteps = 36) {
     $("elasticHoldSteps").value = String(checkedElasticHoldSteps(value, drapeSteps));
+  }
+  // The engine's own default (N); left out of the settings, so an ordinary fold keeps its bytes.
+  const DEFAULT_ELASTIC_EA_N = 15;
+  function checkedElasticEa(value) {
+    if (value === undefined) return DEFAULT_ELASTIC_EA_N;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      throw Error("Elastic stiffness must be a finite number of newtons, zero or more (0 is no elastic).");
+    }
+    return value;
+  }
+  function drapeElasticEa() {
+    const raw = $("drapeElasticEa").value.trim();
+    if (!raw) throw Error("Supply the elastic stiffness in newtons (0 is no elastic).");
+    return checkedElasticEa(Number(raw));
+  }
+  function setElasticEa(value) {
+    $("drapeElasticEa").value = String(checkedElasticEa(value));
   }
   function checkedStaticEquilibrium(value) {
     if (value === undefined) return undefined;
@@ -2425,7 +2453,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const keys = ["self_contact_mm", "two_start", "arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "hip_abduction_deg",
       "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose", "max_settle_steps",
       "time_subdivision", "newton_strategy", "integrator", "step_s", "sew_steps", "drape_steps",
-      "newton_tol_m_s", "elastic_hold_steps", "static_equilibrium", "bending_model", "compression_model",
+      "newton_tol_m_s", "elastic_hold_steps", "elastic_ea_n", "static_equilibrium", "bending_model", "compression_model",
       "damping", "adaptive_barrier", "stick_slip", "self_stick_slip", "mesh", "construction", "start_self_repulsion"];
     if (s?.self_contact_mm === 1 && s.spacing_mm === 24 && s.compression_factor === 0.05) {
       throw Error("These settings use the Garden study mesh and clearance. Open a checked Garden sundress and use its fixed study buttons.");
@@ -2450,6 +2478,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     checkedIntegrator(s.integrator);
     const schedule = checkedDrapeSchedule(s);
     checkedElasticHoldSteps(s.elastic_hold_steps, schedule?.drape_steps ?? 36);
+    checkedElasticEa(s.elastic_ea_n);
     checkedStaticEquilibrium(s.static_equilibrium);
     checkedThumbPose(s.thumb_pose);
     checkedArmPose(s.arm_pose);
@@ -2472,6 +2501,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     setIntegrator(s.integrator);
     setDrapeSchedule(s);
     setElasticHoldSteps(s.elastic_hold_steps, s.drape_steps ?? 36);
+    setElasticEa(s.elastic_ea_n);
     setStaticEquilibrium(s.static_equilibrium);
     setThumbPose(s.thumb_pose);
     setArmPose(s.arm_pose);
@@ -3492,6 +3522,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (schedule !== undefined) Object.assign(drapeSettings, schedule);
       const elasticHold = drapeElasticHoldSteps(schedule ? schedule.drape_steps : 36);
       if (elasticHold > 0) drapeSettings.elastic_hold_steps = elasticHold;
+      const elasticEa = drapeElasticEa();
+      if (elasticEa !== DEFAULT_ELASTIC_EA_N) drapeSettings.elastic_ea_n = elasticEa;
       const staticEq = drapeStaticEquilibrium();
       if (staticEq !== undefined) drapeSettings.static_equilibrium = staticEq;
       const thumbPose = drapeThumbPose();
@@ -4610,7 +4642,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       armPoseControls(); cancelMaterialImport(); invalidateFold();
     });
   }
-  for (const id of ["drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
+  for (const id of ["drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "drapeElasticEa", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
     for (const event of ["input", "change"]) $(id).addEventListener(event,()=>{cancelMaterialImport();invalidateFold();});
   }
   function clearNedoWeights() {
@@ -4787,6 +4819,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     else invalidateFold();
   }
   $("draftFromBody").addEventListener("change",()=>invalidateRound(false, true));
+  $("toFittedBody").addEventListener("click",()=>{ $("selectedBodySection").querySelector("details").open = true; });
   for (const id of ["bodyFitConsent", "bodyArmDeg"]) $(id).addEventListener("change",()=>{if(id==="bodyArmDeg")cancelMaterialImport();bodySourceChanged(id==="bodyFitConsent");});
   $("bodyArmDeg").addEventListener("input",()=>{cancelMaterialImport();bodySourceChanged();});
   $("bodyCheckGo").addEventListener("click", () => {
@@ -4855,7 +4888,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!["open", "tucked"].includes(handPose)) {
       showError("Choose open or tucked hand pose."); return;
     }
-    let armPose, hipAbductionDeg, thumbPose, timeSubdivision, newtonStrategy, integrator, schedule, elasticHoldSteps, staticEquilibrium, realism;
+    let armPose, hipAbductionDeg, thumbPose, timeSubdivision, newtonStrategy, integrator, schedule, elasticHoldSteps, elasticEaN, staticEquilibrium, realism;
     try {
       armPose = drapeArmPose();
       hipAbductionDeg = drapeHipAngle();
@@ -4865,6 +4898,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       integrator = drapeIntegrator();
       schedule = drapeSchedule($("twoStart").checked, Number($("maxSettleSteps").value));
       elasticHoldSteps = drapeElasticHoldSteps(schedule ? schedule.drape_steps : 36);
+      elasticEaN = drapeElasticEa();
       staticEquilibrium = drapeStaticEquilibrium();
       realism = drapeRealismOptions();
       if (newtonStrategy?.kind === "nedo" && !nedoWeightsLoaded) {
@@ -4883,6 +4917,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       ...(handPose !== "open" ? { handPose } : {}),
       ...(thumbPose !== undefined ? { thumbPose } : {}), ...(settling ? { maxSettleSteps: Number(settling) } : {}),
       ...(elasticHoldSteps > 0 ? { elasticHoldSteps } : {}),
+      ...(elasticEaN !== DEFAULT_ELASTIC_EA_N ? { elasticEaN } : {}),
       ...(timeSubdivision !== undefined ? { timeSubdivision } : {}),
       ...(newtonStrategy !== undefined ? { newtonStrategy } : {}),
       ...(newtonStrategy?.kind === "nedo" ? { nedoWeights: nedoWeightsRequest } : {}),

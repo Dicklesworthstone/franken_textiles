@@ -8329,6 +8329,23 @@ function drapeElasticHoldSteps(drapeSteps = 36) {
 function setElasticHoldSteps(value, drapeSteps = 36) {
   $("elasticHoldSteps").value = String(checkedElasticHoldSteps(value, drapeSteps));
 }
+// The engine's own default (N); left out of the settings, so an ordinary drape keeps its bytes.
+const DEFAULT_ELASTIC_EA_N = 15;
+function checkedElasticEa(value) {
+  if (value === undefined) return DEFAULT_ELASTIC_EA_N;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw Error("Elastic stiffness must be a finite number of newtons, zero or more (0 is no elastic).");
+  }
+  return value;
+}
+function drapeElasticEa() {
+  const raw = $("drapeElasticEa").value.trim();
+  if (!raw) throw Error("Supply the elastic stiffness in newtons (0 is no elastic).");
+  return checkedElasticEa(Number(raw));
+}
+function setElasticEa(value) {
+  $("drapeElasticEa").value = String(checkedElasticEa(value));
+}
 function checkedStaticEquilibrium(value) {
   if (value === undefined) return undefined;
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -10628,6 +10645,8 @@ async function execute(op, studio = null, originalCrossing = "") {
         if (schedule !== undefined) msg.schedule = schedule;
         const elasticHold = drapeElasticHoldSteps(schedule ? schedule.drape_steps : 36);
         if (elasticHold > 0) msg.elasticHoldSteps = elasticHold;
+        const elasticEa = drapeElasticEa();
+        if (elasticEa !== DEFAULT_ELASTIC_EA_N) msg.elasticEaN = elasticEa;
         const staticEq = drapeStaticEquilibrium();
         if (staticEq !== undefined) msg.staticEquilibrium = staticEq;
         const realism = readRealismControls("drape", 12);
@@ -10686,6 +10705,7 @@ async function execute(op, studio = null, originalCrossing = "") {
           arm_abduction_deg: msg.armDeg, legs: msg.legs, leg_fraction: msg.legFraction, max_settle_steps: msg.maxSettleSteps,
           ...(msg.hipAbductionDeg !== undefined ? { hip_abduction_deg: msg.hipAbductionDeg } : {}),
           ...(msg.elasticHoldSteps !== undefined ? { elastic_hold_steps: msg.elasticHoldSteps } : {}),
+          ...(msg.elasticEaN !== undefined ? { elastic_ea_n: msg.elasticEaN } : {}),
           ...(msg.skinning !== "lbs" ? { skinning: msg.skinning } : {}),
           ...(msg.handCollider !== undefined ? { hand_collider: msg.handCollider } : {}),
           ...(msg.footCollider !== undefined ? { foot_collider: msg.footCollider } : {}),
@@ -12124,7 +12144,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
   body:["bodyCheck","fold","heat","vaporSurface","coverage"], selfContact:["fold","heat","vaporSurface","coverage"], twoStart:["fold","heat","vaporSurface","coverage"], cutOptions:["cut","price"], quotes:["price"], market:["price"],
   drapeLegs:["fold","heat","vaporSurface","coverage"], drapeLegFraction:["fold","heat","vaporSurface","coverage"], drapeHipDeg:["fold","heat","vaporSurface","coverage"],
   drapeSkinning:["fold","heat","vaporSurface","coverage"], drapeHands:["fold","heat","vaporSurface","coverage"], drapeFeet:["fold","heat","vaporSurface","coverage"], drapeHandPose:["fold","heat","vaporSurface","coverage"], drapeThumbPose:["fold","heat","vaporSurface","coverage"],
-  drapeNewtonStrategy:["fold","heat","vaporSurface","coverage"], drapeNedoIterations:["fold","heat","vaporSurface","coverage"], drapeNedoWeightsFile:["fold","heat","vaporSurface","coverage","scenario"], drapeIntegrator:["fold","heat","vaporSurface","coverage"], drapeRhoInf:["fold","heat","vaporSurface","coverage"], maxSettleSteps:["fold","heat","vaporSurface","coverage"], elasticHoldSteps:["fold","heat","vaporSurface","coverage"],
+  drapeNewtonStrategy:["fold","heat","vaporSurface","coverage"], drapeNedoIterations:["fold","heat","vaporSurface","coverage"], drapeNedoWeightsFile:["fold","heat","vaporSurface","coverage","scenario"], drapeIntegrator:["fold","heat","vaporSurface","coverage"], drapeRhoInf:["fold","heat","vaporSurface","coverage"], maxSettleSteps:["fold","heat","vaporSurface","coverage"], elasticHoldSteps:["fold","heat","vaporSurface","coverage"], drapeElasticEa:["fold","heat","vaporSurface","coverage"],
   splitTimeSteps:["fold","heat","vaporSurface","coverage"], timeMaxHalvings:["fold","heat","vaporSurface","coverage"], timeMaxTrials:["fold","heat","vaporSurface","coverage"],
   customDrapeSchedule:["fold","heat","vaporSurface","coverage"], drapeStepS:["fold","heat","vaporSurface","coverage"], drapeSewSteps:["fold","heat","vaporSurface","coverage"], drapeDrapeSteps:["fold","heat","vaporSurface","coverage"], drapeNewtonTol:["fold","heat","vaporSurface","coverage"],
   staticEquilibrium:["fold","heat","vaporSurface","coverage"], staticTolMm:["fold","heat","vaporSurface","coverage"], staticMaxNewton:["fold","heat","vaporSurface","coverage"],
@@ -12155,7 +12175,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
     if (id === "fit") { clearImportFit(); $("fitSource").value = "file"; }
     if (id === "measurements") $("supplementalConsent").checked = false;
     if (id === "measurements" || id === "body") $("bodyFitConsent").checked = false;
-    if (["measurements", "fit", "body", "selfContact", "twoStart", "drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeNedoWeightsFile", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps",
+    if (["measurements", "fit", "body", "selfContact", "twoStart", "drapeLegs", "drapeLegFraction", "drapeHipDeg", "drapeSkinning", "drapeHands", "drapeFeet", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeNedoWeightsFile", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "drapeElasticEa",
       "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol",
       "staticEquilibrium", "staticTolMm", "staticMaxNewton", ...REALISM_SUFFIXES.map(suffix => "drape" + suffix)].includes(id)) {
       ++roundRead; roundToken = null; window.opener = null; roundFiles.delete(id);
@@ -12172,7 +12192,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
     return scenarioCasesLoading;
   });
 }
-for (const id of ["drapeLegFraction", "drapeHipDeg", "drapeThumbPose", "drapeNedoIterations", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "timeMaxHalvings", "timeMaxTrials", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticTolMm", "staticMaxNewton", ...REALISM_NUM_SUFFIXES.map(suffix => "drape" + suffix)]) {
+for (const id of ["drapeLegFraction", "drapeHipDeg", "drapeThumbPose", "drapeNedoIterations", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "drapeElasticEa", "timeMaxHalvings", "timeMaxTrials", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticTolMm", "staticMaxNewton", ...REALISM_NUM_SUFFIXES.map(suffix => "drape" + suffix)]) {
   $(id).addEventListener("input", () => {
     ++roundRead; roundToken = null; window.opener = null;
     invalidate(["fold", "heat", "vaporSurface", "coverage", ...bodyDependentStudies(id)], true);
@@ -12470,6 +12490,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
       checkedIntegrator(settings?.integrator);
       const checkedSchedule = checkedDrapeSchedule(settings);
       checkedElasticHoldSteps(settings?.elastic_hold_steps, checkedSchedule?.drape_steps ?? 36);
+      checkedElasticEa(settings?.elastic_ea_n);
       checkedStaticEquilibrium(settings?.static_equilibrium);
       checkedThumbPose(settings?.thumb_pose);
       checkedArmPose(settings?.arm_pose);
@@ -12540,6 +12561,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
         setIntegrator(settings.integrator);
         setDrapeSchedule(settings);
         setElasticHoldSteps(settings.elastic_hold_steps, settings.drape_steps ?? 36);
+        setElasticEa(settings.elastic_ea_n);
         setStaticEquilibrium(settings.static_equilibrium);
         setThumbPose(settings.thumb_pose);
         setRealismOptions(settings);

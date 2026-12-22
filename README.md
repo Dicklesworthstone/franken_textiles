@@ -64,9 +64,13 @@ people at the default spacing, from a full tape and from nine ordinary readings 
 | Fuller woman, 162 cm | settles from nine readings; **refused** from a full tape (`ftx-jn89`) | settles with a firmer elastic |
 
 "Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
-`--elastic-ea 45`: the default, 15 N, is a soft band chosen for a small child, and most of the larger trousers slid
-down on it. Adult drapes take many minutes. `--spacing-mm 18` shortens them, but the fuller woman's bolero came to
-rest only at the default spacing.
+`--elastic-ea 45`, or 45 in the browser page's "Elastic stiffness" field: the default, 15 N, is a soft band chosen
+for a small child, and most of the larger trousers slid down on it. Adult drapes take many minutes.
+`--spacing-mm 18` shortens them, but the fuller woman's bolero came to rest only at the default spacing.
+
+The browser page takes these tapes too. Outside 80 to 128 cm no size chart fills an empty box, so measure every row,
+or load the body model under "Use a fitted body" and let it predict the rest (`ftx draft --model` does the same).
+Predicted readings are estimates, and the hand or foot passage must be measured.
 
 The refused bolero is a limit of the body model: it could not match her taped neck and shoulders, which it missed by
 36 and 33 mm. A bolero cut to those readings starts with its sleeves crossing the body at the wrists and its own back

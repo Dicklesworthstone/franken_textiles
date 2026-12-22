@@ -2865,7 +2865,7 @@ fn firmer_elastic_advice(gating: &Value, instance: &str, ea: f64) -> Option<Stri
             format!(
                 "{instance}: its elastic is assumed, not measured ({} N of stiffness; the default is a soft \
                  band chosen for a small child): before changing the cut, drape again with the firmer \
-                 elastic you will sew in (--elastic-ea) or a shorter one",
+                 elastic you will sew in (--elastic-ea, or Elastic stiffness in the browser) or a shorter one",
                 ftx_core::py::repr_f64(ea)
             )
         })
@@ -3046,7 +3046,7 @@ mod self_contact_tests {
         ]);
         let advice = firmer_elastic_advice(&slid, "waistband", 15.0).unwrap();
         assert!(advice.starts_with("waistband: its elastic is assumed, not measured (15.0 N"));
-        assert!(advice.contains("--elastic-ea"));
+        assert!(advice.contains("(--elastic-ea, or Elastic stiffness in the browser)"));
         assert_eq!(firmer_elastic_advice(&slid, "waist", 15.0), None);
         assert_eq!(firmer_elastic_advice(&json!([]), "waistband", 15.0), None);
     }

@@ -492,7 +492,9 @@ default 0, omitted from JSON when zero), and `max_settle_steps` (0..=256).
 Omitted settings mean 2 mm self-contact, one start, 35° arms, standing legs, full leg fraction,
 zero hip abduction, and no additional settling. Optional `spacing_mm` sets the base mesh spacing
 (12–24 mm, default 12) before local refinement. Optional `compression_factor` sets compressive
-stiffness relative to tension (greater than 0, at most 1, default 1). The shared material
+stiffness relative to tension (greater than 0, at most 1, default 1). Optional `elastic_ea_n` is the
+stiffness EA in newtons of the elastic in every casing that names no measured one: `ftx drape
+--elastic-ea`, 15 when omitted, 0 for no elastic, refused when negative or not finite. The shared material
 restrictions and adaptive mesh refinement bounds still apply.
 
 Pattern and Materials pass a nonzero symmetric hip angle to the configured solver
@@ -573,6 +575,12 @@ basis; the documents (`pattern.json`, `fit_spec.json`, `measurements.json`, `val
 `readiness.json`), the exports and one zip, all in memory. `web` (wasm32 only) exposes `program_info()`,
 `form_fields(args, today)` and `run(req, today, created)` → `WebRound {page(), zip_name(), zip(), file(name)}`
 to the page's worker as JSON text and bytes. The numerical crates never see browser types.
+
+`form_fields` answers from 50 to 220 cm. Inside the size charts (80–128 cm) its rows are the reference's.
+Outside them every row's `chart` is null, because no chart fills an empty box there, and the readings the
+draft itself lacks follow the garment's checks. A draft refused for missing readings adds that a fitted body
+(`run_on_selected_body`) can predict them. Those values are `MODEL_FIT`, never measurements, and the hand or
+foot passage is never predicted.
 
 Uploaded source metadata retains signed `i64` and full unsigned `u64` JSON integers through
 the shared `PyJson` adapter and saved round documents. In particular, an actual photo report's
