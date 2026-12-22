@@ -87,7 +87,8 @@ def cpu_model():
 
 cpu = cpu_model()
 is_m4 = ("Apple M4" in cpu) or (platform.system() == "Darwin" and platform.machine() == "arm64" and "M4" in cpu)
-commit_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+# A released binary is measured outside a checkout: name the commit it was built from.
+commit_sha = os.environ.get("FTX_BENCH_COMMIT") or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 with open(ftx_bin, "rb") as binary:
     digest = hashlib.sha256()
     for chunk in iter(lambda: binary.read(1024 * 1024), b""):
