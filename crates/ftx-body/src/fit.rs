@@ -1066,6 +1066,7 @@ pub fn fit_tape(
         free,
         mut readings,
         iterations,
+        ..
     } = optimize_tape(&rows, base.height, local_sigma, |th| read(th, &requested))?;
     if requested.iter().any(|requested| !requested) {
         readings = read(&free, &[true; N_TAPE])?;
@@ -1095,6 +1096,8 @@ struct TapeSolution {
     free: [f64; N_FREE],
     readings: [Option<f64>; N_TAPE + 1],
     iterations: usize,
+    /// The minimized objective: squared scaled residuals plus the priors.
+    cost: f64,
 }
 
 // Solve the damped tape-fit step inside the actual parameter box. Clipping an unconstrained
@@ -1209,13 +1212,63 @@ fn bounded_tape_step(a: &[[f64; N_FREE]], b: &[f64], th: &[f64; N_FREE]) -> Opti
     None
 }
 
-// The same bounded LM solve serves actual model readings and independent analytic controls. Keep
-// target scales in both residual and Jacobian rows; scaling only one changes the fitted optimum.
+/// A reading missed by more than this many of its residual scales (30 mm on a girth, 20 mm on a length)
+/// says the solve may have stopped short rather than reached the best body.
+const STUCK_SIGMAS: f64 = 10.0;
+/// How far the residual scales are loosened, stage by stage, when it did.
+const LOOSENED: [f64; 3] = [16.0, 4.0, 1.0];
+
+// The direct solve starts from an average build. On a build far from it, one reading (a full bust) can
+// bend the first steps toward parameters no small step leaves. When a reading is still far off, solve again
+// with every scale loosened and tighten in stages, each from the last: the prior holds the body in shape
+// until the readings agree on a direction. Keep whichever answer has the lower objective. A direct answer
+// without a large miss is returned as it is.
 fn optimize_tape(
     rows: &[TapeRow],
     initial_height: f64,
     local_sigma: f64,
     read: impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
+) -> Result<TapeSolution, Refusal> {
+    let start = std::array::from_fn(|j| match j {
+        0 => initial_height,
+        _ if j < N_PHENOTYPE => 0.5,
+        _ => 0.0,
+    });
+    let direct = descend_tape(rows, start, local_sigma, 1.0, &read)?;
+    let stuck = rows.iter().any(|row| {
+        direct.readings[row.field]
+            .is_some_and(|v| (v - row.target).abs() > STUCK_SIGMAS * row.sigma)
+    });
+    if !stuck {
+        return Ok(direct);
+    }
+    let (mut free, mut iterations) = (start, direct.iterations);
+    let mut staged = None;
+    for loosen in LOOSENED {
+        let Ok(stage) = descend_tape(rows, free, local_sigma, loosen, &read) else {
+            return Ok(direct);
+        };
+        free = stage.free;
+        iterations += stage.iterations;
+        staged = Some(stage);
+    }
+    Ok(match staged {
+        Some(staged) if staged.cost < direct.cost => TapeSolution {
+            iterations,
+            ..staged
+        },
+        _ => direct,
+    })
+}
+
+// The same bounded LM solve serves actual model readings and independent analytic controls. Keep
+// target scales in both residual and Jacobian rows; scaling only one changes the fitted optimum.
+fn descend_tape(
+    rows: &[TapeRow],
+    start: [f64; N_FREE],
+    local_sigma: f64,
+    loosen: f64,
+    read: &impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
 ) -> Result<TapeSolution, Refusal> {
     let pheno = |j: usize| j < N_PHENOTYPE;
     let prior = |j: usize| if pheno(j) { 0.5 } else { 0.0 };
@@ -1241,14 +1294,14 @@ fn optimize_tape(
     let resid = |th: &[f64; N_FREE], r: &[Option<f64>; N_TAPE + 1]| -> Vec<f64> {
         rows.iter()
             .map(|row| {
-                (r[row.field].expect("requested readings are admitted") - row.target) / row.sigma
+                (r[row.field].expect("requested readings are admitted") - row.target)
+                    / (row.sigma * loosen)
             })
             .chain((0..N_FREE).map(|j| (th[j] - prior(j)) / tau(j)))
             .collect()
     };
     let cost = |r: &[f64]| r.iter().map(|x| x * x).sum::<f64>();
-    let mut th: [f64; N_FREE] =
-        std::array::from_fn(|j| if j == 0 { initial_height } else { prior(j) });
+    let mut th = start;
     let mut readings = read(&th)?;
     if !admitted(&readings) {
         let missing: Vec<_> = rows
@@ -1316,7 +1369,7 @@ fn optimize_tape(
             for (i, row) in rows.iter().enumerate() {
                 jac[i][j] = (hi[row.field].expect("requested readings are admitted")
                     - lo[row.field].expect("requested readings are admitted"))
-                    / ((xh - xl) * row.sigma);
+                    / ((xh - xl) * (row.sigma * loosen));
             }
         }
         let mut improved = false;
@@ -1372,6 +1425,7 @@ fn optimize_tape(
         free: th,
         readings,
         iterations,
+        cost: c,
     })
 }
 

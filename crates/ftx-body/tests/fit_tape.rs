@@ -300,6 +300,72 @@ fn the_reference_toddler_is_fitted() {
     }
 }
 
+/// Builds far from the average the solve starts from, invented and mutually plausible. Solved directly, the
+/// fuller woman stops with her arm 71 mm short and her neck base 82 mm large, though a far better body exists.
+#[test]
+#[ignore = "needs the converted Anny model"]
+fn a_full_tape_far_from_the_average_build_is_not_left_stuck() {
+    let model = model();
+    // (name, years, gender, the readings in TAPE_FIELDS order)
+    let people: [(&str, f64, f64, [f64; N_TAPE]); 3] = [
+        (
+            "fuller woman, 162 cm",
+            40.0,
+            1.0,
+            [
+                1620.0, 1120.0, 980.0, 1160.0, 1030.0, 735.0, 660.0, 420.0, 405.0, 245.0, 350.0,
+                170.0, 575.0, 440.0, 415.0, 400.0, 560.0, 125.0, 385.0, 790.0, 1030.0,
+            ],
+        ),
+        (
+            "woman, 165 cm",
+            30.0,
+            1.0,
+            [
+                1650.0, 900.0, 740.0, 970.0, 1030.0, 760.0, 560.0, 365.0, 360.0, 225.0, 280.0,
+                155.0, 585.0, 450.0, 405.0, 370.0, 555.0, 122.0, 350.0, 690.0, 1030.0,
+            ],
+        ),
+        (
+            "man, 178 cm",
+            35.0,
+            0.0,
+            [
+                1780.0, 980.0, 860.0, 990.0, 1070.0, 810.0, 570.0, 385.0, 375.0, 230.0, 320.0,
+                175.0, 640.0, 490.0, 445.0, 410.0, 575.0, 155.0, 400.0, 700.0, 1070.0,
+            ],
+        ),
+    ];
+    for (name, years, gender, want) in people {
+        let wearer = Wearer {
+            years,
+            gender,
+            stature_mm: want[0],
+            weight_kg: None,
+        };
+        for sigma in [None, Some(5.0)] {
+            let mut asked = targets(&want);
+            for t in &mut asked {
+                t.sigma_mm = sigma;
+            }
+            let fit = fit_tape(&model, &wearer, &asked, &Pose::drape()).unwrap();
+            let mut misses: Vec<(f64, &str)> = fit
+                .residuals
+                .iter()
+                .map(|r| (r.body_mm - r.target_mm, r.name.as_str()))
+                .collect();
+            misses.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+            println!(
+                "{name}, sigma {sigma:?}: {} iterations, {:.1} kg, {:.1?}",
+                fit.iterations,
+                fit.mass_kg,
+                &misses[..6]
+            );
+            assert!(misses[0].0.abs() < 45.0, "{name}: {misses:?}");
+        }
+    }
+}
+
 /// Fitting from little (plan §9.4): stature and weight only. Synthetic children and an adult of known
 /// stature and mass are reached within 2 mm and 1 %, and a heavier wearer of the same stature gets a
 /// heavier body (larger girths), not just a heavier number.
