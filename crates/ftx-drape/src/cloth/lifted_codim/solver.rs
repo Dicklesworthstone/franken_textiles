@@ -925,10 +925,6 @@ pub fn solve_network<M: DetMath, B: CodimContactBridge>(
                         let k = build_free_sym_csr(&eval.hess_triplets, &free_dof_map, n_free)?;
                         shifted_descent(&k, &neg_r, &mut shift, &cfg.ldlt_options)?
                     };
-                    eprintln!(
-                        "TRACE it={total_newton_iters} r={r_norm:.3e} E={:.6e} dd={dir_deriv:.3e} shift={shift:.0e}",
-                        eval.energy_j
-                    );
                     let Some(direction) = shifted else {
                         return Err(CodimError::NewtonStalled {
                             iters: total_newton_iters,
