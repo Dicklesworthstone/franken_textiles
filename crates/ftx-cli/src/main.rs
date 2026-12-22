@@ -2823,7 +2823,7 @@ fn append_drape_constitutive_summary(
                 .filter_map(Value::as_str)
                 .collect();
             text.push_str(&format!(
-                "skin folds: the posed body crossed itself ({}), so {moved} collider vertices were pressed in by up to {} mm\n",
+                "skin folds: the posed body crossed itself ({}), so {moved} collider vertices were moved apart by up to {} mm\n",
                 bones.join(", "),
                 ftx_export::text::fnum(mm, 2)
             ));

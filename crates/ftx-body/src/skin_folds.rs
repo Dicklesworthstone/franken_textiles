@@ -29,7 +29,7 @@ const INWARD: f64 = 0.5;
 /// distance alone does not end the search.
 const MAX_STEPS: usize = 40;
 
-/// Where and how far a collider was pressed in to stop it crossing itself.
+/// Where and how far a collider was moved to stop it crossing itself.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FoldRepair {
     /// Crossing triangle pairs before the repair.
