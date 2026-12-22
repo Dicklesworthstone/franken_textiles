@@ -2341,8 +2341,9 @@ async function offlineViewer(browser, file) {
   try {
     writeTimingFingerprint();
     await page.goto(`http://localhost:${port}/`);
-    await page.waitForFunction(() => /Ready|Could not/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
-    check(/Ready/.test(await page.textContent("#status")), "the module loads");
+    // The page drafts its example as soon as the module is ready. A fast host finishes that before "Ready" is seen.
+    await page.waitForFunction(() => /Done|Could not/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+    check(/Done/.test(await page.textContent("#status")), "the module loads and drafts its example");
     for (const [program, status] of [["zouave_bolero", "CONVERGED"], ["zouave_trousers", "CONVERGED"], ["fez", "CONVERGED"]]) {
       await page.check(`input[name=program][value=${program}]`);
       const err = await settle("#go", 120000);
