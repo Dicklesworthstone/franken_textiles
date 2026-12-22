@@ -5244,9 +5244,9 @@ All at `9a7b1fbe` unless stated.
 | `cargo fmt --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
 | Release build of `ftx` and `ftx-materials` | Pass |
-| Workspace tests, release mode | Not finished when this section was committed |
+| Workspace tests, release mode | Not finished at this commit. The first `v0.1.1` candidate `40c56e0a` had 5,243 passes and 2 failures: a stalled knit-sleeve shell audit, and a new test that asked for too few drape steps. The second, `a7c7b657`, has 5,246 passes, 0 failures and 49 ignored |
 | `wasm-release` build of the serial engine | Pass: 23,215,248 bytes packaged, under the 26,214,400 limit; has `ensure_motion_self_contact`. Threads and SIMD not built |
-| Pinned Anny and NeDO suite, `tools/run_anny_tests.sh` | Not run; last complete pass December 11 |
+| Pinned Anny and NeDO suites | Not run at this commit; all 61 tests pass at `a7c7b657`, run lane by lane |
 | Materials page suite, 6144 MB heap | 696 pass, 0 fail, 97 skipped |
 | Photo page suite | 170 pass, 0 fail, 19 skipped |
 | Showcase tests and type check | 69 pass, 0 fail, 2 skipped; no type errors |
@@ -5254,7 +5254,7 @@ All at `9a7b1fbe` unless stated.
 | `check_doc_truth.mjs` | Failed at `9a7b1fbe` on two broken links in `showcase/README.md`, present since December 16; passes after fixing them here |
 | Simulated rounds: short bolero, trousers | Exit 0, no gating flags, contact replay clear |
 | Simulated round: 385 mm sleeve | Exit 2 with the expected body-thickness flag |
-| `check-deploy.sh` on the public site | **Fail**: 119 pass, 3 fail, the same three as December 15 |
+| `check-deploy.sh` on the public site | **Fail**: 119 pass, 3 fail, the same three as December 15. After the `a7c7b657` site was deployed that evening: 119 pass, 0 fail |
 | Public sitemap | 55 of 55 URLs return 200 |
 
 Not run: optional feature combinations, a signed install of a new candidate, browser or GPU timing on
