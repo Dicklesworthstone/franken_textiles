@@ -420,8 +420,9 @@ at 80, 92 and 116 cm, belly room, no soutache, no motifs, a roomy bolero, nappy,
 tall fez, a four-arc fez, flat dicts with a custom size label): of about 15,000 numbers all but 40 are
 bit-identical (those within 1.2e-13), every vertex, curve control and braid point included; shapely's
 offset curves and clipped borders reproduced point for point (1.7e-12 mm). Refusals: an unknown style
-key (`unknown_parameter`, the reference's message), a fez style out of range (`out_of_range`), a missing
-measurement (`invalid_document` naming it, the reference's `KeyError`). No claims: the dress-form mesh
+key (`unknown_parameter`, the reference's message), a fez style out of range (`out_of_range`), missing
+measurements (`invalid_document` naming every one the program lacks, `draft::missing_measurements`; the
+reference's `KeyError` stops at the first). No claims: the dress-form mesh
 and the simulator's placement helpers (spec 02 B.6–B.7; the drape places pieces on Anny); the fez's
 taper refusal, which the style ranges make unreachable (the widest allowed sector is 314°); a braid line
 that comes back within twice its inset of itself (the curve would then need the buffer's other side).
