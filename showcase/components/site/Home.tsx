@@ -1,6 +1,6 @@
 import LiveDraft from "../home/LiveDraft";
 import LivePose from "../home/LivePose";
-import { exhibits, install, repo, workbench } from "./links";
+import { exhibits, install, repo, workbench, workbenches } from "./links";
 import CostumeWall from "../wardrobe/CostumeWall";
 import PipelineArt, { type Step } from "../home/PipelineArt";
 import "./home.css";
@@ -65,13 +65,9 @@ const formats = [
   ["JSON", "fabric-pattern/1", "The open pattern file"],
 ] as const;
 
-const tools = [
-  { page: "index", image: "/media/home/pattern.webp", name: "Pattern drafting", text: "Draft, alter, fold up in 3D and print." },
-  { page: "trace", image: "/workbench/atelier-assets/trace-review.webp", name: "Pattern tracing", text: "A scanned sheet becomes checked pieces." },
-  { page: "materials", image: "/workbench/atelier-assets/material-rig.webp", name: "Fabric studies", text: "How each cloth behaves on one pattern." },
-  { page: "photo", image: "/workbench/atelier-assets/photo-example-sleeve.jpg", name: "Photo measuring", text: "Measure from a photo with paper in frame." },
-  { page: "knit", image: "/workbench/atelier-assets/knit-workbench.webp", name: "Knitting & dyeing", text: "Swatches, shaped panels, Knitout, dye plans." },
-] as const;
+// In the order of `workbenches` (links.ts), which has their names, so the cards, the menu and the footer agree.
+const toolImages = ["/media/home/pattern.webp", "/workbench/atelier-assets/trace-review.webp", "/workbench/atelier-assets/material-rig.webp",
+  "/workbench/atelier-assets/photo-example-sleeve.jpg", "/workbench/atelier-assets/knit-workbench.webp"];
 
 // Run with the bolero from /get-started/; the printed lines are copied from that run (see /how-it-works/).
 const agentCmd: [string, string][] = [
@@ -208,7 +204,7 @@ export default function Home() {
 
     <section className="lb-sec lb-alt" id="formats" aria-labelledby="formats-title"><div className="wrap">
       <Head id="formats-title" tag="Output" title="One pattern." accent="Every machine"
-        text="Every round writes the files people and machines need, checked before they are handed over."/>
+        text="Print it, project it, cut it, stitch the braid, or knit it. Every file is checked before you get it."/>
       <ul className="lb-formats">{formats.map(([k, name, note]) => <li key={name} data-reveal>
         <span className="lb-fmt-kind">{k}</span><strong>{name}</strong><span>{note}</span></li>)}</ul>
     </div></section>
@@ -216,11 +212,11 @@ export default function Home() {
     <section className="lb-sec lb-start" id="workbenches" aria-labelledby="start-title"><div className="wrap">
       <Head id="start-title" tag="Get started" title="Start" accent="making" after="."
         text="Five workbenches open in your browser on a working example. Or install the command-line tool, ftx, on macOS, Linux or Windows with one line."/>
-      <ul className="lb-tools">{tools.map(t => <li key={t.page} data-reveal>
-        <a href={workbench(t.page)}>
-          <span className="lb-tool-img"><img src={t.image} alt="" loading="lazy" decoding="async"/></span>
-          <strong>{t.name} <span aria-hidden="true">↗</span></strong>
-          <span>{t.text}</span>
+      <ul className="lb-tools">{workbenches.map((t, i) => <li key={t.href} data-reveal>
+        <a href={t.href}>
+          <span className="lb-tool-img"><img src={toolImages[i]} alt="" loading="lazy" decoding="async"/></span>
+          <strong>{t.label} <span aria-hidden="true">↗</span></strong>
+          <span>{t.note}</span>
         </a>
       </li>)}</ul>
       <div className="lb-start-cli" data-reveal>

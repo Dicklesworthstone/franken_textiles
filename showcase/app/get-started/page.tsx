@@ -27,6 +27,9 @@ export PATH="$PWD/target/release:$PATH"
 const bodyModel = `
 ${install.bodyModel}
 `;
+const bodyModelWindows = `
+${install.windowsBodyModel}
+`;
 const draft = `
 # reference measurements for a synthetic 92 cm wearer, from population data
 ftx measure reference --stature-mm 920 --age-months 30 --out m.json
@@ -50,10 +53,10 @@ ftx measure init --label demo --stature 92cm --age-months 30 --out mine.json
 ftx measure add mine.json --name chest --value 52cm
 `;
 const materialsDemo = `
-# browse the 449 built-in source-bearing textile records
+# list the 449 built-in fabrics, each with its source
 ftx materials list --json
 
-# run the self-contained synthetic transient exterior heat example
+# follow heat through a sheet of cloth over time (run it inside the source repository)
 ftx materials thermal-transient \\
   tests/fixtures/materials/synthetic-transient-exterior.json
 `;
@@ -138,8 +141,9 @@ export default function GetStarted() {
     <section className="ft-block"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">In three dimensions</p><h2>Sew it in simulation.</h2></div>
       <div className="ft-stack">
-        <div className="ft-prose"><p>Sewing needs a body. The installer fetches the body model, a 145 MB download, once:</p></div>
+        <div className="ft-prose"><p>Sewing needs a body. The installer fetches the body model, a 152 MB download, once:</p></div>
         <CodeBlock title="Body model · macOS and Linux" code={bodyModel}/>
+        <CodeBlock title="Body model · Windows PowerShell" code={bodyModelWindows}/>
         <div className="ft-prose"><p>Then replay the gallery’s five-piece bolero on its 52 cm chest form, from the gallery cut and its
           checked starting placements. If you keep the model somewhere else, point <code>FTX_ANNY_MODEL</code> at it, or
           {" "}<a href={repo + "/tree/main/tools/body-model"}>convert it yourself</a>.</p></div>

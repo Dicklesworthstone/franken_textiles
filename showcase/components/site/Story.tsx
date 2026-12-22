@@ -69,7 +69,7 @@ const facts = [
   ["0 mm inset", "IPC barrier cloth contact on real thickness, with Coulomb friction & 2 mm self-contact"],
   ["51 rules", "distinct export checks (183 passing on the 92 cm bolero across PDF, SVG, DXF, HPGL, cutter, GarmentCode & DST)"],
   ["6.84 MiB gz", "pure Rust WebAssembly (#![forbid(unsafe_code)]), bit-identical to the native CLI"],
-  ["449", "source-bearing textile records whose missing measurements stay absent, never guessed"],
+  ["449", "fabrics on file, each with its source; a missing measurement stays blank, never guessed"],
 ] as const;
 
 const contrasts = [

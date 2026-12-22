@@ -214,16 +214,13 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-fitting-stack img{display:block;width:100%;height:auto}
 .ft-fitting-stack figcaption{font-size:13.5px;line-height:1.5;color:#4c585c}
 .ft-fitting-stack figcaption strong{display:block;font:500 11px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink);margin-bottom:3px}
-.ft-knuckle-card{display:flex;align-items:center;gap:18px;margin:20px 0;padding:14px 16px;background:var(--paper-2);border:1px solid var(--rule-paper);border-left:3px solid #2b5a4d;border-radius:3px}
-.ft-knuckle-card img{width:min(32vw,132px);height:auto;flex-shrink:0;border-radius:2px;border:1px solid #c8c0af}
-.ft-knuckle-card figcaption{font-size:14.5px;line-height:1.58;color:#394644}
 .ft-dag{display:grid;gap:10px;margin:0 0 24px;padding:18px 20px;background:var(--paper-2);border:1px solid var(--rule-paper);border-radius:4px}
 .ft-dag-row{display:grid;grid-template-columns:minmax(188px,max-content) minmax(0,1fr);gap:8px 18px;align-items:center;padding-top:10px;border-top:1px dashed #c8c0af}
 .ft-dag-row:first-child{padding-top:0;border-top:0}
 .ft-dag-row>span{color:var(--rust);letter-spacing:.11em;white-space:nowrap}
 .ft-dag-chips{display:flex;flex-wrap:wrap;gap:6px}
 .ft-dag-chips code{background:#fffdf7;border:1px solid #ccc4b4;padding:4px 9px;border-radius:3px;font:500 12px var(--mono);color:var(--ink)}
-@media(max-width:560px){.ft-knuckle-card{flex-direction:column;align-items:flex-start}.ft-dag-row{grid-template-columns:1fr}}
+@media(max-width:560px){.ft-dag-row{grid-template-columns:1fr}}
 
 /* ---------- pipeline ---------- */
 .ft-pipeline{background:var(--paper-2);color:var(--ink);padding-block:clamp(48px,6vw,96px);border-block:1px solid var(--rule-paper)}
@@ -293,8 +290,6 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 /* A block placed inside prose must not take the prose's inline-code chip (a pale box behind every line). */
 .ft-code pre code{font:inherit;background:none;padding:0;border-radius:0;color:inherit}
 .ft-code .c{color:#8a9b9d}.ft-code .o{color:var(--peach)}
-.ft-code-more{display:inline-flex;align-items:center;gap:8px;margin:0 18px 16px;font-size:13px;font-weight:600;color:#cfd6d2}
-.ft-code-more:hover{color:var(--peach)}
 .ft-copy{flex-shrink:0;padding:5px 10px;border:1px solid #4a5a63;border-radius:3px;background:none;color:#cfd6d2;font:500 11px/1.5 var(--mono);letter-spacing:.1em;text-transform:uppercase;transition:border-color .15s,color .15s}
 .ft-copy:hover{border-color:var(--peach);color:var(--peach)}
 
@@ -335,7 +330,6 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-figure{margin:clamp(20px,2.4vw,34px) 0}
 .ft-figure img{display:block;width:100%;height:auto;border-radius:4px;background:#ddd6c5}
 .ft-figure figcaption{margin-top:10px;font-size:14px;line-height:1.55;color:#56605e;max-width:70ch}
-.ft-figure-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .ft-audit{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:26px 0;border-block:1px solid var(--rule-paper)}
 .ft-audit>div{padding:18px clamp(12px,1.6vw,22px) 18px 0}
 .ft-audit>div+div{padding-left:clamp(12px,1.6vw,22px);border-left:1px solid var(--rule-paper)}
@@ -385,7 +379,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 }
 @media(max-width:620px){
   .ft-audit{grid-template-columns:1fr}.ft-audit>div+div{padding-left:0;border-left:0;border-top:1px solid var(--rule-paper)}
-  .ft-rows>div{grid-template-columns:1fr}.ft-next{grid-template-columns:1fr}.ft-figure-pair{grid-template-columns:1fr}
+  .ft-rows>div{grid-template-columns:1fr}.ft-next{grid-template-columns:1fr}
   .ft-shelf a{grid-template-columns:84px minmax(0,1fr)}.ft-shelf img{width:84px;height:64px}
 }
 
@@ -421,7 +415,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-pillar:hover,.ft-next a:hover,.ft-shelf a:hover,.workbench-shelves>a:hover{box-shadow:var(--lift)}
 /* Each dark band on the home page has the same nap and is hemmed as well: a line of topstitching just inside
    its upper and lower edge. */
-.ft-fitting,.films,.ft-claims,.dr-room,.hm-loop{
+.ft-fitting,.films,.ft-claims,.dr-room{
   --hem:repeating-linear-gradient(90deg,#f6dcbf52 0 9px,transparent 9px 15px);
   background-image:var(--hem),var(--hem),linear-gradient(180deg,#ffffff0a,#fff0 260px),var(--nap);
   background-size:100% 1px,100% 1px,auto,240px 240px;

@@ -8,6 +8,8 @@ export const install = {
   unix: "curl -fsSL https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh | bash",
   bodyModel: "curl -fsSL https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh | bash -s -- --body-model",
   windows: "irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 | iex",
+  // `iex` cannot pass options, so the script is saved first (install.ps1's own instructions).
+  windowsBodyModel: "irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 -OutFile ftx-install.ps1\npowershell -ExecutionPolicy Bypass -File ftx-install.ps1 -BodyModel",
 };
 
 // `thumb` names the entry's still under /media/index/ (made by scripts/render-exhibit-cards.mjs).
@@ -78,7 +80,7 @@ export const project: SiteLink[] = [
 ];
 
 // The named sections of the home page, in reading order: `id` is the section's anchor there. The menu's
-// "On this page" list and the page rail are drawn from this.
+// "On this page" list is drawn from this.
 export const homeSections = [
   ["construction", "Sew it before you cut it"],
   ["garments", "Sewn in simulation"],

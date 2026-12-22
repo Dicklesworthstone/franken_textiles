@@ -333,7 +333,7 @@ CHROMIUM_EXECUTABLE=/path/to/chrome node scripts/render-hussar.mjs http://localh
 sh scripts/render-wardrobe-reel.sh /path/to/new-reel
 ```
 
-The stills on the home page's lab cards and beside each entry of the header's index are captured from
+The stills on the costume wall, the home page's room cards and beside each entry of the header's index are captured from
 the served site, one exhibit stage at a time, at each exhibit's defaults:
 
 ```sh

@@ -9,6 +9,9 @@ export function Mark() {
   return <span className="mark" aria-hidden="true"><i/><i/><i/><i/></span>;
 }
 
+// The experiments the index files under "Knit and dye", so the bar marks Knitting on them and not Materials.
+const knitExperiments = ["/experiments/multiscale-knit/", "/experiments/dye-regimes/"];
+
 function current(pathname: string, href: string, inSheet = false) {
   // An entry for a part of the catalogue points at that part's page (/sections/<id>/), or at a place on it
   // (/sections/<id>/#<anchor>); `anchor` names the part either way.
@@ -19,13 +22,13 @@ function current(pathname: string, href: string, inSheet = false) {
     if (anchor === "drape-room") return !inSheet && pathname !== "/studies/tiling/" && pathname !== "/studies/sewing/" && (pathname.startsWith("/studies/") || pathname === "/sections/studies/");
     if (anchor === "wardrobe") {
       return inSheet
-        ? pathname === "/sections/wardrobe/" || pathname === "/wardrobe/sundress/" || pathname === "/wardrobe/hussar/"
+        ? pathname === "/sections/wardrobe/" || pathname === "/wardrobe/sundress/" || pathname === "/wardrobe/hussar/" || pathname.startsWith("/wardrobe/outfits/")
         : pathname.startsWith("/wardrobe/") || pathname === "/sections/wardrobe/";
     }
     if (anchor === "materials") {
       return inSheet
         ? pathname === "/sections/materials/" || pathname === "/experiments/strip/" || pathname === "/experiments/cylinder/"
-        : pathname.startsWith("/experiments/") || pathname === "/sections/materials/";
+        : (pathname.startsWith("/experiments/") && pathname !== "/experiments/geometry-video/" && !knitExperiments.includes(pathname)) || pathname === "/sections/materials/";
     }
     if (anchor === "studio") {
       return ["studio", "draft", "cut", "stitch", "repair"].some(id => pathname === `/sections/${id}/`) ||
@@ -33,7 +36,7 @@ function current(pathname: string, href: string, inSheet = false) {
     }
     return pathname === `/sections/${section[1]}/`;
   }
-  return pathname === href;
+  return pathname === href || (href === "/knitting/" && !inSheet && knitExperiments.includes(pathname));
 }
 
 export default function SiteHeader({ skipTo = "#main" }: { skipTo?: string }) {
@@ -102,7 +105,7 @@ export default function SiteHeader({ skipTo = "#main" }: { skipTo?: string }) {
       <div className="wrap ft-bar">
         <a className="wordmark" href="/" aria-label="FrankenTextiles home"><Mark/>Franken<span>Textiles</span></a>
         <nav className="ft-nav" aria-label="Main navigation">
-          {/* The bar names five rooms; this opens the whole catalogue, on any width. */}
+          {/* The bar names six rooms; this opens the whole catalogue, on any width. */}
           <button type="button" className="ft-index" aria-haspopup="dialog" aria-expanded={open}
             aria-label={`Index of all ${exhibits.length} exhibits`} onClick={() => setOpen(true)}>
             <span className="ft-index-dots" aria-hidden="true"><i/><i/><i/><i/><i/><i/><i/><i/><i/></span>Index<small aria-hidden="true">{exhibits.length}</small>
@@ -128,7 +131,7 @@ export default function SiteHeader({ skipTo = "#main" }: { skipTo?: string }) {
         <a className="wordmark" href="/"><Mark/>Franken<span>Textiles</span></a>
         <button type="button" className="ft-close" onClick={() => setOpen(false)}>Close <span aria-hidden="true">×</span></button>
       </div>
-      {/* The home page is long. Where the page rail is not drawn, its sections are listed here first. */}
+      {/* The home page is long: its sections are listed here first. */}
       {pathname === "/" && <nav className="wrap ft-sheet-here" aria-labelledby="sheet-here">
         <h2 id="sheet-here" className="mono">On this page</h2>
         <ol>{homeSections.map(([id, label]) => <li key={id}><a href={`#${id}`}>{label}</a></li>)}</ol>

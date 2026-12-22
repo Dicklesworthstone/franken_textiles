@@ -184,7 +184,8 @@
 .pa-sheet{fill:#fff;stroke:#c9bea9;stroke-width:1px}
 .pa-mark{fill:var(--rust)}
 @media(max-width:820px){.lb-pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:560px){.lb-pipe{gap:26px 14px}.lb-pipe strong{font-size:23px;margin-top:4px}.lb-pipe-text{font-size:14px;line-height:1.5}}
+/* the drawings are about 170 px wide here, so their lettering is set larger to stay legible */
+@media(max-width:560px){.pa text{font-size:58px}.lb-pipe{gap:26px 14px}.lb-pipe strong{font-size:23px;margin-top:4px}.lb-pipe-text{font-size:14px;line-height:1.5}}
 
 /* ---------- garments ---------- */
 .lb-sub{margin:clamp(34px,3.8vw,56px) 0 clamp(16px,1.6vw,22px);font:400 clamp(26px,2.2vw,34px)/1.1 var(--serif);letter-spacing:-.02em}
@@ -243,7 +244,8 @@
 .lb-term pre{margin:0;padding:16px 18px;font:400 12.5px/1.75 var(--mono);color:#e9e5d9;white-space:pre-wrap;overflow-wrap:anywhere}
 /* a long command turns onto the next line, under its own first word */
 .lb-term pre>span{display:block;padding-left:1.6em;text-indent:-1.6em}
-.lb-t-k{display:inline-block;width:1.6em;text-indent:0;color:#ffbd95}
+/* the prompt is not part of the command: selecting the line must not copy it */
+.lb-t-k{display:inline-block;width:1.6em;text-indent:0;color:#ffbd95;-webkit-user-select:none;user-select:none}
 .lb-t-out{color:#9aa5a8}
 .lb-t-bad{color:#f3a58c}.lb-t-bad .lb-t-k{color:#f3a58c}
 .lb-t-ok{color:#fbf6ea;font-weight:500}
@@ -286,7 +288,7 @@
 .lb-legend .lb-mark{width:12px;height:12px;margin-right:-10px}.lb-legend .lb-mark[data-mark=yes]::after{left:3.5px;top:1.5px;width:3px;height:6px}
 
 /* On a phone each capability takes a line of its own and the four answers stand under it, so our column is never off screen. */
-@media(max-width:760px){
+@media(max-width:820px){
   .lb-table{display:block;min-width:0}
   .lb-table :is(thead,tbody){display:block}
   .lb-table tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid #e6dfd1}
@@ -305,8 +307,8 @@
 .lb-fmt-kind{justify-self:start;padding:5px 8px;border-radius:3px;background:#f3e6dc;color:#87402f;font:500 11px/1 var(--mono);letter-spacing:.08em}
 .lb-formats strong{font:400 21px/1.12 var(--serif);letter-spacing:-.015em;margin-top:6px}
 .lb-formats span:last-child{font-size:13.5px;line-height:1.5;color:#4c585c}
-@media(max-width:1180px){.lb-formats{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:620px){.lb-formats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* ten cards: five or two to a row leaves no hole */
+@media(max-width:1000px){.lb-formats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* ---------- start ---------- */
 .lb-tools{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(14px,1.8vw,24px)}

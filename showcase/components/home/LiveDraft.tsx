@@ -38,7 +38,7 @@ const engine = createWorkerEngine("/home/draft-worker.js");
 function ageLabel(months: number) {
   const y = Math.floor(months / 12), m = months % 12;
   if (y === 0) return `${m} months`;
-  return m === 0 ? `${y} years` : `${y} yr ${m} mo`;
+  return m === 0 ? `${y} ${y === 1 ? "year" : "years"}` : `${y} yr ${m} mo`;
 }
 const seamName = (s: string) => s.replace(/_([RL])$/, " ($1)").replace(/_/g, " ");
 const kb = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
