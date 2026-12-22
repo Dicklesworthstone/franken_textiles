@@ -18,10 +18,10 @@ You need a terminal (Terminal on a Mac, any Linux shell, Git Bash on Windows), [
 
 ## 1. Tape the dress form
 
-Use a form with arms, for a child 80 to 112 cm tall. If the form has no head, enter the stature its maker gives for that
-size. Take each of the eleven readings in section 2 three times, to the nearest millimetre. `ftx measure catalogue` says
-how. Hand pass is the widest girth the cuff must pass over. A form has no age, so use the age whose chart height matches
-it.
+Use a form for a child 80 to 112 cm tall, with arms that straighten and swing 35° out from the body. If the form has no
+head, enter the stature its maker gives for that size. Take each of the eleven readings in section 2 three times, to the
+nearest millimetre. `ftx measure catalogue` says how. Hand pass is the widest girth the cuff must pass over. A form has no
+age, so use the age whose chart height matches it.
 
 If you measure a person instead, keep every file below out of any repository. The usual wearer is a young child.
 
@@ -136,11 +136,11 @@ A rehearsal with invented readings, `r` = 3 and `t` = 3, so the limit is 8 mm ar
 |---|---|---|---|
 | Cuffs rise as predicted | +40 mm | +31.5 mm | Agrees, 2.1 mm off |
 | The cuffs do not move | +40 mm | 0 mm | Disagrees, 33.6 mm off |
-| Labels swapped while sewing | -40 mm | -31.5 mm | No result until the labels are checked against the seams |
+| Labels swapped while sewing | -40 mm | -31.5 mm | No result. Correct the labels, then measure all six rows again on a new sheet |
 | One cuff box left empty | +40 mm | none | No result |
 
-The hem boxes do not decide the result. If the hems moved by more than a few millimetres, the boleros differ in some way
-other than their sleeves, so say so beside the result.
+The hem boxes do not decide the result. Compare each hem's change with its frozen change in the same way, within
+`2 + r + t` mm, and write that beside the result.
 
 ## What the answer means
 
