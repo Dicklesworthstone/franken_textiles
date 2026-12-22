@@ -1,6 +1,6 @@
 # FrankenTextiles reality check — 2026-10-20
 
-**Latest assessment** [December 15, 2026](#2026-12-15-project-reality-check). Earlier [December 11](#2026-12-11-project-reality-check), [December 10](#2026-12-10-comprehensive-reality-check), [December 9](#2026-12-09-full-10-crate-verification-matrix-audit-fixes-and-four-claims-scorecard-ftx-g5-software-rc1-gauntlet-ruw7) and [December 8](#2026-12-08-comprehensive-reality-check) results retain their own revisions and limitations.
+**Latest assessment** [December 21, 2026](#2026-12-21-project-reality-check). Earlier [December 15](#2026-12-15-project-reality-check), [December 11](#2026-12-11-project-reality-check), [December 10](#2026-12-10-comprehensive-reality-check), [December 9](#2026-12-09-full-10-crate-verification-matrix-audit-fixes-and-four-claims-scorecard-ftx-g5-software-rc1-gauntlet-ruw7) and [December 8](#2026-12-08-comprehensive-reality-check) results retain their own revisions and limitations.
 The [2026-11-17 assessment (`2c08309e`)](#2026-11-17-comprehensive-reality-check) and [November 17 implementation follow-through](#2026-11-17-implementation-follow-through) record
 the subsequent repairs, fresh browser results and remaining qualification failures. The later
 [trouser-start repair](#2026-11-17-default-trousers-start-recovery-ftx-onn) restores both default browser garments.
@@ -5132,3 +5132,153 @@ same matcher were not replayed.
 optional feature combinations, every showcase test, other release architectures, a signed
 install of a new candidate, physical lab work, a wearer trial, hardware benchmarking or G5.
 All original oracle files were preserved. Each result above applies to its stated inputs.
+
+## 2026-12-21 project reality check
+
+**The software works. The gap is that little of it has reached users, and none of it has been tested
+on a sewn garment.** A source build at `9a7b1fbe` measures, drafts, checks, drapes and exports the
+reference bolero and trousers. The public site and the signed download are both from the week of
+December 9. No sewn garment has been compared with a prediction, and no catalogued cloth has a
+complete set of measured mechanics. More software will not close the last two.
+
+- **Parity.** The ported pipeline still matches its fixtures. Test results are in the table below.
+- **Physics.** The drapes settle and replay cleanly. No garment drape has been compared with real cloth.
+- **Fit.** No evidence. This check found a way to get some without waiting for cloth measurements.
+- **Performance.** The native budget is met on an M4 Pro desktop with the released build. An M4
+  laptop, the current source, phones and physical-GPU motion are untimed.
+
+### Vision checklist
+
+| # | Goal | Status | Evidence on December 21 |
+|---:|---|---|---|
+| 1 | Draft patterns that sew together | WORKING | Bolero and trousers `CONVERGED`; a sleeve cut 50 mm long is rejected |
+| 2 | Write files for people and machines | WORKING | Bolero round, 183 of 183 export checks |
+| 3 | Trace scanned sheets | WORKING, one gap | JPEGs with fractional chroma sampling are refused, as in the reference (`ftx-povi`) |
+| 4 | Reproduce the Anny body (G1) | WORKING | Last complete run 59 of 59 on December 11 |
+| 5 | Fit the body to a tape | PARTIAL | Works, but a CLI round does not show what the fit missed (`ftx-bzb3`) |
+| 6 | Measure from photos and video | UNPROVEN on people | Synthetic tests pass; no independent physical reference (`ftx-onn.12`) |
+| 7 | Drape on a fitted body (G2) | WORKING | Both garments settle with no gating flags and a clear replay |
+| 8 | G2 time budget | WORKING on a desktop | 12.37 s and 42.04 s on an M4 Pro; laptop and current source untimed (`ftx-t3e9`) |
+| 9 | Browser workbenches (G4) | WORKING from source, stale in public | Public engines are 617 commits old; 3 deployment checks fail (`ftx-qbjx`) |
+| 10 | Materials and substitution | PARTIAL | 449 records, none with complete mechanics (`ftx-tm2`) |
+| 11 | Knitting and dyeing | PARTIAL | Files and simulations run; no knitted or dyed swatch has been measured |
+| 12 | Children's costumes | WORKING, three pieces open | Ten on `/sections/wardrobe/`; `ftx-eken`, `ftx-szt7`, `ftx-q1pf` remain |
+| 13 | Live cloth on the GPU | PARTIAL | Runs; accuracy and timing on physical GPUs are open (`ftx-w384`, `ftx-ghx5`) |
+| 14 | Usable by agents | WORKING | 219 command lines in the apparel skill, 0 problems on source and on v0.1.0 |
+| 15 | A signed, installable release | PARTIAL | v0.1.0 only, 719 commits behind |
+| 16 | Fit on a real person | UNPROVEN | Needs a sewn garment (`ftx-onn.15`, prepared by `ftx-8u6x`) |
+| 17 | The G5 gauntlet | NOT_STARTED | No round recorded; required before 1.0 |
+
+### The five questions
+
+**What works?** Rows 1 to 4, 7, 12 and 14, plus the workbenches when built from source.
+
+**What does not?** Delivery, physical evidence, and one disclosure defect. A round fits a body to the
+measurements and then drapes on it. For the chart-only reference that body has a 517.3 mm chest
+against a 540 mm target. `report.html` shows this only inside a raw JSON dump, although the browser
+workbench prints a table of the misses. The smaller body adds about 3.6 mm to a reported mean chest
+clearance of 19.8 mm.
+
+**What blocks it?** Mostly decisions and physical work. Publishing needs the maintainer's permission.
+The fit test needs a sewist. Cloth records need a scale, a ruler and three lots of cloth, or a lab.
+
+**Would finishing every open bead close the gap?** No. Until today four gaps had no bead. With those
+added the list covers every goal on paper, but agents cannot finish most of it: 47 of the 65
+unfinished beads wait for a specimen, an outside source, an upstream repository or permission. Of the
+51 beads open on November 1, 42 are still unfinished. Since then 522 others were created and closed
+within a day each. Closed-bead counts have been measuring new work, not progress on these goals.
+
+**Which goals had no bead?** Four: publishing without waiting for the gauntlet, showing body-fit
+misses in the CLI, a sewing test someone can run from paper, and GitHub issue 2.
+
+### A first fit test that does not need characterized cloth
+
+The bolero was draped with authored changes to its inputs, on the synthetic 920 mm body, against a
+base of 380 g/m², 10000 N/m, 1.2e-4 N·m and friction 0.4. Every run settled. Only the 50 mm sleeve
+raised a gating flag, which is the fault it was chosen to show.
+
+| Change | Largest hem or cuff change |
+|---|---:|
+| Bending stiffness ÷4, ×4 | 0.6, 1.1 mm |
+| Weight 150 g/m² | 0.4 mm |
+| Tensile stiffness 3000 N/m | 1.2 mm |
+| Light, soft and stretchy together | 0.3 mm |
+| Body friction 0.2, 0.6 | 0.5, 0.5 mm |
+| `--compression 0.3` | 1.7 mm |
+| Sleeve cut 10 mm longer | cuffs 7.5 and 8.1 mm lower |
+| Sleeve cut 50 mm longer | cuffs 38.6 and 37.1 mm lower |
+
+For this garment the cut decides where the cuff falls, so ordinary cotton can test the prediction
+now. The trousers are less suitable: bending stiffness ×4 moved their hems 5.0 mm, against 7.2 to
+11.4 mm for a 10 mm change in `blouse_drop`. These are simulations of one body and two garments.
+They choose a test; they are not evidence of fit.
+
+### The chest shortfall
+
+Earlier sections report the 22.7 mm chest miss as an open limitation of the model. It comes mostly
+from the evidence. Chart values allow the chest ±30 mm, so the fit is free to drift. Entering chest,
+waist, hip, shoulder length, crotch height and back neck to waist as tape readings at 5 mm gives a
+chest miss of 2.0 mm. Crotch height is then 2.8 mm over, back neck to waist 5.1 mm over and shoulder
+length still 7.4 mm short.
+
+### Native time on an M4 Pro
+
+Mac mini Mac16,11, 14 cores, 64 GB, macOS 26.2, mains power. Signed v0.1.0 `aarch64-apple-darwin`
+binary, SHA-256 prefix `946e0c73`, pinned body model, 2 mm self-contact, whole-process wall time, one
+warmup and five retained runs.
+
+| Garment | Median | Range | Budget |
+|---|---:|---:|---:|
+| Bolero | 12.37 s | 12.36–12.44 s | 60 s |
+| Trousers | 42.04 s | 42.02–42.70 s | 60 s |
+
+Every run settled with no gating flags and a clean contact audit. The plan names a laptop, and this
+is a desktop running a build 719 commits old. The harness default is twenty runs.
+
+### What ran
+
+All at `9a7b1fbe` unless stated.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check` | Pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
+| Release build of `ftx` and `ftx-materials` | Pass |
+| Workspace tests, release mode | Not finished when this section was committed |
+| `wasm-release` build of the serial engine | Not finished when this section was committed |
+| Pinned Anny and NeDO suite, `tools/run_anny_tests.sh` | Not run; last complete pass December 11 |
+| Materials page suite, 6144 MB heap | 696 pass, 0 fail, 97 skipped |
+| Photo page suite | 170 pass, 0 fail, 19 skipped |
+| Showcase tests and type check | 69 pass, 0 fail, 2 skipped; no type errors |
+| Python script tests, `check_deploy_contract.cjs` | Pass |
+| `check_doc_truth.mjs` | Failed at `9a7b1fbe` on two broken links in `showcase/README.md`, present since December 16; passes after fixing them here |
+| Simulated rounds: short bolero, trousers | Exit 0, no gating flags, contact replay clear |
+| Simulated round: 385 mm sleeve | Exit 2 with the expected body-thickness flag |
+| `check-deploy.sh` on the public site | **Fail**: 119 pass, 3 fail, the same three as December 15 |
+| Public sitemap | 55 of 55 URLs return 200 |
+
+Not run: optional feature combinations, a signed install of a new candidate, browser or GPU timing on
+the M4, physical-lab work, a wearer trial and G5.
+
+### What to do next
+
+1. **Decide how releases are approved.** The December 17 candidate passed its checks, waited for
+   permission, and by December 21 was 195 commits old with its staged directory gone. A standing rule
+   such as "publish any commit that passes the listed checks" avoids repeating that. (`ftx-qbjx`)
+2. **Show body-fit misses in every round.** Small, and it affects each result a user reads. (`ftx-bzb3`)
+3. **Prepare the bolero packet, then sew it.** (`ftx-8u6x`, then `ftx-onn.15`)
+4. **Time the browser and GPU runs on the same Mac.** (`ftx-t3e9`, `ftx-ghx5`)
+5. **Choose how the first cloth gets measured:** the printed bench kit or a lab. (`ftx-tm2`)
+6. **Settle the FrankenPeople question.** Four beads plan to move the body model to that repository,
+   and neither the plan nor `AGENTS.md` mentions it. G1 already passes, so nothing waits for it.
+   (`ftx-e6y8`)
+
+Unfinished beads now say what they wait for. This lists work an agent can start:
+
+```bash
+br ready --limit 0 --exclude-label needs-lab --exclude-label needs-source \
+  --exclude-label needs-upstream --exclude-label needs-maintainer
+```
+
+Without it `bv` ranks laboratory beads first. Setting `BV_ROBOT_NOT_READY_LABELS` to the same four
+labels, separated by commas, takes them out of its top picks.

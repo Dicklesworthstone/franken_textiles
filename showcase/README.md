@@ -203,8 +203,8 @@ same everywhere and no scene invents its own lighting or materials.
   drawn as a ditch with topstitching and unsewn edges as a corded binding or a turned hem. The weave,
   the seam finish and the edge finish are drawing, not simulation.
 - **Bodies.** The default is a matt tailor's form. The adult sundress also has a choice of skin
-  tones in the [recorded try-on](/wardrobe/sundress/#try-on), the adjustable geometric preview
-  and [live view](/live/?garment=sundress). Eyes, hair and skin shading are illustrative.
+  tones in the [recorded try-on](https://franken-textiles.com/wardrobe/sundress/#try-on), the adjustable geometric
+  preview and [live view](https://franken-textiles.com/live/?garment=sundress). Eyes, hair and skin shading are illustrative.
   They leave the Anny shape, collision surface, recorded cloth and tape readings unchanged.
   The sewing replay returns to linen until the finished frame.
 - **What must not be shown.** A pose with no garment on it, or two garments that were solved
