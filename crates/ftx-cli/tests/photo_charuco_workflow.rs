@@ -138,7 +138,7 @@ fn unavailable_backend_refuses_without_publishing_or_falling_back() {
 }
 
 #[test]
-#[ignore = "requires optional OpenCV; CI runs this with --include-ignored"]
+#[ignore = "requires optional OpenCV; tools/run_anny_tests.sh --with-opencv runs this"]
 fn generated_letter_and_a4_reach_measurement_and_fusion_with_receipts() {
     let py = python();
     for (paper, total) in [("letter", 35), ("a4", 42)] {
@@ -227,7 +227,7 @@ fn project([x, y]: [f64; 2]) -> [f64; 2] {
 }
 
 #[test]
-#[ignore = "requires optional OpenCV; CI runs this with --include-ignored"]
+#[ignore = "requires optional OpenCV; tools/run_anny_tests.sh --with-opencv runs this"]
 fn perspective_blur_and_occlusion_preserve_ids_and_metric_lengths() {
     let dir = setup();
     let py = python();
@@ -313,7 +313,7 @@ fn perspective_blur_and_occlusion_preserve_ids_and_metric_lengths() {
 }
 
 #[test]
-#[ignore = "requires optional OpenCV; CI runs this with --include-ignored"]
+#[ignore = "requires optional OpenCV; tools/run_anny_tests.sh --with-opencv runs this"]
 fn missing_markers_and_bad_sidecars_never_create_measurements() {
     let dir = setup();
     let py = python();
@@ -561,7 +561,7 @@ fn lens_identity_geometry_and_model_mismatches_are_atomic_refusals() {
 }
 
 #[test]
-#[ignore = "requires optional OpenCV; CI runs this with --include-ignored"]
+#[ignore = "requires optional OpenCV; tools/run_anny_tests.sh --with-opencv runs this"]
 fn actual_brown_distorted_png_uses_one_lens_for_detection_scale_and_uncertainty() {
     let dir = setup();
     let py = python();
