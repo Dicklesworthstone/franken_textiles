@@ -111,7 +111,8 @@ export const CLOTH_COLOURS = {
   "yellow satin": "#e2ac2a", "white satin": "#f2ead8", "red satin": "#c8322e", "gold cord": "#d9b45a",
 };
 // A cloth name that covers a different dye in one costume.
-const DYES = { "dress-tunic": { "dark green wool": "#1a4034" }, viking: { "tan leather": "#5f3a22" },
+const DYES = { "dress-tunic": { "dark green wool": "#1a4034" },
+  viking: { "tan leather": "#5f3a22", suede: "#564431", "dark brown wool": "#33271e" },
   "generals-tunic": { "silver lace": "#dcd0b8" } };
 export const dyeOf = (outfit, cloth) => DYES[outfit]?.[cloth] ?? CLOTH_COLOURS[cloth];
 // A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and

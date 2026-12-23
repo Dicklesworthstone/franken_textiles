@@ -822,7 +822,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/accessories-cb60bb126d91.json"
+     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/accessories-7344dc595a45.json"
     }
    },
    "breeches": {
@@ -959,7 +959,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/accessories-ce9a153698c1.json"
+     "accessories": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/accessories-f7b93dc746b7.json"
     }
    },
    "breeches": {
@@ -1098,7 +1098,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/accessories-127afa3d64ee.json"
+     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/accessories-19c667d4186c.json"
     }
    },
    "trousers": {
@@ -1191,7 +1191,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/accessories-c00adbeb0a14.json"
+     "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/accessories-20afeb9d00a1.json"
     }
    },
    "trousers": {
@@ -1849,7 +1849,7 @@
    "doublet": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "013",
+     "round": "014",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 392/392 checks",
@@ -1869,10 +1869,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-c5ff0515198e",
+     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-a1245a83bd8e",
      "recording": {
       "sourcePc2Sha256": "bdae83cfd10d87cecec955a65dc21249fce750df0954cec2bc1858b5db8fcabf",
-      "layoutIntegrity": "sha256-ztqkIeneL4hNSQJWLX8Nr6qXlzUvJfN7Clr5U1fPKGU=",
+      "layoutIntegrity": "sha256-ijLKbR84Nu7LPMs9pNji+y8ky0GD7ghS5VzBJ1isnEQ=",
       "geometryIntegrity": "sha256-1OemGPYRyxuAi1lNtdCHINpCQid954ScxC5xIsS6r5Y="
      },
      "cloths": {
@@ -1887,7 +1887,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-6648ab81c6b9.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-28b7b710f4c0.json"
     }
    },
    "shirt": {
@@ -1935,7 +1935,7 @@
    "pluderhose": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "010",
+     "round": "011",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 348/348 checks",
@@ -1981,10 +1981,10 @@
    "hat": {
     "program": null,
     "flat": {
-     "round": "004",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 232/232 checks",
+      "exports": "PASS: 248/248 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
@@ -2053,9 +2053,9 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-97d07b06048c.json",
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-43fb003960f0.json",
      "head": "smooth",
-     "crown": 1.062
+     "crown": 1.075
     }
    },
    "beret": {
@@ -2123,7 +2123,7 @@
        "embroidery": "#3a2a1e"
       }
      },
-     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-782d7ec21024.json"
+     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-698e3e8074a6.json"
     }
    },
    "undertunic": {
@@ -2158,7 +2158,7 @@
      },
      "cloths": {
       "colours": {
-       "dark brown wool": "#4a3628"
+       "dark brown wool": "#33271e"
       },
       "trims": {
        "soutache": "#3a2a1e",
@@ -2270,7 +2270,7 @@
      },
      "cloths": {
       "colours": {
-       "dark brown wool": "#4a3628"
+       "dark brown wool": "#33271e"
       },
       "trims": {
        "soutache": "#3a2a1e",

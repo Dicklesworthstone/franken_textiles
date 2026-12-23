@@ -91,7 +91,7 @@ class CostumeFit(unittest.TestCase):
             else:
                 pickelhaube(m, fig, leather="#111", brass="#fb0")
                 crown, plate = "helmet_skull", "helmet_eagle"
-                width, height, bottom = .110*.98, .060*1.02, .042-.030*1.02
+                width, height, bottom = .110*.98, .060*1.02, .054-.030*1.02
                 strap = m.parts["helmet_chin_strap"]["v"]
                 self.assertEqual(len(strap), 2)
                 for side in strap:
@@ -112,7 +112,7 @@ class CostumeFit(unittest.TestCase):
         for size, entry in ENSEMBLES["hussar-dolman"].items():
             older = size == "child-5y"
             fig = Figure(Drape(str(SITE / "public")+entry["source"]), 1.1 if older else .87)
-            height, flare = (.16, 1.17) if older else (.12, 1.15)
+            height, flare = (.145, 1.12) if older else (.112, 1.10)
             m = Mesh()
             shako(m, fig, felt="#111", trim="#fc0", height=height, flare=flare)
             centre, base, z = _egg_band(fig, .52, .004)
@@ -149,8 +149,7 @@ class CostumeFit(unittest.TestCase):
                 self.assertEqual(len(lining), 2 if older else 10)
                 for j, panel in enumerate(lining):
                     # Every station on both lips must meet the lining, including the slit tips.
-                    first = 0 if older else 2*j
-                    for half, side, lip in [(first, 0, -1), (first+1, -1, 0)]:
+                    for half, side, lip in [(2*j, 0, -1), (2*j+1, -1, 0)]:
                         cloth = shell[half].reshape(-1, 7, 3)[:, lip]
                         edge = panel.reshape(-1, 7, 3)[:, side]
                         gaps = np.linalg.norm(cloth[:, None]-edge, axis=2).min(0)
@@ -401,7 +400,7 @@ class CostumeFit(unittest.TestCase):
             ("zouave", "child-5y", "vest", {"buttonholes", "placket_buttons"}),
             ("zouave", "child-5y", "zouave_bolero", {"applied_red_wool"}),
             ("zouave-turban", "toddler-2y", "jacket", {"buttonholes"}),
-            ("viking", "toddler-2y", "tunic", {"eyelets", "neck_tie", "dags"}),
+            ("viking", "toddler-2y", "tunic", {"eyelets", "neck_tie", "worn_hem"}),
             ("landsknecht", "child-5y", "doublet", {"doublet_loops", "slashes_e2bd45", "slashes_cbb892"}),
             ("prussian-tunic", "child-5y", "tunic", {"cuff_flap_buttons", "shoulder_strap"}),
             ("dress-tunic", "child-5y", "tunic", {"epaulette_field", "epaulette_fringe", "parade_belt"}),
@@ -655,7 +654,10 @@ class CostumeFit(unittest.TestCase):
                     self.assertEqual(len(side), 2)
                     self.assertGreater(abs(side[0][:, 1].mean() - side[1][:, 1].mean()), .1)
                     for slit in side:
-                        self.assertAlmostEqual(np.ptp(slit[:, 2]), length, delta=.004)
+                        # The opening's two corners stand on the slanting hem, either side of the slit's own end.
+                        across = slit[:, 0]
+                        foot = (slit[across.argmin(), 2]+slit[across.argmax(), 2])/2
+                        self.assertAlmostEqual(slit[:, 2].max()-foot, length, delta=.004)
                 eyes = mesh.parts["eyelets"]["v"]
                 ties = mesh.parts["neck_tie"]["v"]
                 self.assertEqual((len(eyes), len(ties)), (8, 2))
@@ -776,20 +778,25 @@ class CostumeFit(unittest.TestCase):
         self.assertIn("shoe_buckle", parts)
         for colour in (0, 1):
             stripes = np.array(parts[f"stockings_{colour}"]["positions"]).reshape(2, 6, -1, 5, 3)
-            # Check both endpoints and the midpoint of each vertical strip edge.
             for shoe, sock in zip(upper, stripes, strict=True):
-                heights = shoe[:, 0, 2]
-                probes = np.concatenate([sock, (sock[:, 1:]+sock[:, :-1])/2], axis=1).reshape(-1, 3)
-                probes = probes[probes[:, 2] <= heights[-1]]
-                self.assertGreaterEqual(len(probes), 90)
-                for z in np.unique(probes[:, 2]):
-                    j = heights.searchsorted(z)
-                    ring = shoe[j-1]+(shoe[j]-shoe[j-1])*((z-heights[j-1])/(heights[j]-heights[j-1]))
-                    delta = np.roll(ring, -1, axis=0)-ring
-                    inward = np.stack([-delta[:, 1], delta[:, 0]], axis=1)
-                    inward /= np.linalg.norm(inward, axis=1, keepdims=True)
-                    gap = probes[probes[:, 2]==z, None, :2]-ring[None, :, :2]
-                    self.assertGreater(np.einsum("ijk,jk->ij", gap, inward).min(), .0005)
+                # The shoe's topline dips over the toes, so each side of it is compared only up to its own height.
+                checked = 0
+                for k, strip in enumerate(sock):
+                    for column in range(5):
+                        at = ((2*k+colour)*4+column) % 48
+                        # Both endpoints and the midpoint of each vertical strip edge.
+                        line = strip[:, column]
+                        for p in np.concatenate([line, (line[1:]+line[:-1])/2]):
+                            for i in (at-1, at):
+                                wall = shoe[:, [i, (i+1) % 48]]
+                                if p[2] > wall[-1, :, 2].min():
+                                    continue
+                                a, b = (np.array([np.interp(p[2], w[:, 2], w[:, axis]) for axis in (0, 1)])
+                                        for w in wall.transpose(1, 0, 2))
+                                inward = np.array([a[1]-b[1], b[0]-a[0]])/np.linalg.norm(b-a)
+                                self.assertGreater((p[:2]-a) @ inward, .0005)
+                                checked += 1
+                self.assertGreater(checked, 400)
 
     def test_fastened_shoes_at_both_scales(self):
         for outfit in ("generals-tunic", "zouave"):

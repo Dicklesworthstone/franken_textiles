@@ -454,19 +454,19 @@
 <g id="piece-pane_b4_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
-<g id="piece-garter_R" data-piece="garter" data-instance="garter.R" data-name="GARTER" data-qty="2" data-mirror="true" data-material="blue wool / red wool" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-garter_R" data-piece="garter" data-instance="garter.R" data-name="GARTER BOW" data-qty="2" data-mirror="true" data-material="blue wool / red wool" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-garter_R-cut" class="cut">
-<path d="M730,946.856 L730,882.856 L10,882.856 L10,946.856 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M490,946.856 L490,882.856 L10,882.856 L10,946.856 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-garter_R-sew" class="sew">
-<path d="M20,936.856 L720,936.856 L720,892.856 L20,892.856 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M20,936.856 L480,936.856 L480,892.856 L20,892.856 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-garter_R-notches" class="notches">
 </g>
 <g id="piece-garter_R-grain" class="grain">
-<path d="M90,914.856 L650,914.856" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M644,917.256 L650,914.856 L644,912.456" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M96,917.256 L90,914.856 L96,912.456" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M66,914.856 L434,914.856" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M428,917.256 L434,914.856 L428,912.456" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M72,917.256 L66,914.856 L72,912.456" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-garter_R-fold" class="fold">
 </g>
@@ -477,8 +477,8 @@
 <g id="piece-garter_R-drills" class="drills">
 </g>
 <g id="piece-garter_R-labels" class="labels">
-<text x="545.171" y="900.186" font-size="5.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.69" fill="#000" data-kind="label">GARTER</text>
-<text x="545.171" y="905.88" font-size="3.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.45" fill="#000" data-kind="label">PLUDERHOSE size 1100 mm stature; Cut 2 (mirror pair); Fabric: blue wool / red wool; SA included: 10 mm; Round 0; Folded to 22 mm; R blue, L red; tied in a bow at the outer knee over the band.</text>
+<text x="277.852" y="900.214" font-size="5.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.68" fill="#000" data-kind="label">GARTER BOW</text>
+<text x="277.852" y="905.889" font-size="3.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.44" fill="#000" data-kind="label">PLUDERHOSE size 1100 mm stature; Cut 2 (mirror pair); Fabric: blue wool / red wool; SA included: 10 mm; Round 0; Folded to 22 mm; R blue, L red; tied in a bow and sewn to the outside of the knee band, its ends cut on a slant.</text>
 </g>
 <g id="piece-garter_R-decor-soutache" class="decor-soutache">
 </g>

@@ -264,16 +264,16 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       }
       const x = points[i] / height, y = (points[i+1] - floor) / height, z = points[i+2] / height;
       // Shape the hat, binding, plume and insignia in the same local frame.
-      // The arched shako front rises above the peak, with a wider bell on
-      // the hussar. Leave the hatband's fit over the form intact.
+      // The arched shako front rises above the peak; the hussar's crown is
+      // already cut that way. Leave the hatband's fit over the form intact.
       if (shako) {
         const bell = outfit === "hussar-dolman";
         const rise = MathUtils.smoothstep(y, .935, bell ? 1.08 : 1.03);
         const arch = 1 - Math.min(1, (x / .09) ** 2);
         const front = MathUtils.smoothstep(z, .065, .155);
-        points[i] += height * x * (bell ? .1 + .14 * rise : .045);
+        points[i] += height * x * (bell ? .1 : .045);
         // Carry the crown's arc through to the back, tapering just the visor.
-        points[i+1] += height * (.011 * arch * front - .003 * (1 - arch) + rise * (.018 * arch - .008));
+        points[i+1] += height * (.011 * arch * front - .003 * (1 - arch) + (bell ? 0 : rise * (.018 * arch - .008)));
         continue;
       }
       if (fez) {

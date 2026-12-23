@@ -203,6 +203,8 @@ export interface Fabric {
    * each piece's grain, breaks at the seams as a cut print does, and follows the cloth as it drapes.
    */
   print?: "sprig";
+  /** How deep the stains of worn hide go (0..1): broad uneven patches a few centimetres across, over the plain colour. */
+  stain?: number;
 }
 
 export const fabrics = {
@@ -245,6 +247,7 @@ export function clothMaterial(fabric: Fabric, reverse = false, inject?: ClothSha
   const sheen = reverse ? 0.2 : fabric.nap ?? (isLeather ? 0.08 : isSilk ? 0.55 : 0.6);
   const sheenRoughness = isSilk ? 0.38 : isLeather ? 0.6 : 0.85;
   const print = fabric.print && !reverse ? sprigPrint() : null;
+  const stain = reverse ? 0 : fabric.stain ?? 0;
   const material = new THREE.MeshPhysicalMaterial({
     color: reverse ? fabric.lining : print ? "#ffffff" : fabric.colour,
     map: maps.colour, normalMap: maps.normal, normalScale: new THREE.Vector2(normalDepth, normalDepth),
@@ -301,7 +304,9 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   diffuseColor.rgb *= texture2D(clothPrint, clothMetres * ${(1 / PRINT_TILE_M).toFixed(4)}).rgb;` : ""}
   // Uneven dye take-up and nap at a few centimetres, not a flat fill.
   float mottle = clothNoise(clothMetres * 38.) * .62 + clothNoise(clothMetres * 131.) * .38;
-  diffuseColor.rgb *= .93 + .14 * mottle;${isLeather ? "" : `
+  diffuseColor.rgb *= .93 + .14 * mottle;${stain ? `
+  float worn = clothNoise(clothMetres * 11. + 3.7) * .5 + clothNoise(clothMetres * 27.) * .3 + clothNoise(clothMetres * 74. + 8.1) * .2;
+  diffuseColor.rgb *= 1. + ${(2 * stain).toFixed(3)} * (worn - .5);` : ""}${isLeather ? "" : `
   // Yarn-to-yarn unevenness: faint streaks along warp and weft, faded out before they alias.
   vec2 yarn = clothMetres * yarnsPerMetre;
   vec2 streaks = vec2(clothNoise(vec2(yarn.x, clothMetres.y * 9.)), clothNoise(vec2(clothMetres.x * 9., yarn.y))) - .5;
@@ -345,6 +350,6 @@ vec3 clothWrinkle(vec2 at, vec2 across){
   ${inject?.sheen ?? ""}
   #endif`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-9-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-9-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (stain ? `stain${stain}-` : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }

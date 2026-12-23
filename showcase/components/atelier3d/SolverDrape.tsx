@@ -172,9 +172,12 @@ function accessoryMaterial(kind: string, colour: string) {
   switch (kind) {
     case "brass": case "gold": return new T.MeshStandardMaterial({ color: c, metalness: 1, roughness: 0.3, side });
     case "silver": case "iron": return new T.MeshStandardMaterial({ color: c, metalness: 1, roughness: 0.34, side });
+    case "forged": return new T.MeshStandardMaterial({ color: c, metalness: .7, roughness: .6, side });
     case "bullion": return new T.MeshStandardMaterial({ color: c, metalness: 0.85, roughness: 0.42, side });
     case "leather": return new T.MeshPhysicalMaterial({ color: c, roughness: .72, specularIntensity: .36, sheen: .12, sheenColor: c, side });
+    case "patent": return new T.MeshPhysicalMaterial({ color: c, roughness: .3, clearcoat: .5, clearcoatRoughness: .16, envMapIntensity: .55, side });
     case "horn": case "enamel": return new T.MeshPhysicalMaterial({ color: c, roughness: 0.3, clearcoat: 0.6, side });
+    case "bone": return new T.MeshPhysicalMaterial({ color: c, roughness: .5, clearcoat: .14, clearcoatRoughness: .4, side });
     case "fur": return new T.MeshStandardMaterial({ color: c, roughness: 1, side });
     default: return new T.MeshPhysicalMaterial({ color: c, roughness: .97, specularIntensity: .09, sheen: .27, sheenColor: c, side });
   }
@@ -316,7 +319,7 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[], pose?
     pose?.(g.attributes.position.array as Float32Array, part.id);
     g.computeVertexNormals();
     const m = accessoryMaterial(part.material, part.colour), mesh = new T.Mesh(g, m);
-    if (["cloth", "felt", "leather"].includes(part.material)) dressSurface(m, part.material, grain);
+    if (["cloth", "felt", "leather", "forged"].includes(part.material)) dressSurface(m, part.material, grain);
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
     disposables.push(g, m);
     if (part.id === "sole") shoeShadows(group, g, disposables);

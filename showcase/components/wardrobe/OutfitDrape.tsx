@@ -58,8 +58,8 @@ const LOOKS: Record<string, Record<string, DrapeLook>> = {
   "renaissance-dress": { dress: { fabric: wool("#2f6b4a", "#5f9a78"), cord: "#e58fb0" } },
   viking: { "tunic@child-5y": { fabric: { ...wool("#7a6550", "#9a8570"), weave: "twill" } },
     "tunic@toddler-2y": { fabric: { ...wool("#5f3a22", "#99704a"), finish: "leather", roughness: .78,
-      specular: .27, nap: .08, normalDepth: .32, wrinkleScale: .2 } },
-    undertunic: { fabric: { ...wool("#4a3628", "#6f5848"), weave: "twill" } } },
+      specular: .27, nap: .08, normalDepth: .32, wrinkleScale: .2, stain: .34 } },
+    undertunic: { fabric: { ...wool("#33271e", "#5a483a"), weave: "twill" } } },
 };
 const lookOf = (outfit: string, garment: string, wearer: Wearer): DrapeLook =>
   LOOKS[outfit]?.[`${garment}@${wearer}`] ?? LOOKS[outfit]?.[garment] ?? { fabric: wool("#3d4a52", "#6f7f88") };
@@ -71,7 +71,7 @@ const finishes: Record<string, DrapeLook["fabric"]> = {
   "white cotton": { colour: "#f3efe6", lining: "#eee9dd", sheen: "#fffaf0", weave: "plain",
     yarnPitchMm: .7, thickness: .0012, nap: .3, wrinkleMm: 14 },
   "tan leather": LOOKS.viking["tunic@toddler-2y"].fabric,
-  suede: { ...wool("#4f3a28", "#907a5c"), nap: .57, normalDepth: .22, wrinkleScale: .24 },
+  suede: { ...wool("#564431", "#907a5c"), nap: .5, normalDepth: .22, wrinkleScale: .24, stain: .6 },
   "yellow satin": { ...wool("#d9a62a", "#fbdb81"), finish: "silk", nap: .58, roughness: .45,
     specular: .4, normalDepth: .17, wrinkleScale: .37 },
   "white linen": { ...wool("#ece6d6", "#fffaf0"), weave: "plain", nap: .14, normalDepth: .57 },

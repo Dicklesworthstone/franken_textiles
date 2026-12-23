@@ -23,7 +23,7 @@ from package import Drape  # noqa: E402
 
 STATURE = {"toddler-2y": 0.87, "child-5y": 1.10}
 GOLD, BRASS, SILVER = "#d4b25c", "#c9a24a", "#c9cbd0"
-BROWN, TAN, BLACK = "#3b2517", "#a8835a", "#141414"
+BROWN, TAN, BLACK = "#3b2517", "#8c5d36", "#141414"
 
 
 def zouave(m, f, size):
@@ -32,7 +32,7 @@ def zouave(m, f, size):
     older = size == "child-5y"
     it.frills(m, f, "#f3f0e8", shirt=True, depth=.009, plain_collar=True, vest=older)
     if size == "child-5y":
-        top = it.fez(m, f, colour="#962120", height=0.158, taper=0.88, tassel="#9a1915")
+        top = it.fez(m, f, colour="#962120", height=0.158, taper=0.88, tassel="#7d141b")
         sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
         it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.125, 0.042, 0.09), belt_edge=edge)
@@ -47,8 +47,8 @@ def zouave(m, f, size):
         it.closed_vest(m, f, "#22396a")
         sash = it.sash(m, f, colour="#263f70", centre=w - 0.005, width=0.06)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
-        it.pouch(m, f, colour=TAN, centre=w - 0.01, theta=1.45, size=(0.06, 0.025, 0.055), belt_edge=edge)
-        it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=1.4, to_z=w, width=0.018)
+        it.pouch(m, f, colour=TAN, centre=w - 0.012, theta=.9, size=(0.076, 0.034, 0.070), hung=.026)
+        it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=.9, to_z=w, width=0.018)
         it.musket(m, f, side=-1, kind="musket", sling=TAN)  # photo: a rifle-musket in both hands
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     return top
@@ -69,7 +69,7 @@ def hussar_dolman(m, f, size):
     fronts = [f.d.cloth[lo:hi, 2] for k, (lo, hi) in f.d.panels.items() if k.split("::")[-1].startswith("front.")]
     hem = min(float(z.min()) for z in fronts) + .002
     if size == "child-5y":
-        top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.16, flare=1.17, plume=["#e6c34a", "#1a1a1a", "#e6c34a"])
+        top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.145, flare=1.12, plume=["#d3a93c", "#19191b", "#b98a35", "#19191b"])
         # photo: the sword belt is worn under the hip-length dolman; only its red slings show below the hem (a red
         # belt drawn over the dolman read as a sash the photo does not have)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5, hem=hem)
@@ -77,11 +77,12 @@ def hussar_dolman(m, f, size):
         it.sabre(m, f, waist=w, theta_hilt=-0.36, theta_tip=1.2, z_tip=f.knee_z - 0.055, length=0.66, drop=0.165, hem=hem)
         fur = it.FUR_COLOURS["brown fur"]
     else:
-        top = it.shako(m, f, felt="#14697a", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="trefoil")
+        top = it.shako(m, f, felt="#14697a", trim=SILVER, height=0.112, flare=1.10, rise=.034, band_colour=BLACK, emblem="trefoil",
+                       stone="#0f7a5a", cockade=(.0185, .0235), tassels=(1, 1))
         # photo: a steel-hilted sabre on the left hip, its scabbard angled out and back
         it.sabre(m, f, waist=w, theta_hilt=0.22, theta_tip=1.35, z_tip=f.knee_z + 0.005, length=0.48, drop=0.11, hem=hem,
-                 mounts=SILVER, mount_kind="silver", hilt=SILVER, slings="#141414")
-        fur = "#1e1a18"
+                 mounts=SILVER, mount_kind="silver", hilt=SILVER, slings="#241d18", sling_width=.0065)
+        fur = "#141313"
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)
     # the pelisse worn slung over the left shoulder
     it.slung_pelisse(m, f, cloth="#141414" if size == "child-5y" else "#14697a", fur=fur,
@@ -95,10 +96,11 @@ def hussar_pelisse(m, f, size):
         it.brocade(m, f, w+.01, GOLD)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
         # photo: a gold cord from the left shoulder across the chest to the right hip
-        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.1, to_z=w + 0.03, over_pile=.4)
+        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.2, to_z=w + 0.03, over_pile=.3, start=(1.05, f.neck_z - .004))
         # a brown fur collar rising to the ears and a broad fur band down the left front edge to the hem
-        it.fur_collar(m, f, it.FUR_COLOURS["brown fur"])
-        it.fur_band(m, f, it.FUR_COLOURS["brown fur"], theta=.4, z_top=f.neck_z-.035, z_bot=w-.09, width=.037)
+        it.fur_collar(m, f, it.FUR_COLOURS["brown fur"], grizzle=.8)
+        it.fur_band(m, f, it.FUR_COLOURS["brown fur"], theta=(.24, .44), z_top=f.neck_z-.022, z_bot=w-.09, width=.035,
+                    grizzle=.8)
     else:
         # the fronts are edged in dark fur too (the pattern's applied fur carries the edges)
         it.fur_collar(m, f, it.FUR_COLOURS["dark brown fur"])
@@ -111,7 +113,7 @@ def prussian(m, f, size):
     if size == "child-5y":
         top = it.jaeger_shako(m, f, felt="#1a2a20", band_colour=BLACK, piping="#b3171d", height=.112)
         edge = it.belt(m, f, colour="#442813", centre=w + 0.015, width=0.038, metal="#a8925c", lift=0.003, welt="#5c3b22")
-        it.pouch(m, f, colour="#4a2a14", centre=w + 0.015, theta=0.82, size=(0.09, 0.035, 0.07), belt_edge=edge)
+        it.pouch(m, f, colour="#4a2a14", centre=w + 0.015, theta=0.82, size=(0.088, 0.042, 0.078), belt_edge=edge)
         it.boots(m, f, colour=BLACK, top_z=f.knee_z + 0.02)
     else:
         top = it.pickelhaube(m, f, leather="#141414", brass=BRASS)
@@ -157,20 +159,20 @@ def dress_tunic(m, f, size):
 
 
 def landsknecht(m, f, size):
-    # photo: black, yellow and red segments (front yellow, red to its left, black to its right), the yellow slashed
-    # over red, the black and red over yellow
-    yellow, black, red = "#e2b62c", "#151515", "#c4271f"
-    segments = [yellow, red, black, yellow, red, black, yellow, black]
-    under = {yellow: "#d12a26", black: "#f3d36b", red: "#f3d36b"}
+    # From the centre front round by the wearer's left: yellow slashed over red, red and black over yellow, with black
+    # meeting yellow at the front.
+    yellow, black, red = "#dba51f", "#14151a", "#8f1420"
+    segments = [yellow, red, black, yellow, black, red, yellow, black]
+    under = {yellow: "#a5182a", black: "#dfa91f", red: "#dfa91f"}
     top = it.tellerbarett(m, f, segments=segments, puffs=[under[c] for c in segments],
                           ring_colour="#151515", band_colour="#151515",
-                          plumes=["#e9c33a", "#d8301f"], radius=.16, depth=.38)
-    it.stockings(m, f, colours=["#243a86", "#cfa04c"], z_hi=f.knee_z + 0.03, stripes=12)
+                          plumes=["#e6b92c", "#dc3526"], radius=.16, depth=.25)
+    it.stockings(m, f, colours=["#22357c", "#c8923f"], z_hi=f.knee_z + 0.03, stripes=12, foot=True)
     it.garters(m, f)
-    it.shoes(m, f, colour=BLACK, style="strap")
+    it.shoes(m, f, colour=BLACK, style="open")
     # The shirt shows as a narrow standing edge inside the doublet.
     it.frills(m, f, "#f3f0e8", shirt=True, depth=.016, wrist_frill=.022, plain_collar=True)  # photo: a plain standing collar
-    it.halberd(m, f, side=-1, wood="#4d3222")  # held upright in the right hand
+    it.halberd(m, f, side=-1, wood="#43261a", iron="#77787b")  # held upright in the right hand
     # photo: the yellow lining puffs out between the hose's panes
     it.pane_puffs(m, f.d, "#e8c050", prefix="hose::")
     return top
@@ -179,11 +181,11 @@ def landsknecht(m, f, size):
 def renaissance(m, f, size):
     # photo: a big soft beret worn on the back of the head, the band framing the face, the crown fanned out behind
     top = it.beret(m, f, crown="#1c3570", band_colour="#1c5842", piping="#e0677f", puffs="#e0677f", tilt=0.96,
-                   radius=.17, height=.05)
+                   radius=.19, height=.056)
     it.dress_waist(m, f, colour="#e0677f")
-    it.frills(m, f, "#e0748a", collar=False)
+    it.frills(m, f, "#e0677f", collar=False, cuff=.022)
     # photo: a side drum on a black strap from the right shoulder, at the left hip
-    it.drum(m, f, side=1, z=f.waist_z - .099, radius=.083, depth=.107,
+    it.drum(m, f, side=1, z=f.waist_z - .108, radius=.085, depth=.128,
             shell=["#68311c", "#935533", "#582a1b", "#713c26"], hoop="#2a1d14")
     it.shoes(m, f, colour="#3b2a20", style="strap", hose="#f2e8d7")
     return top
@@ -194,23 +196,23 @@ def viking(m, f, size):
     if size == "child-5y":
         # photo: the helmet down to the brows, big horns; one shaggy fur cloak over both shoulders hanging to the
         # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
-        top = it.viking_helmet(m, f, dome="#5d3f28", metal="#5f5a55", horn="#a8916a", depth=0.47, horns=1.35)
+        top = it.viking_helmet(m, f, dome="#4e3220", metal="#55514d", horn="#b79c74", depth=0.47, horns=1.12)
         # photo: the pelt hangs to the ankles behind and down the right front to the knee
         # photo: a dark brown pelt with grey-brown tips (#5b4330 rendered a ruddy blanket brown)
         it.fur_cloak(m, f, "cloak", "#46382a", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.05, opening=0.5,
                     front_drop=(-1, f.knee_z + 0.03))
-        it.hand_tool(m, f, side=-1, kind="axe", haft=0.3, tilt=0.3)  # photo: the axe in the right hand
+        it.hand_tool(m, f, side=-1, kind="axe", haft=0.24, back=0.06, thick=0.0118, wood="#6d452b", iron="#4d4a47", tilt=0.3)
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
-        it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
+        it.bracer(m, f, colour="#6d6961", side=-1)  # on the right forearm, the axe hand
         # the pelt's own head, as dark as the cloak: in the photo it barely shows (light cheeks and muzzle read as a mouse)
         it.animal_head(m, f, f.neck_z - .135, -.62, "#44372a", tones=("#544533", "#5e4e3b", "#4c3e2e"))
     else:
         # The younger tunic has no belt to carry suspended accessories.
         # photo: a gunmetal dome with a copper-brown crest and band
-        top = it.viking_helmet(m, f, dome="#66645f", metal="#76563a", horn="#a8916a", depth=0.45, horns=1.2, steel=True)
+        top = it.viking_helmet(m, f, dome="#66645f", metal="#76563a", horn="#b79c74", depth=0.45, horns=1.08, steel=True)
         it.pelt(m, f, colour="#a1927b", head_colour="#8b7a62")
-        it.round_shield(m, f, side=1, radius=0.13, wood="#94684a", rim="#77726b", boss="#8d8880")
-        it.hand_tool(m, f, side=-1, kind="hammer", haft=0.17, wood="#8a5a33", iron="#5b5752")  # photo: in the right hand
+        it.round_shield(m, f, side=1, radius=0.13, wood="#a27a55", rim="#6b6762", boss="#7d7973")
+        it.hand_tool(m, f, side=-1, kind="hammer", haft=0.115, back=0.022, thick=0.0088, wood="#6d452b", iron="#4a4743")
     it.shoes(m, f, colour="#3a2617", style="hide")
     return top
 
@@ -271,12 +273,9 @@ def main():
         front = next(p for p in pattern["pieces"] if p["id"] == "front")
         it.placket_buttons(mesh, drape, front, brass=True)
     if outfit == "viking" and garment in (None, "tunic"):
-        it.lacing(mesh, drape, pattern)
-        # photo: the leather tunic's hem cut ragged into irregular points over the long undertunic
-        panels = ["front", "back"] if garment else ["tunic::front", "tunic::back"]
-        it.dagged_hem(mesh, drape, panels, "#6a4e36",
-                      depth=(0.04, 0.1) if size == "child-5y" else (0.03, 0.065),
-                      width=(0.03, 0.055) if size == "child-5y" else (0.025, 0.045))
+        it.lacing(mesh, drape, pattern, colours.get("dark brown wool", "#33271e"))
+        # The leather tunic's worn hem hangs in four rounded tabs over the long undertunic.
+        it.worn_hem(mesh, drape, pattern, colours, depth=.020 if size == "child-5y" else .014)
     if outfit == "zouave-turban" and garment in (None, "jacket"):
         it.zouave_buttonholes(mesh, drape, pattern)
     if outfit == "prussian-tunic" and garment in (None, "tunic"):
