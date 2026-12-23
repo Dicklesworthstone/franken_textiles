@@ -1371,7 +1371,10 @@ of the three passes:
 - **Checked on that GPU too.** `LIVE_GPU=1` runs the live test suites on the machine's own adapter. The cloth,
   self-contact, gradient and NeDO suites pass there (21 tests, seconds instead of minutes). Two-second scripted motions
   with every frame audited on the CPU pass for the bolero in cotton shirting, linen and silk under both solvers and for
-  the sundress: no vertex inside the form, no cloth edge through the cloth.
+  the sundress: no vertex inside the form, no cloth edge through the cloth. On December 23 the same check passed under
+  block descent for everything else the live pages ship: the bolero in its default cloth, denim, drill, leather and
+  satin, the sundress in denim and leather, the trousers and the dolman (120 frames each, smallest gap 0.74 mm on the
+  dolman). The dolman's 13 % p95 stretch comes from arms at 100°; it was baked for 45° to 55°.
 - **Not claimed.** These rows time the solver's own steps, not a visitor's frame rate with drawing and dragging. No
   phone and no other desktop GPU has been measured. The trousers are still below real time: the remaining cost is
   mostly the dispatches of nine colours, twelve sweeps and five substeps, so fewer colours is the next thing to try.
