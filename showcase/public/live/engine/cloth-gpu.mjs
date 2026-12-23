@@ -467,7 +467,7 @@ fn main(@builtin(local_invocation_index) li: u32) {
 const VBD = STRUCTS + PRINCIPAL + SELF_FNS + /* wgsl */ `
 // where each table starts in topo and coef
 struct Layout { colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32, epBase: u32, cornerBase: u32,
-  firstBase: u32, pad0: u32, pad1: u32, pad2: u32 };
+  firstBase: u32, pairHeads: u32, pairBase: u32, pairRows: u32 };
 // one colour: its vertices in the colour lists, their element corners in the corner list, and the colour solved just
 // before it, whose new positions are still to be published to xSnap (prevCount 0: none)
 struct Colour { start: u32, count: u32, corner: u32, corners: u32, prevStart: u32, prevCount: u32, pad0: u32, pad1: u32 };
@@ -484,47 +484,120 @@ struct Colour { start: u32, count: u32, corner: u32, corners: u32, prevStart: u3
 @group(0) @binding(8) var<storage, read> coef: array<vec4f>;     // tri g (2 per tri, area in [1].z) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA)
 @group(0) @binding(9) var<storage, read> contact: array<vec4f>;
 // Colour-start positions [n], the substep's Rayleigh references [T, H], then three scratch rows per block: a colour's
-// element corners before its solve, every vertex's exterior block before the rigid translation.
+// element corners before its solve, every vertex's exterior block before the rigid translation. With cloth-cloth contact
+// also three rows per contact pair of the colour, each vertex's (first pair, count) [n] and the pairs themselves, in the
+// vertices' colour order.
 @group(0) @binding(10) var<storage, read_write> xSnap: array<vec4f>;
 @group(0) @binding(11) var<uniform> Q: Colour;
 fn scratchRow(k: u32) -> u32 { return C.n + C.T + C.H + 3u * k; }
-fn selfTriPointSnap(k: u32) -> vec3f {
-  let b = contact[k]; let t = contact[k + 2u];
-  return b.x * xSnap[u32(t.x)].xyz + b.y * xSnap[u32(t.y)].xyz + b.z * xSnap[u32(t.z)].xyz;
-}
-fn selfTriDispSnap(k: u32) -> vec3f {
-  let b = contact[k]; let t = contact[k + 2u];
-  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
-  return b.x * (xSnap[a].xyz - xPrev[a].xyz) + b.y * (xSnap[c].xyz - xPrev[c].xyz) + b.z * (xSnap[d].xyz - xPrev[d].xyz);
-}
-fn selfPointSnap(pSlot: u32) -> vec3f {
+// Cloth-cloth contact, one row per pair of a vertex and a penalty plane it takes part in. Most vertices have none and a
+// few have dozens, so walked vertex by vertex the busiest one set the time of its whole colour. Once per substep they are
+// counted, placed and stored in colour order: (vertex, plane slot, weight, role), the role 0 for the plane's own point, 1
+// for an end of its edge, 2 for a corner of its triangle (weight negative: the reaction). elements() evaluates a colour's
+// pairs into rows. The friction force on the vertex is -drag * slide; drag has the weight's sign.
+struct Pair { n: vec3f, d: f32, slide: vec3f, drag: f32, weight: f32, r: f32 };
+// Where the opposing cloth was when the colour started: elements() runs before the colour moves and reads x while it is
+// still publishing xSnap; colour() reads xSnap.
+var<private> beforeColour: bool = false;
+fn seen(v: u32) -> vec3f { if (beforeColour) { return x[v].xyz; } return xSnap[v].xyz; }
+fn seenMove(v: u32) -> vec3f { return seen(v) - xPrev[v].xyz; }
+fn evaluatePair(entry: vec4f) -> Pair {
+  let i = u32(entry.x); let pSlot = u32(entry.y); let w = entry.z;
+  let q = selfPlane(pSlot);
+  let b = contact[q]; let plane = contact[q + 1u]; let t = contact[q + 2u];
+  let tri = vec3u(t.xyz);
   let p = pSlot / SELF_SLOTS;
-  if (p < C.n) { return xSnap[p].xyz; }
-  let e = p - C.n;
-  return mix(xSnap[inc[C.eList + 2u * e]].xyz, xSnap[inc[C.eList + 2u * e + 1u]].xyz, contact[selfPlane(pSlot)].w);
+  var at: vec3f; var moved: vec3f;
+  if (p < C.n) {
+    at = seen(p); moved = seenMove(p);
+  } else {
+    // the ends in stored order for a reaction, this vertex last for its own end
+    var ends = vec2u(inc[C.eList + 2u * (p - C.n)], inc[C.eList + 2u * (p - C.n) + 1u]);
+    var share = b.w;
+    if (entry.w == 1.0) { ends = vec2u(select(ends.x, ends.y, ends.x == i), i); share = w; }
+    at = mix(seen(ends.x), seen(ends.y), share);
+    moved = mix(seenMove(ends.x), seenMove(ends.y), share);
+  }
+  let d = dot(plane.xyz, at - (b.x * seen(tri.x) + b.y * seen(tri.y) + b.z * seen(tri.z)));
+  var slide = vec3f(0.0); var drag = 0.0;
+  if (t.w > 0.0 && P.b.w > 0.0) {
+    let u = moved - (b.x * seenMove(tri.x) + b.y * seenMove(tri.y) + b.z * seenMove(tri.z));
+    slide = u - dot(u, plane.xyz) * plane.xyz;
+    drag = w * (P.b.w * t.w * frictionScale(length(slide), P.c.x));
+  }
+  return Pair(plane.xyz, d, slide, drag, w, plane.w);
 }
-fn selfPointDispSnap(pSlot: u32) -> vec3f {
-  let p = pSlot / SELF_SLOTS;
-  if (p < C.n) { return xSnap[p].xyz - xPrev[p].xyz; }
-  let e = p - C.n;
-  let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
-  return mix(xSnap[a].xyz - xPrev[a].xyz, xSnap[b].xyz - xPrev[b].xyz, contact[selfPlane(pSlot)].w);
+// The current colour's pairs: the first, and how many.
+fn colourPairs() -> vec2u {
+  let first = u32(xSnap[V.pairHeads + topo[V.colourBase + Q.start]].x);
+  let last = xSnap[V.pairHeads + topo[V.colourBase + Q.start + Q.count - 1u]];
+  return vec2u(first, u32(last.x) + u32(last.y) - first);
 }
-fn selfTriPointWithI(k: u32, vSelf: u32, xv: vec3f) -> vec3f {
-  let b = contact[k]; let t = contact[k + 2u];
-  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
-  let pa = select(xSnap[a].xyz, xv, a == vSelf);
-  let pc = select(xSnap[c].xyz, xv, c == vSelf);
-  let pd = select(xSnap[d].xyz, xv, d == vSelf);
-  return b.x * pa + b.y * pc + b.z * pd;
+// Pair k, the current colour's pairs starting at first: its row, or evaluated here if the colour has more pairs than
+// elements() has invocations. Pairs are placed in a fixed order: which ones are left for here must not depend on timing.
+fn pairAt(k: u32, first: u32) -> Pair {
+  if (k - first >= Q.corners) { return evaluatePair(xSnap[V.pairBase + k]); }
+  let at = V.pairRows + 3u * (k - first);
+  let a = xSnap[at]; let b = xSnap[at + 1u]; let c = xSnap[at + 2u];
+  return Pair(a.xyz, a.w, b.xyz, b.w, c.x, c.y);
 }
-fn selfTriDispWithI(k: u32, vSelf: u32, xv: vec3f) -> vec3f {
-  let b = contact[k]; let t = contact[k + 2u];
-  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
-  let da = select(xSnap[a].xyz, xv, a == vSelf) - xPrev[a].xyz;
-  let dc = select(xSnap[c].xyz, xv, c == vSelf) - xPrev[c].xyz;
-  let dd = select(xSnap[d].xyz, xv, d == vSelf) - xPrev[d].xyz;
-  return b.x * da + b.y * dc + b.z * dd;
+// Vertex i's pairs in the order its forces are added: its own planes, its edges', then the triangles it is a corner of.
+fn listPairs(i: u32, at: u32, store: bool) -> u32 {
+  var k = 0u;
+  // The grid fills a point's tightest plane first. A second normal
+  // cannot be present after an empty slot, even on a pinched edge.
+  for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+    let pSlot = SELF_SLOTS * i + sl;
+    if (contact[selfPlane(pSlot)].w == 0.0) { break; }
+    if (store) { xSnap[at + k] = vec4f(f32(i), f32(pSlot), 1.0, 0.0); }
+    k++;
+  }
+  for (var j = inc[C.eBase + i]; j < inc[C.eBase + i + 1u]; j++) {
+    let e = inc[C.eBase + C.n + 1u + 2u * j];
+    for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+      let pSlot = SELF_SLOTS * (C.n + e) + sl;
+      let q = selfPlane(pSlot);
+      if (contact[q].w == 0.0) { break; }
+      if (store) { xSnap[at + k] = vec4f(f32(i), f32(pSlot), selfWeight(q, e, i), 1.0); }
+      k++;
+    }
+  }
+  let list = i * (SELF_LIST_CAP + 1u);
+  for (var s = 0u; s < min(selfWord(list), SELF_LIST_CAP); s++) {
+    let pSlot = selfWord(list + 1u + s);
+    if (store) { xSnap[at + k] = vec4f(f32(i), f32(pSlot), -selfBary(selfPlane(pSlot), i), 2.0); }
+    k++;
+  }
+  return k;
+}
+@compute @workgroup_size(64)
+fn countPairs(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < C.n) { xSnap[V.pairHeads + id.x] = vec4f(0.0, f32(listPairs(id.x, 0u, false)), 0.0, 0.0); }
+}
+var<workgroup> wPairs: array<u32, 256>;
+// Each vertex's first pair: a prefix sum over the vertices in colour order, one run of them per invocation.
+@compute @workgroup_size(256)
+fn placePairs(@builtin(local_invocation_index) li: u32) {
+  let run = (C.n + 255u) / 256u;
+  let begin = min(li * run, C.n); let end = min(begin + run, C.n);
+  var sum = 0u;
+  for (var o = begin; o < end; o++) { sum += u32(xSnap[V.pairHeads + topo[V.colourBase + o]].y); }
+  wPairs[li] = sum;
+  workgroupBarrier();
+  var first = 0u;
+  for (var k = 0u; k < li; k++) { first += wPairs[k]; }
+  for (var o = begin; o < end; o++) {
+    let head = V.pairHeads + topo[V.colourBase + o];
+    let count = xSnap[head].y;
+    xSnap[head] = vec4f(f32(first), count, 0.0, 0.0);
+    first += u32(count);
+  }
+}
+@compute @workgroup_size(64)
+fn storePairs(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= C.n) { return; }
+  let head = xSnap[V.pairHeads + id.x];
+  if (head.y > 0.0) { listPairs(id.x, V.pairBase + u32(head.x), true); }
 }
 struct Blk { g: vec3f, h: mat3x3f };
 fn outer(a: vec3f, b: vec3f) -> mat3x3f { return mat3x3f(a * b.x, a * b.y, a * b.z); }
@@ -718,8 +791,8 @@ fn elastic(s: u32, j: u32) -> Blk {
 }
 // The elements around one colour's vertices, one invocation per corner, into the scratch rows (block columns, gradient
 // in w). A vertex has about twenty of them, and evaluated one after another they set the time of the whole colour.
-// The same dispatch publishes the colour solved before: elements read x, contacts read xSnap's positions, and the two
-// halves write different rows.
+// The same dispatch evaluates the colour's contact pairs and publishes the colour solved before: elements and pairs read
+// x, which no one writes here, and the three parts write different rows.
 @compute @workgroup_size(64)
 fn elements(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < Q.corners) {
@@ -734,6 +807,17 @@ fn elements(@builtin(global_invocation_id) id: vec3u) {
     xSnap[k] = vec4f(b.h[0], b.g.x);
     xSnap[k + 1u] = vec4f(b.h[1], b.g.y);
     xSnap[k + 2u] = vec4f(b.h[2], b.g.z);
+    if ((C.flags & 4u) != 0u) {
+      let mine = colourPairs();
+      if (id.x < mine.y) {
+        beforeColour = true;
+        let p = evaluatePair(xSnap[V.pairBase + mine.x + id.x]);
+        let at = V.pairRows + 3u * id.x;
+        xSnap[at] = vec4f(p.n, p.d);
+        xSnap[at + 1u] = vec4f(p.slide, p.drag);
+        xSnap[at + 2u] = vec4f(p.weight, p.r, 0.0, 0.0);
+      }
+    }
   }
   if (id.x < Q.prevCount) {
     let i = topo[V.colourBase + Q.prevStart + id.x];
@@ -794,76 +878,20 @@ fn relax(i: u32, first: u32) {
   // cloth-cloth penalty + lagged Coulomb friction (self-gpu.mjs PENALTY, SELF_SLOTS planes/point): opposing layer read
   // from colour-start xSnap with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent
   // updates across same-colour colliding layers are race-free.
-  let ks = P.c.z; let muS = P.b.w;
-  // Only inactive planes can enter the active set. Most vertices have no
-  // opposing cloth, so avoid walking all their edge slots a second time.
-  var recheckSelf = false;
+  let ks = P.c.z;
+  var firstPair = 0u; var endPair = 0u; var ofColour = 0u;
   if ((C.flags & 4u) != 0u) {
-    // The grid fills a point's tightest plane first. A second normal
-    // cannot be present after an empty slot, even on a pinched edge.
-    for (var sl = 0u; sl < SELF_SLOTS; sl++) {
-      let q = selfPlane(SELF_SLOTS * i + sl);
-      if (contact[q].w == 0.0) { break; }
-      let sn = contact[q + 1u].xyz;
-      let sr = contact[q + 1u].w;  // per-pair rest-excluded radius
-      let sd = dot(sn, xi - selfTriPointSnap(q));
-      if (sd < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); }
-      else { recheckSelf = true; }
-      let lamS = contact[q + 2u].w;
-      if (lamS > 0.0 && muS > 0.0) {
-        let uRel = (xi - xPrev[i].xyz) - selfTriDispSnap(q);
-        let ut = uRel - dot(uRel, sn) * sn;
-        let f1y = frictionScale(length(ut), P.c.x);
-        let cF = muS * lamS * f1y;
-        f -= cF * ut;
-        H += (2.0 * cF) * (I3 - outer(sn, sn));
-      }
-    }
-    // Edge endpoints use the same MM diagonal 2·α·k as the triangle vertices.
-    for (var j = e0; j < e1; j++) {
-      let slot = C.eBase + C.n + 1u + 2u * j;
-      let o = inc[slot + 1u];
-      let edgePt = C.n + inc[slot];
-      for (var sl = 0u; sl < SELF_SLOTS; sl++) {
-        let qe = selfPlane(SELF_SLOTS * edgePt + sl);
-        if (contact[qe].w == 0.0) { break; }
-        let pe = contact[qe + 1u];
-        let w = selfWeight(qe, inc[slot], i);
-        let d = dot(pe.xyz, mix(xSnap[o].xyz, xi, w) - selfTriPointSnap(qe));
-        if (d < pe.w) { f += w * ks * (pe.w - d) * pe.xyz; H += (2.0 * w * ks) * outer(pe.xyz, pe.xyz); }
-        else { recheckSelf = true; }
-        let lamS = contact[qe + 2u].w;
-        if (lamS > 0.0 && muS > 0.0) {
-          let uRel = mix(xSnap[o].xyz - xPrev[o].xyz, xi - xPrev[i].xyz, w) - selfTriDispSnap(qe);
-          let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
-          let f1y = frictionScale(length(ut), P.c.x);
-          let cF = muS * lamS * f1y;
-          f -= (w * cF) * ut;
-          H += (2.0 * w * cF) * (I3 - outer(pe.xyz, pe.xyz));
-        }
-      }
-    }
-    // the pairs whose triangle has this vertex: reaction weighted by barycentric bi (α = bi -> MM diagonal 2·bi·k)
-    let lb = i * (SELF_LIST_CAP + 1u);
-    let lc = min(selfWord(lb), SELF_LIST_CAP);
-    for (var s = 0u; s < lc; s++) {
-      let pSlot = selfWord(lb + 1u + s);
-      let k = selfPlane(pSlot);
-      let pn = contact[k + 1u];
-      let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPointSnap(pSlot) - selfTriPointWithI(k, i, xi));
-      if (d < pn.w) { f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); }
-      else { recheckSelf = true; }
-      let lamS = contact[k + 2u].w;
-      if (lamS > 0.0 && muS > 0.0) {
-        let uRel = selfPointDispSnap(pSlot) - selfTriDispWithI(k, i, xi);
-        let ut = uRel - dot(uRel, pn.xyz) * pn.xyz;
-        let f1y = frictionScale(length(ut), P.c.x);
-        let cF = bi * muS * lamS * f1y;
-        f += cF * ut;
-        H += (2.0 * cF) * (I3 - outer(pn.xyz, pn.xyz));
-      }
-    }
+    let head = xSnap[V.pairHeads + i];
+    firstPair = u32(head.x); endPair = firstPair + u32(head.y); ofColour = colourPairs().x;
+  }
+  // Only inactive planes can enter the active set.
+  var recheckSelf = false;
+  for (var k = firstPair; k < endPair; k++) {
+    let p = pairAt(k, ofColour);
+    let nn = outer(p.n, p.n);
+    if (p.d < p.r) { f += (p.weight * ks * (p.r - p.d)) * p.n; H += (2.0 * abs(p.weight) * ks) * nn; }
+    else { recheckSelf = true; }
+    if (p.drag != 0.0) { f -= p.drag * p.slide; H += (2.0 * abs(p.drag)) * (I3 - nn); }
   }
   var dx = solve3(H, f);
   // A step that ends inside a penalty it started outside of would land deep behind it (the model left the penalty out):
@@ -880,38 +908,10 @@ fn relax(i: u32, first: u32) {
     if (d >= r && d + 0.5 * dot(nrm, dx) < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); more = true; }
   }
   if (recheckSelf) {
-    for (var sl = 0u; sl < SELF_SLOTS; sl++) {
-      let q = selfPlane(SELF_SLOTS * i + sl);
-      if (contact[q].w == 0.0) { break; }
-      let sn = contact[q + 1u].xyz;
-      let sr = contact[q + 1u].w;
-      let sd = dot(sn, xi - selfTriPointSnap(q));
-      if (sd >= sr && sd + dot(sn, dx) < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); more = true; }
-    }
-    for (var j = e0; j < e1; j++) {
-      let slot = C.eBase + C.n + 1u + 2u * j;
-      let edgePt = C.n + inc[slot];
-      for (var sl = 0u; sl < SELF_SLOTS; sl++) {
-        let qe = selfPlane(SELF_SLOTS * edgePt + sl);
-        if (contact[qe].w == 0.0) { break; }
-        let pe = contact[qe + 1u];
-        let w = selfWeight(qe, inc[slot], i);
-        let d = dot(pe.xyz, mix(xSnap[inc[slot + 1u]].xyz, xi, w) - selfTriPointSnap(qe));
-        if (d >= pe.w && d + w * dot(pe.xyz, dx) < pe.w) {
-          f += w * ks * (pe.w - d) * pe.xyz; H += (2.0 * w * ks) * outer(pe.xyz, pe.xyz); more = true;
-        }
-      }
-    }
-    let lb = i * (SELF_LIST_CAP + 1u);
-    let lc = min(selfWord(lb), SELF_LIST_CAP);
-    for (var s = 0u; s < lc; s++) {
-      let pSlot = selfWord(lb + 1u + s);
-      let k = selfPlane(pSlot);
-      let pn = contact[k + 1u];
-      let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPointSnap(pSlot) - selfTriPointWithI(k, i, xi));
-      if (d >= pn.w && d - bi * dot(pn.xyz, dx) < pn.w) {
-        f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); more = true;
+    for (var k = firstPair; k < endPair; k++) {
+      let p = pairAt(k, ofColour);
+      if (p.d >= p.r && p.d + p.weight * dot(p.n, dx) < p.r) {
+        f += (p.weight * ks * (p.r - p.d)) * p.n; H += (2.0 * abs(p.weight) * ks) * outer(p.n, p.n); more = true;
       }
     }
   }
@@ -1786,10 +1786,14 @@ export class ClothSim {
     }
     if (sweeping) {
       const L = this.vbdLayout, colours = this.colours.ranges, corners = this.corners.ranges;
-      const layout = buf(48, U);
+      const layout = buf(48, U), self = (this.flags & 4) !== 0, most = Math.max(...corners.map(r => r[1]));
+      // Room for the most contact pairs there can be: a plane acts on its vertex or its edge's two ends, and on the three
+      // corners of its triangle.
+      const pairRows = n + T + H + 3 * Math.max(n, most), pairHeads = pairRows + 3 * most, pairBase = pairHeads + n;
+      const pairRoom = SELF_SLOTS * (4 * n + 5 * this.E);
       device.queue.writeBuffer(layout, 0, new Uint32Array([L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase,
-        L.cornerBase, L.firstBase, 0, 0, 0]));
-      this.xSnap = buf((n + T + H + 3 * Math.max(n, ...corners.map(r => r[1]))) * 16);
+        L.cornerBase, L.firstBase, pairHeads, pairBase, pairRows]));
+      this.xSnap = buf((self ? pairBase + pairRoom : pairRows) * 16);
       const bound = [this.counts, this.phys, layout, this.x, this.xt, this.xPrev, this.inc, this.topo, this.coef, this.contactBuf, this.xSnap];
       const module = device.createShaderModule({ code: VBD, label: "cloth-vbd" });
       // each entry point with the bindings it uses
@@ -1804,10 +1808,12 @@ export class ClothSim {
         device.queue.writeBuffer(b, 0, new Uint32Array([...colours[c], ...corners[c], ...(prev < 0 ? [0, 0] : colours[prev]), 0, 0]));
         return b;
       };
-      const elements = entry("elements", [0, 1, 2, 3, 7, 8, 10]), colour = entry("colour", [0, 1, 2, 3, 4, 5, 6, 7, 9, 10]);
+      const elements = entry("elements", [0, 1, 2, 3, 5, 6, 7, 8, 9, 10]), colour = entry("colour", [0, 1, 2, 3, 4, 5, 6, 7, 9, 10]);
       const published = new Map();
       this.sweepParts = {
         damping: entry("damping", [0, 1, 2, 5, 7, 8, 10])(Math.max(T, H), 64),
+        pairs: self ? [entry("countPairs", [0, 2, 6, 9, 10])(n, 64), entry("placePairs", [0, 2, 7, 10])(1, 1),
+          entry("storePairs", [0, 2, 6, 9, 10])(n, 64)] : [],
         prepare: entry("prepare", [0, 1, 3, 4, 5, 6, 10])(1, 1),
         blocks: entry("blocks", [0, 1, 3, 4, 5, 6, 9, 10])(n, 64),
         translate: entry("translate", [0, 1, 3, 10])(1, 1),
@@ -1841,6 +1847,7 @@ export class ClothSim {
     const w = this.sweepParts, colours = this.colours.ranges.length, sweeps = this.sweepCount, list = [];
     const self = (this.flags & 4) !== 0, coarse = (this.flags & 16) !== 0;
     if (this.rayleighMem > 0 || this.rayleighBend > 0) list.push(w.damping);
+    list.push(...w.pairs);
     if (self || (this.flags & 32)) list.push(w.prepare);
     let unpublished = -1;
     for (let k = 0; k < sweeps; k++) {

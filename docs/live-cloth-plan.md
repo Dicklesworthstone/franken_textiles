@@ -878,8 +878,8 @@ move. The checkpoint (`2026-12-05.pt`) was trained at `dt = 1/300 s`, `tri_ke = 
    per substep (dt = 1/300 s by default, adaptive count):
      lerp body to substep pose ─▶ contact planes per cloth vertex (closest body point, sign, motion)
      inertial predictor x̃ = x + h·v (+ gravity in the predictor) ─▶ candidate
-     default, vertex block descent (cloth-gpu.mjs VBD): 12-14 sweeps, two dispatches per colour (its elements, then
-       its vertices) spread over as many workgroups as they fill; per sweep each
+     default, vertex block descent (cloth-gpu.mjs VBD): 12-18 sweeps, two dispatches per colour (its elements and
+       cloth-cloth pairs, then its vertices) spread over as many workgroups as they fill; per sweep each
        vertex colour in turn: per vertex the 3×3 Newton step on G (inertia, membrane, hinges, elastics, body
        penalty at the vertex and its edge midpoints, lagged friction at both), storage barrier between colours
      or (solver: "nedo") per NeDO iteration (k = 3..10):
@@ -1398,14 +1398,68 @@ Mac and page as above, three alternating passes of each engine, milliseconds per
 - **As accurate per sweep.** From the same cloth and speeds, one displayed frame was solved with each colouring and
   compared with its own 600-sweep frame, at ten moments of the scripted motion. RMS error at the shipped sweep counts,
   nine against six colours: bolero shirting 1.35 / 1.35 mm, silk 1.47 / 1.45, leather 0.49 / 0.50, linen 1.06 / 1.07,
-  sundress 0.166 / 0.168, trousers 0.007 / 0.007, dolman 0.74 / 0.75. The sweep counts stay as they were.
+  sundress 0.166 / 0.168, trousers 0.007 / 0.007, dolman 0.74 / 0.75. The sweep counts stay as they were. The
+  scripted motion only raised the arms, so the trousers' figure is for standing still below the waist; with the legs
+  moving it is 1.8 mm (next section).
 - **Not the same positions.** The colours set the order the cloth is solved in, so a motion ends elsewhere: 7-12 mm RMS
-  on the bolero, 2.7 mm on the sundress, 1.4 mm on the dolman, 0.02 mm on the trousers. Changing the sweeps by one
-  moves a bolero's end by 9-15 mm with either colouring, so this is how far such a motion scatters, not an error of
-  the new order.
-- **Every shipped cloth passes the audited motion with six colours**: 13 garment and cloth pairs under block descent and
-  the bolero in shirting, linen and silk under NeDO, 120 frames each, no vertex inside the form and no cloth edge
+  on the bolero, 2.7 mm on the sundress, 1.4 mm on the dolman, 0.02 mm on the (standing) trousers. Changing the sweeps
+  by one moves a bolero's end by 9-15 mm with either colouring, so this is how far such a motion scatters, not an error
+  of the new order.
+- **Every shipped cloth passes the audited arm motion with six colours**: 13 garment and cloth pairs under block descent
+  and the bolero in shirting, linen and silk under NeDO, 120 frames each, no vertex inside the form and no cloth edge
   through the cloth. The cloth, self-contact, gradient and NeDO suites pass on that GPU.
+
+#### Moving legs (2026-12-23, ftx-xury)
+
+Until this date every audited motion raised the arms, which leaves trousers standing still. `LIVE_MOTION=legs` (the
+default for the trousers) lifts the left knee (hip 60°, knee 70°), swings the right one out (45° forward, 25° outward,
+knee 60°), then plays the page's "Bend and turn" and stands. Same Mac, every frame audited:
+
+- **It passes.** Trousers and the sundress in shirting, 120 and 240 frames each: no vertex inside the form, no cloth edge
+  through the cloth, smallest gap 1.80 and 1.26 mm, worst p95 stretch 2.99 % and 0.94 %.
+- **It is less converged than the arms suggested.** One frame of the moving trousers is 1.8 mm RMS from the same frame at
+  600 sweeps (300 sweeps: 0.64 mm), and small errors in one direction add up. Over the whole four seconds, distance from
+  the same motion at 200 sweeps, worst sample of each pose, mm RMS (150 or 199 sweeps instead of 200: 5-14 mm, the
+  scatter of folds that settled differently):
+
+  | Sweeps | Left knee up | Right knee out | Bend and turn | ms per frame |
+  |---|---|---|---|---|
+  | 4 | 41.6 | 40.1 | 23.6 | 9.5-9.8 |
+  | 8 | 36.9 | 31.1 | 21.9 | 14.8-15.3 |
+  | 12 (shipped) | 33.5 | 28.2 | 20.0 | 20.2-20.4 |
+  | 16 | 30.3 | 27.6 | 19.8 | 25-26 |
+  | 24 | 27.3 | 24.0 | 20.4 | 35 |
+
+  The times are from before the next section's change. The trousers trail a lifting knee by about 3 cm at any sweep count
+  a frame can afford, and are not a measure of where real trousers would be at that moment.
+- **More, smaller substeps do not help.** 8 to 15 substeps with 2 to 5 sweeps cost the same time and give the same 33-36 mm.
+
+#### Cloth-cloth contacts in parallel (2026-12-23, ftx-4kjj)
+
+Cloth-cloth contact took 0.85 of the trousers' 1.34 ms per sweep. Each vertex walked its own contacts, about four in five
+trousers vertices have none and the busiest has 28-36, so one vertex set the time of its whole colour. Now each substep
+counts, places and stores every (vertex, plane) pair in colour order; a colour's elements dispatch evaluates its pairs, one
+per invocation; and each vertex only adds up its own rows, in the order it always did. Same Mac, alternating with the
+previous engine, best of six, milliseconds per 5-substep frame:
+
+| Garment | Before | Now |
+|---|---|---|
+| trousers | 19.6 | 14.7 |
+| sundress | 11.3 | 10.6 |
+| dolman | 12.5 | 11.2 |
+| bolero | 12.5 | 11.7 |
+
+- **The same solve, to rounding.** From the same state one sweep of a piling sheet differs from the previous engine by at
+  most 4e-5 mm, on that GPU and on SwiftShader. Over a motion rounding decides which way a fold falls, so later positions
+  differ as they do between any two runs that are not bit-identical.
+- **It repeats bit for bit** on both. The first version placed the pairs in the order they arrived; on SwiftShader (not on
+  the Mac) that moved a piling sheet by up to 3 mm in one substep, differently in every run, and let it pass through
+  itself. Why SwiftShader did so was not found; the fixed order removes the dependence. The piling test now runs the same
+  pile twice and requires the same positions, and fails on that first version.
+- **A colour with more pairs than its dispatch has invocations** evaluates the rest in the vertex pass. Forced with 16
+  rows, that path gives the same positions as the normal one.
+- The five live suites pass on both GPUs (27 tests each), and all 20 audited motions pass on the Mac: the 13 garment and
+  cloth pairs on the arms, trousers and sundress on the legs, and four under NeDO.
 
 #### What the page delivers (2026-12-23, ftx-t3e9, ftx-hb7z)
 
@@ -1413,15 +1467,16 @@ Mac and page as above, three alternating passes of each engine, milliseconds per
 every second for ten seconds, garments and builds alternating. The screen refreshed every 16.7 ms throughout. "Cloth
 speed" is cloth time over wall time; "new frames" are cloth frames drawn a second. Ranges over the passes:
 
-| Garment | Public site (nine colours, 3 passes) | Six colours (6 passes) | Six colours, every frame drawn (3 passes) |
-|---|---|---|---|
-| bolero | 0.86-0.87x, 48-49 new frames | 0.90-0.99x, 43-49 | 0.97x, 58 |
-| sundress | 0.97-0.99x, 30-38 | 0.97-0.99x, 37-57 | 0.98x, 59 |
-| trousers | 0.61x, 37 | 0.75-0.76x, 43-45 | 0.75-0.76x, 45 |
-| dolman | 0.80-0.82x, 46-47 | 0.93-0.95x, 45-52 | 0.93-0.96x, 56-57 |
+| Garment | Public site (nine colours, 3 passes) | Six colours (6 passes) | And every frame drawn (6 passes) | And contacts in parallel (3 passes) |
+|---|---|---|---|---|
+| bolero | 0.86-0.87x, 48-49 new frames | 0.90-0.99x, 43-49 | 0.96-0.97x, 58 | 0.98-0.99x, 59-60 |
+| sundress | 0.97-0.99x, 30-38 | 0.97-0.99x, 37-57 | 0.98-0.99x, 59 | 0.97-0.98x, 58-59 |
+| trousers | 0.61x, 37 | 0.75-0.76x, 43-45 | 0.73-0.76x, 44-45 | 0.97-0.99x, 58-59 |
+| dolman | 0.80-0.82x, 46-47 | 0.93-0.95x, 45-52 | 0.93-0.97x, 56-58 | 0.97-0.99x, 58-59 |
 
 - **Why frames were lost.** Two readbacks can finish between two refreshes. The engine kept only the newest, so cloth
   solved in real time still moved in uneven steps. `LiveEngine.nextFrame()` now hands out the older one first and the
   newest at the next refresh. The picture is at most one refresh later than before.
-- **Not claimed.** Headless, on a shared machine (load average 7 to 14, once 37 just after the first series). No phone,
+- **Not claimed.** Headless, on a shared machine (load average 7 to 14, once 37 just after the first series, and falling
+  from 100 five minutes before the last one; its two builds alternated). No phone,
   no other desktop GPU, no display latency, and nothing about dragging by hand.

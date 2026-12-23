@@ -463,7 +463,7 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
     const out = [];
     // as LiveEngine sets them for the page
     const pageSelf = { thickness: 1e-3, penaltyRadius: 3e-3, penaltyStiffness: 20000 };
-    for (const [solver, self] of [["vbd", null], ["vbd", pageSelf], ["nedo", pageSelf]]) {
+    for (const [solver, self] of [["vbd", null], ["vbd", pageSelf], ["vbd", pageSelf], ["nedo", pageSelf]]) {
       // a 24 × 24 sheet of 12.5 mm cells standing on its edge 1 cm above the floor, with a small sideways wave so it
       // buckles one way
       const s = sheet(24, 24, 0.0125);
@@ -514,6 +514,8 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
   }
   console.log("self-contact parameters:", JSON.stringify(withSelf[0].params));
   assert.ok(plain.crossings > 0, "the scene must make an unprotected sheet cross itself, or it tests nothing");
+  // Listing the contact pairs in arrival order once put the cloth millimetres off here, differently in every run.
+  assert.ok(withSelf[0].samples.every((x, f) => x.every((v, k) => v === withSelf[1].samples[f][k])), "the same pile twice must end in the same place");
   for (const r of withSelf) {
     assert.equal(r.nonFinite, 0, `${r.solver}: non-finite`);
     assert.equal(r.overflow, 0, `${r.solver}: grid entries dropped`);
