@@ -135,7 +135,7 @@
   border:1px solid transparent;background:none;color:var(--ink);text-align:left;font-size:13px;transition:border-color .15s,background-color .15s}
 .ld-files button:hover{border-color:#d3ccbe;background:#f6f1e7}
 .ld-kind{display:grid;place-items:center;height:22px;border-radius:3px;background:#f3e6dc;color:#87402f;font:500 9.5px/1 var(--mono);letter-spacing:.06em}
-.ld-file-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ld-file-label{line-height:1.25}
 .ld-dl{color:var(--rust)}
 @media(max-width:1180px){
   .ld-body{grid-template-columns:210px minmax(0,1fr)}
@@ -185,7 +185,7 @@
 .pa-mark{fill:var(--rust)}
 @media(max-width:820px){.lb-pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* the drawings are about 170 px wide here, so their lettering is set larger to stay legible */
-@media(max-width:560px){.pa text{font-size:58px}.lb-pipe{gap:26px 14px}.lb-pipe strong{font-size:23px;margin-top:4px}.lb-pipe-text{font-size:14px;line-height:1.5}}
+@media(max-width:560px){.pa text{font-size:54px}.lb-pipe{gap:26px 14px}.lb-pipe strong{font-size:23px;margin-top:4px}.lb-pipe-text{font-size:14px;line-height:1.5}}
 
 /* ---------- garments ---------- */
 .lb-sub{margin:clamp(34px,3.8vw,56px) 0 clamp(16px,1.6vw,22px);font:400 clamp(26px,2.2vw,34px)/1.1 var(--serif);letter-spacing:-.02em}

@@ -1124,7 +1124,7 @@ tests/fixtures/oracle/                                    captured oracle fixtur
 
 **Why not keep Python?** The reference stays as the oracle until each subsystem is certified. Rust gives a
 deterministic solver, a single native binary for the skill, and a self-contained browser wasm module
-(21.76 MiB raw / 6.84 MiB gzipped under `[profile.wasm-release]`) without shipping a Python interpreter runtime.
+(22.16 MiB raw / 6.97 MiB gzipped under `[profile.wasm-release]`) without shipping a Python interpreter runtime.
 
 **Why not SMPL?** Its licences are non-commercial, and SMIL covers infants, not the range here. Anny covers
 newborn to elderly under Apache-2.0 code and CC0 assets.

@@ -8,7 +8,7 @@ import {dressCloth} from "../atelier3d/garment";
 import {fabrics} from "../atelier3d/weave";
 import {formMaterial,lightStudio,prepareRenderer} from "../atelier3d/studio";
 import {fullControls} from "../atelier3d/viewControls";
-import {cuttingTable,sewingFrame,type SewingPhases} from "../construction/replay";
+import {cuttingTable,sampleIndex,sewingFrame,type SewingPhases} from "../construction/replay";
 
 export type Model = Awaited<ReturnType<typeof loadSurface>> & {
   mesh:Awaited<ReturnType<typeof loadTopology>>; floor:number; key:string; replay:Int16Array; frames:number[]; phases:SewingPhases
@@ -27,7 +27,7 @@ export default function Scene(props:Props) {
     try {renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:"low-power"});}
     catch {latest.current.onError();return;}
     const canvas=renderer.domElement;
-    canvas.setAttribute("role","img");canvas.setAttribute("aria-label","The trouser form. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Home resets the view.");
+    canvas.setAttribute("role","img");canvas.setAttribute("aria-label","The trouser form. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Home resets the view.");
     canvas.tabIndex=0;canvas.dataset.run=model.key;el.append(canvas);
     prepareRenderer(renderer);renderer.localClippingEnabled=true;renderer.setClearColor(0,0);
     const scene=new T.Scene(), camera=new T.OrthographicCamera(-1,1,1,-1,.01,8);
@@ -108,7 +108,8 @@ export default function Scene(props:Props) {
       }
       return xyz;
     }
-    const arrange=cuttingTable(sample(0),Object.values(model.mesh.garment.panels??{}));
+    const cut=Float32Array.from(sample(0)),wrapped=sampleIndex(model.frames,model.phases,model.phases.fold-1);
+    const arrange=cuttingTable(cut,Object.values(model.mesh.garment.panels??{}),sample(wrapped));
     function orbit(angle:number){
       camera.position.set(1.7*Math.sin(angle),.27,1.7*Math.cos(angle)).add(controls.target);
       controls.update();render();
@@ -119,14 +120,18 @@ export default function Scene(props:Props) {
       cap.visible=!p.clip||!sheet.visible||y>=ceiling;
       cutPlane.constant=p.clip&&sheet.visible?Math.min(y,ceiling):ceiling;
       const limit=p.clip&&sheet.visible?[cutPlane]:[];
+      // While the pieces are on the table, a chosen view waits for the body.
+      if(view!==p.view){view=p.view;look.face(false);orbit([.57,1.57,3.25][view]);if(board)lastFrame=-1;}
       if(cloth){
         const index=sewingFrame(model.frames,model.phases,p.step),frame=model.frames[index];
         if(index!==lastFrame){
           const staging=frame<model.phases.fold;
-          sample(index);if(staging)arrange(xyz);
+          sample(index);if(staging)arrange(xyz,look.shape(el.clientWidth,el.clientHeight));
           cloth.update(xyz);
-          board=staging?new T.Box3().setFromBufferAttribute(attr):null;
-          const focus=board?.getCenter(new T.Vector3())??neutral;
+          // The pieces on the table always fill the view, and a zoom or a shift set for them does not carry over to the body.
+          if(staging||board){camera.zoom=1;camera.position.add(aim).sub(controls.target);controls.target.copy(aim);controls.update();}
+          board=staging?new T.Box3().setFromBufferAttribute(attr):null;look.face(staging);studio.table(staging);
+          const focus=board?look.extents(board,el.clientWidth,el.clientHeight).aim:neutral;
           // Follow the subject, keeping however far the visitor has moved the view.
           const shift=focus.clone().sub(aim);
           camera.position.add(shift);controls.target.add(shift);aim.copy(focus);look.retarget(aim);controls.update();
@@ -137,26 +142,31 @@ export default function Scene(props:Props) {
         for(const material of cloth.materials)material.clippingPlanes=limit;
         ink.clippingPlanes=limit;cloth.mesh.material=p.strain?[ink,ink,ink]:cloth.materials;
       }
-      if(view!==p.view){view=p.view;orbit([.57,1.57,3.25][view]);}
       canvas.dataset.slice=sheet.visible?String(Math.round((y-floor)*1000)):"";
       canvas.dataset.cloth=String(!!cloth);render();
     }
     function size(){
       const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
-      const span=board?.getSize(new T.Vector3());
-      const half=Math.max((ceiling-floor)*.69,.31*h/w,span?span.y*.62:0,span?Math.hypot(span.x,span.z)*.6*h/w:0);
-      camera.left=-half*w/h;camera.right=-camera.left;camera.top=half;camera.bottom=-half;
+      // In a short view the body stands clear of the camera buttons, and on a phone of the title too.
+      const tall=ceiling-floor+.02,clear=h-54-(w<500?62:12);
+      const half=board?look.extents(board,w,h).half:Math.max((ceiling-floor)*.69,.31*h/w,tall*h/(2*clear));
+      const lift=board?0:Math.max(0,54*2*half/h-half+tall/2);
+      camera.left=-half*w/h;camera.right=-camera.left;camera.top=half-lift;camera.bottom=-half-lift;
       camera.updateProjectionMatrix();renderer.setSize(w,h,false);render();
     }
     function home(){
       camera.zoom=1;camera.updateProjectionMatrix();
       camera.position.add(aim.clone().sub(controls.target));controls.target.copy(aim);
       orbit([.57,1.57,3.25][Math.max(view,0)]);
+      relay();
     }
+    // Lays the pieces on the table out again, fitted to the way the camera faces.
+    function relay(){if(board){lastFrame=-1;update(latest.current);}}
     function lost(e:Event){e.preventDefault();latest.current.onError();}
     controls.addEventListener("change",render);canvas.addEventListener("webglcontextlost",lost);
-    const look=fullControls(controls,canvas,{paint:render,home,turnKeys:true});
-    const observer=new ResizeObserver(size);observer.observe(el);
+    const look=fullControls(controls,canvas,{paint:render,home,turnKeys:true,labels:()=>({top:el.clientWidth<500?62:78,bottom:54})});
+    // A view of another shape lays the pieces out again.
+    const observer=new ResizeObserver(()=>{size();relay();});observer.observe(el);
     draw.current=update;size();update(latest.current);
     if(new URLSearchParams(location.search).has("capture"))window.ftxTrouserCamera=orbit;
     return ()=>{

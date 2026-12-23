@@ -86,23 +86,9 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
   }
   const boardPoints = new Float32Array(stride);
   upright(0, boardPoints);
-  const arrange = cuttingTable(boardPoints, Object.values(data.panels));
-  // Fit all bends to one sphere around the flat board's centre. This keeps
-  // framing stable through the hold and allows rotation at the default zoom.
-  const table = new THREE.Sphere();
-  if (onBody) {
-    const point = new THREE.Vector3();
-    let radiusSq = 0;
-    for (let i = 0; i < data.frames.length && data.frames[i] < data.phases.fold; i++) {
-      if (i > 0) upright(i, boardPoints);
-      arrange(boardPoints);
-      if (i === 0) new THREE.Box3().setFromArray(boardPoints).getCenter(table.center);
-      for (let j = 0; j < stride; j += 3) {
-        radiusSq = Math.max(radiusSq, point.fromArray(boardPoints, j).distanceToSquared(table.center));
-      }
-    }
-    table.radius = Math.sqrt(radiusSq);
-  }
+  const bentPoints = new Float32Array(stride);
+  upright(sampleIndex(data.frames, data.phases, data.phases.fold - 1), bentPoints);
+  const arrange = cuttingTable(boardPoints, Object.values(data.panels), bentPoints);
   geometry.setIndex(data.triangles);
   const position = new THREE.Float32BufferAttribute(new Float32Array(stride), 3);
   position.setUsage(THREE.DynamicDrawUsage);
@@ -234,6 +220,7 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
   let lastFrame = -1;
   let sampledFrame = 0;
   let lastSpread = -1;
+  let lastAspect = 0;
   let colorMode: StudioMode = "construction";
   let highlighted = "";
   const size = new THREE.Vector3();
@@ -243,18 +230,21 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
     const sourceFrame = (endpointView ? 1 : THREE.MathUtils.clamp(time, 0, 1)) * (data.sourceFrames - 1);
     const index = sampleIndex(data.frames, data.phases, sourceFrame);
     const separation = mode === "construction" ? THREE.MathUtils.clamp(spread, 0, 1) : 0;
-    const moved = lastFrame !== index || lastSpread !== separation;
+    const onTable = data.frames[index] < data.phases.fold || separation > 0;
+    // On the body stage the table is laid out for the shape of the view, so a new shape lays it out again.
+    const moved = lastFrame !== index || lastSpread !== separation || (onBody && onTable && lastAspect !== aspect);
     if (moved) {
       sampledFrame=data.frames[index];
       const points = position.array as Float32Array;
       upright(index, points);
-      if(data.frames[index]<data.phases.fold || separation>0)arrange(points,.035+.14*separation);
+      if(onTable)arrange(points,onBody?aspect:undefined,.035+.14*separation);
       position.needsUpdate = true;
       geometry.computeBoundingBox();
       geometry.boundingBox!.getSize(size);
       geometry.boundingBox!.getCenter(center);
       lastFrame = index;
       lastSpread = separation;
+      lastAspect = aspect;
     }
     const thickness = mode === "cloth" && !showWire ? displayThickness : 0;
     if (moved || thickness !== shell.thickness) {
@@ -292,7 +282,7 @@ export function createGarmentMesh(data: Exhibit, frames: Float32Array, onBody = 
     // On the woven cloth a seam is shown by the cloth itself. The drawn seam lines belong to the cut-panel diagram.
     seams.visible = mode === "construction" && !pair;
   }
-  return { group, pose, table, get sampledFrame(){return sampledFrame;}, seamNames, panels, strainRange: data.summary.edgeStrainPercent, dispose() {
+  return { group, pose, get bounds(){return geometry.boundingBox!;}, get sampledFrame(){return sampledFrame;}, seamNames, panels, strainRange: data.summary.edgeStrainPercent, dispose() {
     geometry.dispose();
     seamGeometry.dispose();
     sideA.dispose();

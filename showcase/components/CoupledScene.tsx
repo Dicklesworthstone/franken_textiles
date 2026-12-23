@@ -20,7 +20,7 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
     let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:true,alpha:true});}catch{onError(joint.case);return;}
     renderer.setClearColor(0,0);prepareRenderer(renderer);
     const canvas=renderer.domElement;el.append(canvas);canvas.tabIndex=0;canvas.setAttribute("role","img");
-    canvas.setAttribute("aria-label","Bolero and trousers sewn together in one cloth-contact simulation. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Home resets the view.");
+    canvas.setAttribute("aria-label","Bolero and trousers sewn together in one cloth-contact simulation. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Home resets the view.");
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,6);
     const controls=new OrbitControls(camera,canvas);controls.target.set(0,-.056,.067);camera.position.set(.7,.17,1.7);controls.update();
     controls.minZoom=.7;controls.maxZoom=4;controls.minPolarAngle=.2;controls.maxPolarAngle=1.73; // Never from under the floor.
@@ -32,13 +32,16 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
     const follow=(focus:T.Vector3)=>{
       const shift=focus.clone().sub(aim);camera.position.add(shift);controls.target.add(shift);aim.copy(focus);view.retarget(aim);controls.update();
     };
-    const home=()=>{camera.zoom=1;camera.updateProjectionMatrix();controls.target.copy(aim);camera.position.set(.7,.226,1.633).add(aim);controls.update();draw();};
-    const view=fullControls(controls,canvas,{paint:draw,home,turnKeys:true});
+    // On the table, the pieces are fitted again to the way the camera then faces.
+    const home=()=>{camera.zoom=1;camera.updateProjectionMatrix();controls.target.copy(aim);camera.position.set(.7,.226,1.633).add(aim);controls.update();draw();relay();};
+    const view=fullControls(controls,canvas,{paint:draw,home,turnKeys:true,labels:()=>({top:48,bottom:46})});
     // Half the figure's height and half its width; set from the body once it has loaded, so the whole figure is in view.
     let tall=.359,wide=.31;
     const resize=()=>{const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;const a=w/h,half=Math.max(tall,wide/a);
       Object.assign(camera,{left:-half*a,right:half*a,top:half,bottom:-half});camera.updateProjectionMatrix();renderer.setSize(w,h,false);draw();};
-    const observer=new ResizeObserver(resize);observer.observe(el);resize();
+    // A view of another shape lays the pieces out again.
+    let relay=()=>{};
+    const observer=new ResizeObserver(()=>{resize();relay();});observer.observe(el);resize();
     const studio=lightStudio(renderer,scene,"warm");
     const inset=.0025,body=new T.BufferGeometry(),form=formMaterial(undefined,{inset});
     const disposables:{dispose():void}[]=[];
@@ -100,7 +103,8 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
       // its shader once, and constrain both skins only while the form is visible.
       const {position,normal}=body.attributes;
       const surface={points:Float32Array.from(position.array,(v,i)=>v-inset*normal.array[i]),triangles:bodyIndex};
-      let displayed=-1;
+      let displayed=-1,onTable=false;
+      relay=()=>{if(onTable){displayed=-1;update.current();}};
       // Right-handed Z-up, front -Y → right-handed Y-up, front +Z.
       const upright=(from:number,count:number,out=new Float32Array(count*3))=>{
         for(let i=0;i<count*3;i+=3){out[i]=packed[from+i];out[i+1]=packed[from+i+2];out[i+2]=-packed[from+i+1];}
@@ -117,24 +121,26 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
       const xyz=new Float32Array(n*3),ranges:number[][]=[];
       for(const [layout,start] of [[upper,0],[lower,upper.vertices]] as const)
         for(const [a,b] of Object.values(layout.panels) as number[][])ranges.push([a+start,b+start]);
-      const arrange=cuttingTable(upright(0,n,xyz),ranges);
+      const arrange=cuttingTable(upright(0,n,xyz),ranges,upright((joint.phases.fold-1)*n*3,n));
       update.current=()=>{const index=displayFrame(Math.round((joint.frames-1)*step.current/135),joint.phases);
         // All zip ticks hold the same wrapped panels, including on a reverse scrub.
         if(index===displayed)return;
         displayed=index;
         const board=new T.Box3(),tracking=index<joint.phases.fold;
         figure.visible=floor.mesh.visible=!tracking;
-        upright(index*n*3,n,xyz);if(tracking)arrange(xyz);
+        upright(index*n*3,n,xyz);if(tracking)arrange(xyz,view.shape(el.clientWidth,el.clientHeight));
         for(const {garment,start,points} of garments){
           garment.shell.detail=index>=joint.phases.fold+joint.phases.zip-1?1:0;
           points.set(xyz.subarray(start*3,start*3+points.length));garment.update(points);
           if(tracking)board.union(new T.Box3().setFromBufferAttribute(new T.BufferAttribute(points,3)));
         }
-        const focus=tracking?board.getCenter(new T.Vector3()):middle;
-        const span=tracking?board.getSize(new T.Vector3()):extent;
-        tall=Math.max(extent.y*.54,span.y*.58);wide=tracking?Math.hypot(span.x,span.z)*.57:Math.max(extent.x,extent.z)*.56;
+        // The pieces always fill the view, and a zoom or a shift set for them does not carry over to the figure.
+        if(tracking||onTable){camera.zoom=1;camera.position.add(aim).sub(controls.target);controls.target.copy(aim);controls.update();}
+        onTable=tracking;view.face(onTable);studio.table(onTable);
+        const fit=tracking?view.extents(board,el.clientWidth,el.clientHeight):null;
+        tall=fit?fit.half:extent.y*.54;wide=fit?0:Math.max(extent.x,extent.z)*.56;
         // Follow the subject, keeping however far the visitor has moved the view.
-        follow(focus);resize();
+        follow(fit?fit.aim:middle);resize();
         canvas.dataset.nativeFrame=String(index);draw();};
       update.current();canvas.dataset.run=joint.case;canvas.dataset.full="true";canvas.dataset.coupled="true";onReady(joint.case);
     }).catch(()=>{if(!signal.aborted)onError(joint.case);});

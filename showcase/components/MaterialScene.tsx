@@ -144,7 +144,7 @@ export default function MaterialScene({ data, step, mesh, focus, camera, onFailu
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
     const el = renderer.domElement;
     surface.appendChild(el); el.tabIndex=0; el.setAttribute("role","img");
-    el.setAttribute("aria-label", "3D material experiment. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Zero resets the view.");
+    el.setAttribute("aria-label", "3D material experiment. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Zero resets the view.");
     const scene = new T.Scene();
     const generator = new T.PMREMGenerator(renderer), room = new RoomEnvironment();
     const environment = generator.fromScene(room, .04); scene.environment = environment.texture; scene.environmentIntensity=.75;

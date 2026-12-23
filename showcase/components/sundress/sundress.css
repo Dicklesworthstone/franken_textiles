@@ -63,10 +63,6 @@
 .sd-sewn-stage{position:relative;flex:1;min-height:clamp(430px,40vw,600px);background:radial-gradient(ellipse at 40% 24%,#5d6a60 0%,#3e4b43 52%,#27332d 100%)}
 .sd-sewn-scene,.sd-sewn-scene canvas{width:100%;height:100%;display:block}.sd-sewn-scene{position:absolute;inset:0}.sd-sewn-scene canvas{cursor:grab}
 .sd-sewn-failed{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:24px;color:#ece9d8;font-size:14px;text-align:center}
-.sd-replay{display:flex;align-items:center;gap:12px;padding:8px 12px 10px;border-top:1px solid #c2c4b8}
-.sd-page .sd-replay>button{border:0;border-radius:50%;background:#2a4b42;color:#fffaeb;width:30px;height:30px;padding:0;display:grid;place-items:center;flex-shrink:0}
-.sd-replay>button:disabled{opacity:.45}.sd-replay input{flex:1;min-width:0;accent-color:#29746b;height:22px;margin:0}
-.sd-replay>span{font:500 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;min-width:9.5em;text-align:right;color:#47534a}
 .sd-sewn-text{background:#fffcf2;padding:clamp(20px,2.6vw,40px);align-self:stretch}
 .sd-sewn-text h3,.sd-cut-picker h2{font:400 clamp(30px,3vw,46px)/1.05 var(--serif);margin:8px 0 14px}
 .sd-sewn-text p{font-size:15px;line-height:1.55;color:#515c50;margin:8px 0}
@@ -94,7 +90,6 @@
 @media(max-width:1099px){.sd-sewn{grid-template-columns:1fr}}
 @media(min-width:761px) and (max-width:1099px){.sd-sewn .sd-making{--mk-height:clamp(480px,62vw,600px)}.sd-making-wait{min-height:calc(clamp(480px,62vw,600px) + var(--wait-below))}}
 @media(max-width:760px){.sd-sewn-stage{min-height:clamp(360px,96vw,500px)}.sd-making-wait{--wait-below:222px;min-height:calc(clamp(390px,108vw,540px) + var(--wait-below))}}
-@media(pointer:coarse){.sd-page .sd-replay>button{width:44px;height:44px}.sd-replay input{height:44px}}
 .sd-slice{display:flex;align-items:center;gap:15px;background:#f4eddf;color:#453b30;padding:12px;margin:15px 0;flex-wrap:wrap}
 .sd-slice svg{flex:1 1 128px;width:40%;max-height:140px}.sd-slice figcaption{flex:2 1 160px;display:grid;gap:5px;font:400 13px/1.45 var(--sans)}.sd-slice figcaption strong{font:400 21px var(--serif)}.sd-slice a{text-decoration:underline;text-underline-offset:2px}
 .sd-cut-picker{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:center;gap:clamp(18px,4vw,60px);padding:clamp(18px,2.6vw,38px);border-bottom:1px solid #bbc0b2;background:#faf7ee}

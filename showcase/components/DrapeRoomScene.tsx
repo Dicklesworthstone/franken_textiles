@@ -98,7 +98,7 @@ export default function DrapeRoomScene(props: Props) {
     catch {latest.current.onError(latest.current.run);return;}
     const canvas=renderer.domElement;
     canvas.tabIndex=0; canvas.setAttribute("role","img");
-    canvas.setAttribute("aria-label","Bolero on its fitted Anny form. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Home resets the camera.");
+    canvas.setAttribute("aria-label","Bolero on its fitted Anny form. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Home resets the camera.");
     el.append(canvas);
     renderer.setClearColor(0,0);
     prepareRenderer(renderer); renderer.localClippingEnabled=true;
@@ -135,7 +135,7 @@ export default function DrapeRoomScene(props: Props) {
     let current: Awaited<ReturnType<typeof readRun>> | undefined;
     let request: AbortController | undefined;
     let loaded="", reset=latest.current.reset;
-    let w=1,h=1,displayed=-1;
+    let w=1,h=1,displayed=-1,onTable=false;
     let surface: StudioMode | undefined;
     const aim = new T.Vector3(0,.135,.065);
     function home(){
@@ -150,24 +150,34 @@ export default function DrapeRoomScene(props: Props) {
     function update(){
       const {mode,frame,reset:nextReset,run}=latest.current;
       if(!current||loaded!==run||!w||!h)return;
-      if(reset!==nextReset){reset=nextReset;displayed=-1;home();}
+      if(reset!==nextReset){reset=nextReset;displayed=-1;view.face(false);home();}
       const t=mode==="strain"||mode==="contact"?1:frame/(current.frames-1);
       const {garment} = current, aspect = w/h;
-      garment.pose(mode,t,false,aspect);
+      garment.pose(mode,t,false,view.shape(w,h));
       // The timeline keeps ticking while the last wrapped sample holds.
       // Camera controls repaint directly, even when the cloth is stationary.
       canvas.dataset.frame=String(Math.round(t*(current.frames-1)));
       if (displayed === garment.sampledFrame && surface === mode) return;
+      const moved = displayed !== garment.sampledFrame;
       displayed = garment.sampledFrame;
       surface = mode;
       const onForm = garment.sampledFrame >= current.firstBody;
-      // Move only the cutting diagram. Preserve the visitor's orbit and
-      // pan, and restore the native coordinates at the first sewn sample.
-      if (onForm) garment.group.position.setScalar(0);
-      else garment.group.position.subVectors(aim,garment.table.center);
-      const half=onForm ? Math.max(.36,current.halfWidth/aspect)
-        : garment.table.radius*1.16/Math.min(1,aspect);
-      camera.top=half;camera.bottom=-half;camera.left=-half*aspect;camera.right=-camera.left;camera.updateProjectionMatrix();
+      // Another surface on the same frame leaves the view as the visitor has set it.
+      if(moved){
+        let half=Math.max(.36,current.halfWidth/aspect);
+        if(!onForm||onTable){
+          // The pieces always fill the view, and a zoom or a shift set for them does not carry over to the form.
+          camera.zoom=1;camera.position.add(aim).sub(controls.target);controls.target.copy(aim);controls.update();
+        }
+        onTable=!onForm;view.face(onTable);studio.table(onTable);
+        if(onForm)garment.group.position.setScalar(0);
+        else{
+          const fit=view.extents(garment.bounds,w,h);
+          // Move the cutting diagram to the camera; the form keeps its native coordinates.
+          half=fit.half;garment.group.position.subVectors(aim,fit.aim);
+        }
+        camera.top=half;camera.bottom=-half;camera.left=-half*aspect;camera.right=-camera.left;camera.updateProjectionMatrix();
+      }
       form.visible=pedestal.visible=ground.visible=cap.visible=onForm;
       canvas.dataset.nativeFrame=String(displayed);canvas.dataset.mode=mode;
       canvas.dataset.run=loaded;render();
@@ -202,7 +212,10 @@ export default function DrapeRoomScene(props: Props) {
     canvas.addEventListener("webglcontextlost",lost);
     home();
     // Turning, moving, zooming, the keys and the reset are the site's shared ones.
-    const view=fullControls(controls,canvas,{paint:render,home,turnKeys:true});
+    // The title, and the row of buttons below; "Lay flat" moves up under the title on a phone (drape-room.css).
+    const phone=window.matchMedia("(max-width:470px)");
+    const view=fullControls(controls,canvas,{paint:render,turnKeys:true,home:()=>{home();displayed=-1;update();},
+      labels:()=>phone.matches?{top:70,bottom:44}:{top:50,bottom:52}});
     resize();
     return ()=>{
       request?.abort();observer.disconnect();view.dispose();controls.removeEventListener("change",render);controls.dispose();

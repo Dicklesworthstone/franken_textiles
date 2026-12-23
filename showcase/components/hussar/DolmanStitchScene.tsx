@@ -92,7 +92,7 @@ export default function DolmanStitchScene({
     canvas.setAttribute("role", "img");
     canvas.setAttribute(
       "aria-label",
-      "Settled 3D 1761 Swedish hussar dolman showing registered Tajima DST embroidery stitches on the chest. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Zero resets the view.",
+      "Settled 3D 1761 Swedish hussar dolman showing registered Tajima DST embroidery stitches on the chest. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Zero resets the view.",
     );
     surface.appendChild(canvas);
     prepareRenderer(renderer);

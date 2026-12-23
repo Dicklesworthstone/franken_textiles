@@ -17,7 +17,7 @@ import { recordedSundress, skinMaterial } from "../doll/form";
 import { skinColours, type Finish } from "../doll/figure";
 import { dressDetails } from "../sundress/styling";
 import { useCoveredDepth, type Fabric } from "./weave";
-import { costumeShadows, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
+import { costumeShadows, dyeToneMapping, formMaterial, lightStudio, prepareRenderer, shadowFloor } from "./studio";
 import "./solver-drape.css";
 
 // From flat pattern to sewn article: a replay of one packaged `ftx drape` run (scripts/prepare-hussar-drape.py).
@@ -358,10 +358,11 @@ function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(
     tmp.copy(root).sub(width).toArray(xyz, k);
     tmp.copy(root).add(width).toArray(xyz, k+3);
     tip.toArray(xyz, k+6);
-    const shade = .78 + .34*random() + .15*wave + .12*lock;
+    // Dark underfur, paler tips, and a guard hair here and there that catches the light.
+    const shade = .78 + .34*random() + .15*wave + .12*lock, tipShade = random() < .14 ? 2.3 : 1.5;
     for (let j = 0; j < 9; j += 3) {
       normal.toArray(normals, k+j);
-      colours.fill(shade * (j === 6 ? 1.46 : .69), k+j, k+j+3);
+      colours.fill(shade * (j === 6 ? tipShade : .5), k+j, k+j+3);
     }
   }
   const g = new T.BufferGeometry();
@@ -439,6 +440,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
   const latest = useRef({ ...props, frame, tinted }), began = useRef(0), offered = useRef(false), ticking = useRef(0);
   const fail = useRef(() => { setFailed(true); play(false); latest.current.onFailure?.(); });
+  // Fits the camera to the frame on show again; set once the recording has loaded.
+  const refit = useRef(() => {});
 
   // Applied trim and accessories are inspected on the dressed frame. Selecting one during a
   // replay should take the visitor there, even on a second click. Apply
@@ -493,7 +496,13 @@ export default function SolverDrape(props: SolverDrapeProps) {
     props.onRecorded?.();
     offered.current = true; setFrame(0); began.current = performance.now(); play(true);
   }
-  function jump(stage: number) { if (!info) return; props.onRecorded?.(); offered.current = true; play(false); setFrame(stageStart(info, stage)); }
+  function jump(stage: number) {
+    if (!info) return;
+    props.onRecorded?.(); offered.current = true; play(false);
+    const to = stageStart(info, stage);
+    // Choosing the flat or the shaped pieces again, after turning or zooming them, fits them to the view again.
+    if (stage < 2 && to === frame) refit.current(); else setFrame(to);
+  }
 
   useEffect(() => {
     // The error message replaces the canvas without unmounting the wardrobe.
@@ -510,13 +519,16 @@ export default function SolverDrape(props: SolverDrapeProps) {
     const orbit = new OrbitControls(camera, el);
     orbit.minZoom = 0.6; orbit.maxZoom = 5; orbit.rotateSpeed = 0.72;
     orbit.minPolarAngle = 0.3; orbit.maxPolarAngle = 1.85;
-    // Hands the camera back to the film; set once the recording has loaded.
-    let followAgain = () => {};
+    // A film script poses the camera itself, on every frame.
+    const filming = !!captureHook && new URLSearchParams(location.search).has("capture");
+    // Hands the camera back to the film, or with `turned` only fits the view again the way it now faces; set once
+    // the recording has loaded.
+    let followAgain: (turned?: boolean) => void = () => {};
     const studio = lightStudio(renderer, scene, "warm");
     if (wardrobe) {
-      // Keep the darkest folds readable alongside polished metal and white linen.
-      renderer.toneMapping = T.AgXToneMapping;
-      renderer.toneMappingExposure = 1.28;
+      // Hold each dye at its own depth, so navy, bottle green and crimson stay dark and the gold stays gold.
+      renderer.toneMapping = dyeToneMapping();
+      renderer.toneMappingExposure = 1;
       scene.environmentIntensity = .30;
       studio.key.intensity = 4.4;
       // Keep the shadows of buttons and braid attached at millimetre scale.
@@ -529,6 +541,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
     const disposables: { dispose(): void }[] = [];
     // The camera shows `span` either side of its target vertically and at least `reach` either side horizontally.
     let span = 0.5, reach = 0.34, aspect = 1, steered = false;
+    // The pieces are on the cutting table, laid out and framed for the shape of the view.
+    let onTable = false;
     // Where the form stands in the solver's frame: its floor height and the middle of its footprint.
     const stand = new T.Vector3();
     const shadows = wardrobe && costumeShadows(renderer);
@@ -555,7 +569,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
       if (!w || !h || (width === w && height === h)) return;
       width = w; height = h;
       aspect = w / h; renderer.setSize(w, h, false); project();
-      if (apply.current) draw();
+      if (!apply.current) return;
+      if (onTable && !filming) followAgain(true); else draw();
     };
     const keydown = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -578,7 +593,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
     el.addEventListener("keydown", keydown); el.addEventListener("webglcontextlost", lost);
     const view3d = fullControls(orbit, el, { paint: draw, home: () => followAgain() });
     const pose: Pose = (yaw, targetCm, spanCm) => { steered = true; orient(yaw, targetCm / 100, spanCm / 100); draw(); };
-    if (captureHook && new URLSearchParams(location.search).has("capture")) window[captureHook] = pose;
+    if (filming) window[captureHook] = pose;
 
     Promise.all([
       replayAsset(source + ".json", recording.layoutIntegrity, signal).then(r => r.json() as Promise<Package>),
@@ -843,11 +858,15 @@ export default function SolverDrape(props: SolverDrapeProps) {
       };
 
       // The flat cut fills the opening view: the pieces lie on a board in front of the form.
-      const arrange = cuttingTable(upright(0), Object.values(pack.panels));
-      const boardBounds = new T.Box3(), boardSize = new T.Vector3(), boardCentre = new T.Vector3();
-      const frameBoard = () => {
-        boardBounds.setFromArray(points); boardBounds.getCenter(boardCentre); boardBounds.getSize(boardSize);
-        orient(0,boardCentre.y-stand.y,boardSize.y*0.54+.015,boardSize.x*0.54+.015,0,boardCentre.x,boardCentre.z);
+      const cut = Float32Array.from(upright(0));
+      const arrange = cuttingTable(cut, Object.values(pack.panels), upright(sampleIndex(pack.frames, pack.phases, pack.phases.fold - 1)));
+      const boardBounds = new T.Box3(), boardCentre = new T.Vector3();
+      const frameBoard = (turned: boolean) => {
+        const yaw = turned ? orbit.getAzimuthalAngle() : 0, lift = turned ? Math.PI / 2 - orbit.getPolarAngle() : 0;
+        boardBounds.setFromArray(points); boardBounds.getCenter(boardCentre);
+        orient(yaw, boardCentre.y - stand.y, 0.5, 0, lift, boardCentre.x, boardCentre.z);
+        const { half, aim } = view3d.extents(boardBounds, width, height);
+        orient(yaw, aim.y - stand.y, half, 0, lift, aim.x, aim.z);
       };
 
       // Threads: each seam's two edges, point to matching point, until the seam has closed.
@@ -880,7 +899,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       const trim = makeTrim({ triangles: pack.triangles, buttons: pack.buttons, cords }, sewn,
         { wardrobe, buttonFront, buttonDiameterMm, pairedToggles, pipedFront,
           ties: pairedToggles && worn ? pelisseTies(pack, flat) : undefined,
-          toggleLift: worn?.parts.some(part => part.id === "fur_dark_brown_fur") ? .014 : 0 });
+          toggleLift: worn?.parts.some(part => part.id === "fur_dark_brown_fur") ? .018 : 0 });
       scene.add(trim.group);
       disposables.push(trim);
       // `shownView` is the page's view object, not its name: choosing the same preset again is a new object, and
@@ -906,6 +925,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
         const portrait = index === hung ? next.portrait : undefined;
         const finish = index === hung ? next.sundressFigure?.finish ?? "Linen" : "Linen";
         if (index === shownFrame && portrait === stance && next.look === shownLook && next.view === shownView && next.tinted === shownTint && finish === shownFinish) return;
+        // Another cloth on the same frame leaves the view as the visitor has set it.
+        const moved = index !== shownFrame;
         if (finish !== shownFinish) {
           if (finish !== "Linen") {
             if (!human) {
@@ -964,7 +985,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
             stance = portrait;
             el.dataset.pose = portrait ? "portrait" : "recorded";
           }
-          if(onBoard)arrange(points);
+          if(onBoard)arrange(points, view3d.shape(width, height));
           mount.visible=!onBoard;
           dressed = wardrobe && index === frameCount - 1;
           if (extras) extras.visible = dressed;
@@ -972,10 +993,14 @@ export default function SolverDrape(props: SolverDrapeProps) {
           trim.update(garment!.shell, !!pose);
           threads.visible = stage === 1; if (threads.visible) carryThreads();
           studio.key.shadow.needsUpdate = true; shownFrame = index; el.dataset.frame = String(pack.frames[sourceIndex]);
-          // Follow the making unless the visitor has taken the camera: wide on the flat cut, then in on the form.
-          if (!steered) {
+          // The pieces on the table always fill the view, turned as the visitor has turned them. A camera set for them
+          // means nothing on the form, nor the other way round. On the form, follow the making unless the visitor has
+          // taken the camera.
+          if (onBoard !== onTable && !filming) steered = false;
+          onTable = onBoard;
+          if (!steered || (onBoard && moved && !filming)) {
             const view = next.views[next.view.preset];
-            if(onBoard) frameBoard(); else frameForm(view);
+            if(onBoard) frameBoard(steered); else frameForm(view);
             shownView = next.view;
           }
         }
@@ -984,7 +1009,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         garment!.tintAmount.value = tintTo(next.tinted ? 1 : fade);
         if (next.view !== shownView) {
           steered = false;
-          if(onBoard) frameBoard(); else frameForm(next.views[next.view.preset]);
+          if(onBoard) frameBoard(false); else frameForm(next.views[next.view.preset]);
           shownView = next.view;
         }
         draw(); el.dataset.ready = next.look;
@@ -993,11 +1018,12 @@ export default function SolverDrape(props: SolverDrapeProps) {
       // Draw the opening frame straight away, so the finished garment does not flash before the flat cut.
       const opening = startsFinished() || latest.current.opensFinished ? frameCount - 1 : 0;
       latest.current = { ...latest.current, frame: opening };
-      followAgain = () => { steered = false; shownFrame = -1; change(); };
+      followAgain = turned => { if (!turned) steered = false; shownFrame = -1; change(); };
+      refit.current = () => followAgain();
       apply.current = change; change(); setFrame(opening); setInfo(drape);
     }).catch(() => { if (!signal.aborted) fail.current(); });
     return () => {
-      abort.abort(); apply.current = null; if (captureHook && window[captureHook] === pose) delete window[captureHook];
+      abort.abort(); apply.current = null; refit.current = () => {}; if (captureHook && window[captureHook] === pose) delete window[captureHook];
       observer.disconnect(); view3d.dispose(); orbit.removeEventListener("change", orbitChanged); orbit.removeEventListener("start", took); orbit.dispose();
       el.removeEventListener("keydown", keydown); el.removeEventListener("webglcontextlost", lost);
       for (const item of disposables) item.dispose();

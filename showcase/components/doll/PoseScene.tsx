@@ -205,7 +205,7 @@ export default function PoseScene({ onStatus, command }: {
     const canvas = renderer.domElement;
     canvas.style.cssText = "width:100%;height:100%;display:block";
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "A child's form wearing a bolero. Drag an arm up or down to pose it; when you let go, the solver walks the form and the jacket to that pose live, in short checked steps, and lets the cloth settle. Drag elsewhere to turn the view, right-drag to move it, scroll or pinch to zoom.");
+    canvas.setAttribute("aria-label", "A child's form wearing a bolero. Drag an arm up or down to pose it; when you let go, the solver walks the form and the jacket to that pose live, in short checked steps, and lets the cloth settle. Drag elsewhere to turn the view, right-drag to move it, pinch or hold Control or Command while scrolling to zoom.");
     surface.appendChild(canvas);
     prepareRenderer(renderer);
     renderer.setClearColor(0, 0);

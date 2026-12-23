@@ -89,7 +89,7 @@ export default function PoseRoom() {
               <p>{status.message}</p>
               <p>The recorded drapes in the <a href="/sections/studies/#drape-room">drape room</a> do not need the live solver.</p>
             </div>}
-            <p className="pose-help">Drag an arm to pose it · drag elsewhere to turn · scroll to zoom</p>
+            <p className="pose-help">Drag an arm to pose it · drag elsewhere to turn · pinch or Ctrl/⌘ + scroll to zoom</p>
           </figure>
 
           <aside className="pose-panel">

@@ -109,10 +109,13 @@
 .wb-mast nav .wb-back{margin-right:auto;color:var(--text)}
 .wb :is(section,details){scroll-margin-top:16px}
 .wb :is(.hidden,[hidden]){display:none!important}
-@media(max-width:760px){
+@media(max-width:1100px){
   .wb .wb-mast-inner{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding-top:7px}
   .wb .wb-mast nav{order:3;grid-column:1/-1;justify-content:space-between;gap:0;overflow:auto}
-  .wb .wb-mast nav a{min-height:43px;padding:0 5px;font-size:13px}
+  .wb .wb-mast nav a{min-height:43px;padding:0 5px}
+}
+@media(max-width:760px){
+  .wb .wb-mast nav a{font-size:13px}
   .wb .wb-brand{font-size:26px}
   .wb main{padding-top:17px}
   .wb .wb-hero{grid-template-columns:1fr .8fr}

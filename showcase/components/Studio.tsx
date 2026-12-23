@@ -52,7 +52,7 @@ export default function Studio({ garment, mode = "cloth", frame = 1, wire = fals
     canvas.style.cssText = "width:100%;height:100%;display:block;cursor:grab";
     canvas.tabIndex = 0;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", `Interactive ${garment} garment. Drag or use arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Home resets the view.`);
+    canvas.setAttribute("aria-label", `Interactive ${garment} garment. Drag or use arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Home resets the view.`);
     surface.appendChild(canvas);
     prepareRenderer(renderer);
     renderer.setClearColor(0, 0);

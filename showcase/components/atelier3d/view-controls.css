@@ -29,5 +29,8 @@
   .view-tools button{width:38px;height:38px}
   .view-hint{white-space:normal;width:min(62vw,240px)}
 }
+/* The captions beside the views (DragHint.tsx): one wording for a mouse or trackpad, one for touch. */
+.drag-hint-touch{display:none}
+@media(pointer:coarse){.drag-hint-mouse{display:none}.drag-hint-touch{display:inline}}
 @media(prefers-reduced-motion:reduce){.view-hint,.view-tools button{transition:none}}
 @media print{.view-tools{display:none}}

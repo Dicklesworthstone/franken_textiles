@@ -319,7 +319,7 @@ export default function InsideOutScene({
     // the wheel and pinch zoom. A chosen preset is flown to until the visitor takes the view.
     const canvas = renderer.domElement;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "The waistcoat's layers in 3D. Drag or use the arrow keys to turn them, right-drag or Shift with the arrow keys to move them, scroll, pinch or use plus and minus to zoom. Home returns to the chosen view.");
+    canvas.setAttribute("aria-label", "The waistcoat's layers in 3D. Drag or use the arrow keys to turn them, right-drag or Shift with the arrow keys to move them, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Home returns to the chosen view.");
     const orbit = new OrbitControls(camera, canvas);
     orbit.enableDamping = true;
     orbit.dampingFactor = 0.14;

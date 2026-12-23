@@ -8,7 +8,7 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {finishEdges,linenCover} from "./textiles";
 import {ClothShell} from "../atelier3d/cloth";
 import {fullControls} from "../atelier3d/viewControls";
-import {cuttingTable,sewingFrame,type SewingPhases} from "../construction/replay";
+import {cuttingTable,sampleIndex,sewingFrame,type SewingPhases} from "../construction/replay";
 
 export type Surface="Check"|"Linen"|"Print"|"Panels"|"Strain"|"Hems";
 type Topology={tri:number[];uvMm:number[];panels:number[][];seams:number[][];joins:{side_a:number[];side_b:number[]}[];waist:number[][];hem:number[][];frames:number[];phases:SewingPhases};
@@ -47,7 +47,7 @@ export default function Scene({cut,waist,patternStem,surface,step,detail,dressFo
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
     const canvas=renderer.domElement;el.append(canvas);canvas.tabIndex=0;
-    canvas.setAttribute("role","img");canvas.setAttribute("aria-label","Six-gore skirt on a fitted adult dress form. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Home resets the view.");
+    canvas.setAttribute("role","img");canvas.setAttribute("aria-label","Six-gore skirt on a fitted adult dress form. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Home resets the view.");
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,10);
     const controls=new OrbitControls(camera,canvas);controls.minZoom=.7;controls.maxZoom=4;
     controls.minPolarAngle=.5;controls.maxPolarAngle=1.7;controls.target.set(0,dressForm?-.035:-.205,0); // Never from under the floor.
@@ -57,21 +57,29 @@ export default function Scene({cut,waist,patternStem,surface,step,detail,dressFo
     cameraAt(.33);
     const paint=()=>renderer.render(scene,camera);
     controls.addEventListener("change",paint);
-    const home=()=>{camera.zoom=1;camera.updateProjectionMatrix();controls.target.copy(aim);cameraAt(.33);};
-    const look=fullControls(controls,canvas,{paint,home,turnKeys:true});
-    let board:T.Box3|null=null;
+    // On the table, the gores are fitted again to the way the camera then faces.
+    const home=()=>{camera.zoom=1;camera.updateProjectionMatrix();controls.target.copy(aim);cameraAt(.33);relay();};
+    const look=fullControls(controls,canvas,{paint,home,turnKeys:true,labels:()=>({top:50,bottom:44})});
+    let board:T.Box3|null=null,relay=()=>{};
     const resize=()=>{const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
       const a=w/h,normal=closeup.current?Math.max(.205,.23/a):dressForm?Math.max(.744,.34/a):Math.max(.432,.295/a);
-      const span=board?.getSize(new T.Vector3());
-      const half=span?Math.max(normal,span.y*.6,Math.hypot(span.x,span.z)*.58/a):normal;
+      const half=board?look.extents(board,w,h).half:normal;
       Object.assign(camera,{left:-half*a,right:half*a,top:half,bottom:-half});
       camera.updateProjectionMatrix();renderer.setSize(w,h,false);paint();};
-    reframe.current=()=>{const focus=board?.getCenter(new T.Vector3())??new T.Vector3(0,closeup.current ? .068 : dressForm ? -.035 : -.205,0);
+    let onTable=false;
+    const sky=new T.HemisphereLight(0xfff7ee,0x797166,.82);scene.add(sky);
+    reframe.current=()=>{
+      // The gores on the table always fill the view, and a zoom or a shift set for them does not carry over to the form.
+      if(board||onTable){camera.zoom=1;camera.position.add(aim).sub(controls.target);controls.target.copy(aim);controls.update();}
+      onTable=!!board;look.face(onTable);
+      // A gore turning over on the table shows a side the key light does not reach.
+      sky.intensity=onTable?1.6:.82;
+      const focus=board?look.extents(board,el.clientWidth,el.clientHeight).aim:new T.Vector3(0,closeup.current ? .068 : dressForm ? -.035 : -.205,0);
       // Follow the subject, keeping however far the visitor has moved and zoomed the view.
       const shift=focus.clone().sub(aim);camera.position.add(shift);controls.target.add(shift);aim.copy(focus);look.retarget(aim);controls.update();resize();};
     reframe.current();
-    const observer=new ResizeObserver(resize);observer.observe(el);resize();
-    scene.add(new T.HemisphereLight(0xfff7ee,0x797166,.82));
+    // A view of another shape lays the gores out again.
+    const observer=new ResizeObserver(()=>{resize();relay();});observer.observe(el);resize();
     const keyLight=new T.DirectionalLight(0xffecd9,2.6);keyLight.position.set(-1.75,1.65,1.1);
     keyLight.castShadow=true;keyLight.shadow.mapSize.set(1024,1024);
     Object.assign(keyLight.shadow.camera,{left:-.8,right:.8,top:1,bottom:-1,near:.1,far:4});
@@ -133,7 +141,8 @@ export default function Scene({cut,waist,patternStem,surface,step,detail,dressFo
       const n=top.uvMm.length/2,k=top.frames.length,frameBytes=n*3*2;
       if(data.byteLength!==frameBytes*k+n*3)throw Error("Skirt frames do not match the pattern");
       const source=new Int16Array(data,0,n*3*k),color=new Uint8Array(data,frameBytes*k);
-      const arrange=cuttingTable(positions(source,n),top.panels);
+      const arrange=cuttingTable(positions(source,n),top.panels,positions(source,n,n*3*sampleIndex(top.frames,top.phases,top.phases.fold-1)));
+      relay=()=>{if(board){prev=-1;refresh.current?.();}};
       const grain=loader.load("/materials/linen-normal.webp");
       grain.wrapS=grain.wrapT=T.RepeatWrapping;grain.repeat.set(410/270.7,410/271.3);grain.anisotropy=8;maps.push(grain);
       const flax=loader.load("/materials/linen.webp");
@@ -202,7 +211,7 @@ export default function Scene({cut,waist,patternStem,surface,step,detail,dressFo
         if(frame!==prev){
           const xyz=positions(source,n,n*3*frame);
           const tracking=top.frames[frame]<top.phases.fold;
-          if(tracking)arrange(xyz);
+          if(tracking)arrange(xyz,look.shape(el.clientWidth,el.clientHeight));
           shell.update(xyz);clothXYZ.array.set(xyz);clothXYZ.needsUpdate=true;geom.computeVertexNormals();geom.computeBoundingSphere();
           for(const obj of displayForm)obj.visible=!tracking;
           if(tracking||board){board=tracking?new T.Box3().setFromBufferAttribute(clothXYZ):null;reframe.current?.();}

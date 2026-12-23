@@ -91,7 +91,7 @@ export default function DrapeRoom({home=false}:{home?:boolean}){
             <span>0</span><span>0.02</span><span>0.1</span><span>1+ N</span></div>}
           {shown&&!full&&<button className="dr-flat" aria-label={frame===0?"Return to sewn bolero":"Lay the five cut pieces flat"} onClick={()=>{
             play(false);setMode(frame===0?"cloth":"construction");setFrame(frame===0?end:0);
-          }}><img src="/exhibits/poses/flat-cut.svg" alt=""/><span>{frame===0?"See sewn":"Lay flat"} <b aria-hidden="true">↗</b></span></button>}
+          }}>{frame===0?"See sewn":"Lay flat"} <b aria-hidden="true">↗</b></button>}
         </div>
         <figcaption>
           <div className="dr-readings"><div><span>Fitted chest</span><strong>{((full?joint.chestMm:run.chest.body_mm)/10).toFixed(1)} <small>cm</small></strong></div>

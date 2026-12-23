@@ -390,7 +390,8 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-lost h1 em{color:var(--rust)}
 .ft-lost p:not(.kicker){margin:16px auto 0;max-width:44ch;font-size:16px;line-height:1.6;color:var(--ink-soft)}
 .ft-lost p.kicker{justify-content:center}
-.ft-lost-links{display:flex;flex-wrap:wrap;justify-content:center;gap:12px 22px;margin-top:26px}
+.ft-lost-links{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px 22px;margin-top:26px}
+@media(max-width:560px){.ft-lost .primary{flex-basis:100%}}
 .ft-lost .primary{background:var(--ink);color:var(--paper)}.ft-lost .primary:hover{background:var(--rust)}
 
 /* ---------- reveal on scroll ---------- */

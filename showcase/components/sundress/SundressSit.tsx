@@ -12,6 +12,7 @@ import lightSilk from "../../public/exhibits/sundress/sit/light-silk.json";
 import lightLinen from "../../public/exhibits/sundress/sit/light-linen.json";
 import lightShirting from "../../public/exhibits/sundress/sit/light-shirting.json";
 import lightDenim from "../../public/exhibits/sundress/sit/light-denim.json";
+import DragHint from "../atelier3d/DragHint";
 
 const Stage = dynamic(() => import("./SitStage"), { ssr: false });
 
@@ -101,7 +102,7 @@ export default function SundressSit({ cut: pageCut, setCut, figure, tryOn, cloth
         <button type="button" key={id} aria-pressed={cloth === id} disabled={failed}
           onClick={() => setCloth(id)}>{MATERIALS.find(m => m.id === id)!.name}</button>)}</div>
       <div className="sd-viewbar"><div>{VIEWS.map(v => <button type="button" key={v} aria-pressed={view === v} disabled={failed} onClick={() => setView(v)}>{v}</button>)}</div>
-        <p>Drag to turn · scroll to zoom · right-drag to move</p></div>
+        <p><DragHint/></p></div>
     </div>
     <div className="sd-sewn-text">
       <p className="kicker">Recorded solver steps</p>

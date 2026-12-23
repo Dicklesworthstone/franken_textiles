@@ -13,6 +13,7 @@ import {
   unpackDolmanBinary,
 } from "../../public/labs/dolman-stitch.mjs";
 import type { CameraPreset, DolmanMeshData, RegimentLook, RegisteredStitchPoint } from "./DolmanStitchScene";
+import DragHint from "../atelier3d/DragHint";
 import "./hussar-stitch.css";
 
 const DolmanStitchScene = dynamic(() => import("./DolmanStitchScene"), { ssr: false });
@@ -608,7 +609,7 @@ export default function HussarStitchLab() {
                     {label}
                   </button>
                 ))}
-                <span className="hs-orbit-tip">Drag to turn · scroll to zoom · right-drag to move</span>
+                <span className="hs-orbit-tip"><DragHint/></span>
               </div>
             </section>
           </div>

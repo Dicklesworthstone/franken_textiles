@@ -63,7 +63,7 @@ export default function SundressScene({form,dress,finish,view,onArm,onError,onRe
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.94;
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
     const el=renderer.domElement;surface.appendChild(el);el.tabIndex=0;
-    el.setAttribute("role","img");el.setAttribute("aria-label","Fitted adult Anny model wearing a garden sundress. Drag an arm to raise it. Drag the background or press the arrow keys to turn the figure, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom. Zero resets the view.");
+    el.setAttribute("role","img");el.setAttribute("aria-label","Fitted adult Anny model wearing a garden sundress. Drag an arm to raise it. Drag the background or press the arrow keys to turn the figure, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom. Zero resets the view.");
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-100,100,100,-100,1,1800);
     camera.position.set(112,100,300);
     const controls=new OrbitControls(camera,el);

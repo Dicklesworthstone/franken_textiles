@@ -42,6 +42,7 @@ import MuslinTrial from "./MuslinTrial";
 import { sundressNote } from "./form";
 import CodeBlock from "../site/CodeBlock";
 import { repo } from "../site/links";
+import DragHint from "../atelier3d/DragHint";
 
 // The placeholder holds the height of the stage, timeline and flat pattern, so nothing below moves when they load.
 const Making = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false,
@@ -197,7 +198,7 @@ export default function SundressSewn({cut,setCut,figure,tryOn,cloth,setCloth}:Dr
       <div className="sd-viewbar">{failedStem === stem ? <><p role="status">Recorded construction · 3D unavailable</p>
         <button type="button" onClick={()=>setFailedStem(null)}>Retry 3D</button></> : <><div>{cameras.map(preset =>
         <button key={preset} aria-pressed={view.preset === preset} onClick={() => setView({ preset })}>{preset}</button>)}</div>
-        <p>Drag to turn · scroll to zoom · right-drag to move</p></>}</div>
+        <p><DragHint/></p></>}</div>
     </div>
     <div className="sd-sewn-text"><p className="kicker">From flat pattern to sewn dress</p><h3>{cuts[cut].name} · {shown === UNSOURCED ? "solver default cloth" : material!.name.toLowerCase()}</h3>
       <p>Choose a figure finish to see the sewn dress. Skin, eyes and hair are illustrative. The making plays on the linen form. Use <b>Waist profile</b> to inspect the folds from the side.</p>

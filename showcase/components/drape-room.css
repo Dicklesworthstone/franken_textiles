@@ -42,10 +42,10 @@
 .dr-force{align-items:flex-end;gap:0;background:#f2e9d8d6;padding:3px;border-radius:2px}
 .dr-force span{padding:2px 3px 0;border-top:4px solid #23394c}.dr-force span:nth-child(2){border-color:#56b7ad}.dr-force span:nth-child(3){border-color:#f4c06d}.dr-force span:nth-child(4){border-color:#b42d32}
 .dr-stage-foot button,.dr-length{white-space:nowrap}
-.dr-flat{position:absolute;left:18px;bottom:64px;display:grid;gap:5px;text-align:left;background:#f5efdfb8;border:1px solid #ac9e8769;border-radius:3px;padding:8px 9px;color:#554b3c}
-.dr-flat img{width:76px;height:25px}.dr-flat span{display:flex;align-items:center;justify-content:space-between;gap:6px;font:500 10.5px var(--mono)}.dr-flat b{font:normal 12px var(--sans)}.dr-flat:hover{background:#fcf5e7}
-@media(max-width:780px){.dr-flat{left:10px;bottom:49px;padding:5px 7px}.dr-flat img{width:46px;height:14px}}
-@media(max-width:470px){.dr-flat{bottom:auto;top:39px}.dr-flat img{display:none}}
+/* In the bottom row, left of "Reset view", so nothing stands in front of the pieces. */
+.dr-flat{position:absolute;z-index:2;right:116px;bottom:15px;display:flex;align-items:center;gap:6px;background:#f5efdfb8;border:1px solid #ac9e8769;border-radius:18px;padding:5px 11px;color:#554b3c;font:500 10.5px var(--mono);white-space:nowrap}
+.dr-flat b{font:normal 12px var(--sans)}.dr-flat:hover{background:#fcf5e7}
+@media(max-width:470px){.dr-flat{right:auto;left:10px;bottom:auto;top:39px}}
 .dr-display figcaption{padding:0;background:#f7f2e8}
 .dr-readings{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #c9beac;border-bottom:1px solid #d9cebc}
 .dr-readings>div{padding:10px clamp(10px,1.6vw,25px) 9px}.dr-readings>div+div{border-left:1px solid #d9cebc}

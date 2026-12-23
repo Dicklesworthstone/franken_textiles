@@ -13,6 +13,7 @@ import InlineFilm from "../InlineFilm";
 import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
+import DragHint from "../atelier3d/DragHint";
 import "./sundress.css";
 
 const Scene=dynamic(()=>import("./SundressScene"),{ssr:false});
@@ -70,7 +71,7 @@ function SolvedCut({finish}:{finish:Finish}){
     <div className="sd-sewn-board">
       <Replay source="/exhibits/sundress/second-cut" recording={solved} look="cotton" looks={looks}
         sundressFigure={{finish}} opensFinished views={solvedViews} view={{preset}}
-        label="Recorded sewing and drape of this second cut on the refitted Anny body. Drag to rotate and scroll to zoom."/>
+        label="Recorded sewing and drape of this second cut on the refitted Anny body. Drag to turn it; pinch, or hold Control or Command and scroll, to zoom."/>
       <div className="sd-viewbar"><div>{Object.keys(solvedViews).map(name=>
         <button key={name} aria-pressed={preset===name} onClick={()=>setPreset(name)}>{name}</button>)}</div>
         <a href="#adjustable">Return to the adjustable form ↑</a></div>
@@ -158,7 +159,7 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
         <div className="sd-viewbar"><div>{(["Full length","Bodice","Side seam"] as const).map(v=><button key={v} aria-pressed={view===v} onClick={()=>{
           setView(v);if(v==="Side seam")setForm(f=>({...f,right:Math.max(75,f.right)}));
         }} disabled={failed}>{v}</button>)}</div>
-          <p>{failed?"WebGL unavailable · recorded view":"Drag a hand to pose · drag the ground to turn · scroll to zoom · right-drag to move"}</p></div>
+          <p>{failed?"WebGL unavailable · recorded view":<DragHint first="Drag a hand to pose · drag the ground to turn"/>}</p></div>
       </section><section className="sd-controls" aria-label="Wearer and pose">
         <div className="sd-section"><h2>Wearer</h2><button className="sd-reset" onClick={()=>reset(false)}>Reset</button></div>
         {!failed&&<div className="sd-source" role="group" aria-label="Measurement source">

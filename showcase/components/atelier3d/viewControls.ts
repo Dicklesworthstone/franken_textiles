@@ -29,6 +29,8 @@ export interface ViewOptions {
   turnKeys?: boolean;
   /** A dark stage: the buttons take the light-on-dark colours. */
   dark?: boolean;
+  /** Pixels that the page's own labels cover along the top and bottom of the view; `extents` keeps clear of them. */
+  labels?: () => { top: number; bottom: number };
 }
 
 export interface ViewControls {
@@ -40,6 +42,14 @@ export interface ViewControls {
   retarget(point: THREE.Vector3): void;
   /** Zoom by a factor (above one comes closer). */
   zoom(factor: number): void;
+  /** The shape (width over height) of a view of this many pixels, without its buttons and labels. */
+  shape(width: number, height: number): number;
+  /** Zoom to extents, for an orthographic view: half the height to show, and the point to aim at, so that `box`
+   *  fills the view as the camera is now turned and no part of it is behind the buttons or the labels. */
+  extents(box: THREE.Box3, width: number, height: number): { half: number; aim: THREE.Vector3 };
+  /** Face the cutting table straight on when the pieces come onto it, and turn back to where the view faced before
+   *  when they leave it. In between, the view stays as the visitor turns it. */
+  face(table: boolean): void;
   dispose(): void;
 }
 
@@ -115,7 +125,10 @@ export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, op
     repaint();                              // listeners added before this one painted the unclamped view
   };
 
+  // Where the camera stood from its target before it was turned to the cutting table; null off the table.
+  let before: THREE.Vector3 | null = null;
   function home() {
+    before = null;
     if (options.home) options.home();
     else orbit.reset();
     repaint();
@@ -216,9 +229,37 @@ export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, op
     canvas.addEventListener("pointerenter", showHint);
   }
 
+  // What is left of a view once its buttons and its page's own labels are taken off. The buttons stand 12 px in from
+  // the right edge by default; leave 8 px between them and the subject.
+  function clear(width: number, height: number) {
+    const side = tools && (options.tools ?? "right") === "right" ? Math.min(tools.offsetWidth + 20, width / 4) : 0;
+    const { top, bottom } = options.labels?.() ?? { top: 0, bottom: 0 };
+    return { side, top, bottom, wide: Math.max(width - side, 1), tall: Math.max(height - top - bottom, height / 3, 1) };
+  }
+
   return {
     home,
     zoom,
+    shape(width, height) { const free = clear(width, height); return free.wide / free.tall; },
+    extents(box, width, height) {
+      camera.updateMatrix();
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+      const size = box.getSize(offset), free = clear(width, height), tall = Math.max(height, 1);
+      const across = Math.abs(size.x * right.x) + Math.abs(size.y * right.y) + Math.abs(size.z * right.z);
+      const upward = Math.abs(size.x * up.x) + Math.abs(size.y * up.y) + Math.abs(size.z * up.z);
+      const half = Math.max(upward / free.tall, across / free.wide) * tall * 0.53;   // a 6 % margin
+      const aim = box.getCenter(new THREE.Vector3())
+        .addScaledVector(right, free.side * half / tall).addScaledVector(up, (free.top - free.bottom) * half / tall);
+      return { half, aim };
+    },
+    face(table) {
+      if (table === !!before) return;
+      offset.copy(camera.position).sub(orbit.target);
+      if (before) { offset.copy(before); before = null; }
+      else { before = offset.clone(); offset.set(0, 0, offset.length()); }
+      camera.position.copy(orbit.target).add(offset);
+      orbit.update();
+    },
     setHome() { measure(); orbit.saveState(); },
     retarget(point) { homeTarget.copy(point); },
     dispose() {

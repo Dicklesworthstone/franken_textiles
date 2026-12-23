@@ -15,6 +15,21 @@ export function prepareRenderer(renderer: THREE.WebGLRenderer) {
   renderer.shadowMap.type = THREE.PCFShadowMap;   // hardware-filtered; softness comes from shadow.radius
 }
 
+/** Khronos Neutral without its toe: a dye is shown at its own value and only the highlights above .76 are
+ * compressed. The toe takes the 4 % reflection of a glossy surface back out of every colour. Wool has almost none,
+ * so it turned navy ultramarine and took the grey out of bottle green. */
+export function dyeToneMapping() {
+  const empty = "vec3 CustomToneMapping( vec3 color ) { return color; }", chunks = THREE.ShaderChunk as Record<string, string>;
+  chunks.tonemapping_pars_fragment = chunks.tonemapping_pars_fragment.replace(empty, `vec3 CustomToneMapping( vec3 color ) {
+  color *= toneMappingExposure;
+  float peak = max(color.r, max(color.g, color.b));
+  if (peak < .76) return color;
+  float shown = 1. - .0576 / (peak - .52);
+  return mix(color * (shown / peak), vec3(shown), 1. - 1. / (.15 * (peak - shown) + 1.));
+}`);
+  return THREE.CustomToneMapping;
+}
+
 /** Short-range ambient occlusion for the dressed orthographic view. The shadow
  * map only sees the key light. A cuff or cord also screens some of the room.
  * Use the resolved depth from the same draw, including the actual trim. */
@@ -109,6 +124,8 @@ export interface StudioLight {
   key: THREE.DirectionalLight;
   /** Aim the key light's shadow at a subject of this centre and radius (metres). */
   frame(center: THREE.Vector3, radius: number): void;
+  /** Light the cutting table: a piece that turns over there shows a side the key light does not reach. */
+  table(on: boolean): void;
   dispose(): void;
 }
 
@@ -147,6 +164,7 @@ export function lightStudio(renderer: THREE.WebGLRenderer, scene: THREE.Scene, t
   frame(new THREE.Vector3(0, 0, 0), 0.6);
   return {
     key, frame,
+    table(on) { fill.intensity = on ? 1.3 : 0.22; key.intensity = on ? 2.4 : 3.0; },
     dispose() {
       scene.remove(key, key.target, rim, fill);
       scene.environment = null;
