@@ -7,7 +7,7 @@ use ftx_core::{Refusal, RefusalCode, py};
 use ftx_pattern::{Instance, Pattern, Side};
 use serde_json::Value;
 
-use crate::geom::{Geom, Source, build_geom};
+use crate::geom::{Geom, Source, build_geom, cut_text};
 use crate::layout::{Layout, shelf_layout};
 use crate::outline::{DEFAULT_SA, cut_outline};
 use crate::pyjson::PyJson;
@@ -196,15 +196,17 @@ impl<'a> Ctx<'a> {
             .map(|inst| {
                 let mut g = self.geom(Source::Instance(inst), text_size)?;
                 if matches!(inst.side, Side::R | Side::L) {
-                    g.labels[0].lines[2] = (
-                        format!(
-                            "Cut 1 ({}{})",
-                            inst.side.as_str(),
-                            if inst.mirrored { ", mirrored" } else { "" }
-                        ),
-                        0.65,
-                        false,
+                    let cut = cut_text(g.meta.fold_mode, g.meta.qty);
+                    let side = format!(
+                        "Cut 1 ({}{})",
+                        inst.side.as_str(),
+                        if inst.mirrored { ", mirrored" } else { "" }
                     );
+                    // its own line, or inside one of a label set in other line breaks
+                    let mut facts = g.labels[0].lines.iter_mut().skip(1);
+                    if let Some((line, _, _)) = facts.find(|l| l.0.contains(&cut)) {
+                        *line = line.replacen(&cut, &side, 1);
+                    }
                 }
                 Ok(g)
             })

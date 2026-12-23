@@ -1175,6 +1175,10 @@ width + 4), found by a branch and bound over anchors (the size that fits drops b
 `e / (0.53 · min(wmax, hsum))` when the anchor moves by `e`) to 2 % of the text size, seeded with the region's
 pole and its centroid. The reference instead takes GEOS's pole of the region's best part and a size bound it
 does not check (spec 03 Q4), so its block can overlap the grainline; `main_label_fits` tells.
+A block that would have to be set below 3 mm (narrow panes, straps, belts with a making-up note) gets other line
+breaks: the name over the remaining facts as one text, "; " between them, wrapped at whichever width allows the
+largest size. The reference keeps one line per fact and prints at 2 mm, over the cut line. Its 188 labels are all
+3.55 mm or more, so none of them changes.
 
 Against `tests/fixtures/oracle/export/geoms.json` (every piece as drafted and every instance of the outline
 fixtures but SA 15, at text sizes 6 and 10; 376 geometries): 38,422 numbers within 1e-9 mm (worst 1.4e-14),

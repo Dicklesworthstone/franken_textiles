@@ -1028,14 +1028,7 @@ pub fn build_geom(
     let size = raw["meta"]
         .get("size_label")
         .map_or_else(String::new, py_str);
-    let cut_txt = match (mode, qty == 1) {
-        (FoldMode::Half, true) => format!("Cut {qty} on fold"),
-        (FoldMode::Half, false) => format!("Cut {qty} on fold (2 folded pieces)"),
-        (FoldMode::Unfolded, true) => "Cut 1 (shown unfolded)".to_string(),
-        (FoldMode::Unfolded, false) => "Cut 2 mirror pair (shown unfolded)".to_string(),
-        (FoldMode::None, true) => "Cut 1".to_string(),
-        (FoldMode::None, false) => "Cut 2 (mirror pair)".to_string(),
-    };
+    let cut_txt = cut_text(mode, qty);
     let mut lines = vec![
         (g.name.clone(), 1.0, true),
         (
@@ -1043,7 +1036,7 @@ pub fn build_geom(
             0.65,
             false,
         ),
-        (cut_txt, 0.65, false),
+        (cut_txt.clone(), 0.65, false),
     ];
     if let Some(m) = g.meta.material.as_ref().filter(|m| !m.is_empty()) {
         lines.push((format!("Fabric: {m}"), 0.65, false));
@@ -1059,7 +1052,15 @@ pub fn build_geom(
         lines.push((py_str(note), 0.65, false));
     }
     let region = Region::new(&g, &sew);
-    let (anchor, size) = region.place(&lines, text_size);
+    let (mut anchor, mut size) = region.place(&lines, text_size);
+    if size < WRAP_BELOW {
+        for flowed in flowed_labels(&lines, &cut_txt) {
+            let (p, s) = region.place(&flowed, text_size);
+            if s > size * 1.02 {
+                (anchor, size, lines) = (p, s, flowed);
+            }
+        }
+    }
     g.labels.insert(
         0,
         Label {
@@ -1070,6 +1071,78 @@ pub fn build_geom(
         },
     );
     Ok(g)
+}
+
+/// The main label's cut line.
+pub(crate) fn cut_text(mode: FoldMode, qty: i64) -> String {
+    match (mode, qty == 1) {
+        (FoldMode::Half, true) => format!("Cut {qty} on fold"),
+        (FoldMode::Half, false) => format!("Cut {qty} on fold (2 folded pieces)"),
+        (FoldMode::Unfolded, true) => "Cut 1 (shown unfolded)".to_string(),
+        (FoldMode::Unfolded, false) => "Cut 2 mirror pair (shown unfolded)".to_string(),
+        (FoldMode::None, true) => "Cut 1".to_string(),
+        (FoldMode::None, false) => "Cut 2 (mirror pair)".to_string(),
+    }
+}
+
+/// A main label whose base size (mm) would fall below this is set in other line breaks. The reference keeps one
+/// line per fact and prints at 2 mm or more, so a long note on a narrow piece runs over its cut line.
+const WRAP_BELOW: f64 = 3.0;
+
+/// Other line breaks for a main label: the name over the remaining facts as one text ("; " between them), both
+/// wrapped at each of a range of widths. The cut text stays in one piece, for the targets that name its side.
+fn flowed_labels(lines: &[(String, f64, bool)], cut: &str) -> Vec<Vec<(String, f64, bool)>> {
+    let Some(((name, rel, bold), facts)) = lines.split_first() else {
+        return Vec::new();
+    };
+    let small = facts.first().map_or(*rel, |f| f.1);
+    let mut words: Vec<String> = Vec::new();
+    for (k, (fact, _, _)) in facts.iter().enumerate() {
+        if fact == cut {
+            words.push(fact.clone());
+        } else {
+            words.extend(fact.split_whitespace().map(str::to_string));
+        }
+        if k + 1 < facts.len()
+            && let Some(last) = words.last_mut()
+        {
+            last.push(';');
+        }
+    }
+    let names: Vec<String> = name.split_whitespace().map(str::to_string).collect();
+    let wrap = |words: &[String], rel: f64, bold: bool, width: f64| {
+        let mut out: Vec<(String, f64, bool)> = Vec::new();
+        for word in words {
+            match out.last_mut() {
+                Some((line, _, _)) if text_width(&format!("{line} {word}"), rel, bold) <= width => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                _ => out.push((word.clone(), rel, bold)),
+            }
+        }
+        out
+    };
+    let widest = text_width(&words.join(" "), small, false).max(text_width(name, *rel, *bold));
+    let narrowest = names
+        .iter()
+        .map(|w| text_width(w, *rel, *bold))
+        .chain(words.iter().map(|w| text_width(w, small, false)))
+        .fold(0.0, f64::max);
+    let mut out: Vec<Vec<(String, f64, bool)>> = Vec::new();
+    let mut width = widest;
+    while width > 0.0 {
+        let mut block = wrap(&names, *rel, *bold, width);
+        block.extend(wrap(&words, small, false, width));
+        if out.last() != Some(&block) {
+            out.push(block);
+        }
+        if width <= narrowest {
+            break;
+        }
+        width = (width * 0.8).max(narrowest);
+    }
+    out
 }
 
 /// Something a label must keep clear of: a polyline (or point, or closed polygon with its inside) and how
@@ -1514,6 +1587,68 @@ mod tests {
     use crate::ExportOptions;
     use crate::ctx::Ctx;
     use serde_json::json;
+
+    #[test]
+    fn a_long_note_on_a_narrow_piece_wraps_inside_it() {
+        let note = "Blue pane over the breeches, caught down at the waist and the knee only.";
+        let piece = |width: i32| {
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1", "style": "PANES", "units": "mm",
+                "meta": {"size_label": "1100 mm stature", "sa_mm": 10},
+                "pieces": [{
+                    "id": "pane", "name": "Pane", "note": note,
+                    "vertices": {"a": [0, 0], "b": [width, 0], "c": [width, 300], "d": [0, 300]},
+                    "edges": [
+                        {"id": "e0", "from": "a", "to": "b"}, {"id": "e1", "from": "b", "to": "c"},
+                        {"id": "e2", "from": "c", "to": "d"}, {"id": "e3", "from": "d", "to": "a"}
+                    ],
+                    "grain": [[width / 2, 50], [width / 2, 250]],
+                    "cut": {"qty": 2, "mirror": true, "material": "red wool"}
+                }]
+            }))
+        };
+        let label = |width| {
+            let pattern = piece(width);
+            let ctx = Ctx::new(&pattern, ExportOptions::default()).unwrap();
+            let g = ctx.geom(Source::Piece(0), 6.0).unwrap();
+            let sides = ctx.instance_geoms(6.0).unwrap();
+            (g, sides)
+        };
+        // Room for it: one line per fact, as in the reference.
+        let (wide, _) = label(300);
+        let facts: Vec<_> = wide.labels[0].lines.iter().map(|l| l.0.as_str()).collect();
+        assert_eq!(facts.len(), 6, "{facts:?}");
+        assert_eq!((facts[2], facts[5]), ("Cut 2 (mirror pair)", note));
+
+        let (narrow, sides) = label(40);
+        let block = &narrow.labels[0];
+        assert!(
+            !main_label_fits(&narrow, block.p, &wide.labels[0].lines, WRAP_BELOW),
+            "the reference's lines should not fit here"
+        );
+        assert!(
+            main_label_fits(&narrow, block.p, &block.lines, block.size),
+            "{block:?}"
+        );
+        assert!(block.size >= WRAP_BELOW, "{block:?}");
+        let joined = |g: &Geom| {
+            let lines: Vec<_> = g.labels[0].lines.iter().map(|l| l.0.as_str()).collect();
+            lines.join(" ")
+        };
+        assert_eq!(
+            joined(&narrow),
+            format!(
+                "Pane PANES size 1100 mm stature; Cut 2 (mirror pair); Fabric: red wool; SA included: 10 mm; {note}"
+            )
+        );
+        for (g, cut) in sides.iter().zip(["Cut 1 (R);", "Cut 1 (L, mirrored);"]) {
+            assert!(
+                g.labels[0].lines.iter().any(|l| l.0.contains(cut)),
+                "{:?}",
+                g.labels[0]
+            );
+        }
+    }
 
     #[test]
     fn build_geom_skips_empty_internal_and_decor_and_refuses_bad_drill_or_decor_width() {

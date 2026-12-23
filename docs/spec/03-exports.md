@@ -445,6 +445,8 @@ Placement (pole of inaccessibility with obstacles, then the strip rule):
    `fit(centroid, distance(centroid, exterior))`; if larger than the current size by more than 1e−6, use the
    centroid and that size.
 8. Insert the Label at index 0 with size `max(size, 2.0)`, kind `label`.
+   ftx first tries other line breaks when the size is below 3 (ftx-export `CONTRACT.md`): at 2 the reference's
+   block can run over the cut line.
 
 `text_size` (maximum base size) per use: 6 (master, tiles, copyshop, cutter, DST), 10 (DXF-ASTM/AAMA), 8 (flat DXF),
 17 (projector).
