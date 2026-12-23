@@ -1167,6 +1167,13 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   receipts, and the advisory "outfit garments separated into their declared layers in the starting
   placement". When every attempt is refused, the start's refusal says so among its repairs. Without
   `layered` nothing changes: overlapping garment starts refuse rather than invent an order.
+- A layered outfit's start must also be in its declared order (`reversed_outfit_layer`, `ftx-w8q2`):
+  relaxing can pull a close jacket through the fuller trousers it is worn over without leaving a crossing,
+  and contact would then hold it there. Each torso vertex of an outer garment level with an inner garment's
+  cloth (arms left out), in the outer panel's torso frame, counts as under it when some of that cloth lies
+  farther out; more than a quarter under is the wrong order. Such a start takes the same repairs as a
+  crossing one and is refused (`intersecting_start`, naming the two garments and the counts) when none puts
+  it right. A recorded start is resumed as it is.
 - Offset ramp: when an edge of the start passes closer to the body than the cloth offset ξ, contact
   starts at half the smallest distance. `run_phase` tries up to eight increments bounded by 0.25 mm,
   retaining more than a tenth of each preceding gap, including for partial increments. Unsafe final

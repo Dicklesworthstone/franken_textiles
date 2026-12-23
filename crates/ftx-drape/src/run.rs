@@ -1389,6 +1389,13 @@ fn start_scene(
                 )),
             }
         }
+        // No repair put a layered outfit in order: it would drape to the end with one garment inside the other.
+        if enabled.is_ok()
+            && !recorded
+            && let Some(reversed) = crate::scene::reversed_outfit_layer(&scene, pattern)
+        {
+            enabled = Err(reversed);
+        }
         if let Err(mut refusal) = enabled {
             if refusal.code == RefusalCode::IntersectingStart {
                 let crossing_faces = crossing.and_then(|[a, b]| {

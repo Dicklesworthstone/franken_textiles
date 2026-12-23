@@ -1715,6 +1715,133 @@ fn outfit_layer_passes(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize, u
     passes
 }
 
+/// The refusal of a layered outfit's start that has a garment inside one it is worn over: free of crossings, it would
+/// drape that way to the end, since contact never lets two cloths change places. Each torso vertex of the outer
+/// garment level with the inner garment's cloth, in its own panel's torso frame, is under it when some of that cloth
+/// lies radially farther out; more than a quarter of them under is the wrong order. Arms are left out: an inner sleeve
+/// hangs outside an outer torso panel. `None` for an unlayered pattern.
+pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<Refusal> {
+    let piece = |k: usize| {
+        pattern
+            .instance(&scene.mesh.instances[k])
+            .map(|i| &pattern.raw()["pieces"][i.piece_index])
+    };
+    let layer = |k: usize| piece(k).and_then(|p| p[OUTFIT_LAYER].as_u64());
+    let arm = |k: usize| piece(k).is_some_and(|p| p["placement"]["part"].as_str() == Some("arm"));
+    // (outer layer, inner layer): (the inner garment, the outer garment, vertices under, vertices level with it)
+    let mut found = std::collections::BTreeMap::new();
+    let mut outers: Vec<_> = outfit_layer_passes(scene, pattern)
+        .into_iter()
+        .filter(|&(inner, outer, _, _)| layer(inner) < layer(outer))
+        .map(|(_, outer, _, _)| outer)
+        .collect();
+    outers.sort_unstable();
+    outers.dedup();
+    let turn = |a: f64| {
+        let d = a.rem_euclid(std::f64::consts::TAU);
+        if d > std::f64::consts::PI {
+            d - std::f64::consts::TAU
+        } else {
+            d
+        }
+    };
+    for outer in outers {
+        let frame = &scene.placements[outer].frame;
+        // Angle, height and radius of every welded vertex about the outer panel's torso axis.
+        let cyl: Vec<[f64; 3]> = scene
+            .solver
+            .x
+            .iter()
+            .map(|&q| {
+                let rel = q - frame.origin * MM;
+                let (f, l) = (rel.dot(frame.front), rel.dot(frame.lat));
+                [det::atan2(l, f), rel.dot(frame.up), f.hypot(l)]
+            })
+            .collect();
+        let mut own: Vec<usize> = scene
+            .mesh
+            .owner
+            .iter()
+            .zip(&scene.weld)
+            .filter_map(|(&k, &w)| (k == outer).then_some(w))
+            .collect();
+        own.sort_unstable();
+        own.dedup();
+        let name = |k: usize| {
+            let id = &scene.mesh.instances[k];
+            id.split_once("::")
+                .map_or(id.as_str(), |(garment, _)| garment)
+        };
+        for inner_layer in 0..layer(outer)? {
+            let inner: Vec<_> = scene
+                .mesh
+                .faces
+                .iter()
+                .filter(|f| {
+                    let k = scene.mesh.owner[f[0]];
+                    layer(k) == Some(inner_layer) && !arm(k)
+                })
+                .collect();
+            let Some(first) = inner.first() else {
+                continue;
+            };
+            let entry = found
+                .entry((layer(outer)?, inner_layer))
+                .or_insert_with(|| {
+                    (
+                        name(scene.mesh.owner[first[0]]),
+                        name(outer),
+                        0usize,
+                        0usize,
+                    )
+                });
+            for &w in &own {
+                let [angle, height, radius] = cyl[w];
+                let mut farthest = f64::NEG_INFINITY;
+                for f in &inner {
+                    let [a, b, c] = f.map(|v| cyl[scene.weld[v]]);
+                    let [ha, hb, hc] = [a[1] - height, b[1] - height, c[1] - height];
+                    if ha.min(hb).min(hc) > 0.0 || ha.max(hb).max(hc) < 0.0 {
+                        continue;
+                    }
+                    // Unwrapped from the vertex, so a triangle across the back seam stays whole.
+                    let ta = turn(a[0] - angle);
+                    if ta.abs() > 2.2 {
+                        continue;
+                    }
+                    let (tb, tc) = (ta + turn(b[0] - a[0]), ta + turn(c[0] - a[0]));
+                    let area = (tb - ta) * (hc - ha) - (tc - ta) * (hb - ha);
+                    if area.abs() < 1e-14 {
+                        continue;
+                    }
+                    let u = (tb * hc - tc * hb) / area;
+                    let v = (tc * ha - ta * hc) / area;
+                    let t = 1.0 - u - v;
+                    if u >= 0.0 && v >= 0.0 && t >= 0.0 {
+                        farthest = farthest.max(u * a[2] + v * b[2] + t * c[2]);
+                    }
+                }
+                if farthest.is_finite() {
+                    entry.3 += 1;
+                    entry.2 += usize::from(farthest > radius);
+                }
+            }
+        }
+    }
+    found
+        .into_values()
+        .find(|&(_, _, under, level)| under * 4 > level)
+        .map(|(inner, outer, under, level)| {
+            Refusal::new(
+                RefusalCode::IntersectingStart,
+                format!(
+                    "{outer} starts inside {inner}, which it is declared to be worn over: {inner} cloth lies \
+                     outside {under} of the {level} torso points of {outer} level with it"
+                ),
+            )
+        })
+}
+
 /// Separate (inner, outer, frame instance, tuck the inner) pairs in order on the welded start positions, each in the
 /// cylindrical frame of its third instance, and re-record the start's strain; `None` when there is nothing to move.
 fn separated_start(
@@ -1983,7 +2110,11 @@ pub(crate) fn build_scene_resolved_with_options(
                     crate::animation::FOLD_FRAMES + crate::animation::ZIP_FRAMES - 1,
                 )?;
             }
-            Ok(())
+            // Relaxing can pull a close jacket through the fuller cloth it is worn over.
+            match reversed_outfit_layer(candidate, pattern) {
+                Some(reversed) if !recorded => Err(reversed),
+                _ => Ok(()),
+            }
         };
         match admit(&scene, display_contact.as_deref_mut()) {
             // A transferred state must pass unchanged. No search over alternative starts.
@@ -6056,6 +6187,70 @@ mod grain_tests {
         display
             .check(&recovered.positions(), &recovered.mesh.faces, 87)
             .unwrap();
+    }
+
+    #[test]
+    fn a_layered_start_puts_swapped_garments_back_in_order() {
+        // The panel worn outside wraps at the smaller radius. Nothing crosses, so only the declared order
+        // tells this start from a good one.
+        let outfit = |layers: [Option<u64>; 2]| {
+            let panel = |id, layer: Option<u64>, radius| {
+                json!({
+                    "id":id,"outfit_layer":layer,"cut":{"qty":1},"grain":[[10,0],[10,20]],
+                    "vertices":{"a":[0,0],"b":[20,0],"c":[20,20],"d":[0,20]},
+                    "edges":[{"id":"a","from":"a","to":"b"},{"id":"b","from":"b","to":"c"},
+                        {"id":"c","from":"c","to":"d"},{"id":"d","from":"d","to":"a"}],
+                    "placement":{"part":"torso","radius_mm":radius,"y0_landmark":"waist","x0":10}
+                })
+            };
+            Pattern::new(json!({
+                "schema":"fabric-pattern/1","units":"mm","seams":[],
+                "pieces":[panel("inner", layers[0], 110), panel("outer", layers[1], 100)]
+            }))
+        };
+        let body = [
+            Vec3::new(-0.1, -0.07, 0.4),
+            Vec3::new(0.1, -0.07, 0.4),
+            Vec3::new(0., -0.07, 0.6),
+        ];
+        let opts = crate::run::DrapeOptions {
+            spacing: 10.,
+            self_contact: Some(ContactParams {
+                dhat: 0.003,
+                thickness: 0.002,
+                ..crate::run::DrapeOptions::default().contact
+            }),
+            ..crate::run::DrapeOptions::default()
+        };
+        let build = |pattern: &Pattern| {
+            build_scene_resolved_with_options(
+                pattern,
+                build_garment(pattern, opts.spacing).unwrap(),
+                &DummyFrames,
+                (&body, &[[0, 1, 2]]),
+                &crate::material::resolve(pattern, &opts).unwrap(),
+                &[],
+                None,
+                SceneBuildOptions::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let layered = outfit([Some(0), Some(1)]);
+        let as_placed = build(&outfit([None, None]));
+        assert!(as_placed.start_layer_separation.is_none());
+        let refusal = reversed_outfit_layer(&as_placed, &layered).unwrap();
+        assert_eq!(refusal.code, RefusalCode::IntersectingStart);
+        assert!(
+            refusal.message.starts_with("outer starts inside inner"),
+            "{refusal:?}"
+        );
+        // The same start is in order when the other panel is the outer one.
+        assert!(reversed_outfit_layer(&as_placed, &outfit([Some(1), Some(0)])).is_none());
+
+        let ordered = build(&layered);
+        assert!(ordered.start_layer_separation.is_some());
+        assert!(reversed_outfit_layer(&ordered, &layered).is_none());
     }
 
     #[test]
