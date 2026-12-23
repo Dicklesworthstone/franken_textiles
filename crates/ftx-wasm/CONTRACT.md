@@ -769,12 +769,13 @@ they are not benchmarks or acceptance of a newer artifact under the numerical se
 
 On a cross-origin isolated page with at least three cores, `worker.js` loads the threaded engine from
 `pkg-threads/` beside `pkg/` instead (at most six threads, one core left to the page) and the page says how many
-threads it runs. Its drapes are the single-threaded engine's bit for bit. The public site sends the isolation
-headers for all of `/workbench/`; a plain local server does not, and then, or if the threaded engine is missing,
-stale or cannot start its pool, the page uses `pkg/`. A solver thread that stops mid-solve reports to the page on
-its own channel, because the worker is waiting for it; the page then ends the worker and asks for a reload. Both
-engines may grow to 4 GiB; the threaded one needs more (863 MiB against 709 for a 165 cm woman's trousers). The
-posing room gives it 1 GiB at most, for phones. The other workbenches always use `pkg/`.
+threads it runs. It is built with `simd128`, and its drapes are the single-threaded engine's bit for bit. The
+public site sends the isolation headers for all of `/workbench/`; a plain local server does not, and then, or if
+the threaded engine is missing, stale, not compilable (a browser without WebAssembly SIMD, such as Safari before
+16.4) or cannot start its pool, the page uses `pkg/`, which needs neither. A solver thread that stops mid-solve
+reports to the page on its own channel, because the worker is waiting for it; the page then ends the worker and
+asks for a reload. Both engines may grow to 4 GiB; the threaded one needs more (863 MiB against 709 for a 165 cm
+woman's trousers). The posing room gives it 1 GiB at most, for phones. The other workbenches always use `pkg/`.
 
 The workshop withdraws round downloads on measurement, garment or style edits, and withdraws only
 the drape when the body model or self-contact setting changes. Worker replies and fold source
