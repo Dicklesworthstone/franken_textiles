@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { fullControls } from "./viewControls";
 import { PlaybackMark } from "../InlineFilm";
 import { replayAsset } from "../replayAsset";
@@ -218,9 +219,9 @@ function dressSurface(m: T.MeshStandardMaterial, kind: string, grain: T.Texture)
   };
 }
 
-/** Cut the form at an actual horizontal section. A bounding ellipse around
- * the hips or neck can project right through a close-fitting shirt. */
-function endPlate(body: T.BufferGeometry, y: number, depth: number, axis: number, reach = Infinity) {
+/** Cut the form at an actual horizontal section, leaving out what lies on the side `depth` points to. Returns the
+ * rim, two points a segment, moved `inset` inward. */
+function clipForm(body: T.BufferGeometry, y: number, depth: number, axis: number, reach: number, inset: number) {
   const pos = body.getAttribute("position"), normal = body.getAttribute("normal"), faces = body.getIndex()!;
   const xyz = Array.from(pos.array), ns = Array.from(normal.array), keep: number[] = [];
   const inside = (i: number) => (pos.getY(i)-y)*depth <= 0;
@@ -243,8 +244,7 @@ function endPlate(body: T.BufferGeometry, y: number, depth: number, axis: number
         polygon.push(xyz.length/3);
         xyz.push(p.x,p.y,p.z); ns.push(n.x,n.y,n.z);
       }
-      // Seat the plate on the form after its display inset.
-      cut[inside(i) ? 1 : 0] = p.addScaledVector(n, -FORM_INSET);
+      cut[inside(i) ? 1 : 0] = p.addScaledVector(n, -inset);
     }
     if (!cut[0].equals(cut[1])) rim.push(cut[0], cut[1]);
     for (let i=2; i<polygon.length; i++) keep.push(polygon[0], polygon[i-1], polygon[i]);
@@ -252,6 +252,13 @@ function endPlate(body: T.BufferGeometry, y: number, depth: number, axis: number
   body.setAttribute("position", new T.Float32BufferAttribute(xyz, 3));
   body.setAttribute("normal", new T.Float32BufferAttribute(ns, 3));
   body.setIndex(keep);
+  return rim;
+}
+
+/** Close the form over its own section. A bounding ellipse around the hips or neck can project right through a
+ * close-fitting shirt. The plate is seated on the form after its display inset. */
+function endPlate(body: T.BufferGeometry, y: number, depth: number, axis: number, reach = Infinity) {
+  const rim = clipForm(body, y, depth, axis, reach, FORM_INSET);
   const centre = new T.Box3().setFromPoints(rim).getCenter(new T.Vector3());
   centre.y = y + depth;
   const end = (v: T.Vector3) => v.clone().lerp(centre, .08).setY(centre.y);
@@ -431,14 +438,28 @@ function smoothHead(body: T.BufferGeometry) {
     average.fromBufferAttribute(normals, j).add(other.fromBufferAttribute(normals, end)).normalize();
     for (const index of [j, end]) normals.setXYZ(index, average.x, average.y, average.z);
   }
-  // leave out the body's triangles above the neck section: the neck below it stays as solved
-  const cut = neckY + 0.004, index = body.getIndex()!, kept: number[] = [];
-  for (let t = 0; t < index.count; t += 3) {
-    const a = index.getX(t), b = index.getX(t + 1), d = index.getX(t + 2);
-    if (!((pos.getY(a) > cut || pos.getY(b) > cut || pos.getY(d) > cut) && Math.abs(pos.getX(a) - cx) < 0.12)) kept.push(a, b, d);
+  // End the solved neck in one clean section just under a small child's jaw, and carry it up inside the head as a
+  // plain column, or an open collar shows where the body stops. As wide as the narrowest section and standing on
+  // its nape, the column lies within the solved body, so it cannot meet the cloth.
+  let nape = Infinity;
+  for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getY(i) - neckY) < 0.005 && Math.abs(pos.getX(i) - cx) < 0.02) nape = Math.min(nape, pos.getZ(i));
+  const middle = nape + narrowest, rim = clipForm(body, neckY - 0.012, 1, cx, 0.12, 0), neck: T.Vector3[] = [];
+  const above = (p: T.Vector3, y: number) => {
+    const angle = Math.atan2(p.x - cx, p.z - middle);
+    return new T.Vector3(cx + narrowest * Math.sin(angle), y, middle + narrowest * Math.cos(angle));
+  };
+  for (let i = 0; i + 1 < rim.length; i += 2) {
+    // It starts a little inside the neck, whose own display inset would otherwise open a slit at the join.
+    let a = rim[i].clone().setY(rim[i].y - 0.004), b = rim[i + 1].clone().setY(rim[i + 1].y - 0.004);
+    for (const y of [null, neckY + 0.004, bottom + heightToCrown * .3]) {
+      const l = y === null ? rim[i] : above(a, y), r = y === null ? rim[i + 1] : above(b, y);
+      neck.push(a, b, l, l, b, r); a = l; b = r;
+    }
   }
-  body.setIndex(kept);
-  return block;
+  const column = mergeVertices(new T.BufferGeometry().setFromPoints(neck), 1e-5);
+  column.computeVertexNormals();
+  block.deleteAttribute("uv");
+  return mergeGeometries([block, column]);
 }
 
 export default function SolverDrape(props: SolverDrapeProps) {

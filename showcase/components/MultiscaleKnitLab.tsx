@@ -430,6 +430,7 @@ export default function MultiscaleKnitLab() {
                   Checked against Poincloux et al. (2018) <code>published-sliding</code> data, 18,141 measured rows:
                   loading RMSE {isFiniteNumber(doc.scale2_shell?.poincloux_empirical_audit?.loading_fit_rmse_n) ? doc.scale2_shell.poincloux_empirical_audit.loading_fit_rmse_n.toFixed(4) : "—"} N fitted,{" "}
                   {isFiniteNumber(doc.scale2_shell?.poincloux_empirical_audit?.loading_held_out_rmse_n) ? doc.scale2_shell.poincloux_empirical_audit.loading_held_out_rmse_n.toFixed(4) : "—"} N held out.
+                  {" "}The held-out stretches miss their limit, so the third command ends with exit code 2.
                 </p>
               )}
               <CodeBlock title="Reproduce identically on the CLI" code={cliSnippet} />
