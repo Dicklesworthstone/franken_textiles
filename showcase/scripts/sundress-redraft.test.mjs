@@ -424,7 +424,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   assert.deepEqual(await view.locator("#comparison td").allTextContents(),
     ["73.8","13.2","30.8","5.3","+42.9","+7.9"]);
   await view.locator("#showReference").check();
-  assert.ok((await view.locator("#verdict").getAttribute("title")).includes(bust));
+  assert.ok((await view.locator("#activeFlags div").textContent()).includes(bust));
   await compareDrapes.click();
   // Returning restores the last individual viewer. Manual import here
   // compares the original against the redraft, reversing the direction.
@@ -438,9 +438,9 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   assert.deepEqual(await view.locator("#comparison td").allTextContents(),
     ["30.8","5.3","73.8","13.2","-42.9","-7.9"]);
   await view.locator("#showReference").check();
-  assert.ok(!(await view.locator("#verdict").getAttribute("title")).includes(bust));
+  assert.ok(!(await view.locator("#activeFlags div").textContent()).includes(bust));
   await view.locator("#forget").click();
-  assert.ok((await view.locator("#verdict").getAttribute("title")).includes(bust));
+  assert.ok((await view.locator("#activeFlags div").textContent()).includes(bust));
   const paired = bench.waitForEvent("download");
   await sheet.click();
   await page.setContent(readFileSync(await (await paired).path(), "utf8"));
@@ -527,6 +527,8 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   assert.equal(records.length, 15);
   assert.deepEqual(["chest","waist","hip"].map(name => records.find(r => r.name === name).value_mm), [953,794,963]);
   assert.deepEqual(await room.locator(".sd-table b").allTextContents(), ["+4.0", "+6.0"]);
+  // The workbench tab covers this page, and Chrome may stop drawing a covered one.
+  await page.bringToFront();
   await button("Raised").click();
   const second = await canvas.screenshot();
   await button("Original").click();
