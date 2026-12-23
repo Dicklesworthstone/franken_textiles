@@ -65,18 +65,21 @@ def zouave_turban(m, f, size):
 
 def hussar_dolman(m, f, size):
     w = f.waist_z
+    # the belt is worn under the dolman: the slings show from just inside its front hem down
+    fronts = [f.d.cloth[lo:hi, 2] for k, (lo, hi) in f.d.panels.items() if k.split("::")[-1].startswith("front.")]
+    hem = min(float(z.min()) for z in fronts) + .002
     if size == "child-5y":
         top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.16, flare=1.17, plume=["#e6c34a", "#1a1a1a", "#e6c34a"])
         # photo: the sword belt is worn under the hip-length dolman; only its red slings show below the hem (a red
         # belt drawn over the dolman read as a sash the photo does not have)
-        it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5)
+        it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5, hem=hem)
         # photo: a brass-hilted sabre in a black scabbard, slung forward from the left hip across to the left knee
-        it.sabre(m, f, waist=w, theta_hilt=-0.25, theta_tip=0.8, z_tip=f.knee_z - 0.03, length=0.6, drop=0.12)
+        it.sabre(m, f, waist=w, theta_hilt=-0.36, theta_tip=1.2, z_tip=f.knee_z - 0.055, length=0.66, drop=0.165, hem=hem)
         fur = it.FUR_COLOURS["brown fur"]
     else:
-        top = it.shako(m, f, felt="#14697a", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="heart")
+        top = it.shako(m, f, felt="#14697a", trim=SILVER, height=0.12, flare=1.15, band_colour=BLACK, emblem="trefoil")
         # photo: a steel-hilted sabre on the left hip, its scabbard angled out and back
-        it.sabre(m, f, waist=w, theta_hilt=0.35, theta_tip=1.25, z_tip=f.knee_z + 0.01, length=0.45, drop=0.09,
+        it.sabre(m, f, waist=w, theta_hilt=0.22, theta_tip=1.35, z_tip=f.knee_z + 0.005, length=0.48, drop=0.11, hem=hem,
                  mounts=SILVER, mount_kind="silver", hilt=SILVER, slings="#141414")
         fur = "#1e1a18"
     it.boots(m, f, colour=BLACK, top_z=f.knee_z - 0.01)

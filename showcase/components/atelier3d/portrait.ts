@@ -79,7 +79,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const bent = outfit === "viking" && !toddler && side < 0;
     // Keep room under the younger form's arms and clear the Zouaves'
     // balloon trousers with the inside cuff.
-    const target = drum ? 31 : zouave ? (toddler ? 26 : 24) : full || skirt ? 21
+    const target = drum ? 31 : zouave ? (toddler ? 28 : 24) : full || skirt ? 21
       : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
     // The younger seated form has a shorter lap. Lift the palms above the trousers.
@@ -238,6 +238,9 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         }
       }
     }
+    // Balloon trousers reach out as far as the cuffs. They hang from the hips, so the arm leaves them where they are.
+    const legwear = part === "cloth" && panels
+      ? Object.entries(panels).filter(([id]) => /^(trousers|breeches|hose)::/.test(id)).map(([, range]) => range) : [];
     for (let i = 0; i < points.length; i += 3) {
       if (prop) {
         if (outfit === "viking" && !toddler && part.startsWith("tool_")) {
@@ -283,7 +286,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         points[i+1] -= height * .095 * x;
         continue;
       }
-      if (sleeves && y > .34 && y < .86 && Math.abs(x) > .085) {
+      if (sleeves && y > .34 && y < .86 && Math.abs(x) > .085 && !legwear.some(([from, to]) => i >= 3 * from && i < 3 * to)) {
         (x < 0 ? left : right)(points, i, Math.abs(x), y, part === "form");
       }
       if (legs && y < .40 && Math.abs(x) < .23) {

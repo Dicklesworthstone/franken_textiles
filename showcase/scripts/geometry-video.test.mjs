@@ -802,8 +802,9 @@ test("pelisse ties follow every row from its own toggle to the braid on the same
     for (const instance of ["pelisse::front.L", "pelisse::front.R"]) {
       const [lo, hi] = layout.panels[instance];
       const row = ties.filter(t => t.instance === instance);
-      assert.equal(row.length, size === "child-5y" ? 13 : 16);
-      assert.equal(new Set(row.map(t => t.anchors.slice(0, 3).join())).size, row.length);
+      // Two cords to a row, from one toggle.
+      assert.equal(row.length, 2 * (size === "child-5y" ? 13 : 16));
+      assert.equal(new Set(row.map(t => t.anchors.slice(0, 3).join())).size, row.length / 2);
       for (const { anchors } of row) {
         assert.ok(layout.buttons.some(b => b.instance === instance && b.anchor.join() === anchors.slice(0, 3).join()));
         assert.ok(layout.cords.some(c => c.instance === instance && c.anchors.slice(0, 3).join() === anchors.slice(-3).join()));

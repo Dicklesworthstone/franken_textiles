@@ -72,25 +72,32 @@ export function pelisseTies(pack: RecordedTrim, flat: Float32Array) {
   }
   const buttons = pack.buttons.map(b => ({ ...b, p: mark(b.anchor) }));
   const point = new T.Vector3(), weights = new T.Vector3();
-  for (const { instance, anchors, width_mm } of pack.cords) {
-    if (!instance || !/^(pelisse::)?front\.[LR]$/.test(instance) || width_mm !== 6) continue;
+  for (const { instance, anchors } of pack.cords) {
+    if (!instance || !/^(pelisse::)?front\.[LR]$/.test(instance)) continue;
     const end = mark(anchors);
     const toggle = buttons.find(b => b.instance === instance && Math.abs(b.p.y - end.y) < .0001 &&
       Math.abs(Math.abs(b.p.x - end.x) - .028) < .0001);
     if (!toggle) continue;
     const [lo, hi] = pack.panels[instance];
-    const path: number[] = [...toggle.anchor];
-    // Follow the curve of the chest instead of drawing through it.
-    for (let j = 1; j < 6; j++) {
-      point.lerpVectors(toggle.p, end, j / 6);
-      for (let i = 0; i < pack.triangles.length; i += 3) {
-        if (pack.triangles[i] < lo || pack.triangles[i] >= hi) continue;
-        if (!face(i/3).getBarycoord(point, weights) || Math.min(weights.x, weights.y, weights.z) < 0) continue;
-        path.push(i/3, weights.x, weights.y);
-        break;
+    // The row's two cords run on over the fur and part round the toggle.
+    const steps = 10;
+    for (const side of [-1, 1]) {
+      const path: number[] = [...toggle.anchor];
+      // Follow the curve of the chest instead of drawing through it.
+      for (let j = 1; j < steps; j++) {
+        point.lerpVectors(toggle.p, end, j / steps);
+        point.y += side * .0019 * Math.sqrt(Math.sin(Math.PI * j / steps));
+        for (let i = 0; i < pack.triangles.length; i += 3) {
+          if (pack.triangles[i] < lo || pack.triangles[i] >= hi) continue;
+          if (!face(i/3).getBarycoord(point, weights) || Math.min(weights.x, weights.y, weights.z) < 0) continue;
+          path.push(i/3, weights.x, weights.y);
+          break;
+        }
+      }
+      if (path.length === 3 * steps) {
+        ties.push({ instance, width_mm: 3.2, toggle: toggle.anchor, anchors: path.concat(anchors.slice(0, 3)) });
       }
     }
-    if (path.length === 18) ties.push({ instance, width_mm: 3, toggle: toggle.anchor, anchors: path.concat(anchors.slice(0, 3)) });
   }
   return ties;
 }
@@ -267,7 +274,7 @@ export function makeTrim(pack: TrimLayout, sewn: Float32Array, options: TrimOpti
   group.add(buttons);
   const place = new T.Matrix4(), spot = new T.Vector3(), up = new T.Vector3(0, 0, 1), turn = new T.Quaternion();
   const squash = new T.Vector3(1, 1, domed ? 1 : buttonDiameterMm ? .84 : .55);
-  const mate = new T.Vector3(), toggle = new T.Vector3(.69, .69, .67);
+  const mate = new T.Vector3(), toggle = new T.Vector3(1, 1, .9);
   const normal = new T.Vector3(), mateNormal = new T.Vector3();
   buttonShape.computeBoundingBox();
   const underside = -buttonShape.boundingBox!.min.z;

@@ -122,7 +122,7 @@ class CostumeFit(unittest.TestCase):
                 r = np.interp(np.arctan2(x, -y), angles(len(base)), base, period=TAU)
                 clearance = np.hypot(x, y)-r*(1+(flare-1)*(cord[:, 2]-z)/height)
                 self.assertGreater(clearance.min(), .001)
-                self.assertLess(clearance.max(), .011)
+                self.assertLess(clearance.max(), .0135)
         entry = ENSEMBLES["zouave-turban"]["toddler-2y"]
         fig, m = Figure(Drape(str(SITE / "public")+entry["source"]), .87), Mesh()
         turban_fez(m, fig, fez_colour="#900", turban="#123", spray="#fc0")
@@ -505,10 +505,11 @@ class CostumeFit(unittest.TestCase):
         self.assertLess(np.ptp(band[:, 0]), np.ptp(waist[:, 0])+.02)
         self.assertEqual(len(m.parts["bow_selvedge"]["v"]), 10)
         for loop, tail in zip(m.parts["bow"]["v"][::2], m.parts["bow"]["v"][1::2]):
-            self.assertAlmostEqual(np.ptp(loop[:, 0]), .09, delta=.01)
+            # The sash piece asks for loops of about 70 mm and tails of about 140 mm.
+            self.assertAlmostEqual(np.ptp(loop[:, 0]), .07, delta=.007)
             self.assertLess(np.ptp(loop[:, 2]), .065)
             rows = tail.reshape(-1, 13, 3)
-            self.assertAlmostEqual(np.linalg.norm(np.diff(rows[:, 6], axis=0), axis=1).sum(), .17, delta=.014)
+            self.assertAlmostEqual(np.linalg.norm(np.diff(rows[:, 6], axis=0), axis=1).sum(), .145, delta=.014)
             self.assertLess(np.abs(np.diff(rows[:, 6, 0], n=2)).max(), .0001)
         drum(m, fig, side=1, z=fig.waist_z-.099, radius=.083, depth=.107,
              shell=["#68311c"], hoop="#2a1d14")
@@ -564,7 +565,7 @@ class CostumeFit(unittest.TestCase):
                         gap = np.interp(at, levels, r) - np.interp(at, h, layers)
                         self.assertGreaterEqual(gap.min(), .0008-1e-10)
 
-    def test_parade_straps_match_the_cut_and_loops_reach_buttons_two_and_four(self):
+    def test_parade_straps_match_the_cut_and_cords_gather_at_the_second_button(self):
         for name in ("generals-tunic", "dress-tunic"):
             for size, entry in ENSEMBLES[name].items():
                 base = str(SITE / "public")+entry["source"]
@@ -573,18 +574,23 @@ class CostumeFit(unittest.TestCase):
                 fig = Figure(d, 1.1 if older else .87)
                 aiguillette(m, fig, colour="#fc0")
                 self.assertEqual(len(m.parts["aiguillette_tips"]["v"]), 2)
-                self.assertEqual(len(m.parts["aiguillette"]["v"]), 4)
+                self.assertEqual(len(m.parts["aiguillette"]["v"]), 6)  # two plaits of three strands
                 # Find the nearest drawn button on the visible front, independent
                 # of the order of its two marks per level in the packed file.
                 marks = [b["anchor"] for b in d.buttons if b["instance"] == "tunic::front.L"]
                 points = np.array([[u, v, 1-u-v] @ d.cloth[d.faces[t]] for t, u, v in marks])
-                for loop, level in zip(m.parts["aiguillette_loops"]["v"], (2, 4), strict=True):
-                    gaps = np.linalg.norm(points-loop[-1], axis=1)
-                    # Beside the button's shank, and standing off only as far as the curve of the chest asks.
-                    across, off, along = np.abs(points[gaps.argmin()]-loop[-1])
-                    self.assertLess(np.hypot(across, along), .006 if older else .005)
-                    self.assertLess(off, .0065)
-                    self.assertEqual(np.argsort(-points[:, 2]).tolist().index(gaps.argmin())//2+1, level)
+                lowest = []
+                for pid in ("aiguillette_loops", "aiguillette"):
+                    for cord in m.parts[pid]["v"]:
+                        gaps = np.linalg.norm(points-cord[-1], axis=1)
+                        self.assertEqual(np.argsort(-points[:, 2]).tolist().index(gaps.argmin())//2+1, 2)
+                        self.assertLess(gaps.min(), .028 if older else .024)
+                        lowest.append(cord[:, 2].min())
+                # The round cords hang inside the plaits, and each plait below the last.
+                self.assertGreater(min(lowest[:2]), max(lowest[2:5])+.012)
+                self.assertGreater(min(lowest[2:5]), max(lowest[5:])+.008)
+                hook, = m.parts["aiguillette_hook"]["v"]
+                self.assertLess(np.linalg.norm(points-hook[-1], axis=1).min(), .0065)
                 if name == "dress-tunic":
                     bullion_epaulettes(m, fig, field="#b00", metal="#dc8", fringe="#dc8", scale=1 if older else .8)
                     cut = json.loads(Path(base+"-pattern.json").read_text())

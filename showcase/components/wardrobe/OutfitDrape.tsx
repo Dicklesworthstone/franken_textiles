@@ -79,13 +79,15 @@ const finishes: Record<string, DrapeLook["fabric"]> = {
 
 // Diameters of the closed button circles on the chart cuts, in millimetres.
 // The short open marks amongst the hussar frogging are attachment stations.
-function buttonSize(id: string, wearer: Wearer) {
+function buttonSize(id: string, wearer: Wearer, garment: string) {
   switch (id) {
     case "generals-tunic": case "dress-tunic": return wearer === "child-5y" ? 16 : 13;
     case "prussian-tunic": return 15;
     case "landsknecht": return 14;
     case "zouave-turban": return 12.6;
-    case "hussar-dolman": case "hussar-pelisse": return 10;
+    // The hussars' ball buttons go with the spacing of the frogging.
+    case "hussar-dolman": return garment === "pelisse" ? (wearer === "child-5y" ? 8.5 : 6.5) : wearer === "child-5y" ? 10 : 7.5;
+    case "hussar-pelisse": return wearer === "child-5y" ? 9 : 6.5;
   }
 }
 
@@ -196,7 +198,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       views={presets} view={view} mountAt={mount} wardrobe headless opensFinished
       portrait={dressed && portrait ? (lapped ? "prussian-lap" : outfit.id) : undefined}
       onRecorded={dressed ? () => setPortrait(false) : undefined}
-      buttonDiameterMm={buttonSize(outfit.id, shown.wearer)}
+      buttonDiameterMm={buttonSize(outfit.id, shown.wearer, shown.garment)}
       pairedToggles={outfit.id === "hussar-pelisse"}
       pipedFront={lapped || outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
       buttonFront={outfit.id === "zouave-turban" ? "R" :
