@@ -141,6 +141,7 @@ tr[data-fail] .al-band b{background:#c0392b}
   .al-index ol{display:grid;grid-template-columns:1fr 1fr;column-gap:14px}
   .al-index a{grid-template-columns:2.1em minmax(0,1fr);min-height:44px;font-size:13px;padding:6px 0}
   .al-checks th:nth-child(2),.al-checks td:nth-child(2){display:none}
+  .al-checks th{white-space:normal}.al-band{min-width:84px}.al-checks td small{flex-wrap:wrap;justify-content:flex-start;gap:0 8px}
   .al-verdict b{font-size:20px}
 }
 @media(prefers-reduced-motion:reduce){.al-engine::before{animation:none!important}}
