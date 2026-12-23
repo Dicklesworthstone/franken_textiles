@@ -16,6 +16,12 @@ use crate::Pattern;
 /// The loosest cuff the leg-ease check accepts, over the girth the cuff sits at.
 const CUFF_FIT_MAX_MM: i32 = 45;
 
+/// The longest waist casing a full leg gets, over the seat it has to pass. Fuller legs are gathered into it harder
+/// instead, up to the casing seam's own limit.
+const CASING_PASS_MM: f64 = 100.0;
+/// The most gathering the casing seam accepts.
+const CASING_GATHER_MAX: f64 = 2.0;
+
 /// The trousers' style defaults (`TROUSER_DEFAULTS`).
 #[must_use]
 pub fn defaults() -> Value {
@@ -371,7 +377,12 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
         edge_len(&tmp, "tr_back.R", "waist")?,
     );
     let waist_total = positive("combined trouser waist edge length", 2.0 * (wl_f + wl_b))?;
-    let band = positive("waistband length", (seat + 30.0).max(waist_total / 1.6))?;
+    // The reference always gathers 1.6 : 1, so a fuller leg only lengthens the casing until it fails its own check
+    // over the seat. From there on the extra goes into the gathers.
+    let band = (seat + 30.0)
+        .max(waist_total / 1.6)
+        .min((seat + CASING_PASS_MM).max(waist_total / CASING_GATHER_MAX));
+    let band = positive("waistband length", band)?;
     let (seg_b, seg_f) = (band * wl_b / waist_total, band * wl_f / waist_total);
     let casing = positive("casing_height", sf(&s, "casing_height")?)?;
     let h = 2.0 * casing;
@@ -487,7 +498,7 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
         ("bot_bL", "tr_back.L"),
     ] {
         seams.push(json!({"id": format!("casing_{name}"), "a": format!("{inst}/waist"), "b": format!("waistband/{name}"),
-                          "reverse": true, "ratio": round(gather_w, 3), "ratio_band": [1.0, 2.0], "kind": "gather"}));
+                          "reverse": true, "ratio": round(gather_w, 3), "ratio_band": [1.0, CASING_GATHER_MAX], "kind": "gather"}));
     }
     seams.push(
         json!({"id": "casing_cb", "a": "waistband/end_r", "b": "waistband/end_l", "reverse": true}),
@@ -503,11 +514,23 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
         "waistband/bot_fL",
         "waistband/bot_bL"
     ]);
+    // The seat and blousing limits are the reference's for its usual styles. A style that asks for more is checked
+    // against what it asked for, with 2 mm of room: the outline's own rounding must not fail it.
+    let at_least = |limit: i32, asked: f64| {
+        let asked = round(asked + 2.0, 1);
+        if asked > f64::from(limit) {
+            json!(asked)
+        } else {
+            json!(limit)
+        }
+    };
+    let seat_hi = at_least(480, sf(&s, "seat_ease")? + 4.0 * fullness);
+    let blouse_hi = at_least(80, sf(&s, "blouse_drop")?);
     let spec = json!({
         "schema": "fabric-fit/1", "garment": "zouave_trousers", "seam_tol_mm": 3.0, "truing_tol_deg": 8.0,
         "points": [
             {"id": "seat", "kind": "girth", "instances": ["tr_front.R", "tr_front.L", "tr_back.R", "tr_back.L"],
-             "landmark": "hip", "body": seat_name, "target_mm": [200, 320, 480],
+             "landmark": "hip", "body": seat_name, "target_mm": [200, 320, seat_hi],
              "label": "Seat fullness (design ease)"},
             {"id": "crotch", "kind": "path", "refs": ["tr_front.R/crotch", "tr_front.R/cf", "tr_back.R/cb", "tr_back.R/crotch"],
              "body": "total_crotch_length", "target_mm": [15, 30, 50], "label": "Total crotch length ease"},
@@ -521,7 +544,7 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
             {"id": "cuff_fit", "kind": "path", "refs": ["cuff.R/bottom"], "body": cuff_level,
              "target_mm": [10, 25, CUFF_FIT_MAX_MM], "label": format!("Cuff ease at the {cuff_level}")},
             {"id": "leg_blouse", "kind": "vertical", "instance": "tr_front.R", "from": "waist_side", "to": "hem_side",
-             "body": "waist_height", "body_offset_mm": num(-round(z_cuff_top, 1)), "target_mm": [15, 40, 80],
+             "body": "waist_height", "body_offset_mm": num(-round(z_cuff_top, 1)), "target_mm": [15, 40, blouse_hi],
              "label": format!("Leg length blousing over the {cuff_level} cuff")},
         ]
     });
@@ -594,6 +617,42 @@ mod tests {
         let points = spec["points"].as_array().unwrap();
         let pass = points.iter().find(|p| p["id"] == "cuff_pass").unwrap();
         assert_eq!(pass["target_mm"], json!([10, 25, 60]));
+    }
+
+    #[test]
+    fn very_full_legs_gather_harder_into_a_casing_that_still_fits() {
+        let meas = sample_meas();
+        let gather = |pattern: &Value| {
+            let seams = pattern["seams"].as_array().unwrap();
+            let seam = seams.iter().find(|s| s["id"] == "casing_bot_fR").unwrap();
+            seam["ratio"].as_f64().unwrap()
+        };
+        for (fullness, drop) in [(160, 110), (168, 115), (155, 80), (151, 104), (163, 97)] {
+            let style = json!({"fullness": fullness, "blouse_drop": drop, "leg_gather": 2.3});
+            let (pattern, spec) = zouave_trousers(&meas, Some(&style)).unwrap();
+            let ratio = gather(&pattern);
+            assert!(ratio > 1.65 && ratio <= CASING_GATHER_MAX, "{ratio}");
+            let report = serde_json::to_value(crate::validate::validate(
+                &Pattern::new(pattern),
+                &spec,
+                &crate::validate::Measurements(meas.clone()),
+            ))
+            .unwrap();
+            for point in report["points"].as_array().unwrap() {
+                assert_eq!(point["status"], "IN_BAND", "{fullness}/{drop}: {point}");
+            }
+        }
+        // The usual styles keep the reference's own gathers and limits.
+        let (pattern, spec) = zouave_trousers(&meas, None).unwrap();
+        assert!(gather(&pattern) <= 1.6);
+        let points = spec["points"].as_array().unwrap();
+        for (id, target) in [
+            ("seat", json!([200, 320, 480])),
+            ("leg_blouse", json!([15, 40, 80])),
+        ] {
+            let point = points.iter().find(|p| p["id"] == id).unwrap();
+            assert_eq!(point["target_mm"], target);
+        }
     }
 
     #[test]
