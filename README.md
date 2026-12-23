@@ -75,7 +75,10 @@ Predicted readings are estimates, and the hand or foot passage must be measured.
 On a site that isolates the page (`showcase/public/_headers`) the browser drape runs on up to six threads, with the
 same result to the last byte. On one 8-core Linux machine in Chrome 130, the 165 cm woman's bolero took 125 to
 135 s on six threads (three runs) against 201 and 209 s on one, and her trousers 437 and 447 s against 732 s (one
-run). A page served by a plain local server uses one thread.
+run). On an Apple M4 Pro Mac mini in Chrome 159, the toddler example's bolero took 10.1 to 11.4 s on six threads (ten
+runs) against 12.1 to 12.3 s on one (five), and its trousers 30.4 to 31.7 s against 46.5 to 47.4 s, after three
+warmups each and with other work on the machine. These are `main`'s engines (`8bc79950`), not a release's. A page
+served by a plain local server uses one thread.
 
 **For an adult, try a coarser mesh first.** `--spacing-mm 18`, or the page's "Use 18 mm" button, brought the same
 bolero down to 42 s and the trousers to 138 s on six threads. In six pairs of drapes, on this woman, the man and

@@ -14,6 +14,7 @@
 //                                                    This serializes readbacks and cannot measure real-time performance.
 //                                                    LIVE_SHORT_START=1 uses 3+3 settling frames for a cold-start check,
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
+//                                                    LIVE_MOTION=arms|legs (legs, with a bend and turn, for the trousers),
 //                                                    LIVE_SOLVER=nedo the learned optimizer (guarded, polished by
 //                                                    block descent), LIVE_ITERS=n its passes or block-descent sweeps
 //                                                    per substep; cloth-cloth contact is on for both solvers;
@@ -33,6 +34,8 @@ const SOLVER = process.env.LIVE_SOLVER ?? "vbd";
 const skip = (SOLVER === "nedo" && !existsSync(STAGED) && "weights not staged") || (!existsSync(MANIFEST) && `${GARMENT} not baked`);
 const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
 const CLOTH = process.env.LIVE_CLOTH;
+// Raising the arms does not move trousers: they are tried on moving legs and a bending trunk.
+const MOTION = process.env.LIVE_MOTION ?? (GARMENT === "trousers" ? "legs" : "arms");
 // The experiments' knobs (docs/live-cloth-plan.md): body contact stiffness (N/m), solver and its iterations per substep.
 const OPTIONS = { solver: SOLVER, contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined,
   iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined,
@@ -249,7 +252,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
   const motionPath = process.env.LIVE_MOTION_DUMP;
   const everyFrame = !!motionPath || process.env.LIVE_AUDIT_EVERY_FRAME === "1";
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump, motionDump, shortStart, everyFrame, ipcFrame, ipcStart }) => {
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, motionName, dump, motionDump, shortStart, everyFrame, ipcFrame, ipcStart }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
     const { skin, forwardKinematics, packTransforms, rayCrossing } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -319,7 +322,14 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const frames = Math.round(seconds / (engine.substeps * engine.dt));
     if (!Number.isSafeInteger(frames) || frames < 1) throw Error("No motion frames requested");
     if (ipcFrame !== null && (!Number.isInteger(ipcFrame) || ipcFrame < 0 || ipcFrame >= frames)) throw Error("Invalid IPC frame");
-    const poses = [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
+    // Leg poses a visitor reaches by dragging (degrees from the base pose); every other name is one of the page's presets.
+    const legs = { "left knee up": { "hipL.forward": 60, "kneeL.backward": 70 },
+      "right knee out": { "hipR.forward": 45, "hipR.outward": 25, "kneeR.backward": 60 } };
+    const goal = name => legs[name] ? engine.poser.dofs.map(d => (legs[name][`${d.group}.${d.kind}`] ?? 0) * Math.PI / 180) : engine.poser.preset(name);
+    if (motionName === "legs" && !engine.poser.groups.hipL) throw Error(`${garment} is on a form without legs`);
+    const poses = motionName === "legs"
+      ? [[0.15, "rest"], [0.4, "left knee up"], [0.65, "right knee out"], [0.85, "bend and turn"], [1.01, "rest"]]
+      : [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
     const holdFrames = Math.ceil(0.15 * frames);
     const log = [];
     const motion = motionDump ? [] : null;
@@ -333,7 +343,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       // as the page does: the pose advances only with a submitted frame (at most two frames on the GPU)
       if (!engine.canStep()) await engine.finishFrames();
       const builds = engine.collider.frames;
-      engine.poser.approach(engine.poser.preset(name), engine.substeps * engine.dt);
+      engine.poser.approach(goal(name), engine.substeps * engine.dt);
       const pose = engine.transforms();
       if (!engine.step(pose)) throw Error(`Missed motion frame ${f}`);
       const current = packTransforms(pose);
@@ -476,7 +486,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       }
       return { inside, minSignedMm: minSigned * 1000, closestPair, firstInside, selfCrossings, firstCrossing };
     }
-  }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP,
+  }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, motionName: MOTION, dump: !!process.env.LIVE_DUMP,
     ipcStart: process.env.LIVE_IPC_START === "1",
     ipcFrame: process.env.LIVE_IPC_FRAME === undefined ? null : Number(process.env.LIVE_IPC_FRAME),
     everyFrame, motionDump: !!motionPath,
