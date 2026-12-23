@@ -163,7 +163,7 @@ function patternSheet(pack: Package, flat: Float32Array, colours: Map<string, st
 }
 
 /** A `ftx-outfit-accessories/1` file: modelled parts in the solver's frame (metres, z up, the wearer facing -y). */
-interface Accessories { schema: string; coveredPatches?: number[]; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[]; pile?: number }[] }
+interface Accessories { schema: string; coveredPatches?: number[]; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[]; pile?: number; grizzle?: number }[] }
 
 /** Surface finish by material kind: a look, as the cloth colours are. */
 function accessoryMaterial(kind: string, colour: string) {
@@ -313,14 +313,16 @@ function wornPieces(worn: Accessories, disposables: { dispose(): void }[], pose?
     mesh.castShadow = mesh.receiveShadow = true; mesh.name = part.id; group.add(mesh);
     disposables.push(g, m);
     if (part.id === "sole") shoeShadows(group, g, disposables);
-    if (part.material === "fur") group.add(furPile(g, part.colour, disposables, part.pile));
+    if (part.material === "fur") group.add(furPile(g, part.colour, disposables, part.pile, part.grizzle));
   }
   return group;
 }
 
 /** Tapered tufts rooted in the trim triangles. Sample by area so the density stays
- *  even around a bend and over the top of a collar, without planar UV seams. */
-function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[], pile = 0.02) {
+ *  even around a bend and over the top of a collar, without planar UV seams. `grizzle`
+ *  (0-1) bands the hairs as on a wild pelt: pale at the base, dark tips in drifts, white
+ *  guard hairs. */
+function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(): void }[], pile = 0.02, grizzle = 0) {
   const pos = base.getAttribute("position"), norm = base.getAttribute("normal"), ids = base.getIndex()!;
   const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), tmp = new T.Vector3();
   const area = new Float64Array(ids.count / 3);
@@ -359,10 +361,17 @@ function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(
     tmp.copy(root).add(width).toArray(xyz, k+3);
     tip.toArray(xyz, k+6);
     // Dark underfur, paler tips, and a guard hair here and there that catches the light.
-    const shade = .78 + .34*random() + .15*wave + .12*lock, tipShade = random() < .14 ? 2.3 : 1.5;
+    let shade = .78 + .34*random() + .15*wave + .12*lock, tipShade = random() < .14 ? 2.3 : 1.5, rootShade = .5;
+    if (grizzle) {
+      const drift = Math.sin(37*root.x + 5*wave) * Math.sin(29*root.y - 17*root.z + 1.3);
+      const tone = random() < .42 + .34*drift ? .3 : random() < .22 ? 2.5 : 1.55;
+      shade = T.MathUtils.lerp(shade, .92 + .2*random() - .22*drift, grizzle);
+      tipShade = T.MathUtils.lerp(tipShade, tone, grizzle);
+      rootShade = T.MathUtils.lerp(rootShade, .95, grizzle);
+    }
     for (let j = 0; j < 9; j += 3) {
       normal.toArray(normals, k+j);
-      colours.fill(shade * (j === 6 ? tipShade : .5), k+j, k+j+3);
+      colours.fill(shade * (j === 6 ? tipShade : rootShade), k+j, k+j+3);
     }
   }
   const g = new T.BufferGeometry();

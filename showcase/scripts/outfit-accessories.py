@@ -138,7 +138,7 @@ def generals(m, f, size):
     it.medal(m, f, "cross", "cross", [GOLD, "#b32424"], z=f.neck_z - .042*s, theta=0., size=.020*s)
     it.medal(m, f, "pour_le_merite", "cross", ["#254589", GOLD], z=chest-.020*s, theta=0., size=.026*s)
     it.medal(m, f, "ribbon_bar", "ribbons", [("#1a1a1a", "#f2f2f2"), ("#3a62b8", "#f2f2f2"), ("#c8323a", "#f2f2f2"),
-             ("#dd8f35", "#23304f"), ("#23304f", "#e3b23c"), ("#e3b23c", "#23304f")], z=chest, theta=.84, size=.070*s)
+             ("#dd8f35", "#23304f"), ("#23304f", "#e3b23c"), ("#e3b23c", "#23304f")], z=chest, theta=.60, size=.070*s)
     it.medal(m, f, "breast_star", "star", [SILVER, "#7a1f2b"], z=chest-.064*s, theta=.95, size=.029*s)
     it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest-.119*s, theta=.87, size=.020*s)
     it.shoes(m, f, colour=BLACK, hose="#212022")
@@ -147,7 +147,8 @@ def generals(m, f, size):
 
 def dress_tunic(m, f, size):
     s = parade_trim(m, f, size, general=False)
-    it.medal(m, f, "medal", "medal", [GOLD, "#d6262b"], z=f.neck_z - 0.1 * s, theta=.77, size=0.024 * s)
+    if size == "child-5y":
+        it.medal(m, f, "medal", "medal", [GOLD, "#c4262d", "#e2b233"], z=f.neck_z - 0.1 * s, theta=.77, size=0.024 * s)
     it.shoes(m, f, colour=BLACK, hose="#212022")
     return None
 
@@ -161,12 +162,12 @@ def landsknecht(m, f, size):
     top = it.tellerbarett(m, f, segments=segments, puffs=[under[c] for c in segments],
                           ring_colour="#151515", band_colour="#151515",
                           plumes=["#e9c33a", "#d8301f"], radius=.16, depth=.38)
-    it.stockings(m, f, colours=["#1c3590", "#eab20a"], z_hi=f.knee_z + 0.03, stripes=12)
+    it.stockings(m, f, colours=["#243a86", "#cfa04c"], z_hi=f.knee_z + 0.03, stripes=12)
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK, style="strap")
     # The shirt shows as a narrow standing edge inside the doublet.
     it.frills(m, f, "#f3f0e8", shirt=True, depth=.016, wrist_frill=.022, plain_collar=True)  # photo: a plain standing collar
-    it.halberd(m, f, side=-1)  # photo: held upright in the right hand
+    it.halberd(m, f, side=-1, wood="#4d3222")  # held upright in the right hand
     # photo: the yellow lining puffs out between the hose's panes
     it.pane_puffs(m, f.d, "#e8c050", prefix="hose::")
     return top
@@ -193,19 +194,19 @@ def viking(m, f, size):
         top = it.viking_helmet(m, f, dome="#5d3f28", metal="#5f5a55", horn="#a8916a", depth=0.47, horns=1.35)
         # photo: the pelt hangs to the ankles behind and down the right front to the knee
         # photo: a dark brown pelt with grey-brown tips (#5b4330 rendered a ruddy blanket brown)
-        it.fur_cloak(m, f, "cloak", "#5a4630", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.05, opening=0.5,
+        it.fur_cloak(m, f, "cloak", "#46382a", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.05, opening=0.5,
                     front_drop=(-1, f.knee_z + 0.03))
         it.hand_tool(m, f, side=-1, kind="axe", haft=0.3, tilt=0.3)  # photo: the axe in the right hand
         it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
         it.bracer(m, f, colour="#928d81", side=-1)  # photo: on the right forearm, the axe hand
         # the pelt's own head, as dark as the cloak: in the photo it barely shows (light cheeks and muzzle read as a mouse)
-        it.animal_head(m, f, f.neck_z - .135, -.62, "#554330", tones=("#665239", "#715d44", "#5e4a34"))
+        it.animal_head(m, f, f.neck_z - .135, -.62, "#44372a", tones=("#544533", "#5e4e3b", "#4c3e2e"))
     else:
         # The younger tunic has no belt to carry suspended accessories.
         # photo: a gunmetal dome with a copper-brown crest and band
         top = it.viking_helmet(m, f, dome="#66645f", metal="#76563a", horn="#a8916a", depth=0.45, horns=1.2, steel=True)
-        it.pelt(m, f, colour="#9c8663", head_colour="#85704f")
-        it.round_shield(m, f, side=1, radius=0.13, wood="#a8875f", rim="#4f4c48", boss="#5b5752")
+        it.pelt(m, f, colour="#a1927b", head_colour="#8b7a62")
+        it.round_shield(m, f, side=1, radius=0.13, wood="#94684a", rim="#77726b", boss="#8d8880")
         it.hand_tool(m, f, side=-1, kind="hammer", haft=0.17, wood="#8a5a33", iron="#5b5752")  # photo: in the right hand
     it.shoes(m, f, colour="#3a2617", style="hide")
     return top
@@ -218,7 +219,7 @@ def TAU_M(a):
 # The underlay seen through each slashed piece (the right and left cloth of a pair cut in two): from the patterns'
 # underlay pieces and the photos.
 SLASH_UNDERLAYS = {
-    "landsknecht": {"doublet::front": ("#e2bd45", "#efe7d2"), "doublet::sleeve_lower": ("#e2bd45", "#efe7d2")},
+    "landsknecht": {"doublet::front": ("#e2bd45", "#cbb892"), "doublet::sleeve_lower": ("#e2bd45", "#efe7d2")},
     "renaissance-dress": {"dress::stomacher": "#e88da0", "dress::sleeve_lower": "#e88da0"},
 }
 

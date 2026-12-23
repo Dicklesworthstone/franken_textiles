@@ -54,7 +54,7 @@ const LOOKS: Record<string, Record<string, DrapeLook>> = {
   "generals-tunic": { tunic: { fabric: wool("#1f2a44", "#4a5878"), cord: "#c02a2a", button: "#c9a24a" } },
   "dress-tunic": { "tunic@child-5y": { fabric: wool("#2f5a3a", "#5c866a"), cord: "#c02a2a", button: "#c9a24a" },
     "tunic@toddler-2y": { fabric: wool("#7a1f2b", "#a8505a"), cord: "#2f4636", button: "#c9a24a" } },
-  landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f"), cord: "#d9b45a" } },
+  landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f"), cord: "#d9b45a", button: "#96938c" } },
   "renaissance-dress": { dress: { fabric: wool("#2f6b4a", "#5f9a78"), cord: "#e58fb0" } },
   viking: { "tunic@child-5y": { fabric: { ...wool("#7a6550", "#9a8570"), weave: "twill" } },
     "tunic@toddler-2y": { fabric: { ...wool("#5f3a22", "#99704a"), finish: "leather", roughness: .78,

@@ -14,9 +14,9 @@
       "label": "Seat fullness (design ease)",
       "landmark": "hip",
       "target_mm": [
-        200,
-        320,
-        480
+        564,
+        684,
+        724
       ]
     },
     {
@@ -64,7 +64,7 @@
         "waistband/bot_fL",
         "waistband/bot_bL"
       ],
-      "scale": 0.77497,
+      "scale": 0.73785,
       "target_mm": [
         -62.6,
         -26.1,
@@ -108,9 +108,9 @@
       "kind": "vertical",
       "label": "Leg length blousing over the calf cuff",
       "target_mm": [
-        15,
-        40,
-        80
+        79,
+        104,
+        129
       ],
       "to": "hem_side"
     }

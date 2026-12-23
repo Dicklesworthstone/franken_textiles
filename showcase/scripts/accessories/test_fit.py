@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum,
+from items import (aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum, embroidery,
                    frills, gaiters, general_boards, lacing, medal, parade_belt, pelt,
                    prussian_facings, sash, shoes, slung_pelisse, waistband, zouave_buttonholes, zouave_waist,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
@@ -115,7 +115,7 @@ class CostumeFit(unittest.TestCase):
             height, flare = (.16, 1.17) if older else (.12, 1.15)
             m = Mesh()
             shako(m, fig, felt="#111", trim="#fc0", height=height, flare=flare)
-            centre, base, z = _egg_band(fig, .42, .004)
+            centre, base, z = _egg_band(fig, .52, .004)
             self.assertEqual(len(m.parts["shako_swag"]["v"]), 3)
             for cord in m.parts["shako_swag"]["v"]:
                 x, y = (cord[:, :2]-centre).T
@@ -402,7 +402,7 @@ class CostumeFit(unittest.TestCase):
             ("zouave", "child-5y", "zouave_bolero", {"applied_red_wool"}),
             ("zouave-turban", "toddler-2y", "jacket", {"buttonholes"}),
             ("viking", "toddler-2y", "tunic", {"eyelets", "neck_tie", "dags"}),
-            ("landsknecht", "child-5y", "doublet", {"doublet_loops", "slashes_e2bd45", "slashes_efe7d2"}),
+            ("landsknecht", "child-5y", "doublet", {"doublet_loops", "slashes_e2bd45", "slashes_cbb892"}),
             ("prussian-tunic", "child-5y", "tunic", {"cuff_flap_buttons", "shoulder_strap"}),
             ("dress-tunic", "child-5y", "tunic", {"epaulette_field", "epaulette_fringe", "parade_belt"}),
             ("generals-tunic", "toddler-2y", "tunic", {"board_underlay", "aiguillette_tips", "parade_belt"}),
@@ -505,10 +505,10 @@ class CostumeFit(unittest.TestCase):
         self.assertLess(np.ptp(band[:, 0]), np.ptp(waist[:, 0])+.02)
         self.assertEqual(len(m.parts["bow_selvedge"]["v"]), 10)
         for loop, tail in zip(m.parts["bow"]["v"][::2], m.parts["bow"]["v"][1::2]):
-            self.assertAlmostEqual(np.ptp(loop[:, 0]), .07, delta=.008)
-            self.assertLess(np.ptp(loop[:, 2]), .045)
+            self.assertAlmostEqual(np.ptp(loop[:, 0]), .09, delta=.01)
+            self.assertLess(np.ptp(loop[:, 2]), .065)
             rows = tail.reshape(-1, 13, 3)
-            self.assertAlmostEqual(np.linalg.norm(np.diff(rows[:, 6], axis=0), axis=1).sum(), .14, delta=.012)
+            self.assertAlmostEqual(np.linalg.norm(np.diff(rows[:, 6], axis=0), axis=1).sum(), .17, delta=.014)
             self.assertLess(np.abs(np.diff(rows[:, 6, 0], n=2)).max(), .0001)
         drum(m, fig, side=1, z=fig.waist_z-.099, radius=.083, depth=.107,
              shell=["#68311c"], hoop="#2a1d14")
@@ -580,7 +580,10 @@ class CostumeFit(unittest.TestCase):
                 points = np.array([[u, v, 1-u-v] @ d.cloth[d.faces[t]] for t, u, v in marks])
                 for loop, level in zip(m.parts["aiguillette_loops"]["v"], (2, 4), strict=True):
                     gaps = np.linalg.norm(points-loop[-1], axis=1)
-                    self.assertLess(gaps.min(), .008 if older else .0065)
+                    # Beside the button's shank, and standing off only as far as the curve of the chest asks.
+                    across, off, along = np.abs(points[gaps.argmin()]-loop[-1])
+                    self.assertLess(np.hypot(across, along), .006 if older else .005)
+                    self.assertLess(off, .0065)
                     self.assertEqual(np.argsort(-points[:, 2]).tolist().index(gaps.argmin())//2+1, level)
                 if name == "dress-tunic":
                     bullion_epaulettes(m, fig, field="#b00", metal="#dc8", fringe="#dc8", scale=1 if older else .8)
@@ -819,6 +822,19 @@ class CostumeFit(unittest.TestCase):
         parade_belt(after, fig, silver=True)
         for name, part in before.parts.items():
             np.testing.assert_array_equal(np.vstack(part["v"]), np.vstack(after.parts[name]["v"]), err_msg=name)
+
+    def test_cuff_flaps_carry_all_their_gold_work(self):
+        for size, entry in ENSEMBLES["generals-tunic"].items():
+            source = str(SITE / "public")+entry["source"]
+            pieces = {p["id"]: p for p in json.loads(Path(source+"-pattern.json").read_text())["pieces"]}
+            flap = pieces["tunic::cuff_flap"]
+            pattern = {"pieces": [flap, pieces["tunic::sleeve"]]}
+            with self.subTest(size):
+                self.assertEqual(embroidery(Mesh(), Drape(source), pattern, "#d9b45a"), 2*len(flap["decor"]))
+                # A place that is not the flap's own shape must not leave the flap bare.
+                flap["applied_on"]["outline"] = [[x, 1.2*y] for x, y in flap["applied_on"]["outline"]]
+                with self.assertRaises(ValueError):
+                    embroidery(Mesh(), Drape(source), pattern, "#d9b45a")
 
     def test_general_boards_fit_each_published_shoulder(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
