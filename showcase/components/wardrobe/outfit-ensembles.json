@@ -247,21 +247,17 @@
  },
  "prussian-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-890405262d84",
+   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-1c176eab169e",
    "recording": {
-    "sourcePc2Sha256": "8163d09d09dd81ccfc5fbd4d4d9e687d3b6170243b592afd769eb69ced47f938",
-    "layoutIntegrity": "sha256-FBt5B6nqU9BJVxeRD8SAIYsaxT3tKmNRDcgMTg2GaZY=",
-    "geometryIntegrity": "sha256-Ss+Gu41bkYT+VEraqELc1Sfome8q5Uppq1G8Q1MHJbc=",
-    "rise": "26 mm with arms at 45°"
+    "sourcePc2Sha256": "b1b27f5302786964f4554800a8854bb9980d124d1b59459ffc59ec555249cf09",
+    "layoutIntegrity": "sha256-1xjlJ7ylmHLpyIqtE/YUPdh554eq8E5s3AVAt2Hcuu8=",
+    "geometryIntegrity": "sha256-3ck7T9f9i3Swe/MzpZ3BhehIOUYJMEy2ly8vzxu2Ono="
    },
    "garments": [
     "trousers",
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-c6bbc12664b4.json",
-   "head": "smooth",
-   "crown": 1.115,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -278,23 +274,24 @@
       0
      ]
     }
-   }
+   },
+   "head": "smooth",
+   "crown": 1.115,
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-d8d9a0da4d41.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-49cdc9af1deb",
+   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-88244e26e0cf",
    "recording": {
-    "sourcePc2Sha256": "974d92057aebe40eca21e63802d55c8b866af4794240885f209aa939b600e9c3",
-    "layoutIntegrity": "sha256-I5EwZbjvQxRocwKhXrc2qcBfe/wLdc7WPSyTzd7RSwk=",
-    "geometryIntegrity": "sha256-VuC8r6Fbw+wwY1hhi2JvvYsvFlFkUlPOgyHLmvNMsjI="
+    "sourcePc2Sha256": "983120498fd581737b39201b7ff0876ba5ab026359c63d130ba4c6765d5f996a",
+    "layoutIntegrity": "sha256-f3uJgBYPSmcq482eojuP0zr7GfRFaaywx9J1qhKhjVo=",
+    "geometryIntegrity": "sha256-sis3Mc84Os3pPmkuQ7cIZpiAwBg2RrPMaNW4l/kVqS4=",
+    "rise": "27 mm with arms at 35°"
    },
    "garments": [
     "trousers",
     "tunic"
    ],
    "closed": true,
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-e650b534c965.json",
-   "head": "smooth",
-   "crown": 1.029,
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
@@ -312,7 +309,10 @@
       0
      ]
     }
-   }
+   },
+   "head": "smooth",
+   "crown": 1.029,
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-8773829c1ba9.json"
   }
  },
  "generals-tunic": {

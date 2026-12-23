@@ -1247,13 +1247,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "014",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1267,13 +1267,13 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-2fb957179a70",
+     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-3a8b8de2847e",
      "recording": {
-      "sourcePc2Sha256": "5fd1b4257fdf18569eb35e9cc33c3687bfd5ac10aed5c425e1c5b15d62ba9584",
-      "layoutIntegrity": "sha256-WxRoH3nCejNlX9bP0uUza+FcBViSLF9xZM6ownLujx0=",
-      "geometryIntegrity": "sha256-JHQHzKy+4puzLm8rrv9YTCFH+BjVIBa4boazbJOnzD4=",
-      "rise": "28 mm with arms at 35°",
-      "balance": "front hangs 12 mm higher than the back"
+      "sourcePc2Sha256": "3529b991be6ae533a19f741295d7d1975e2d9aad36692230436d75cacd8de820",
+      "layoutIntegrity": "sha256-n6BvEnNN8fUeMWMhFqCXEW3Z83x7PZf+PGhJbDz84gU=",
+      "geometryIntegrity": "sha256-6Li8+ayKT3kkC94AM1nNaTTAZgroH1Ey+wCfGN4B/hk=",
+      "rise": "27 mm with arms at 35°",
+      "balance": "front hangs 22 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1290,13 +1290,13 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-04acaddec4e8.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-b4648cb86ee5.json"
     }
    },
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "011",
+     "round": "016",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -1367,13 +1367,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "015",
+     "round": "019",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1387,12 +1387,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-6c8404bbb035",
+     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-3bee1cbb8cf0",
      "recording": {
-      "sourcePc2Sha256": "70506f83291768c1991d8783b9b30573bbedf5e7d1f074efc1a72948fafb0ccd",
-      "layoutIntegrity": "sha256-69bCLEYLurILaQXv5KAFzD8jLKk1C06Byzlp4feYGwM=",
-      "geometryIntegrity": "sha256-0pyYH3w0Ek6oiq32wEuWcvu+8oRnj1bjUtUw2+o2no8=",
-      "rise": "25 mm with arms at 35°"
+      "sourcePc2Sha256": "35694bfa9451ea384a8a9550a5ef0faf978dfb4a2299f65a73b68c1b90464d81",
+      "layoutIntegrity": "sha256-o0r3JdRk5dlaRXyjMjPWeNxDIqCREmv9FTH1mHCf7cc=",
+      "geometryIntegrity": "sha256-slYeraDpLvLJOT4R9Vv2hc+z9Bh5EnuOr2FmL43xWMA="
      },
      "cloths": {
       "colours": {
@@ -1410,7 +1409,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-bbf7dc6a8b53.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-7920e32c3844.json"
     }
    },
    "trousers": {

@@ -859,7 +859,7 @@ def sash(mesh, fig, *, colour, centre, width, opening=None):
 
 
 def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", plate=None, lift=0.008, under=None,
-         opening=None):
+         opening=None, welt="#875937"):
     """A leather waist belt with a brass frame buckle (or an oval plate) at the front."""
     belt = waistband(mesh, fig, "belt", "leather", colour, centre=centre, width=width, lift=lift if under is None else .003,
                      thickness=0.003, under=under, opening=opening)
@@ -868,7 +868,7 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         edge = (belt[3+3*sign] + belt[3+2*sign]) / 2
         line = ring(fig.axis, edge + .0031, centre + sign * (width / 2 - width/12))
         path = opening(line, .003) if opening else np.vstack([line, line[0]])
-        mesh.add("belt_welting", "leather", "#875937", *tube(path, .00085, 5, cap=opening is not None))
+        mesh.add("belt_welting", "leather", welt, *tube(path, .00085, 5, cap=opening is not None))
     front, up = direction(0.0), np.array([0.0, 0.0, 1.0])
     side = np.cross(up, front)
     p = np.array([fig.axis[0], fig.axis[1], centre]) + front * (r[0] + 0.004)
