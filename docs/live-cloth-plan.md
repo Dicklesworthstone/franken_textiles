@@ -1433,6 +1433,14 @@ knee 60°), then plays the page's "Bend and turn" and stands. Same Mac, every fr
   The times are from before the next section's change. The trousers trail a lifting knee by about 3 cm at any sweep count
   a frame can afford, and are not a measure of where real trousers would be at that moment.
 - **More, smaller substeps do not help.** 8 to 15 substeps with 2 to 5 sweeps cost the same time and give the same 33-36 mm.
+- **Starting from the last substep's correction was tried and dropped (ftx-x0vx).** Block descent starts from free flight
+  plus the part of the last acceleration along gravity. Starting from 0.75 of everything the last solve added, averaged
+  over neighbours, cut the trousers' lag on the lifted knee from 23-24 to 11-15 mm (mean over the pose, at 11, 12 and 13
+  sweeps) and roughly halved it on the linen, denim and leather boleros, for 0.2 ms a frame or less. But it feeds energy
+  into free cloth: a loose strip held by one edge swung harder and harder, damped or not. Taking only the share that
+  lowers the step's own energy kept most of the gain (15 mm) and still drove a strip of the shirting's stiffness from 0.07
+  to 0.65 m/s at the page's damping, where today's start lets it fall to 0.02. The five live suites and all 20 audited
+  motions passed with the first, unstable version: on a worn garment the body holds the cloth and hides it.
 
 #### Cloth-cloth contacts in parallel (2026-12-23, ftx-4kjj)
 
