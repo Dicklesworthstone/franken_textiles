@@ -86,34 +86,37 @@ export function recordedPieces(flat, solved) {
 }
 
 // Every cloth named on a costume sheet. A sheet naming any other refuses to draw: add it here.
-// The stage's light lifts and greys every dye: these values are chosen so the rendered cloth matches the photos
-// (re-measured against them 2026-12-13), not as swatch colours.
+// The stage shows a dye at its own value (studio.ts, dyeToneMapping), so one colour serves the sheet and the figure.
 export const CLOTH_COLOURS = {
   // blues
-  "dark blue wool": "#1a2140", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#1b2f62", "blue wool": "#142a6e",
-  "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78", "black velvet": "#141214",
-  "navy black wool": "#121730",
+  "dark blue wool": "#151c36", "dark blue wool, lined": "#18203a", "royal blue wool": "#22396a", "blue wool": "#182e66",
+  "light blue wool": "#3f6fc0", "mid blue wool": "#223156", "black velvet": "#141214",
+  "navy black wool": "#11131f",
   // reds
-  "madder red wool": "#761618", "red wool": "#9e1622", "scarlet wool": "#a8141f", "crimson wool": "#5e1420",
-  "red felt": "#9c1f1c", "rust felt": "#8a3b22",
+  "madder red wool": "#781416", "red wool": "#8e121d", "scarlet wool": "#a3141d", "crimson wool": "#5b121c",
+  "red felt": "#a81e1b", "rust felt": "#8a3b22",
   // greens
-  "dark green wool": "#25392c", "green wool": "#1f6a3e", "bottle green wool": "#24503a",
+  "dark green wool": "#1c2c21", "green wool": "#1c5842", "bottle green wool": "#24503a",
   // others
-  "black wool": "#1b1b1f", "black felt": "#1b1b1f", "teal wool": "#1d5c63", "teal felt": "#1d5c63",
-  "yellow wool": "#eab20a", "pink wool": "#dc5a8e", "white wool": "#ece6d6", "white linen": "#ece6d6",
+  "black wool": "#1b1b1f", "black felt": "#1b1b1f", "teal wool": "#14697a", "teal felt": "#14697a",
+  "yellow wool": "#dca21c", "pink wool": "#dc6682", "white wool": "#e6dccb", "white linen": "#ece6d6",
   "white cotton": "#f3efe6", "natural linen": "#d9ceb4", "buckram": "#e6dcc4",
   // leather, fur, metal-look
-  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "rust-brown leather": "#6e4428", "black leather": "#232121", "suede": "#33271c",
-  "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#2a1d16", "black fur": "#1d1a18",
+  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "rust-brown leather": "#6e4428", "black leather": "#232121", "suede": "#4a3520",
+  "dark brown suede": "#4a3628", "brown fur": "#8a745c", "dark brown fur": "#21160f", "black fur": "#1d1a18",
   "grey wolf fur": "#9a8f80", "pewter vinyl": "#6e6c68", "bronze vinyl": "#8a6a3c", "horn-coloured felt": "#d8ccb0",
   // lace and braid as cloth (a lace belt, a lace-covered collar, a sabretache face)
   "gold lace": "#d9b45a", "silver lace": "#d4d8d4", "gold brocade": "#a8823a", "red velvet": "#9a1f24",
   "dark brown wool": "#4a3628", "brown wool": "#6b5a45",
-  "yellow satin": "#efbb1c", "white satin": "#f2ead8", "red satin": "#c8322e", "gold cord": "#d9b45a",
+  "yellow satin": "#e2ac2a", "white satin": "#f2ead8", "red satin": "#c8322e", "gold cord": "#d9b45a",
 };
+// A cloth name that covers a different dye in one costume.
+const DYES = { "dress-tunic": { "dark green wool": "#1a4034" }, viking: { "tan leather": "#5f3a22" },
+  "generals-tunic": { "silver lace": "#dcd0b8" } };
+export const dyeOf = (outfit, cloth) => DYES[outfit]?.[cloth] ?? CLOTH_COLOURS[cloth];
 // A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and
 // half; a striped cloth (two colours and the stripe width in mm) in vertical stripes.
-export const STRIPES = { "blue and yellow striped knit": ["#2a4aa0", "#d9a62a", 18] };
+export const STRIPES = { "blue and yellow striped knit": ["#223f86", "#d2a03a", 18] };
 // The braid and embroidery lines (decor kinds soutache and embroidery) of each costume, per size where they differ.
 const GOLD = "#d9b45a", SILVER = "#d8dcd8", RED = "#c8322e";
 export const TRIM = {
@@ -151,10 +154,10 @@ export function clothSheet(svg, outfit, wearer) {
       defs.push(`<pattern id="cloth-${i}" patternUnits="userSpaceOnUse" width="${2 * w}" height="${w}"><rect width="${w}" height="${w}" fill="${a}"/><rect x="${w}" width="${w}" height="${w}" fill="${b}"/></pattern>`);
       fill = `url(#cloth-${i})`; base = a;
     } else if (c.includes(" / ")) {
-      const [a, b] = c.split(" / ").map(x => CLOTH_COLOURS[x]);
+      const [a, b] = c.split(" / ").map(x => dyeOf(outfit, x));
       defs.push(`<linearGradient id="cloth-${i}" x1="0" y1="0" x2="1" y2="1"><stop offset="0.5" stop-color="${a}"/><stop offset="0.5" stop-color="${b}"/></linearGradient>`);
       fill = `url(#cloth-${i})`; base = a;
-    } else fill = base = CLOTH_COLOURS[c];
+    } else fill = base = dyeOf(outfit, c);
     const thread = lightness(base) > 160 ? "#6b6457" : "#fffdf8", g = `g[data-material="${attr(c)}"]`;
     return `${g}>.cut path{fill:${fill}}${g}>.sew path,${g}>.grain *,${g}>.fold *,${g}>.internal-draw *,${g}>.internal-cut *` +
       `{stroke:${thread}}`;

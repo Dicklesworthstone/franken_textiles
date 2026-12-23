@@ -47,6 +47,11 @@ interface TrimOptions {
   toggleLift?: number;
 }
 
+/** The gold and silver of the costumes' trims (GOLD and SILVER in scripts/outfit-cloth.mjs) are metal thread wound on a
+ *  core, so they glint along the braid. Every other trim is dyed worsted. */
+const METAL_THREAD = new Set(["#d9b45a", "#d8dcd8"]);
+const WORSTED = { roughness: .72, metalness: .12 }, METAL = { roughness: .4, metalness: .62 };
+
 /** Model the short fastening cords between the braid and centre toggles.
  * Each half belongs to one front. Find its row on the cutting table, where
  * the two marks are 28 mm apart on both pelisses, even when worn askew. */
@@ -114,7 +119,7 @@ function braidNormals(p: Float32Array, index: ArrayLike<number>, n: Float32Array
  * The duplicate endpoint of a loop closes its lighting normal, not its UV. */
 function braidMesh(cords: Cord[], ribbed: boolean, sewnPoint: (t: number, a: number, b: number, out: T.Vector3) => T.Vector3,
   toggleLift = 0) {
-  const material = new T.MeshStandardMaterial({ roughness: .72, metalness: .12, vertexColors: true });
+  const material = new T.MeshStandardMaterial({ ...WORSTED, vertexColors: true });
   if (ribbed) {
     material.onBeforeCompile = shader => {
       shader.vertexShader = "varying vec2 braidAt;\n" + shader.vertexShader.replace("#include <begin_vertex>",
@@ -298,8 +303,12 @@ export function makeTrim(pack: TrimLayout, sewn: Float32Array, options: TrimOpti
   return {
     group, update,
     colour(cord = "#cfa648", button = "#a98a43", trims?: Record<string, string>) {
-      for (const { kind, mesh } of braids) mesh.material.color.set(trims?.[kind] ?? cord);
-      ties?.mesh.material.color.set(trims?.soutache ?? cord);
+      const thread = (material: T.MeshStandardMaterial, shade: string) => {
+        material.color.set(shade);
+        Object.assign(material, wardrobe && METAL_THREAD.has(shade) ? METAL : WORSTED);
+      };
+      for (const { kind, mesh } of braids) thread(mesh.material, trims?.[kind] ?? cord);
+      if (ties) thread(ties.mesh.material, trims?.soutache ?? cord);
       buttonMaterial.color.set(button);
     },
     dispose() {

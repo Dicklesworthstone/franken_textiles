@@ -263,7 +263,7 @@ class CostumeFit(unittest.TestCase):
         d = Drape(str(SITE/"public")+entry["source"])
         fig, m = Figure(d, .87), Mesh()
         frills(m, fig, "#f3f0e8", shirt=True, depth=.009, plain_collar=True)
-        closed_vest(m, fig, "#1b2f62")
+        closed_vest(m, fig, "#22396a")
         parts = {p["id"]: p for p in json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]}
         triangles = {}
         for p in m.document():
@@ -831,7 +831,7 @@ class CostumeFit(unittest.TestCase):
                                underlay="#b3171d", scale=1 if older else .8)
                 parts = json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]
                 packed = {p["id"]: p for p in parts if p["id"].startswith("board_")}
-                self.assertEqual(set(packed), {"board_underlay", "board_gold", "board_silver", "board_stars", "board_button"})
+                self.assertEqual(set(packed), {"board_underlay", "board_gold", "board_pale_gold", "board_stars", "board_button"})
                 self.assertEqual(len(m.parts["board_underlay"]["v"]), 2)
                 collar = d.cloth[d.piece("collar")]
                 for side, board in zip((-1, 1), m.parts["board_underlay"]["v"], strict=True):

@@ -78,8 +78,11 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
         mesh.add("shako_band", "leather", band_colour, v, f)
     # lace round the top edge
     zt = z0 + height
-    v, f = band(_scaled_ring(c, top_r, zt - 0.016, 1.0, 0.001), _scaled_ring(c, top_r, zt + 0.001, 1.0, 0.001), 0.002)
+    v, f = band(_scaled_ring(c, top_r, zt - 0.02, 1.0, 0.001), _scaled_ring(c, top_r, zt + 0.001, 1.0, 0.001), 0.002)
     mesh.add("shako_lace", "bullion", trim, v, f)
+    for z in (zt - .02, zt - .0095, zt + .001):  # its corded edges and middle rib
+        row = _scaled_ring(c, top_r, z, 1., .0035)
+        mesh.add("shako_lace_ribs", "bullion", trim, *tube(np.vstack([row, row[:1]]), .0017, 6, cap=False))
     front = direction(0.0)
     up = np.array([0.0, 0.0, 1.0])
     side = np.cross(up, front)
@@ -101,9 +104,13 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
         mesh.add("shako_cords", "bullion", trim, v, f)
     if emblem == "ring":
         t = angles(24)
-        pts = [emb + 0.013 * (math.cos(a) * side + math.sin(a) * up) for a in t] + [emb + 0.013 * side]
+        pts = [emb + 0.014 * (math.cos(a) * side + math.sin(a) * up) for a in t] + [emb + 0.014 * side]
         v, f = tube(pts, 0.0028, 6)
         mesh.add("shako_emblem", "bullion", trim, v, f)
+        # The wreath: one cord thrown in nine small loops round the ring.
+        a = np.linspace(0., TAU, 145)[:, None]
+        wreath = emb + .002*front + (.0175+.0045*np.cos(9*a))*(np.cos(a+.2*np.sin(9*a))*side + np.sin(a+.2*np.sin(9*a))*up)
+        mesh.add("shako_wreath", "bullion", trim, *tube(wreath, .0014, 6, cap=False))
         v, f = sphere(0.006, 5, 10)
         mesh.add("shako_emblem", "bullion", trim, v + emb, f)
     else:  # a heart-shaped knot
@@ -112,8 +119,8 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
         t = np.linspace(0, TAU, 41)
         hx = 16 * np.sin(t) ** 3
         hz = 13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)
-        pts = [emb + 0.0009 * (x * side + z * up) for x, z in zip(hx, hz)]
-        v, f = tube(pts, 0.0024, 6)
+        pts = [emb + 0.0012 * (x * side + z * up) for x, z in zip(hx, hz)]
+        v, f = tube(pts, 0.0028, 6)
         mesh.add("shako_emblem", "bullion", trim, v, f)
     # Wrap the plait over the actual flared, elliptical felt. A chord from
     # ear to ear travels inside the crown for almost its entire length.
@@ -124,8 +131,8 @@ def shako(mesh, fig, *, felt, trim, height, flare, band_colour=None, peak="#1111
     swag = [c[0], c[1], z0] + ray*(r+.006)[:, None] + np.outer(h, up)
     for phase in angles(3):
         wave = 8*TAU*t + phase
-        path = swag + .0016*np.cos(wave)[:, None]*ray + np.outer(.0024*np.sin(wave), up)
-        mesh.add("shako_swag", "bullion", trim, *tube(path, .0017, 5))
+        path = swag + .0019*np.cos(wave)[:, None]*ray + np.outer(.0037*np.sin(wave), up)
+        mesh.add("shako_swag", "bullion", trim, *tube(path, .0024, 5))
     for end in (swag[0], swag[-1]):
         v, f = sphere(.006, 6, 10)
         mesh.add("shako_rosettes", "bullion", trim, v+end, f)
@@ -193,7 +200,7 @@ def _ostrich(mesh, pid, colour, root, reach, *, length, rise=0.35, droop=0.45, s
                 fan = rng.uniform(-0.55, 0.75)
                 d = sign * sd * math.cos(fan) + nrm * math.sin(fan) * 0.8 + tg * rng.uniform(0.35, 0.75)
                 d /= np.linalg.norm(d)
-                ln = length * 0.3 * full * rng.uniform(0.75, 1.15)
+                ln = length * 0.42 * full * rng.uniform(0.75, 1.15)
                 curl = ln * rng.uniform(0.25, 0.5)
                 pts = [base + d * ln * u - up * curl * u * u + tg * ln * 0.25 * u * u for u in np.linspace(0, 1, 6)]
                 w = 0.0042 * (0.6 + full)
@@ -213,9 +220,9 @@ def _ostrich(mesh, pid, colour, root, reach, *, length, rise=0.35, droop=0.45, s
         rows = []
         for i in keep:
             u = i / (len(shaft) - 1)
-            half = length * 0.1 * math.sin(math.pi * min(1.0, 0.08 + u * 1.05)) ** 0.6
+            half = length * 0.16 * math.sin(math.pi * min(1.0, 0.08 + u * 1.05)) ** 0.6
             rows.append([shaft[i] + across[i] * half * w - up * half * 0.25 * w * w for w in (-1.0, -0.5, 0.0, 0.5, 1.0)])
-        mesh.add(f"{pid}_fluff{o}", "fur", colour, *loft(np.asarray(rows), closed=False), pile=length * 0.07)
+        mesh.add(f"{pid}_fluff{o}", "fur", colour, *loft(np.asarray(rows), closed=False), pile=length * 0.1)
 
 
 def _plume(mesh, pid, colours, root, up, side, front, *, height, spread, feathers, lean=None, soft=False):
@@ -348,10 +355,13 @@ def _peak(mesh, c, base, z0, reach, colour, binding=None, span=1.1, droop=0.5):
         mesh.add("peak_binding", "brass", binding, tv, tf)
 
 
-def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.38):
+def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.46):
     """A tall tapered felt fez with a round tip and, at age 5, a tassel falling over the right side."""
-    c, base, z0 = _egg_band(fig, depth, 0.004)
-    rings = [_scaled_ring(c, base, z0 + height * k / 5, 1.0 - (1.0 - taper) * k / 5) for k in range(6)]
+    c, base, z0 = _egg_band(fig, depth, 0.006)
+    rings = [_scaled_ring(c, base, z0 + height * k / 5, 1.0 - (1.0 - taper) * k / 5) for k in range(5)]
+    # The blocked felt turns over a soft edge onto the tip.
+    a = np.linspace(0., math.pi/2, 5)
+    rings += [_scaled_ring(c, base, z0 + height - .007*(1-math.sin(t)), taper + (1-taper)*.01 - .06*(1-math.cos(t))) for t in a]
     v, f = loft(rings, closed=True, cap_end=True)
     mesh.add("fez", "felt", colour, v, f)
     if tassel:
@@ -488,10 +498,11 @@ def _egg_radius(axes, theta):
     return 1.0 / np.sqrt((d[..., 0] / axes[0]) ** 2 + (d[..., 1] / axes[1]) ** 2)
 
 
-def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0):
+def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0, steel=False):
     """A costume helmet on the stage's plain head: a dome over the egg, a riveted brow band `depth` of the head's height
     below its top, a riveted crest band from front to back, and two horns (`horns` times the base size) curving out and
-    up from the sides."""
+    up from the sides. The dome is leather with four more straps between the crest and the horns, or `steel` under one
+    broad crest band."""
     centre, axes = stage_egg(fig)
     gap = 0.006  # the helmet's padding over the head
     z0 = fig.band_z(depth)
@@ -506,16 +517,32 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0):
                          np.full(len(t), centre[2] + (axes[2] + gap + extra) * math.sin(phi))], 1)
 
     rings = [shell(phi) for phi in np.linspace(phi0, math.pi / 2 - 0.08, 14)]
-    mesh.add("helmet_dome", "leather", dome, *loft(rings, closed=True, cap_end=True))
+    mesh.add("helmet_dome", "iron" if steel else "leather", dome, *loft(rings, closed=True, cap_end=True))
     lower, upper = shell(phi0, 0.001), shell(min(phi0 + 0.026 / axes[2], math.pi / 2 - 0.2), 0.001)
     upper[:, 2] = np.maximum(upper[:, 2], lower[:, 2] + 0.024)
     mesh.add("helmet_brow_band", "iron", metal, *band(lower - [0, 0, 0.002], upper, 0.003))
-    for th in (0.0, math.pi):  # the crest band, front to back over the top
+    for th in () if steel else (0.0, math.pi):  # the crest band, front to back over the top
         r = float(_egg_radius(axes, th)) + gap + 0.004
         d = direction(th)
         path = [np.array([centre[0] + d[0] * r * math.cos(ph), centre[1] + d[1] * r * math.cos(ph),
                           centre[2] + (axes[2] + gap + 0.004) * math.sin(ph)]) for ph in np.linspace(phi0 + 0.05, math.pi / 2, 12)]
         mesh.add("helmet_crest", "iron", metal, *tube(path, 0.007, 8))
+    # Flat riveted straps: between the crest and the horns, or the one broad band that is the crest itself.
+    for th in np.array([0., 1.] if steel else [.25, .75, 1.25, 1.75])*math.pi:
+        d, across = direction(th), direction(th + math.pi/2)
+        r = float(_egg_radius(axes, th)) + gap
+        ph = np.linspace(phi0 + .05, math.pi/2 - (0. if steel else .1), 14)
+        line = np.array([[*(centre[:2] + d[:2]*r*math.cos(p)), centre[2] + (axes[2]+gap)*math.sin(p)] for p in ph])
+        out = np.array([d*math.cos(p) + [0., 0., math.sin(p)] for p in ph])
+        half = np.linspace(.019 if steel else .0095, .015 if steel else .006, len(ph))[:, None]*across
+        # A broad band bows with the dome it crosses: its edges lie lower than its middle.
+        sag = .0022*out if steel else 0.
+        mesh.add("helmet_straps", "iron" if steel else "leather", metal, *loft(np.stack([line-half+.0005*out-sag,
+                 line-half*.8+.003*out-sag*.4, line+.003*out+sag*.4, line+half*.8+.003*out-sag*.4,
+                 line+half+.0005*out-sag], axis=1), cap_start=True, cap_end=True))
+        for k in range(2, len(ph)-1, 3):
+            v, f = sphere(.0026, 4, 8)
+            mesh.add("helmet_strap_rivets", "iron", "#8d8474", v + line[k] + .0032*out[k], f)
     zr = z0 + 0.012
     ring_scale = math.cos(math.asin(float(np.clip((zr - centre[2]) / axes[2], -0.99, 0.99))))
     for a in angles(16):
@@ -532,10 +559,21 @@ def viking_helmet(mesh, fig, *, dome, metal, horn, depth=0.36, horns=1.0):
         # (photo: thick bone horns sweeping out, then up, the tips turning back in, darkening toward the point)
         # photo: short and stubby, about the dome's height, out a little and up, the tips curling back in
         pts = np.array([root + out * (0.042 * horns * math.sin(math.pi * 0.85 * u)) + np.array([0, 0, 0.068 * horns * u ** 1.25])
-                        + direction(0.0) * 0.008 * horns * u for u in np.linspace(0.0, 1.0, 18)])
-        radii = 0.0025 + (0.024 * horns ** 0.5 - 0.0025) * (1 - np.linspace(0.0, 1.0, 18)) ** 0.8
-        mesh.add("helmet_horns", "horn", horn, *tube(pts[:14], radii[:14], 12))
-        mesh.add("helmet_horn_tips", "horn", "#4a3b2c", *tube(pts[13:], radii[13:], 12))
+                        + direction(0.0) * 0.008 * horns * u for u in np.linspace(0.0, 1.0, 69)])
+        # Growth rings ridge the lower half of a horn and die out towards its smooth tip.
+        u = np.linspace(0., 1., 69)
+        radii = 0.0025 + (0.024 * horns ** 0.5 - 0.0025) * (1 - u) ** 0.8
+        radii *= 1 + .045*np.cos(TAU*11*u)*np.clip(1-u/.6, 0., 1.)
+        mesh.add("helmet_horns", "horn", horn, *tube(pts[:53], radii[:53], 12))
+        mesh.add("helmet_horn_tips", "horn", "#4a3b2c", *tube(pts[52:], radii[52:], 12))
+        # The horn is let into a bound leather socket.
+        way = pts[2] - pts[0]
+        way /= np.linalg.norm(way)
+        a = np.linspace(0., TAU, 25)[:, None]
+        u1 = np.cross(way, up_ := np.array([0., 0., 1.]))
+        u1 /= np.linalg.norm(u1)
+        mesh.add("helmet_sockets", "leather", metal, *tube(
+            pts[3] + (radii[0]*1.02)*(np.cos(a)*u1 + np.sin(a)*np.cross(way, u1)), .0036, 8, cap=False))
     return crown + 0.09 * horns
 
 
@@ -1044,21 +1082,28 @@ def parade_belt(mesh, fig, *, silver):
     if not corners:
         return
     centre = np.median(corners)
-    metal = "#c7c7c4" if silver else "#d3aa56"
+    metal = "#dcd0b8" if silver else "#d3aa56"
     # The closed tunic carries the belt. Keep the trunk probe's 1 mm vertex margin
     # without including forearms that approach the waist during a bend.
-    belt = waistband(mesh, fig, "parade_belt", "bullion", metal, centre=centre, width=width,
+    belt = waistband(mesh, fig, "parade_belt", "cloth" if silver else "bullion", metal, centre=centre, width=width,
                      lift=.002, cloth_only=True, cloth_margin=.001)
-    r = belt[3]
+    if silver:  # plain cream lace with four fine lines woven along it
+        for k in (1, 2, 4, 5):
+            row = ring(fig.axis, belt[k]+.003, centre + (k-3)*width/6)
+            mesh.add("belt_lace_0", "cloth", "#a08f78", *tube(np.vstack([row, row[0]]), .0008, 5))
+        return
+    # The lace is woven in a raised zigzag, unbroken across the front: the clasp is hidden under it.
+    turns = np.arange(289) % 288
+    r = np.interp(turns/288*TAU, angles(belt.shape[1]), belt[3], period=TAU) + .0034
+    a = turns/288*TAU
     for sign in (-1, 1):
-        for k, tone in enumerate(("#24212b", "#b72121") if silver else ("#936d32", "#ffde83")):
+        rise = sign*width*.17*(2*np.abs(np.arange(289)/6 % 2 - 1) - 1)
+        mesh.add("belt_weave", "bullion", metal, *tube(
+            np.c_[fig.axis + direction(a)[:, :2]*r[:, None], centre + rise], .0009, 5, cap=False))
+    for sign in (-1, 1):
+        for k, tone in enumerate(("#936d32", "#ffde83")):
             row = ring(fig.axis, belt[3+sign*2]+.003, centre + sign*(width*.5-.004-.003*k))
-            mesh.add(f"belt_lace_{k}", "cloth" if silver else "bullion", tone, *tube(np.vstack([row, row[0]]), .0014, 5))
-    # the photos show the woven lace running unbroken across the front: the clasp is a flush panel of the same lace
-    # (a gilt plate with a white boss read as a buckle the photos do not have)
-    p = np.r_[fig.axis, centre] + direction(0)*(r[0]+.004)
-    v, f = box((width*1.2, .003, width*1.02))
-    mesh.add("buckle_plate", "bullion", metal, v+p, f)
+            mesh.add(f"belt_lace_{k}", "bullion", tone, *tube(np.vstack([row, row[0]]), .0014, 5))
 
 
 def brocade(mesh, fig, centre, gold, field="#93404a", plate_theta=0.1):
@@ -1387,9 +1432,10 @@ def _clear_cord(path, cloth, radius, under=None):
             rel = under-q
             along = rel @ up
             across = np.linalg.norm(rel-along[:, None]*up, axis=1)
-            close = across < .008
+            apart = max(.008, 2*radius)
+            close = across < apart
             if close.any():
-                height = max(height, np.max(along[close]+np.sqrt(.008**2-across[close]**2)))
+                height = max(height, np.max(along[close]+np.sqrt(apart**2-across[close]**2)))
         lift.append(height)
     height = np.array(lift)
     for _ in range(10):
@@ -1444,10 +1490,10 @@ def aiguillette(mesh, fig, *, colour, side=-1):
 
     loops = []
     for i, sag, offset in ((1, .066, .018), (3, .09, .012)):
-        end = row[i]+[side*.006*scale, -.0035, 0.]
-        line = _clear_cord(drape_to(end, sag, offset), tunic, .003*scale)
-        mesh.add("aiguillette_loops", "bullion", colour, *tube(line, .0026*scale, 7))  # the core, ending at the button
-        plait("aiguillette_loop_plait", line, .0021, .02)
+        end = row[i]+[side*.0055*scale, -.0035, 0.]
+        line = _clear_cord(drape_to(end, sag, offset), tunic, .0036*scale)
+        mesh.add("aiguillette_loops", "bullion", colour, *tube(line, .0031*scale, 7))  # the core, ending at the button
+        plait("aiguillette_loop_plait", line, .0026, .02)
         loops.append(np.linspace(line[:-1], line[1:], 6).reshape(-1, 3))
     # The plaits lie over the loops and fall beside them. Give the tips
     # room above the belt, including the full length of each metal cone.
@@ -1456,12 +1502,12 @@ def aiguillette(mesh, fig, *, colour, side=-1):
     pair = drape_to(end, .008, .003)
     # Fall from the inner edge of the field, clear of its outer fringe.
     pair[:, 0] = np.linspace(sh[0]-side*.010, end[0], len(pair))
-    for offset in (-.0065, .0065):
-        pts = _clear_cord(pair + [offset*scale, 0., 0.], tunic, .0042*scale, support)
+    for offset in (-.0078, .0078):
+        pts = _clear_cord(pair + [offset*scale, 0., 0.], tunic, .0054*scale, support)
         end = pts[-1]
         # Wind in the local normal plane. Offsetting in x puts the two
         # strands on top of one another where the loop turns horizontal.
-        plait("aiguillette", pts, .0021, .018)
+        plait("aiguillette", pts, .0027, .02)
         v, f = cylinder(0.003, 0.03, 10, radius_top=0.0012)
         mesh.add("aiguillette_tips", "brass", "#d6b45a", v * np.array([1, 1, -1])*scale + end, f[:, ::-1])
         for z in (.001, .004, .023):
@@ -1531,7 +1577,7 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
     if kind == "star":
         # Pleated rays, with the longest at each of the eight points.
         a = angles(96)
-        r = size * (.62 + .38*(1 - np.abs((np.arange(96)+6)%12 - 6)/6))
+        r = size * (.6 + .4*(1 - np.abs((np.arange(96)+6)%12 - 6)/6)**1.6)
         pts = np.column_stack([r*np.cos(a), -.0018*(np.arange(96)%2), r*np.sin(a)])
         v = np.concatenate([pts, [[0, -.004, 0]]])
         f = [(96, k, (k+1)%96) for k in range(96)]
@@ -1541,8 +1587,9 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
     elif kind == "cross":
         # a solid cross with flared arms (cross pattée), standing proud of the cloth
         # Keep a continuous centre, with an inlaid face inside the metal edge.
-        outline = np.array([(r*math.cos(a+b), r*math.sin(a+b)) for a in angles(4)
-                            for r, b in ((1., -.36), (1., .36), (.26, math.pi/4))])
+        # The blue order is notched into eight points.
+        arm = ((1., -.36), (.7, 0.), (1., .36), (.26, math.pi/4)) if pid == "pour_le_merite" else ((1., -.36), (1., .36), (.26, math.pi/4))
+        outline = np.array([(r*math.cos(a+b), r*math.sin(a+b)) for a in angles(4) for r, b in arm])
         material = "enamel" if colours[0] not in ("#d9b45a", "#c9a24a") else "brass"
         for inset, tone in ((False, "#cda957" if colours[0] != "#151515" else "#d4d8d4"), (True, colours[0])):
             rim = outline * size * (.89 if inset else 1.)
@@ -1553,16 +1600,21 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
             cv, cf = _disc(size * 0.22, 0.004, 16)
             _place(mesh, pid + "_centre", "brass", colours[1], (cv, cf), p + d * 0.002, side, up, d)
     elif kind == "ribbons":
-        # a medal bar: each ribbon a short drop from the bar, a miniature medal hanging from it (photo: six)
+        # A medal bar: each ribbon a short drop from the bar, side by side, a miniature medal hanging from it. A colour
+        # may be a pair, the ribbon and the stripe down each of its edges.
         w = size / len(colours)
         drop = size * 0.32
         minis = ("#d9b45a", "#d4d8d4", "#d9b45a", "#c9a24a", "#d4d8d4", "#d9b45a")
         bv, bf = box((size * 1.02, 0.003, size * 0.06))
         _place(mesh, f"{pid}_bar", "brass", "#c9a24a", (bv, bf), p + up * size * 0.03, side, d, up)
         for k, col in enumerate(colours):
+            col, stripe = col if isinstance(col, tuple) else (col, None)
             at = p + side * (k - (len(colours) - 1) / 2) * w
-            bv, bf = box((w * 0.9, 0.003, drop))
+            bv, bf = box((w * 0.97, 0.003, drop))
             _place(mesh, f"{pid}_{k}", "cloth", col, (bv, bf), at - up * drop / 2, side, d, up)
+            for edge in (-1, 1) if stripe else ():
+                _place(mesh, f"{pid}_{k}_stripe", "cloth", stripe, box((w * 0.2, 0.0036, drop)),
+                       at + side * edge * w * .33 - up * drop / 2, side, d, up)
             hang = at - up * (drop + w * 0.63) + d * 0.001
             a = np.linspace(0., TAU, 17)[:, None]
             link = at-up*(drop+w*.09)+d*.0016 + w*.16*(np.cos(a)*side+np.sin(a)*up)
@@ -1700,7 +1752,7 @@ def zouave_waist(mesh, fig):
         x = np.linspace(lo, hi, 33)
         return np.column_stack([x, np.interp(x, arc[:, 0], arc[:, 1]), np.full_like(x, z)])
 
-    under = sash(mesh, inner, colour="#3a5fae", centre=waist, width=.060, opening=opening)
+    under = sash(mesh, inner, colour="#243560", centre=waist, width=.060, opening=opening)
     belt(mesh, inner, colour="#b48c5e", centre=waist, width=.034, buckle="ring", under=under, opening=opening)
 
 
@@ -2542,7 +2594,7 @@ def dress_waist(mesh, fig, *, colour):
                       lift=.0025, thickness=.002, cloth_only=True)
     for i in (0, 6):
         line = ring(fig.axis, radii[i]+.002, centre+(i-3)*.005)
-        mesh.add("sash_selvedge", "cloth", "#f2adca", *tube([*line, line[0]], .00085, 6, cap=False))
+        mesh.add("sash_selvedge", "cloth", "#f0a9b8", *tube([*line, line[0]], .00085, 6, cap=False))
     bow(mesh, fig, colour=colour, centre=centre, seat=radii[3, 0]+.002)
 
 
@@ -2565,7 +2617,7 @@ def bow(mesh, fig, *, colour, centre, seat=None):
                          for t in np.linspace(-1, 1, 17)])
         mesh.add("bow", "cloth", colour, *loft(rows, closed=False))
         for edge in (0, -1):
-            mesh.add("bow_selvedge", "cloth", "#f2adca", *tube(np.asarray(rows)[:, edge], .0008, 6, cap=False))
+            mesh.add("bow_selvedge", "cloth", "#f0a9b8", *tube(np.asarray(rows)[:, edge], .0008, 6, cap=False))
         tail = []
         for u in np.linspace(0, 1, 34):
             z = centre - (.129 + .005*s)*u
@@ -2592,7 +2644,7 @@ def bow(mesh, fig, *, colour, centre, seat=None):
             y[1:-1] -= np.maximum(0., (y[1:-1]-.5*(y[:-2]+y[2:])).mean(1))[:, None]
         mesh.add("bow", "cloth", colour, *loft(tail, closed=False))
         for edge in (tail[:, 0], tail[:, -1], tail[-1]):
-            mesh.add("bow_selvedge", "cloth", "#f2adca", *tube(edge, .0008, 6))
+            mesh.add("bow_selvedge", "cloth", "#f0a9b8", *tube(edge, .0008, 6))
     # A gathered ribbon turns around the pinched loops at the centre.
     t = angles(24)
     knot = [p + side*x*.014 + d*.003 + np.outer((.013+.001*x*x)*np.cos(t), d) +
@@ -2762,7 +2814,7 @@ def slung_pelisse(mesh, fig, *, cloth, fur, braid, younger, side=1):
             mesh.add("pelisse_studs", "bullion", braid, v+button+[0., .002, 0.], f)
 
 
-FUR_COLOURS = {"brown fur": "#6e4f35", "black fur": "#1c1917", "dark brown fur": "#3f2b1f", "grey fur": "#8d8579"}
+FUR_COLOURS = {"brown fur": "#7b6049", "black fur": "#171513", "dark brown fur": "#2a1d15", "grey fur": "#8d8579"}
 
 
 def _inside(points, poly):
@@ -2812,7 +2864,15 @@ def applied_fur(mesh, drape, lift=0.0025, *, covered=(), pattern=None):
         if not len(keep):
             continue
         used, local = np.unique(keep, return_inverse=True)
-        verts = drape.cloth[used] + normals[used] * lift
+        # Fur has body: thickest along the middle of the strip, thin at its cut edges.
+        rim = _resample(poly, .004)
+        at = drape.flat[used]
+        if patch["instance"] in folded:
+            mirrored = np.c_[drape.flat[lo:hi, 0].min() + drape.flat[lo:hi, 0].max() - at[:, 0], at[:, 1]]
+            at = np.where(_inside(at, poly)[:, None], at, mirrored)
+        deep = np.min(np.linalg.norm(at[:, None] - rim[None], axis=2), axis=1)
+        deep[~_inside(at, poly)] = 0.       # corners of the edge triangles that lie beyond the strip
+        verts = drape.cloth[used] + normals[used] * (lift + .009 * np.sqrt(np.clip(deep / .016, 0., 1.)))[:, None]
         mesh.add(f"fur_{cloth.replace(' ', '_')}", "fur", FUR_COLOURS.get(cloth, "#5b4330"), verts, local.reshape(-1, 3))
         count += len(keep)
     return count
@@ -3458,12 +3518,31 @@ def _board_maps(drape, piece, instance):
     return [mapper(1.0), mapper(-1.0)]
 
 
+def _lace_ground(piece, marks):
+    """The outline (mm, the piece's own frame) of the woven lace under a lattice: a cuff's band between its two straight
+    edges; a collar's whole stand inside a narrow border of the collar cloth, running on to the fold when it has one."""
+    if piece["id"].split("::")[-1] != "collar":
+        rows = np.vstack([np.asarray(d["pts"], dtype=np.float64) for d in marks if len(d["pts"]) == 2])
+        (x0, y0), (x1, y1) = rows.min(0), rows.max(0)
+        return np.array([[x0, y0-1.5], [x1, y0-1.5], [x1, y1+1.5], [x0, y1+1.5]])
+    corners = np.array(list(piece["vertices"].values()), dtype=np.float64)
+    x, y = (corners - corners.mean(0)).T
+    corners = corners[np.argsort(np.arctan2(y, x))]  # counter-clockwise
+    lines = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        inward = np.array([a[1]-b[1], b[0]-a[0]]) / np.linalg.norm(b-a)
+        fold = (piece.get("cut") or {}).get("on_fold") and max(a[0], b[0]) < corners[:, 0].min()+.5
+        lines.append((inward, inward @ a + (0. if fold else 4.5)))
+    return np.array([np.linalg.solve(np.array([m, n]), [p, q]) for (m, p), (n, q) in zip(lines, lines[1:]+lines[:1])])
+
+
 def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.0042, kind="embroidery", fill=True,
-               min_width=1.8):
+               min_width=1.8, ground=None, leaves=None):
     """Satin-stitched embroidery as worked in gold: each closed outline (a leaf) filled as a raised patch, each open line
     (a stem, a lace lattice) a cord at least 1.8 mm thick. On the draped pieces it lies on the cloth; on an applied
     piece (a cuff, a cuff flap) it lies over the applied layer, placed through the host's frame: the piece's own frame
-    when `applied_on` gives no outline, or shifted onto the outline it gives (the same shape moved)."""
+    when `applied_on` gives no outline, or shifted onto the outline it gives (the same shape moved). `ground` is the
+    colour of the woven lace a lattice stands on, and `leaves` that of the leaves, when they are not `colour`."""
     by_id = {p["id"]: p for p in pattern["pieces"]}
     pid = kind + "_" + colour.lstrip("#")  # (kind "soutache", fill False: braid and frogging as raised round cord)
     count = 0
@@ -3471,6 +3550,7 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
         marks = [d for d in piece.get("decor") or [] if d.get("kind") == kind and len(d.get("pts") or []) >= 2]
         if not marks:
             continue
+        lace = ground and any(len(d["pts"]) > 6 and not d.get("closed") for d in marks)
         targets = []
         if piece.get("sim") is not False:
             targets.append((piece, np.zeros(2), lift_draped))
@@ -3493,6 +3573,9 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                 lo, hi = drape.panels[instance]
                 tris = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
                 for to_board in _board_maps(drape, host, instance):
+                    if lace:
+                        overlay_polygon(mesh, drape, instance, to_board(_lace_ground(piece, marks) + shift),
+                                        "embroidery_ground", "bullion", ground, lift*.72)
                     for d in marks:
                         pts = np.asarray(d["pts"], dtype=np.float64) + shift
                         closed = d.get("closed") or (len(pts) > 3 and np.allclose(pts[0], pts[-1]))
@@ -3503,7 +3586,9 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                         if closed:
                             if np.allclose(pts[0], pts[-1]):
                                 pts = pts[:-1]
-                            if overlay_polygon(mesh, drape, instance, to_board(pts), pid, "bullion", colour, lift,
+                            tone = leaves or colour
+                            if overlay_polygon(mesh, drape, instance, to_board(pts), kind + "_" + tone.lstrip("#"),
+                                               "bullion", tone, lift,
                                                step=0.0012, grid=0.0016, puff=0.0012):
                                 count += 1
                         else:
@@ -3716,13 +3801,16 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
         rows = [np.array([a, b, b + nrm * 0.003, a + nrm * 0.003]) for a, b in zip(lo, hi)]
         mesh.add("board_underlay", "cloth", underlay, *loft(rows, closed=True, cap_start=True, cap_end=True))
         turns = 3.5
-        for i in range(4):
-            cord = [p + across * (width * 0.36) * math.sin(TAU * turns * s + i * math.pi / 2)
-                    + nrm * (0.0068 + 0.0024 * math.cos(TAU * turns * s + i * math.pi / 2))
-                    for p, s in zip(path, np.linspace(0.0, 1.0, len(path)))]
-            mesh.add("board_gold" if i % 2 == 0 else "board_silver", "bullion" if i % 2 == 0 else "silver",
-                     gold if i % 2 == 0 else silver, *tube(cord, 0.0048 * scale, 6))
+        s = np.linspace(0.0, 1.0, 97)
+        spine = np.stack([np.interp(s, np.linspace(0.0, 1.0, len(path)), path[:, k]) for k in range(3)], axis=1)
         along = (path[-1] - path[0]) / np.linalg.norm(path[-1] - path[0])
+        for i in range(4):
+            # Each strand is a pair of fine cords, one a paler gold, so the plait reads as woven.
+            turn = (TAU * turns * s + i * math.pi / 2)[:, None]
+            for pair, (pid, tone) in zip((-1, 1), (("board_gold", gold), ("board_pale_gold", "#e6cf8c"))):
+                cord = (spine + across * (width * 0.36) * np.sin(turn) + along * pair * 0.0022 * scale
+                        + nrm * (0.0068 + 0.0024 * np.cos(turn)))
+                mesh.add(pid, "bullion", tone, *tube(cord, 0.0025 * scale, 6))
         star = [(0.0, 0.0)] + [((0.0062 if k % 2 == 0 else 0.0026) * scale * math.cos(math.pi * k / 4),
                                 (0.0062 if k % 2 == 0 else 0.0026) * scale * math.sin(math.pi * k / 4)) for k in range(9)]
         for t in np.linspace(0.25, 0.55, stars):
@@ -3801,12 +3889,11 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
             cres[1:-1] = (cres[:-2] + 2*cres[1:-1] + cres[2:])*.25
         mesh.add("epaulette_crescent", "bullion", metal, *tube(cres, .2*rad, 10))
         # the fringe: twisted bullion cords hanging from under the crescent, falling over the arm
-        # photo: a dense, heavy fringe hanging 6-7 cm straight down over the arm (23 short cords slanting out read as
-        # a sparse ruff): twice the cords, about 2 x the field's radius long
+        # A dense, heavy fringe of thick cords, about as deep as the field and its crescent.
         idx = np.linspace(1., len(cres)-2., 2*len(cres)-5)
         dense = np.stack([np.interp(idx, np.arange(len(cres)), cres[:, i]) for i in range(3)], axis=1)
         for k, base_pt in enumerate(dense):
-            length = 2.1*rad
+            length = 1.45*rad
             # A strand can ride outward over the raised arm, never turn
             # back up it. Project horizontally at its own height: nearest
             # vertex normals on the underside used to hook the tips back.
@@ -3832,34 +3919,40 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
             mesh.add("epaulette_fringe", "bullion", fringe, *tube(pts, (.0035-.0007*t)*scale, 6))
 
 
-def fur_collar(mesh, fig, colour, *, height=0.055, opening=0.45, thickness=0.014, pile=0.018):
-    """A standing fur collar round the neck, rising toward the ears and open at the front: a sheet a little outside
-    the neck, flaring as it rises, its fur growing outward."""
-    body = fig.d.body
-    zs = np.linspace(fig.neck_z - 0.035, fig.neck_z - 0.035 + height, 8)
-    ts = np.linspace(opening, TAU - opening, 41)
-    ks = (np.round(np.mod(ts, TAU) / TAU * 96).astype(int)) % 96
-    rows = []
-    for i, z in enumerate(zs):
-        r = profile(body, fig.axis, z, 0.006, n=96, smooth=4)[ks] + thickness + 0.01 * (i / (len(zs) - 1)) ** 1.5
-        d = direction(ts)
-        rows.append(np.stack([fig.axis[0] + d[:, 0] * r, fig.axis[1] + d[:, 1] * r, np.full(len(ts), z)], 1))
+def fur_collar(mesh, fig, colour, *, roll=0.013, rise=0.35, pile=0.016):
+    """The fur on a stand collar: a padded roll on the draped collar piece itself, from its neck seam up the public side
+    and over the top edge, `roll` thick and standing `rise` of the collar's height above it."""
+    d = fig.d
+    name = next(k for k in d.panels if k.split("::")[-1] == "collar")
+    lo, hi = d.panels[name]
+    host = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+    low, high = d.flat[lo:hi].min(0), d.flat[lo:hi].max(0)
+    height = high[1] - low[1]
+    xs = np.linspace(low[0] + .001, high[0] - .001, 1 + math.ceil((high[0] - low[0]) / .004))
+
+    def across(s):
+        return _map_flat(d, host, np.c_[xs, np.full_like(xs, low[1] + s * height)])
+    top, face = across(.97)
+    upward = top - across(.55)[0]
+    upward /= np.maximum(np.linalg.norm(upward, axis=1, keepdims=True), 1e-9)
+    # Close the roll at the two front ends instead of cutting it off square.
+    end = np.minimum(xs - xs[0], xs[-1] - xs) / .014
+    full = roll * np.sqrt(np.clip(end, .04, 1.))[:, None]
+    rows = [p + n * full * out for s, out in ((.03, .25), (.25, .8), (.55, 1.), (.85, 1.)) for p, n in (across(s),)]
+    rows += [top + upward * rise * height * up + face * full * out
+             for up, out in ((.55, .85), (.95, .35), (.95, -.15), (.4, -.45))]
     mesh.add("fur_collar", "fur", colour, *_facing_out(*loft(rows, closed=False), fig.axis), pile=pile)
 
 
 def fur_band(mesh, fig, colour, *, theta, z_top, z_bot, width, thickness=0.012, lift=0.012, pile=0.016):
-    """A broad flat band of fur down the front at angle `theta` (a pelisse's fur front edge), from z_top to z_bot,
+    """A broad rounded band of fur down the front at angle `theta` (a pelisse's fur front edge), from z_top to z_bot,
     lying `lift` outside the dressed surface and its braid."""
     up = np.array([0.0, 0.0, 1.0])
-    lo, hi, top = [], [], []
+    a = np.linspace(math.pi, 0., 9)[:, None]
+    rows = []
     for z in np.linspace(z_top, z_bot, 24):
         p, d = fig.outer_point(z, theta, lift)
-        across = np.cross(up, d)
-        lo.append(p - across * width / 2)
-        hi.append(p + across * width / 2)
-        top.append(d * thickness)
-    lo, hi, top = np.array(lo), np.array(hi), np.array(top)
-    rows = [np.stack([a, b, b + t, a + t]) for a, b, t in zip(lo, hi, top)]
+        rows.append(p - np.cos(a) * np.cross(up, d) * width / 2 + np.sin(a) ** .7 * d * thickness)
     mesh.add("fur_band", "fur", colour, *loft(rows, closed=True, cap_start=True, cap_end=True), pile=pile)
 
 

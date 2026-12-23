@@ -5,7 +5,8 @@
 // components/wardrobe/outfit-data.json (program, round status, basis, files incl. the fit targets, drape package).
 // Usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT   (e.g. ~/fittings/outfits-v2: one workspace per outfit
 // and size, one directory per garment holding its rounds)
-//   node scripts/stage-outfit-patterns.mjs --accessories-only [OUTFIT ...]   rebuild from the published recordings
+//   node scripts/stage-outfit-patterns.mjs --accessories-only [OUTFIT ...]   re-dye the sheets and figures and rebuild
+//   the modelled pieces from the published recordings
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import sharp from "sharp";
-import { CLOTH_COLOURS, admittedDrape, clothSheet, matchesDrape, recordedPieces, selectDrape, trimOf } from "./outfit-cloth.mjs";
+import { CLOTH_COLOURS, admittedDrape, clothSheet, dyeOf, matchesDrape, recordedPieces, selectDrape, trimOf } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
 if (!root || (root !== "--accessories-only" && !existsSync(root))) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT | --accessories-only");
@@ -174,7 +175,7 @@ function clothsOf(packageJson, outfit, wearer) {
     if (!(length > 0)) throw new Error(`${packageJson}: degenerate fold on ${p.id}`);
     foldNormals[p.id] = [(y-v)/length, (u-x)/length];
   }
-  return { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer),
+  return { colours: Object.fromEntries([...labels].sort().map(c => [c, dyeOf(outfit, c)])), trims: trimOf(outfit, wearer),
     ...(Object.keys(foldNormals).length ? { foldNormals } : {}) };
 }
 const readIfPresent = file => existsSync(file) ? json(file) : null;
@@ -204,6 +205,7 @@ function finishRecording(entry, outfit, wearer, garment) {
   if (integrity(readFileSync(base + ".json")) !== entry.recording.layoutIntegrity ||
       integrity(readFileSync(base + ".gz")) !== entry.recording.geometryIntegrity)
     throw new Error(`Mismatched recording for ${outfit} ${wearer}`);
+  entry.cloths = clothsOf(base + ".json", outfit, wearer);
   const worn = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(entry.source), entry.cloths, garment);
   if (!worn && (!garment || garment === "shirt")) throw new Error(`Missing accessories for ${outfit} ${wearer}`);
   Object.assign(entry, { head: undefined, crown: undefined, accessories: undefined }, worn);
@@ -218,6 +220,13 @@ function finishSize(outfit, wearer, pieces, joint) {
     finishRecording(piece.drape, outfit, wearer, !joint && garment === principal ? undefined : garment);
   }
   finishRecording(joint, outfit, wearer);
+  if (outfit !== "prussian-tunic" || !joint) return;
+  // The lapped cut is a recording of its own, worn with the same gear in the whole outfit's cloths.
+  const file = path.join(SITE, "components/wardrobe/prussian-laps.json"), laps = json(file), lap = laps[wearer];
+  const base = path.join(SITE, "public", lap.source);
+  lap.accessories = accessoriesOf(outfit, wearer, base, path.dirname(base), path.posix.dirname(lap.source), joint.cloths).accessories;
+  writeFileSync(file, JSON.stringify(laps, null, 2) + "\n");
+  console.log(outfit, wearer, "lapped", path.basename(lap.accessories));
 }
 
 // These tests read both manifests and the exact rounded meshes the wardrobe loads.
@@ -236,6 +245,8 @@ if (root === "--accessories-only") {
   for (const [outfit, sizes] of Object.entries(garments)) {
     if (selected.size && !selected.has(outfit)) continue;
     for (const [wearer, pieces] of Object.entries(sizes)) {
+      for (const { files } of Object.values(pieces)) writeFileSync(path.join(SITE, "public", files.preview),
+        clothSheet(readFileSync(path.join(SITE, "public", files.svg), "utf8"), outfit, wearer));
       finishSize(outfit, wearer, pieces, staged[outfit]?.[wearer]);
     }
   }

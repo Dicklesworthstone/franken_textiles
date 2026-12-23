@@ -57,7 +57,7 @@ const LOOKS: Record<string, Record<string, DrapeLook>> = {
   landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f"), cord: "#d9b45a" } },
   "renaissance-dress": { dress: { fabric: wool("#2f6b4a", "#5f9a78"), cord: "#e58fb0" } },
   viking: { "tunic@child-5y": { fabric: { ...wool("#7a6550", "#9a8570"), weave: "twill" } },
-    "tunic@toddler-2y": { fabric: { ...wool("#6e4428", "#ad8155"), finish: "leather", roughness: .78,
+    "tunic@toddler-2y": { fabric: { ...wool("#5f3a22", "#99704a"), finish: "leather", roughness: .78,
       specular: .27, nap: .08, normalDepth: .32, wrinkleScale: .2 } },
     undertunic: { fabric: { ...wool("#4a3628", "#6f5848"), weave: "twill" } } },
 };
@@ -126,7 +126,8 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       accessories: e.accessories, head: e.head, crown: e.crown }] : [];
     if (e && outfit.id === "prussian-tunic") {
       whole.push({ ...whole[0], ...prussianLaps[w.id], name: "Lapped cut", garment: LAP, closed: true,
-        cloths: { ...e.cloths, colours: { ...e.cloths.colours, "dark blue wool": "#121730" } } });
+        // Its recording calls the breeches' navy black wool plain dark blue.
+        cloths: { ...e.cloths, colours: { ...e.cloths.colours, "dark blue wool": e.cloths.colours["navy black wool"] } } });
     }
     return [...whole, ...single.filter(d => d.wearer === w.id)];
   });
@@ -202,7 +203,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
         ["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht"].includes(outfit.id) ? "L" : undefined}
       head={dressed ? "smooth" : shown.head}
       accessories={shown.accessories} pieceName={pieceName}
-      label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
+      label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, pinch, hold Control or Command while scrolling, or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}
         {dressed && portrait && " · posed for display"}
         {shown.closed && (outfit.id === "renaissance-dress" ? " · back fastened" : " · front closed")}

@@ -1,5 +1,7 @@
 // Make the small stills that stand for an exhibit elsewhere on the site:
 //   cards/NAME.webp   the picture on a lab exhibit's card on the home page (840 x 560)
+//   cards/costume-NAME-portrait.webp and -study.webp  a costume whole and close, on the stage's own ground and on the
+//                     flat ground of the home page's costume wall (components/wardrobe/costume-wall.css)
 //   index/NAME.webp   the thumbnail beside each entry of the header's index (330 x 220)
 //   cards/strip-*.webp the two thumbnails under the drape room (416 px wide)
 // A still is either the exhibit's own stage, captured from the served site at its defaults, or an existing
@@ -144,20 +146,37 @@ try {
       });
       const tag = await page.locator(".ow-drape-tag").innerText();
       if (!/^(Whole outfit|Lapped cut|Dress) ·/.test(tag)) throw Error(name + " has no complete costume on stage: " + tag);
-      const portrait = async width => sharp(await stage.screenshot()).resize(width, card.height, { fit: "cover" }).png().toBuffer();
+      // The canvas is clear around the figure, so the ground behind it can change between two shots of one view.
+      const portraits = async width => {
+        const shots = {};
+        for (const [kind, ground] of [["portrait", ""], ["study", "#44564b"]]) {
+          await page.locator(".ow-drape .mk-stage").evaluate((el, colour) => { el.style.background = colour; }, ground);
+          // The canvas ends part-way through a pixel, so the shot's last rows show the bar beneath it.
+          const shot = sharp(await stage.screenshot()), { width: across, height: down } = await shot.metadata();
+          shots[kind] = await sharp(await shot.extract({ left: 0, top: 0, width: across, height: down - 3 }).toBuffer())
+            .resize(width, card.height, { fit: "cover" }).png().toBuffer();
+        }
+        return shots;
+      };
       // Fit the actual portrait aperture, including the outermost accessories.
       const canvas = page.locator(".ow-drape .mk-canvas");
       await canvas.evaluate(el => { el.style.width = el.clientHeight * 410 / 560 + "px"; el.style.justifySelf = "center"; });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      const full = await portrait(410);
+      const full = await portraits(410);
       await canvas.evaluate(el => { el.style.width = ""; el.style.justifySelf = ""; });
       await page.getByRole("group", { name: "View", exact: true }).getByRole("button", { name: "Detail" }).click();
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      const detail = await portrait(428);
-      const paired = await sharp({ create: { ...card, channels: 3, background: "#e6dfce" } })
-        .composite([{ input: full, left: 0, top: 0 }, { input: detail, left: 412, top: 0 }]).png().toBuffer();
-      await save("cards", name.replace("outfit-", "costume-") + "-portrait", sharp(paired), 91);
-      await save("index", name, sharp(paired).resize(thumb.width, thumb.height), 84);
+      const detail = await portraits(428);
+      for (const kind of ["portrait", "study"]) {
+        // On the wall the figures stand side by side: each one's floor shadow fades out before the next begins.
+        const fade = kind === "study" ? [{ left: 310, top: 488, input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="72">
+          <linearGradient id="g"><stop stop-color="#44564b" stop-opacity="0"/><stop offset=".9" stop-color="#44564b"/></linearGradient>
+          <rect width="100" height="72" fill="url(#g)"/></svg>`) }] : [];
+        const paired = await sharp({ create: { ...card, channels: 3, background: "#e6dfce" } })
+          .composite([{ input: full[kind], left: 0, top: 0 }, ...fade, { input: detail[kind], left: 412, top: 0 }]).png().toBuffer();
+        await save("cards", name.replace("outfit-", "costume-") + "-" + kind, sharp(paired), 91);
+        if (kind === "portrait") await save("index", name, sharp(paired).resize(thumb.width, thumb.height), 84);
+      }
       await page.close();
       continue;
     }
