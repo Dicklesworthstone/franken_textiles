@@ -406,28 +406,51 @@ def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.55):
     return z0 + height + 0.01
 
 
-def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.075, depth=0.34):
-    """A low rust-red fez with a yellow cord spray embroidered on the front and a mid-blue turban band wound round its
-    base."""
-    c, base, z0 = _egg_band(fig, depth, 0.004)
-    rings = [_scaled_ring(c, base, z0 + height * k / 4, 1.0 - 0.06 * k / 4) for k in range(5)]
-    v, f = loft(rings, closed=True, cap_end=True)
-    mesh.add("fez", "felt", fez_colour, v, f)
-    # The folded wrap finishes at 30 mm. Keep the crossed turns below
+def _tilted_band(fig, tilt, rise):
+    """The plane of a hat worn on the back of the head: tilted back `tilt` radians and `rise` of the head's half height
+    along its own normal from the egg's centre. Returns its origin, its normal toward the crown, the direction in it at
+    angle a from the brow, and how far along that direction it meets the egg."""
+    centre, axes = stage_egg(fig)
+    nrm = np.array([0.0, math.sin(tilt), math.cos(tilt)])
+    brow = np.array([0.0, -math.cos(tilt), math.sin(tilt)])
+    p0 = centre + nrm * (axes[2] * rise)
+
+    def u_of(a):
+        return np.multiply.outer(np.sin(a), [1.0, 0.0, 0.0]) + np.multiply.outer(np.cos(a), brow)
+
+    def egg_t(a):
+        u, d = u_of(a) / axes, (p0 - centre) / axes
+        qa, qb, qc = (u * u).sum(-1), 2 * (u @ d), d @ d - 1.0
+        return (-qb + np.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa)
+    return p0, nrm, u_of, egg_t
+
+
+def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.075, tilt=.48, rise=.25):
+    """A low rust-red fez worn back on the head, a yellow cord spray embroidered on its front and a mid-blue turban band
+    wound close round its base."""
+    p0, nrm, u_of, egg_t = _tilted_band(fig, tilt, rise)
+    rays = angles(96)
+    base = egg_t(rays) + .004
+
+    def ring_at(h, scale=1., add=0.):
+        return p0 + np.multiply.outer(np.broadcast_to(h, (96,)), nrm) + u_of(rays) * (base * scale + add)[:, None]
+    turn = np.linspace(0., math.pi/2, 5)  # the blocked felt turns over a soft edge onto the tip
+    rings = [ring_at(h, 1.0 - .06*h/height) for h in (0., .02, .04, height - .011)]
+    rings += [ring_at(height - .011*(1-math.sin(a)), 1.0 - .06*(height-.011)/height - .11*(1-math.cos(a))) for a in turn[1:]]
+    mesh.add("fez", "felt", fez_colour, *loft(rings, closed=True, cap_end=True))
+    # The folded wrap finishes at 30 mm, each turn tucked inside the one below. Keep the crossed turns below
     # the yellow cordwork, whose stem begins 36 mm above the lower edge.
-    for k, (lift, tilt) in enumerate(((0., .004), (.008, -.004), (.016, .003))):
-        lo = np.array([np.array([c[0], c[1], z0 + lift + tilt * math.sin(a)]) + direction(a) * (base[int(round(a / TAU * 96)) % 96] + 0.004 + 0.003 * k)
-                       for a in angles(96)])
-        hi = lo + np.array([0.0, 0.0, 0.014])
-        hi[:, :2] = np.array([c[0], c[1]]) + (hi[:, :2] - np.array([c[0], c[1]])) * 0.985
-        mesh.add("turban", "cloth", turban, *band(lo, hi, 0.004))
-        mesh.add("turban", "cloth", turban, *tube(np.vstack([hi, hi[:1]]) + [0, 0, 0.001], 0.0028, 6, cap=False))
+    for k, (lift, cross) in enumerate(((0., .004), (.008, -.004), (.016, .003))):
+        h = lift + cross*np.sin(rays)
+        lo, hi = ring_at(h, 1., .0070 - .0018*k), ring_at(h + .014, .985, .0070 - .0018*k)
+        mesh.add("turban", "cloth", turban, *band(lo, hi, .003))
+        mesh.add("turban", "cloth", turban, *tube(np.vstack([hi, hi[:1]]) + nrm*.0008, .0022, 6, cap=False))
     # The six embroidered lines of the crown draft, in mm from front centre.
     def cord(x, y, width):
         h = np.asarray(y)*.001
         theta = np.asarray(x)*.001/(base[0]*(1-.06*h/height))
-        r = np.interp(theta, angles(len(base)), base, period=TAU)*(1-.06*h/height)
-        p = [c[0], c[1], z0] + direction(theta)*(r+.0012)[:, None] + np.outer(h, [0., 0., 1.])
+        r = np.interp(theta, rays, base, period=TAU)*(1-.06*h/height)
+        p = p0 + u_of(theta)*(r+.0012)[:, None] + np.outer(h, nrm)
         mesh.add("fez_spray", "bullion", spray, *tube(p, width*.0005, 6))
 
     cord([0, 0], [36, 54], 2)
@@ -437,7 +460,7 @@ def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.075, depth=0.34
     for sign in (-1, 1):
         cord(sign*np.r_[4+30*t, 34+5*np.sin(a)],
              np.r_[40+8*np.sin(math.pi*t), 45-5*np.cos(a)], 2)
-    return z0 + height + 0.01
+    return float(max(r[:, 2].max() for r in rings)) + .004
 
 
 def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
@@ -738,19 +761,7 @@ def beret(mesh, fig, *, crown, band_colour, piping, puffs, depth=0.36, tilt=0.0,
     the band lies in a plane through the egg tilted back that far from level, as a beret worn on the back of the head:
     the band frames the face and the crown fans out behind it."""
     if tilt:
-        centre, axes = stage_egg(fig)
-        nrm = np.array([0.0, math.sin(tilt), math.cos(tilt)])  # toward the crown: up and back
-        e_f = np.array([0.0, -math.cos(tilt), math.sin(tilt)])  # in the band's plane, toward the brow
-        e_x = np.array([1.0, 0.0, 0.0])
-        p0 = centre + nrm * (axes[2] * 0.08)
-
-        def u_of(a):
-            return math.sin(a) * e_x + math.cos(a) * e_f
-
-        def egg_t(a):  # how far from p0 along u(a) the band's plane meets the egg
-            u, d = u_of(a) / axes, (p0 - centre) / axes
-            qa, qb, qc = u @ u, 2 * (u @ d), d @ d - 1.0
-            return (-qb + math.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa)
+        p0, nrm, u_of, egg_t = _tilted_band(fig, tilt, .08)
     else:
         c, base, z0 = _egg_band(fig, depth, 0.004)
         p0, nrm = np.array([c[0], c[1], z0]), np.array([0.0, 0.0, 1.0])
@@ -933,8 +944,8 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         pivot = p + .009*front
         a = np.linspace(0., TAU, 49)
         circle = np.cos(a)[:, None]*side + np.sin(a)[:, None]*up
-        mesh.add("belt_ring", "leather", "#bd925c", *tube(pivot+.022*circle, .004, 10, cap=False))
-        mesh.add("ring_binding", "leather", "#e1b676", *tube(pivot+.022*circle+.0039*front, .00065, 5, cap=False))
+        mesh.add("belt_ring", "leather", "#a27a42", *tube(pivot+.022*circle, .004, 10, cap=False))
+        mesh.add("ring_binding", "leather", "#c79a5a", *tube(pivot+.022*circle+.0039*front, .00065, 5, cap=False))
         # Sew the keeper ends to three actual vertices of the outer strap.
         # Its curved face can sit several millimetres behind the ring seat.
         # The loft starts with the outside rows, then returns along the inside.
@@ -953,10 +964,10 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         line = pivot + .002*up + .009*(np.sin(bend)[:, None]*front + np.cos(bend)[:, None]*up)
         line = np.vstack((line[0]-.009*front, line))
         u = np.linspace(0., 1., 28)[1:, None]
-        hanging = line[-1] - .113*u*up + .014*u*u*side + (.005*np.sin(1.6*math.pi*u)-.008*u)*front
+        hanging = line[-1] - .142*u*up - .040*u**1.6*side + (.007*np.sin(1.5*math.pi*u)-.002*u)*front
         path = np.vstack((line, hanging))
         half = np.r_[np.full(len(line), width*.35),
-                     width*(.35+.105*np.minimum(1., u[:, 0]*4))*(1.-.87*u[:, 0]**18)]
+                     width*(.35+.105*np.minimum(1., u[:, 0]*4))*(1.-.10*u[:, 0]**40)]
         normal = np.cross(np.gradient(path, axis=0), side)
         normal /= np.linalg.norm(normal, axis=1, keepdims=True)
         # A rounded edge shows the leather thickness even at a grazing angle.
@@ -965,7 +976,12 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
         mesh.add("belt_tail", "leather", colour, *loft(np.stack(strip, axis=1), cap_start=True, cap_end=True))
         for sign in (-1, 1):
             line = path + sign*side*(half-.0024)[:, None] + .00135*normal
-            mesh.add("tail_crease", "leather", "#775035", *tube(line[:-1], .00044, 5))
+            mesh.add("tail_crease", "leather", "#5d4a2e", *tube(line[:-1], .00044, 5))
+        # The end is cut square, turned up and sewn down.
+        for k in (-7, -2):
+            for t in np.linspace(-.8, .65, 8):
+                a, b = (path[k] + x*(half[k]-.002)*side + .0016*normal[k] for x in (t, t+.13))
+                mesh.add("tail_stitching", "cloth", "#d9c79c", *tube([a, b], .0006, 4))
     else:
         # A forged frame a little taller than the strap, its corners rounded, the tongue across it.
         w, h = width, width * 1.22
@@ -2008,7 +2024,7 @@ def zouave_waist(mesh, fig):
         return np.column_stack([x, np.interp(x, arc[:, 0], arc[:, 1]), np.full_like(x, z)])
 
     under = sash(mesh, inner, colour="#243560", centre=waist, width=.060, opening=opening)
-    belt(mesh, inner, colour="#b48c5e", centre=waist, width=.034, buckle="ring", under=under, opening=opening)
+    belt(mesh, inner, colour="#8c744c", centre=waist, width=.034, buckle="ring", under=under, opening=opening)
 
 
 def _open_zouave_vest(mesh, shirt, back, waist):

@@ -129,8 +129,14 @@ class CostumeFit(unittest.TestCase):
         self.assertEqual(len(m.parts["fez_spray"]["v"]), 6)
         spray = np.vstack(m.parts["fez_spray"]["v"])
         wrap = np.vstack(m.parts["turban"]["v"])
-        self.assertGreater(spray[:, 2].min(), wrap[np.abs(wrap[:, 0]-fig.axis[0])<.036, 2].max())
-        self.assertLess(spray[:, 2].max(), m.parts["fez"]["v"][0][:, 2].max())
+        # The cap leans back, so its cordwork clears the wrap along the cap's own axis: the normal of its open edge.
+        fez = m.parts["fez"]["v"][0]
+        edge = fez[:96] - fez[:96].mean(0)
+        axis = np.linalg.svd(edge)[2][2]
+        axis *= np.sign(axis[2])
+        self.assertGreater(axis[1], .3)
+        self.assertGreater((spray @ axis).min(), (wrap[np.abs(wrap[:, 0]-fig.axis[0])<.036] @ axis).max())
+        self.assertLess((spray @ axis).max(), (fez @ axis).max())
 
     def test_slashed_crowns_meet_their_linings(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
