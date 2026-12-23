@@ -30,15 +30,16 @@ echo "staged $dest/pkg ($serial_size bytes, gzip $(wc -c < "$dest/pkg/ftx_wasm_b
 # The threaded engine of the posing room and the Pattern Workbench (ftx-wasm `threads`,
 # public/labs/studio-engine-threads.mjs, web/worker.js): std rebuilt with atomics into shared memory, in its
 # own target directory. The memory may grow to 4 GiB, as pkg/ may: an adult's trousers came within 161 MiB of
-# the 1 GiB it had before. It only runs where the page is cross-origin isolated (_headers); everywhere else
-# the page uses pkg/.
+# the 1 GiB it had before. SIMD changes no result and factors an adult's matrices in about two thirds of the
+# time. It only runs where the page is cross-origin isolated (_headers) and the browser has WebAssembly SIMD
+# (Safari from 16.4); everywhere else the page uses pkg/, which has neither.
 threads="${FTX_WASM_THREADS_ARTIFACT:-${CARGO_TARGET_DIR:-target}/threads/wasm32-unknown-unknown/wasm-release/ftx_wasm.wasm}"
 if [ -z "${FTX_WASM_THREADS_ARTIFACT:-}" ]; then
   # Pass rustflags via Cargo --config rather than RUSTFLAGS env so remote build wrappers (e.g. RCH)
   # forward atomics/shared-memory flags identically to local builds.
   cargo build -Z build-std=panic_abort,std --profile wasm-release --locked --target wasm32-unknown-unknown \
     -p ftx-wasm --features threads --target-dir "${CARGO_TARGET_DIR:-target}/threads" \
-    --config 'target.wasm32-unknown-unknown.rustflags=["-C","target-feature=+atomics,+bulk-memory","-C","link-arg=--shared-memory","-C","link-arg=--import-memory","-C","link-arg=--max-memory=4294967296","-C","link-arg=--export=__wasm_init_tls","-C","link-arg=--export=__tls_size","-C","link-arg=--export=__tls_align","-C","link-arg=--export=__tls_base"]'
+    --config 'target.wasm32-unknown-unknown.rustflags=["-C","target-feature=+atomics,+bulk-memory,+simd128","-C","link-arg=--shared-memory","-C","link-arg=--import-memory","-C","link-arg=--max-memory=4294967296","-C","link-arg=--export=__wasm_init_tls","-C","link-arg=--export=__tls_size","-C","link-arg=--export=__tls_align","-C","link-arg=--export=__tls_base"]'
 fi
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
   --out-name ftx_wasm --out-dir "$dest/pkg-threads" "$threads"

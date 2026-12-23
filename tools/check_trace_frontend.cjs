@@ -436,7 +436,7 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
 
 test('the workbench worker runs the threaded engine on an isolated page and one thread wherever it cannot start', async () => {
   const revision = '?v=2026-12-08.1', stamp = 'ftx-wasm-interface/2026-12-08.1';
-  const run = async ({ isolated = true, cores = 8, missing = false, threadStamp = stamp, pool = async () => {} }) => {
+  const run = async ({ isolated = true, cores = 8, missing = false, compiles = true, threadStamp = stamp, pool = async () => {} }) => {
     const sent = [], loaded = [], pools = [], scripts = [];
     class Pool { constructor(script, options) { assert.equal(options.type, 'module'); this.script = script; } }
     const context = vm.createContext({ JSON, Date, TextDecoder, Uint8Array, WebAssembly, Error, Promise, clearTimeout: () => {},
@@ -456,7 +456,11 @@ test('the workbench worker runs the threaded engine on an isolated page and one 
       if (threaded && missing) throw Error('404');
       const dir = threaded ? './pkg-threads/' : './pkg/';
       return engine(dir, {
-        default: async options => { assert.equal(options.module_or_path, dir + 'ftx_wasm_bg.wasm' + revision); loaded.push(dir); },
+        default: async options => {
+          assert.equal(options.module_or_path, dir + 'ftx_wasm_bg.wasm' + revision);
+          if (threaded && !compiles) throw new WebAssembly.CompileError('invalid value type');
+          loaded.push(dir);
+        },
         initSync: () => {}, wasm_interface_stamp: () => threaded ? threadStamp : stamp,
         program_info: () => JSON.stringify({ dir }), calibration_dictionaries: () => '[]',
         ...(threaded ? { initThreadPool: count => {
@@ -482,6 +486,7 @@ test('the workbench worker runs the threaded engine on an isolated page and one 
   }
   for (const [name, options, pools] of [
     ['a plain local server', { isolated: false }, []], ['two cores', { cores: 2 }, []], ['no threaded engine', { missing: true }, []],
+    ['a browser without WebAssembly SIMD', { compiles: false }, []],
     ['a stale threaded engine', { threadStamp: 'ftx-wasm-interface/stale' }, []],
     ['a refused pool', { pool: async () => { throw Error('no shared memory'); } }, [6]],
     ['a pool worker that never answers', { pool: () => new Promise(() => {}) }, [6]],
