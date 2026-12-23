@@ -751,10 +751,13 @@ async function directAlterations(browser, origin) {
     assert.ok(await adult.isVisible("#elasticHint"));await adult.click("#elasticFirm");
     assert.equal(await adult.inputValue("#drapeElasticEa"),"45");assert.ok(!await adult.isVisible("#elasticHint"));
     await adult.fill("#drapeElasticEa","15");assert.ok(await adult.isVisible("#elasticHint"));
+    assert.ok(await adult.isVisible("#meshHint"));await adult.click("#meshCoarse");
+    assert.equal(await adult.inputValue("#drapeSpacing"),"18");assert.ok(!await adult.isVisible("#meshHint"));
+    await adult.fill("#drapeSpacing","12");assert.ok(await adult.isVisible("#meshHint"));
     await adult.check('input[name="bodyMode"][value="chart"]');await adult.fill("#stature","110");
     await adult.locator("#stature").blur();await adult.click("#go");await adult.locator("#foldBox:not(.hidden)").waitFor();
-    assert.ok(!await adult.isVisible("#elasticHint"));
-    console.log("PASS tall trousers name the soft default elastic before the drape and offer the firm one; a child's do not");
+    assert.ok(!await adult.isVisible("#elasticHint") && !await adult.isVisible("#meshHint"));
+    console.log("PASS tall trousers offer the firm elastic and the coarser mesh before the drape; a child's offer neither");
     await adults.close();
     console.log("PASS an adult's tape form lists every reading without a chart value and names the fitted-body way out");
     console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");

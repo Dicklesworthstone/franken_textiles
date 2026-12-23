@@ -551,6 +551,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       <p id="elasticHint" class="warning" role="note" hidden>These trousers may slide down. The default elastic, 15 N, is a soft
         band for a small child: it held on test bodies up to 128 cm tall, but slid 26 to 40 mm on two of three taller ones.
         45 N held on every taller one. <button type="button" id="elasticFirm">Use 45 N</button></p>
+      <p id="meshHint" class="mut" role="note" hidden>A drape this size can take many minutes. An 18 mm mesh took about a third of the
+        time in tests, and hems moved less than 5 mm. <button type="button" id="meshCoarse">Use 18 mm</button></p>
       <p class="row"><label><input type="checkbox" id="selfContact" checked> 2 mm cloth clearance</label>
         <label><input type="checkbox" id="twoStart"> compare a second sewing path</label>
         <button id="foldReference" type="button" hidden disabled>Fold reference cut</button>
@@ -1823,7 +1825,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("compareDrapes").disabled = readingSection || folding;
     $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
     $("foldReference").disabled = $("foldGo").disabled || !pairedCuts();
-    showElasticHint();
+    showTallHints();
     const sundress = foldable && cutRound?.sundress;
     $("sundressFold").hidden = !sundress;
     const missingAge = sundress && !sundress.hasAge && bodyFitText === null;
@@ -2067,14 +2069,16 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     if (!raw) throw Error("Supply the elastic stiffness in newtons (0 is no elastic).");
     return checkedElasticEa(Number(raw));
   }
-  // As ftx-drape's soft_elastic_hint: say so before a drape of many minutes, not only in its flags.
-  function showElasticHint() {
-    const ea = Number($("drapeElasticEa").value);
-    $("elasticHint").hidden = !(foldable && cutRound?.softElastic && ea > 0 && ea <= DEFAULT_ELASTIC_EA_N);
+  // Over 130 cm: the soft elastic, as ftx-drape's soft_elastic_hint, and the coarser mesh, before a drape of many minutes.
+  // The mesh was compared on wearers of 140, 165 and 178 cm; an 80 cm child's trousers fail at 18 mm.
+  function showTallHints() {
+    const ea = Number($("drapeElasticEa").value), tall = foldable && cutRound?.tall;
+    $("elasticHint").hidden = !(tall && cutRound.softElastic && ea > 0 && ea <= DEFAULT_ELASTIC_EA_N);
+    $("meshHint").hidden = !(tall && !cutRound.sundress && Number($("drapeSpacing").value) === DEFAULT_SPACING_MM);
   }
   function setElasticEa(value) {
     $("drapeElasticEa").value = String(checkedElasticEa(value));
-    showElasticHint();
+    showTallHints();
   }
   // The engine's own default (mm), left out of the settings too. A finer mesh is outside the browser's budget.
   const DEFAULT_SPACING_MM = 12;
@@ -2090,6 +2094,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   }
   function setSpacing(value) {
     $("drapeSpacing").value = String(checkedSpacing(value));
+    showTallHints();
   }
   function checkedStaticEquilibrium(value) {
     if (value === undefined) return undefined;
@@ -4184,8 +4189,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           return [name, used.length ? [...new Set(used)].join(" + ") : value.primary_provenance];
         }));
         const solved = msg.res.solved || {};
-        cutRound.softElastic = solved.elastic_cut_mm > 0 && !solved.elastic_material && !solved.elastic_casings
-          && fused?.stature?.value_mm > 1300;
+        cutRound.tall = fused?.stature?.value_mm > 1300;
+        cutRound.softElastic = solved.elastic_cut_mm > 0 && !solved.elastic_material && !solved.elastic_casings;
       }
       if (cutRound?.sewing) {
         if (msg.alterationSources && cutRound.seams?.some(s => s.notch_match === "piecewise")) {
@@ -4677,6 +4682,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       (settings.newton_strategy?.kind === "nedo" ? " Check that the same local NeDO weights are selected." : "");
   });
   $("elasticFirm").addEventListener("click", () => { setElasticEa(45); cancelMaterialImport(); invalidateFold(); });
+  $("meshCoarse").addEventListener("click", () => { setSpacing(18); cancelMaterialImport(); invalidateFold(); });
   $("selfContact").addEventListener("change",()=>{cancelMaterialImport();invalidateFold();});
   $("twoStart").addEventListener("change",()=>{cancelMaterialImport();invalidateFold();});
   for (const id of ["drapeIndependentArms", "drapeArmLeft", "drapeArmRight"]) {

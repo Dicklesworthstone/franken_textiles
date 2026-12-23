@@ -77,8 +77,8 @@ same result to the last byte. On one 8-core Linux machine in Chrome 130, the 165
 135 s on six threads (three runs) against 201 and 209 s on one, and her trousers 437 and 447 s against 732 s (one
 run). A page served by a plain local server uses one thread.
 
-**For an adult, try a coarser mesh first.** `--spacing-mm 18`, or 18 in the page's "Mesh spacing" field, brought the
-same bolero down to 42 s and the trousers to 138 s on six threads. In six pairs of drapes, on this woman, the man and
+**For an adult, try a coarser mesh first.** `--spacing-mm 18`, or the page's "Use 18 mm" button, brought the same
+bolero down to 42 s and the trousers to 138 s on six threads. In six pairs of drapes, on this woman, the man and
 the 140 cm child, no hem moved by more than 4.3 mm from the default 12 mm, though one advisory about a distorted
 seam showed only at 12. Keep the default for a small child (an 80 cm child's trousers fail at 18) and for the fuller
 woman's bolero, which comes to rest only there.

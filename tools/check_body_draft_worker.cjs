@@ -164,7 +164,7 @@ test('the model picker is disabled until the engine is ready and after a fatal e
   const end = page.indexOf('  function bodyFitSummary', start);
   assert.equal(start >= 0 && end > start, true);
   const update = new Function('$', 'ready', 'dead', 'program', 'editedPattern', 'folding',
-    'bodyChecking', 'bodyLoaded', 'bodyFitReady', 'bodyFitText', 'foldable', 'bodyCheckable', 'readingSection', 'showElasticHint',
+    'bodyChecking', 'bodyLoaded', 'bodyFitReady', 'bodyFitText', 'foldable', 'bodyCheckable', 'readingSection', 'showTallHints',
     page.slice(start, end) + '\nfoldButton();\nreturn [$("bodyFile").disabled,$("draftFromBody").disabled];');
   for (const [ready, dead, disabled] of [[false, false, true], [true, false, false], [true, true, true]]) {
     const elements = {};
