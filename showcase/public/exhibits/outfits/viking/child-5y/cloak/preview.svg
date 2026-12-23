@@ -59,12 +59,15 @@
 <g id="piece-head_side_R-drills" class="drills">
 </g>
 <g id="piece-head_side_R-labels" class="labels">
-<text x="138.933" y="893.254" font-size="2.33" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">HEAD SIDE</text>
-<text x="138.933" y="895.574" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
-<text x="138.933" y="897.541" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="138.933" y="899.508" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Fabric: brown fur</text>
-<text x="138.933" y="901.475" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="138.933" y="903.442" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Two sides, mirrored: sew to the gusset from the nose to the back, close the jaw seam, stuff firm; glass eyes and a black felt nose at the marks.</text>
+<text x="160.183" y="857.58" font-size="5.96" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.71" fill="#000" data-kind="label">HEAD SIDE</text>
+<text x="160.183" y="863.514" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">VIKING_CLOAK size 1100 mm</text>
+<text x="160.183" y="868.547" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">stature; Cut 2 (mirror pair);</text>
+<text x="160.183" y="873.581" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Fabric: brown fur; SA included:</text>
+<text x="160.183" y="878.614" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">8 mm; Two sides, mirrored: sew</text>
+<text x="160.183" y="883.647" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">to the gusset from the nose to</text>
+<text x="160.183" y="888.681" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">the back, close the jaw seam,</text>
+<text x="160.183" y="893.714" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">stuff firm; glass eyes and a</text>
+<text x="160.183" y="898.747" font-size="3.87" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">black felt nose at the marks.</text>
 <text x="120.45" y="872.143" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
 </g>
 <g id="piece-head_side_R-decor-soutache" class="decor-soutache">
@@ -93,12 +96,14 @@
 <g id="piece-head_gusset-drills" class="drills">
 </g>
 <g id="piece-head_gusset-labels" class="labels">
-<text x="858.678" y="19.912" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEAD GUSSET</text>
-<text x="858.678" y="21.904" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
-<text x="858.678" y="23.594" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="858.678" y="25.284" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown fur</text>
-<text x="858.678" y="26.974" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="858.678" y="28.664" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">The top of the head, 195 mm from the nose to the back; the nose end at the narrow tip.</text>
+<text x="859.438" y="24.722" font-size="3.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.45" fill="#000" data-kind="label">HEAD GUSSET</text>
+<text x="859.438" y="28.497" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">VIKING_CLOAK size 1100</text>
+<text x="859.438" y="31.698" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">mm stature; Cut 1; Fabric:</text>
+<text x="859.438" y="34.9" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">brown fur; SA included: 8</text>
+<text x="859.438" y="38.101" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">mm; The top of the head,</text>
+<text x="859.438" y="41.303" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">195 mm from the nose to</text>
+<text x="859.438" y="44.505" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">the back; the nose end at</text>
+<text x="859.438" y="47.706" font-size="2.46" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">the narrow tip.</text>
 </g>
 <g id="piece-head_gusset-decor-soutache" class="decor-soutache">
 </g>
@@ -126,12 +131,18 @@
 <g id="piece-head_ear_R-drills" class="drills">
 </g>
 <g id="piece-head_ear_R-labels" class="labels">
-<text x="255.123" y="885.414" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">EAR</text>
-<text x="255.123" y="887.406" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
-<text x="255.123" y="889.096" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="255.123" y="890.786" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown fur</text>
-<text x="255.123" y="892.476" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="255.123" y="894.166" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut two in fur and two in felt; sew in pairs, turn, set into the gusset's seams at the crown.</text>
+<text x="254.805" y="876.838" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">EAR</text>
+<text x="254.805" y="878.83" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_CLOAK</text>
+<text x="254.805" y="880.52" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">size 1100 mm</text>
+<text x="254.805" y="882.21" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stature;</text>
+<text x="254.805" y="883.9" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair);</text>
+<text x="254.805" y="885.59" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown fur;</text>
+<text x="254.805" y="887.28" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm;</text>
+<text x="254.805" y="888.97" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut two in fur and</text>
+<text x="254.805" y="890.66" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">two in felt; sew in</text>
+<text x="254.805" y="892.35" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">pairs, turn, set into</text>
+<text x="254.805" y="894.04" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">the gusset's seams</text>
+<text x="254.805" y="895.73" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">at the crown.</text>
 </g>
 <g id="piece-head_ear_R-decor-soutache" class="decor-soutache">
 </g>

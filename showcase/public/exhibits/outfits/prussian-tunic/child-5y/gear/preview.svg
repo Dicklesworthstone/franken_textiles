@@ -33,11 +33,15 @@
 <g id="piece-belt-drills" class="drills">
 </g>
 <g id="piece-belt-labels" class="labels">
-<text x="688.691" y="242.435" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">BELT</text>
-<text x="688.691" y="244.427" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT  size 1100 mm stature</text>
-<text x="688.691" y="246.117" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="688.691" y="247.807" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown leather</text>
-<text x="688.691" y="249.497" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Brown leather, 40 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (560 mm) over 25 mm of clothing, 130 mm to fasten.</text>
+<text x="27.107" y="227.985" font-size="2.96" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="label">BELT</text>
+<text x="27.107" y="230.935" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">PRUSSIAN_BELT size 1100</text>
+<text x="27.107" y="233.438" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">mm stature; Cut 1; Fabric:</text>
+<text x="27.107" y="235.94" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">brown leather; Brown leather,</text>
+<text x="27.107" y="238.442" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">40 mm wide, edges bevelled</text>
+<text x="27.107" y="240.945" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">and burnished, stitched 3 mm</text>
+<text x="27.107" y="243.447" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">from each edge. Round the</text>
+<text x="27.107" y="245.949" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">waist (560 mm) over 25 mm of</text>
+<text x="27.107" y="248.452" font-size="1.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">clothing, 130 mm to fasten.</text>
 <text x="729.252" y="254.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
 <text x="729.252" y="220.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
 <text x="100.142" y="237.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold here round the buckle's bar; slot 20 mm for the tongue; stitch</text>
@@ -69,11 +73,17 @@
 <g id="piece-keeper-drills" class="drills">
 </g>
 <g id="piece-keeper-labels" class="labels">
-<text x="384.57" y="278.361" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">KEEPER</text>
-<text x="384.57" y="280.353" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT  size 1100 mm stature</text>
-<text x="384.57" y="282.043" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="384.57" y="283.733" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown leather</text>
-<text x="384.57" y="285.423" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Belt keeper: a loop round both layers of the belt, ends skived and stitched.</text>
+<text x="384.57" y="273.291" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">KEEPER</text>
+<text x="384.57" y="275.283" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT</text>
+<text x="384.57" y="276.973" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">size 1100 mm</text>
+<text x="384.57" y="278.663" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stature; Cut 1;</text>
+<text x="384.57" y="280.353" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown</text>
+<text x="384.57" y="282.043" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">leather; Belt</text>
+<text x="384.57" y="283.733" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">keeper: a loop</text>
+<text x="384.57" y="285.423" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">round both layers</text>
+<text x="384.57" y="287.113" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">of the belt, ends</text>
+<text x="384.57" y="288.803" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">skived and</text>
+<text x="384.57" y="290.493" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stitched.</text>
 </g>
 <g id="piece-keeper-decor-soutache" class="decor-soutache">
 </g>
@@ -143,11 +153,16 @@
 <g id="piece-cartridge_pouch_front-drills" class="drills">
 </g>
 <g id="piece-cartridge_pouch_front-labels" class="labels">
-<text x="237.344" y="73.151" font-size="2.21" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">CARTRIDGE POUCH FRONT</text>
-<text x="237.344" y="75.354" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">PRUSSIAN_BELT  size 1100 mm stature</text>
-<text x="237.344" y="77.223" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 1</text>
-<text x="237.344" y="79.092" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: brown leather</text>
-<text x="237.344" y="80.961" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Brown leather; the brass stud's tab sits at the middle, 18 mm below the top.</text>
+<text x="237.344" y="24.982" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">CARTRIDGE</text>
+<text x="237.344" y="32.782" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">POUCH</text>
+<text x="237.344" y="40.582" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">FRONT</text>
+<text x="237.344" y="46.559" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PRUSSIAN_BELT size</text>
+<text x="237.344" y="51.629" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">1100 mm stature; Cut 1;</text>
+<text x="237.344" y="56.699" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: brown leather;</text>
+<text x="237.344" y="61.769" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Brown leather; the brass</text>
+<text x="237.344" y="66.839" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">stud's tab sits at the</text>
+<text x="237.344" y="71.909" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">middle, 18 mm below</text>
+<text x="237.344" y="76.979" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">the top.</text>
 <text x="205.385" y="28.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">brass stud</text>
 </g>
 <g id="piece-cartridge_pouch_front-decor-soutache" class="decor-soutache">
@@ -178,11 +193,9 @@
 <g id="piece-cartridge_pouch_gusset-drills" class="drills">
 </g>
 <g id="piece-cartridge_pouch_gusset-labels" class="labels">
-<text x="43.984" y="275.228" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CARTRIDGE POUCH GUSSET</text>
-<text x="43.984" y="277.22" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT  size 1100 mm stature</text>
-<text x="43.984" y="278.91" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="43.984" y="280.6" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown leather</text>
-<text x="43.984" y="282.29" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Brown leather: the sides and the bottom in one strip, stitched edge to edge to the front and the back (welted).</text>
+<text x="154.858" y="276.672" font-size="2.62" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.31" fill="#000" data-kind="label">CARTRIDGE POUCH GUSSET</text>
+<text x="154.858" y="279.28" font-size="1.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">PRUSSIAN_BELT size 1100 mm stature; Cut 1; Fabric: brown leather; Brown leather: the sides and the bottom in one strip, stitched edge to</text>
+<text x="154.858" y="281.493" font-size="1.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">edge to the front and the back (welted).</text>
 <text x="101.251" y="290.154" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">corner</text>
 <text x="221.251" y="290.154" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">corner</text>
 </g>
@@ -212,11 +225,8 @@
 <g id="piece-cartridge_pouch_loop_R-drills" class="drills">
 </g>
 <g id="piece-cartridge_pouch_loop_R-labels" class="labels">
-<text x="352.375" y="271.931" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CARTRIDGE POUCH BELT LOOP</text>
-<text x="352.375" y="273.923" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT  size 1100 mm stature</text>
-<text x="352.375" y="275.613" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="352.375" y="277.303" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown leather</text>
-<text x="352.375" y="278.993" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Two belt loops on the box's back, ends stitched 44 mm apart.</text>
+<text x="345.977" y="290.614" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CARTRIDGE POUCH BELT LOOP</text>
+<text x="345.977" y="292.607" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT size 1100 mm stature; Cut 2 (mirror pair); Fabric: brown leather; Two belt loops on the box's back, ends stitched 44 mm apart.</text>
 </g>
 <g id="piece-cartridge_pouch_loop_R-decor-soutache" class="decor-soutache">
 </g>

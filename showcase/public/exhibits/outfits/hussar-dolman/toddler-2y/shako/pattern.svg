@@ -86,12 +86,10 @@
 <g id="piece-band-drills" class="drills">
 </g>
 <g id="piece-band-labels" class="labels">
-<text x="307.108" y="609.588" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">BAND</text>
-<text x="307.108" y="611.58" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SHAKO  size 870 mm stature</text>
-<text x="307.108" y="613.27" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="307.108" y="614.96" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: black leather</text>
-<text x="307.108" y="616.65" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="307.108" y="618.34" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Black leather over buckram, 19 mm, round the base; one seam at the back, stitched to the body's lower edge.</text>
+<text x="307.591" y="610.546" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">BAND</text>
+<text x="307.591" y="613.233" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">HUSSAR_SHAKO size 870 mm stature; Cut 1; Fabric: black leather; SA</text>
+<text x="307.591" y="615.512" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">included: 8 mm; Black leather over buckram, 19 mm, round the base; one seam</text>
+<text x="307.591" y="617.791" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">at the back, stitched to the body's lower edge.</text>
 </g>
 <g id="piece-band-decor-soutache" class="decor-soutache">
 </g>
@@ -152,12 +150,14 @@
 <g id="piece-peak-drills" class="drills">
 </g>
 <g id="piece-peak-labels" class="labels">
-<text x="64.568" y="491.887" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PEAK</text>
-<text x="64.568" y="493.88" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SHAKO  size 870 mm stature</text>
-<text x="64.568" y="495.57" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="64.568" y="497.26" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: black leather</text>
-<text x="64.568" y="498.95" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="64.568" y="500.64" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Black patent leather, stiffened; sewn to the front of the head band, 36 mm deep.</text>
+<text x="114.399" y="493.556" font-size="3.16" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">PEAK</text>
+<text x="114.399" y="496.7" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">HUSSAR_SHAKO size 870</text>
+<text x="114.399" y="499.367" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">mm stature; Cut 1; Fabric:</text>
+<text x="114.399" y="502.034" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">black leather; SA included:</text>
+<text x="114.399" y="504.7" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">8 mm; Black patent leather,</text>
+<text x="114.399" y="507.367" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">stiffened; sewn to the front</text>
+<text x="114.399" y="510.034" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">of the head band, 36 mm</text>
+<text x="114.399" y="512.701" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">deep.</text>
 </g>
 <g id="piece-peak-decor-soutache" class="decor-soutache">
 </g>

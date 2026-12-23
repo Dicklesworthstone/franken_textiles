@@ -60,12 +60,10 @@
 <g id="piece-stirrup_R-drills" class="drills">
 </g>
 <g id="piece-stirrup_R-labels" class="labels">
-<text x="79.281" y="332.703" font-size="2.19" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">STIRRUP</text>
-<text x="79.281" y="334.882" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">LANDSKNECHT_STOCKINGS  size 1100 mm stature</text>
-<text x="79.281" y="336.731" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="79.281" y="338.579" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: blue and yellow striped knit</text>
-<text x="79.281" y="340.428" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">SA included: 6 mm</text>
-<text x="79.281" y="342.276" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Folded to 22 mm; its ends sewn to the stocking's lower edge at the inside and outside of the ankle, passing under the arch.</text>
+<text x="81.156" y="333.54" font-size="3.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">STIRRUP</text>
+<text x="81.156" y="336.68" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">LANDSKNECHT_STOCKINGS size 1100 mm stature; Cut 2 (mirror pair); Fabric: blue and yellow</text>
+<text x="81.156" y="339.343" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">striped knit; SA included: 6 mm; Folded to 22 mm; its ends sewn to the stocking's lower edge at the</text>
+<text x="81.156" y="342.006" font-size="2.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">inside and outside of the ankle, passing under the arch.</text>
 </g>
 <g id="piece-stirrup_R-decor-soutache" class="decor-soutache">
 </g>

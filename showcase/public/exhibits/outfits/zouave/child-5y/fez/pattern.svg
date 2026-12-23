@@ -68,13 +68,14 @@
 <circle cx="87.216" cy="267.679" r="1.5" fill="none" stroke="#000" stroke-width="0.25"/><path d="M84.216,267.679 L90.216,267.679 M87.216,264.679 L87.216,270.679" stroke="#000" stroke-width="0.15"/>
 </g>
 <g id="piece-tip-labels" class="labels">
-<text x="86.119" y="213.491" font-size="2.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">FEZ TIP</text>
-<text x="86.119" y="215.562" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">FEZ  size 1100 mm stature</text>
-<text x="86.119" y="217.319" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="86.119" y="219.076" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red felt</text>
-<text x="86.119" y="220.833" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 7 mm</text>
-<text x="86.119" y="222.589" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="86.119" y="224.346" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">A red silk tassel about 65 mm long on a 25 mm cord, sewn to the centre mark; it hangs over the right side to the brow.</text>
+<text x="122.873" y="250.984" font-size="5.89" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.71" fill="#000" data-kind="label">FEZ TIP</text>
+<text x="122.873" y="256.855" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">FEZ size 1100 mm stature;</text>
+<text x="122.873" y="261.836" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Cut 1; Fabric: red felt; SA</text>
+<text x="122.873" y="266.816" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">included: 7 mm; Round 0; A red</text>
+<text x="122.873" y="271.797" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">silk tassel about 65 mm long on</text>
+<text x="122.873" y="276.777" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">a 25 mm cord, sewn to the</text>
+<text x="122.873" y="281.758" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">centre mark; it hangs over the</text>
+<text x="122.873" y="286.738" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">right side to the brow.</text>
 </g>
 <g id="piece-tip-decor-soutache" class="decor-soutache">
 </g>

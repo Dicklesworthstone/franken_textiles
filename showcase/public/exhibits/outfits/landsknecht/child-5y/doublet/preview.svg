@@ -80,13 +80,15 @@
 <g id="piece-front_R-drills" class="drills">
 </g>
 <g id="piece-front_R-labels" class="labels">
-<text x="58.777" y="79.74" font-size="2.77" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">FRONT PANEL</text>
-<text x="58.777" y="82.498" font-size="1.8" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="58.777" y="84.839" font-size="1.8" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="58.777" y="87.179" font-size="1.8" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Fabric: red wool / yellow wool</text>
-<text x="58.777" y="89.519" font-size="1.8" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="58.777" y="91.859" font-size="1.8" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Round 0</text>
-<text x="58.777" y="94.199" font-size="1.8" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">R front red, L front yellow; slashed, an underlay panel behind.</text>
+<text x="51.892" y="63.743" font-size="4.39" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.53" fill="#000" data-kind="label">FRONT PANEL</text>
+<text x="51.892" y="68.114" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET</text>
+<text x="51.892" y="71.823" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">size 1100 mm stature;</text>
+<text x="51.892" y="75.531" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="51.892" y="79.239" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">red wool / yellow wool; SA</text>
+<text x="51.892" y="82.948" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">included: 10 mm; Round 0;</text>
+<text x="51.892" y="86.656" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">R front red, L front yellow;</text>
+<text x="51.892" y="90.364" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">slashed, an underlay panel</text>
+<text x="51.892" y="94.073" font-size="2.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">behind.</text>
 <text x="105.386" y="109.63" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">6 slashes, descending to CF</text>
 <text x="101.779" y="115.632" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">5 buttons on the L front's edge; thread loops at the R front's edge</text>
 </g>
@@ -153,13 +155,15 @@
 <g id="piece-panel_underlay_R-drills" class="drills">
 </g>
 <g id="piece-panel_underlay_R-labels" class="labels">
-<text x="190.728" y="89.233" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANEL UNDERLAY</text>
-<text x="190.728" y="91.226" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="190.728" y="92.916" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="190.728" y="94.606" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: yellow satin / white satin</text>
-<text x="190.728" y="96.296" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="190.728" y="97.986" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="190.728" y="99.676" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Behind the slashed panel: gold behind the R (red) panel, cream behind the L (yellow). Basted to the panel's edges and caught round each slash.</text>
+<text x="189.627" y="91.763" font-size="5.89" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.71" fill="#000" data-kind="label">PANEL UNDERLAY</text>
+<text x="189.627" y="97.632" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET size</text>
+<text x="189.627" y="102.61" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">1100 mm stature; Cut 2 (mirror pair);</text>
+<text x="189.627" y="107.588" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Fabric: yellow satin / white satin; SA</text>
+<text x="189.627" y="112.566" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">included: 10 mm; Round 0; Behind</text>
+<text x="189.627" y="117.543" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">the slashed panel: gold behind the R</text>
+<text x="189.627" y="122.521" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">(red) panel, cream behind the L</text>
+<text x="189.627" y="127.499" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">(yellow). Basted to the panel's edges</text>
+<text x="189.627" y="132.477" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">and caught round each slash.</text>
 </g>
 <g id="piece-panel_underlay_R-decor-soutache" class="decor-soutache">
 </g>
@@ -257,13 +261,14 @@
 <g id="piece-pane_1_R-drills" class="drills">
 </g>
 <g id="piece-pane_1_R-labels" class="labels">
-<text x="277.902" y="716.649" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 1</text>
-<text x="277.902" y="718.641" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="277.902" y="720.331" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="277.902" y="722.021" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: yellow wool</text>
-<text x="277.902" y="723.711" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="277.902" y="725.401" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="277.902" y="727.091" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Yellow; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="278.179" y="718.643" font-size="2.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">SLEEVE PANE 1</text>
+<text x="278.179" y="720.711" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET size 1100</text>
+<text x="278.179" y="722.466" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">mm stature; Cut 2 (mirror pair); Fabric:</text>
+<text x="278.179" y="724.221" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">yellow wool; SA included: 10 mm;</text>
+<text x="278.179" y="725.976" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0; Yellow; long edges bound (no</text>
+<text x="278.179" y="727.731" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">allowance); the ends sewn in with the</text>
+<text x="278.179" y="729.486" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">lining at the armhole and the elbow, free</text>
+<text x="278.179" y="731.24" font-size="1.35" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">between.</text>
 </g>
 <g id="piece-pane_1_R-decor-soutache" class="decor-soutache">
 </g>
@@ -291,13 +296,16 @@
 <g id="piece-pane_2_R-drills" class="drills">
 </g>
 <g id="piece-pane_2_R-labels" class="labels">
-<text x="566.524" y="512.165" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 2</text>
-<text x="566.524" y="514.158" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="566.524" y="515.848" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="566.524" y="517.538" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: blue wool / red wool</text>
-<text x="566.524" y="519.228" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="566.524" y="520.918" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="566.524" y="522.608" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Blue on the R sleeve, red on the L; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="567.272" y="510.666" font-size="2.76" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">SLEEVE PANE 2</text>
+<text x="567.272" y="513.41" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET size</text>
+<text x="567.272" y="515.738" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">1100 mm stature; Cut 2 (mirror pair);</text>
+<text x="567.272" y="518.066" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Fabric: blue wool / red wool; SA</text>
+<text x="567.272" y="520.395" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">included: 10 mm; Round 0; Blue on</text>
+<text x="567.272" y="522.723" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">the R sleeve, red on the L; long</text>
+<text x="567.272" y="525.051" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">edges bound (no allowance); the</text>
+<text x="567.272" y="527.379" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">ends sewn in with the lining at the</text>
+<text x="567.272" y="529.707" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">armhole and the elbow, free</text>
+<text x="567.272" y="532.035" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">between.</text>
 </g>
 <g id="piece-pane_2_R-decor-soutache" class="decor-soutache">
 </g>
@@ -325,13 +333,16 @@
 <g id="piece-pane_3_R-drills" class="drills">
 </g>
 <g id="piece-pane_3_R-labels" class="labels">
-<text x="449.328" y="521.498" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 3</text>
-<text x="449.328" y="523.491" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="449.328" y="525.181" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="449.328" y="526.871" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: yellow wool</text>
-<text x="449.328" y="528.561" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="449.328" y="530.251" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="449.328" y="531.941" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Yellow; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="449.328" y="522.874" font-size="3.22" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">SLEEVE PANE 3</text>
+<text x="449.328" y="526.083" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET</text>
+<text x="449.328" y="528.805" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">size 1100 mm stature;</text>
+<text x="449.328" y="531.527" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="449.328" y="534.249" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">yellow wool; SA included: 10</text>
+<text x="449.328" y="536.972" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">mm; Round 0; Yellow; long</text>
+<text x="449.328" y="539.694" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">edges bound (no allowance);</text>
+<text x="449.328" y="542.416" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">the ends sewn in with the lining</text>
+<text x="449.328" y="545.138" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">at the armhole and the elbow,</text>
+<text x="449.328" y="547.86" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_3_R-decor-soutache" class="decor-soutache">
 </g>
@@ -359,13 +370,17 @@
 <g id="piece-pane_4_R-drills" class="drills">
 </g>
 <g id="piece-pane_4_R-labels" class="labels">
-<text x="384.075" y="361.346" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 4</text>
-<text x="384.075" y="363.339" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="384.075" y="365.029" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="384.075" y="366.719" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: blue wool / red wool</text>
-<text x="384.075" y="368.409" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="384.075" y="370.099" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="384.075" y="371.789" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Blue on the R sleeve, red on the L; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="383.245" y="520.693" font-size="3.22" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">SLEEVE PANE 4</text>
+<text x="383.245" y="523.903" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET</text>
+<text x="383.245" y="526.625" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">size 1100 mm stature;</text>
+<text x="383.245" y="529.348" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="383.245" y="532.07" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">blue wool / red wool; SA</text>
+<text x="383.245" y="534.793" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">included: 10 mm; Round 0;</text>
+<text x="383.245" y="537.515" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Blue on the R sleeve, red on</text>
+<text x="383.245" y="540.238" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">the L; long edges bound (no</text>
+<text x="383.245" y="542.96" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">allowance); the ends sewn in</text>
+<text x="383.245" y="545.683" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">with the lining at the armhole</text>
+<text x="383.245" y="548.405" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">and the elbow, free between.</text>
 </g>
 <g id="piece-pane_4_R-decor-soutache" class="decor-soutache">
 </g>
@@ -393,13 +408,16 @@
 <g id="piece-pane_5_R-drills" class="drills">
 </g>
 <g id="piece-pane_5_R-labels" class="labels">
-<text x="499.091" y="518.308" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 5</text>
-<text x="499.091" y="520.301" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="499.091" y="521.991" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="499.091" y="523.681" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: yellow wool</text>
-<text x="499.091" y="525.371" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="499.091" y="527.061" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="499.091" y="528.751" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Yellow; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="499.091" y="511.72" font-size="3.13" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">SLEEVE PANE 5</text>
+<text x="499.091" y="514.839" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET</text>
+<text x="499.091" y="517.484" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">size 1100 mm stature;</text>
+<text x="499.091" y="520.13" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="499.091" y="522.775" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">yellow wool; SA included: 10</text>
+<text x="499.091" y="525.421" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">mm; Round 0; Yellow; long</text>
+<text x="499.091" y="528.066" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">edges bound (no allowance);</text>
+<text x="499.091" y="530.712" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">the ends sewn in with the lining</text>
+<text x="499.091" y="533.357" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">at the armhole and the elbow,</text>
+<text x="499.091" y="536.003" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_5_R-decor-soutache" class="decor-soutache">
 </g>
@@ -427,13 +445,16 @@
 <g id="piece-pane_6_R-drills" class="drills">
 </g>
 <g id="piece-pane_6_R-labels" class="labels">
-<text x="322.938" y="714.698" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 6</text>
-<text x="322.938" y="716.691" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET  size 1100 mm stature</text>
-<text x="322.938" y="718.381" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="322.938" y="720.071" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: blue wool / red wool</text>
-<text x="322.938" y="721.761" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="322.938" y="723.451" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="322.938" y="725.141" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Blue on the R sleeve, red on the L; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="321.838" y="717.594" font-size="2.02" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 6</text>
+<text x="321.838" y="719.605" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_DOUBLET size</text>
+<text x="321.838" y="721.312" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">1100 mm stature; Cut 2 (mirror pair);</text>
+<text x="321.838" y="723.018" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: blue wool / red wool; SA</text>
+<text x="321.838" y="724.724" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">included: 10 mm; Round 0; Blue on</text>
+<text x="321.838" y="726.431" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">the R sleeve, red on the L; long</text>
+<text x="321.838" y="728.137" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">edges bound (no allowance); the</text>
+<text x="321.838" y="729.844" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ends sewn in with the lining at the</text>
+<text x="321.838" y="731.55" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">armhole and the elbow, free</text>
+<text x="321.838" y="733.256" font-size="1.31" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">between.</text>
 </g>
 <g id="piece-pane_6_R-decor-soutache" class="decor-soutache">
 </g>

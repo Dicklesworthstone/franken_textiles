@@ -150,13 +150,9 @@
 <g id="piece-collar-drills" class="drills">
 </g>
 <g id="piece-collar-labels" class="labels">
-<text x="581.595" y="497.18" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">COLLAR</text>
-<text x="581.595" y="499.172" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_SHIRT  size 1100 mm stature</text>
-<text x="581.595" y="500.862" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="581.595" y="502.552" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="581.595" y="504.242" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="581.595" y="505.932" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="581.595" y="507.622" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Stand collar: white cotton, cut 2 (outer + facing) on the fold, lightly interfaced; its ends lap with the fronts and button at CF. The frill is gathered into its top seam.</text>
+<text x="594.753" y="498.693" font-size="3.21" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">COLLAR</text>
+<text x="594.753" y="501.888" font-size="2.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">LANDSKNECHT_SHIRT size 1100 mm stature; Cut 1 on fold; Fabric: white cotton; SA included: 10 mm; Round 0; Stand collar: white</text>
+<text x="594.753" y="504.598" font-size="2.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">cotton, cut 2 (outer + facing) on the fold, lightly interfaced; its ends lap with the fronts and button at CF. The frill is gathered into its top seam.</text>
 <text x="528.27" y="511.073" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 </g>
 <g id="piece-collar-decor-soutache" class="decor-soutache">
@@ -185,13 +181,11 @@
 <g id="piece-frill-drills" class="drills">
 </g>
 <g id="piece-frill-labels" class="labels">
-<text x="46.529" y="578.869" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FRILL</text>
-<text x="46.529" y="580.862" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_SHIRT  size 1100 mm stature</text>
-<text x="46.529" y="582.552" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="46.529" y="584.242" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="46.529" y="585.932" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="46.529" y="587.622" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="46.529" y="589.312" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">White cotton lawn, folded in half lengthwise to 10 mm; gathered to the collar's top edge (321 mm) and caught in its seam, ends turned in at CF.</text>
+<text x="46.529" y="579.787" font-size="2.52" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">FRILL</text>
+<text x="46.529" y="582.302" font-size="1.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">LANDSKNECHT_SHIRT size 1100 mm stature; Cut 1; Fabric:</text>
+<text x="46.529" y="584.436" font-size="1.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">white cotton; SA included: 10 mm; Round 0; White cotton lawn,</text>
+<text x="46.529" y="586.569" font-size="1.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">folded in half lengthwise to 10 mm; gathered to the collar's top</text>
+<text x="46.529" y="588.703" font-size="1.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">edge (321 mm) and caught in its seam, ends turned in at CF.</text>
 </g>
 <g id="piece-frill-decor-soutache" class="decor-soutache">
 </g>
@@ -222,13 +216,9 @@
 <g id="piece-wrist_band_R-drills" class="drills">
 </g>
 <g id="piece-wrist_band_R-labels" class="labels">
-<text x="104.684" y="493.118" font-size="2.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">WRIST BAND</text>
-<text x="104.684" y="495.288" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">LANDSKNECHT_SHIRT  size 1100 mm stature</text>
-<text x="104.684" y="497.129" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="104.684" y="498.97" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="104.684" y="500.811" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="104.684" y="502.651" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Round 0</text>
-<text x="104.684" y="504.492" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">White cotton, interfaced. Fold to 24 mm. Gather 233.2 mm to 148 mm and leave a 15 mm button extension. The drape takes up the overlap.</text>
+<text x="101.659" y="496.185" font-size="3.92" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">WRIST BAND</text>
+<text x="101.659" y="500.091" font-size="2.55" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.31" fill="#000" data-kind="label">LANDSKNECHT_SHIRT size 1100 mm stature; Cut 2 (mirror pair); Fabric: white cotton; SA included: 10 mm; Round 0; White cotton,</text>
+<text x="101.659" y="503.404" font-size="2.55" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.31" fill="#000" data-kind="label">interfaced. Fold to 24 mm. Gather 233.2 mm to 148 mm and leave a 15 mm button extension. The drape takes up the overlap.</text>
 <text x="187.418" y="513.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold</text>
 <text x="27.885" y="525.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">button</text>
 <text x="187.505" y="525.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">buttonhole</text>
@@ -259,13 +249,9 @@
 <g id="piece-wrist_frill_R-drills" class="drills">
 </g>
 <g id="piece-wrist_frill_R-labels" class="labels">
-<text x="283.461" y="492.668" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">WRIST FRILL</text>
-<text x="283.461" y="494.661" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">LANDSKNECHT_SHIRT  size 1100 mm stature</text>
-<text x="283.461" y="496.351" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="283.461" y="498.041" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="283.461" y="499.731" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="283.461" y="501.421" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="283.461" y="503.111" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">White cotton lawn, folded in half lengthwise to 22 mm; gathered to 148 mm and caught in the wrist band's lower seam, falling over the hand.</text>
+<text x="352.039" y="494.734" font-size="4.1" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.49" fill="#000" data-kind="label">WRIST FRILL</text>
+<text x="352.039" y="498.815" font-size="2.66" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">LANDSKNECHT_SHIRT size 1100 mm stature; Cut 2 (mirror pair); Fabric: white cotton; SA included: 10 mm; Round 0; White cotton lawn, folded in half lengthwise to 22 mm; gathered to 148 mm and caught</text>
+<text x="352.039" y="502.276" font-size="2.66" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">in the wrist band's lower seam, falling over the hand.</text>
 </g>
 <g id="piece-wrist_frill_R-decor-soutache" class="decor-soutache">
 </g>

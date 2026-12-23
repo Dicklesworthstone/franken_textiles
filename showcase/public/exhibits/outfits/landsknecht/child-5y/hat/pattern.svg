@@ -177,12 +177,8 @@
 <g id="piece-patch_yellow-drills" class="drills">
 </g>
 <g id="piece-patch_yellow-labels" class="labels">
-<text x="137" y="477.021" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLASH PATCH, YELLOW SATIN</text>
-<text x="137" y="479.013" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">TELLERBARETT  size 1100 mm stature</text>
-<text x="137" y="480.703" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="137" y="482.393" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: yellow satin</text>
-<text x="137" y="484.083" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="137" y="485.773" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Yellow satin: cut EIGHT, one behind each slash of the black segments, pulled through a little as a puff.</text>
+<text x="144.625" y="464.526" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLASH PATCH, YELLOW SATIN</text>
+<text x="144.625" y="466.518" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">TELLERBARETT size 1100 mm stature; Cut 1; Fabric: yellow satin; SA included: 8 mm; Yellow satin: cut EIGHT, one behind each slash of the black segments, pulled through a little as a puff.</text>
 </g>
 <g id="piece-patch_yellow-decor-soutache" class="decor-soutache">
 </g>
@@ -210,12 +206,8 @@
 <g id="piece-patch_red-drills" class="drills">
 </g>
 <g id="piece-patch_red-labels" class="labels">
-<text x="42" y="477.021" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLASH PATCH, RED SATIN</text>
-<text x="42" y="479.013" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">TELLERBARETT  size 1100 mm stature</text>
-<text x="42" y="480.703" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="42" y="482.393" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red satin</text>
-<text x="42" y="484.083" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="42" y="485.773" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red satin: cut EIGHT, one behind each slash of the yellow and red segments, pulled through a little as a puff.</text>
+<text x="57.125" y="464.526" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLASH PATCH, RED SATIN</text>
+<text x="57.125" y="466.518" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">TELLERBARETT size 1100 mm stature; Cut 1; Fabric: red satin; SA included: 8 mm; Red satin: cut EIGHT, one behind each slash of the yellow and red segments, pulled through a little as a puff.</text>
 </g>
 <g id="piece-patch_red-decor-soutache" class="decor-soutache">
 </g>
@@ -278,12 +270,13 @@
 <g id="piece-band-drills" class="drills">
 </g>
 <g id="piece-band-labels" class="labels">
-<text x="520.219" y="421.74" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEAD BAND</text>
-<text x="520.219" y="423.732" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">TELLERBARETT  size 1100 mm stature</text>
-<text x="520.219" y="425.422" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="520.219" y="427.112" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: black velvet</text>
-<text x="520.219" y="428.802" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
-<text x="520.219" y="430.492" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Black velvet, stiffened; overlapped 10 mm at the back. Plumes: a yellow ostrich plume on the wearer's right, a red one on the left, their quills sewn inside the band.</text>
+<text x="41.977" y="411.882" font-size="2.89" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.35" fill="#000" data-kind="label">HEAD BAND</text>
+<text x="41.977" y="414.757" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">TELLERBARETT size 1100 mm stature; Cut 1;</text>
+<text x="41.977" y="417.195" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">Fabric: black velvet; SA included: 8 mm; Black</text>
+<text x="41.977" y="419.633" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">velvet, stiffened; overlapped 10 mm at the back.</text>
+<text x="41.977" y="422.071" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">Plumes: a yellow ostrich plume on the wearer's</text>
+<text x="41.977" y="424.509" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">right, a red one on the left, their quills sewn inside</text>
+<text x="41.977" y="426.947" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">the band.</text>
 <text x="147.885" y="418.964" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">yellow plume (wearer's right)</text>
 <text x="406.885" y="418.964" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">red plume (wearer's left)</text>
 </g>

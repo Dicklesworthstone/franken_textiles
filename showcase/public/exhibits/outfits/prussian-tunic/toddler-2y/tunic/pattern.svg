@@ -152,13 +152,10 @@
 <g id="piece-collar-drills" class="drills">
 </g>
 <g id="piece-collar-labels" class="labels">
-<text x="353.069" y="482.506" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">COLLAR</text>
-<text x="353.069" y="484.498" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK  size 870 mm stature</text>
-<text x="353.069" y="486.188" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="353.069" y="487.878" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: dark green wool</text>
-<text x="353.069" y="489.568" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="353.069" y="491.258" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="353.069" y="492.948" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Stand collar, green wool, interfaced; its ends lap with the fronts, hooked at CF.</text>
+<text x="364.58" y="483.302" font-size="2.89" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.35" fill="#000" data-kind="label">COLLAR</text>
+<text x="364.58" y="486.182" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK size 870 mm stature; Cut 1 on fold; Fabric: dark</text>
+<text x="364.58" y="488.626" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">green wool; SA included: 10 mm; Round 0; Stand collar, green wool, interfaced;</text>
+<text x="364.58" y="491.069" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">its ends lap with the fronts, hooked at CF.</text>
 <text x="331.346" y="499.917" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 </g>
 <g id="piece-collar-decor-soutache" class="decor-soutache">
@@ -194,13 +191,16 @@
 <g id="piece-cuff_flap_R-drills" class="drills">
 </g>
 <g id="piece-cuff_flap_R-labels" class="labels">
-<text x="272.954" y="498.141" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CUFF FLAP</text>
-<text x="272.954" y="500.134" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK  size 870 mm stature</text>
-<text x="272.954" y="501.824" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="272.954" y="503.514" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: dark green wool</text>
-<text x="272.954" y="505.204" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="272.954" y="506.894" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="272.954" y="508.584" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Brandenburg flap: dark green, piped red on its edges; three buttons; stitch on the cuff's back.</text>
+<text x="272.954" y="491.377" font-size="3.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">CUFF FLAP</text>
+<text x="272.954" y="494.545" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK</text>
+<text x="272.954" y="497.232" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">size 870 mm stature;</text>
+<text x="272.954" y="499.919" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="272.954" y="502.606" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">dark green wool; SA</text>
+<text x="272.954" y="505.293" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">included: 10 mm; Round 0;</text>
+<text x="272.954" y="507.98" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Brandenburg flap: dark</text>
+<text x="272.954" y="510.667" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">green, piped red on its</text>
+<text x="272.954" y="513.354" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">edges; three buttons; stitch</text>
+<text x="272.954" y="516.041" font-size="2.07" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">on the cuff's back.</text>
 <text x="273.454" y="484.429" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">3 buttons</text>
 </g>
 <g id="piece-cuff_flap_R-decor-soutache" class="decor-soutache">
@@ -232,13 +232,19 @@
 <g id="piece-shoulder_strap_R-drills" class="drills">
 </g>
 <g id="piece-shoulder_strap_R-labels" class="labels">
-<text x="491.704" y="483.045" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SHOULDER STRAP</text>
-<text x="491.704" y="485.038" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK  size 870 mm stature</text>
-<text x="491.704" y="486.728" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="491.704" y="488.418" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: dark green wool</text>
-<text x="491.704" y="490.108" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="491.704" y="491.798" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="491.704" y="493.488" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Dark green, piped red all round; the pointed end at the collar takes a small button, the square end is sewn into the armhole seam.</text>
+<text x="490.362" y="468.127" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SHOULDER</text>
+<text x="490.362" y="470.727" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">STRAP</text>
+<text x="490.362" y="472.72" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK</text>
+<text x="490.362" y="474.41" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">size 870 mm stature;</text>
+<text x="490.362" y="476.1" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="490.362" y="477.79" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">dark green wool; SA</text>
+<text x="490.362" y="479.48" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">included: 10 mm; Round 0;</text>
+<text x="490.362" y="481.17" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Dark green, piped red all</text>
+<text x="490.362" y="482.86" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">round; the pointed end at</text>
+<text x="490.362" y="484.55" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">the collar takes a small</text>
+<text x="490.362" y="486.24" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">button, the square end is</text>
+<text x="490.362" y="487.93" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">sewn into the armhole</text>
+<text x="490.362" y="489.62" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">seam.</text>
 <text x="540.962" y="482.429" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">small button</text>
 </g>
 <g id="piece-shoulder_strap_R-decor-soutache" class="decor-soutache">

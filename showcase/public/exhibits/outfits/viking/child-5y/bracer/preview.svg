@@ -35,11 +35,22 @@
 <g id="piece-bracer_R-drills" class="drills">
 </g>
 <g id="piece-bracer_R-labels" class="labels">
-<text x="75.293" y="14.184" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">BRACER</text>
-<text x="75.293" y="16.341" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">VIKING_BRACER  size 1100 mm stature</text>
-<text x="75.293" y="18.17" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="75.293" y="20" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: pewter vinyl</text>
-<text x="75.293" y="21.829" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Pewter-finished leather (or vinyl over 2 mm leather), the edges bound in brown leather; laced closed on the inside of the forearm with a brown thong.</text>
+<text x="106.05" y="20.249" font-size="5.97" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">BRACER</text>
+<text x="106.05" y="26.193" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">VIKING_BRACER</text>
+<text x="106.05" y="31.235" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">size 1100 mm</text>
+<text x="106.05" y="36.277" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">stature;</text>
+<text x="106.05" y="41.319" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair);</text>
+<text x="106.05" y="46.361" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: pewter</text>
+<text x="106.05" y="51.402" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">vinyl;</text>
+<text x="106.05" y="56.444" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Pewter-finished</text>
+<text x="106.05" y="61.486" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">leather (or vinyl</text>
+<text x="106.05" y="66.528" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">over 2 mm leather),</text>
+<text x="106.05" y="71.57" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">the edges bound in</text>
+<text x="106.05" y="76.612" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">brown leather;</text>
+<text x="106.05" y="81.654" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">laced closed on the</text>
+<text x="106.05" y="86.695" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">inside of the</text>
+<text x="106.05" y="91.737" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">forearm with a</text>
+<text x="106.05" y="96.779" font-size="3.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">brown thong.</text>
 <text x="28.492" y="98.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">lacing holes</text>
 </g>
 <g id="piece-bracer_R-decor-soutache" class="decor-soutache">

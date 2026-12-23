@@ -114,13 +114,16 @@
 <g id="piece-stomacher-drills" class="drills">
 </g>
 <g id="piece-stomacher-labels" class="labels">
-<text x="891.599" y="518.584" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CF PANEL</text>
-<text x="891.599" y="520.576" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="891.599" y="522.266" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="891.599" y="523.956" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="891.599" y="525.646" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="891.599" y="527.336" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="891.599" y="529.026" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green, slashed; a pink underlay behind; a pink band across its top (the square neck).</text>
+<text x="881.984" y="575.443" font-size="2.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">CF PANEL</text>
+<text x="881.984" y="577.854" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">RENAISSANCE_DRESS</text>
+<text x="881.984" y="579.899" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">size 870 mm stature;</text>
+<text x="881.984" y="581.943" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Cut 1 on fold; Fabric:</text>
+<text x="881.984" y="583.988" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">green wool; SA included:</text>
+<text x="881.984" y="586.033" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">10 mm; Round 0; Green,</text>
+<text x="881.984" y="588.078" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">slashed; a pink underlay</text>
+<text x="881.984" y="590.123" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">behind; a pink band</text>
+<text x="881.984" y="592.168" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">across its top (the square</text>
+<text x="881.984" y="594.213" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">neck).</text>
 <text x="914.281" y="506.248" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 <text x="946.109" y="508.4" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">4 slashes each side (chevron to CF)</text>
 </g>
@@ -155,13 +158,16 @@
 <g id="piece-panel_underlay-drills" class="drills">
 </g>
 <g id="piece-panel_underlay-labels" class="labels">
-<text x="807.076" y="610.462" font-size="2.81" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.34" fill="#000" data-kind="label">PANEL UNDERLAY</text>
-<text x="807.076" y="613.26" font-size="1.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="807.076" y="615.634" font-size="1.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="807.076" y="618.008" font-size="1.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Fabric: pink wool</text>
-<text x="807.076" y="620.382" font-size="1.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="807.076" y="622.756" font-size="1.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Round 0</text>
-<text x="807.076" y="625.13" font-size="1.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Pink, behind the CF panel; caught round each slash.</text>
+<text x="804.94" y="500.342" font-size="5.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.64" fill="#000" data-kind="label">PANEL</text>
+<text x="804.94" y="507.324" font-size="5.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.64" fill="#000" data-kind="label">UNDERLAY</text>
+<text x="804.94" y="512.674" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">RENAISSANCE_DRESS</text>
+<text x="804.94" y="517.212" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">size 870 mm stature;</text>
+<text x="804.94" y="521.75" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">Cut 1 on fold; Fabric:</text>
+<text x="804.94" y="526.288" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">pink wool; SA included:</text>
+<text x="804.94" y="530.826" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">10 mm; Round 0; Pink,</text>
+<text x="804.94" y="535.364" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">behind the CF panel;</text>
+<text x="804.94" y="539.902" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">caught round each</text>
+<text x="804.94" y="544.44" font-size="3.49" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">slash.</text>
 <text x="826.286" y="506.248" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 </g>
 <g id="piece-panel_underlay-decor-soutache" class="decor-soutache">
@@ -193,13 +199,16 @@
 <g id="piece-chemise-drills" class="drills">
 </g>
 <g id="piece-chemise-labels" class="labels">
-<text x="52.237" y="911.891" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CHEMISE INSERT</text>
-<text x="52.237" y="913.884" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="52.237" y="915.574" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="52.237" y="917.264" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white linen</text>
-<text x="52.237" y="918.954" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="52.237" y="920.644" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="52.237" y="922.334" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">White linen (the chemise showing in the square neck).</text>
+<text x="52.962" y="892.737" font-size="3.39" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.41" fill="#000" data-kind="label">CHEMISE</text>
+<text x="52.962" y="897.141" font-size="3.39" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.41" fill="#000" data-kind="label">INSERT</text>
+<text x="52.962" y="900.515" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">RENAISSANCE_DRESS</text>
+<text x="52.962" y="903.377" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">size 870 mm stature;</text>
+<text x="52.962" y="906.239" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">Cut 1 on fold; Fabric:</text>
+<text x="52.962" y="909.101" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">white linen; SA included:</text>
+<text x="52.962" y="911.964" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">10 mm; Round 0; White</text>
+<text x="52.962" y="914.826" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">linen (the chemise</text>
+<text x="52.962" y="917.688" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">showing in the square</text>
+<text x="52.962" y="920.55" font-size="2.2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">neck).</text>
 <text x="64.057" y="893.851" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 </g>
 <g id="piece-chemise-decor-soutache" class="decor-soutache">
@@ -305,13 +314,14 @@
 <g id="piece-pane_1_R-drills" class="drills">
 </g>
 <g id="piece-pane_1_R-labels" class="labels">
-<text x="1034.547" y="597.744" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 1</text>
-<text x="1034.547" y="599.736" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="1034.547" y="601.426" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="1034.547" y="603.116" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="1034.547" y="604.806" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="1034.547" y="606.496" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="1034.547" y="608.186" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="1034.107" y="596.459" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 1</text>
+<text x="1034.107" y="598.451" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm</text>
+<text x="1034.107" y="600.141" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stature; Cut 2 (mirror pair); Fabric:</text>
+<text x="1034.107" y="601.831" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">green wool; SA included: 10 mm;</text>
+<text x="1034.107" y="603.521" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0; Green; long edges bound (no</text>
+<text x="1034.107" y="605.211" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">allowance); the ends sewn in with the</text>
+<text x="1034.107" y="606.901" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">lining at the armhole and the elbow,</text>
+<text x="1034.107" y="608.591" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_1_R-decor-soutache" class="decor-soutache">
 </g>
@@ -339,13 +349,14 @@
 <g id="piece-pane_2_R-drills" class="drills">
 </g>
 <g id="piece-pane_2_R-labels" class="labels">
-<text x="522.498" y="632.274" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 2</text>
-<text x="522.498" y="634.267" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="522.498" y="635.957" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="522.498" y="637.647" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="522.498" y="639.337" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="522.498" y="641.027" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="522.498" y="642.717" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="521.606" y="630.903" font-size="2.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">SLEEVE PANE 2</text>
+<text x="521.606" y="633.195" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm</text>
+<text x="521.606" y="635.139" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">stature; Cut 2 (mirror pair); Fabric:</text>
+<text x="521.606" y="637.083" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">green wool; SA included: 10 mm;</text>
+<text x="521.606" y="639.026" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Round 0; Green; long edges bound (no</text>
+<text x="521.606" y="640.97" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">allowance); the ends sewn in with the</text>
+<text x="521.606" y="642.914" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">lining at the armhole and the elbow,</text>
+<text x="521.606" y="644.858" font-size="1.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_2_R-decor-soutache" class="decor-soutache">
 </g>
@@ -373,13 +384,16 @@
 <g id="piece-pane_3_R-drills" class="drills">
 </g>
 <g id="piece-pane_3_R-labels" class="labels">
-<text x="410.758" y="643.846" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 3</text>
-<text x="410.758" y="645.838" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="410.758" y="647.528" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="410.758" y="649.218" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="410.758" y="650.908" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="410.758" y="652.598" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="410.758" y="654.288" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="412.755" y="638.367" font-size="2.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SLEEVE PANE 3</text>
+<text x="412.755" y="640.993" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">RENAISSANCE_DRESS size</text>
+<text x="412.755" y="643.22" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">870 mm stature;</text>
+<text x="412.755" y="645.447" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="412.755" y="647.674" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">green wool; SA included: 10</text>
+<text x="412.755" y="649.901" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">mm; Round 0; Green; long</text>
+<text x="412.755" y="652.128" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">edges bound (no allowance);</text>
+<text x="412.755" y="654.355" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">the ends sewn in with the lining</text>
+<text x="412.755" y="656.582" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">at the armhole and the elbow,</text>
+<text x="412.755" y="658.809" font-size="1.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_3_R-decor-soutache" class="decor-soutache">
 </g>
@@ -407,13 +421,16 @@
 <g id="piece-pane_4_R-drills" class="drills">
 </g>
 <g id="piece-pane_4_R-labels" class="labels">
-<text x="352.182" y="646.823" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 4</text>
-<text x="352.182" y="648.816" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="352.182" y="650.506" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="352.182" y="652.196" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="352.182" y="653.886" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="352.182" y="655.576" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="352.182" y="657.266" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="350.177" y="638.617" font-size="2.65" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SLEEVE PANE 4</text>
+<text x="350.177" y="641.257" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">RENAISSANCE_DRESS size</text>
+<text x="350.177" y="643.496" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">870 mm stature;</text>
+<text x="350.177" y="645.736" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="350.177" y="647.975" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">green wool; SA included: 10</text>
+<text x="350.177" y="650.215" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">mm; Round 0; Green; long</text>
+<text x="350.177" y="652.455" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">edges bound (no allowance);</text>
+<text x="350.177" y="654.694" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">the ends sewn in with the lining</text>
+<text x="350.177" y="656.934" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">at the armhole and the elbow,</text>
+<text x="350.177" y="659.173" font-size="1.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_4_R-decor-soutache" class="decor-soutache">
 </g>
@@ -441,13 +458,16 @@
 <g id="piece-pane_5_R-drills" class="drills">
 </g>
 <g id="piece-pane_5_R-labels" class="labels">
-<text x="457.892" y="638.925" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 5</text>
-<text x="457.892" y="640.917" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="457.892" y="642.607" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="457.892" y="644.297" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="457.892" y="645.987" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="457.892" y="647.677" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="457.892" y="649.367" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="459.756" y="633.235" font-size="2.36" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">SLEEVE PANE 5</text>
+<text x="459.756" y="635.586" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">RENAISSANCE_DRESS size</text>
+<text x="459.756" y="637.581" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">870 mm stature;</text>
+<text x="459.756" y="639.575" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Cut 2 (mirror pair); Fabric:</text>
+<text x="459.756" y="641.569" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">green wool; SA included: 10</text>
+<text x="459.756" y="643.564" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">mm; Round 0; Green; long</text>
+<text x="459.756" y="645.558" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">edges bound (no allowance);</text>
+<text x="459.756" y="647.553" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">the ends sewn in with the lining</text>
+<text x="459.756" y="649.547" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">at the armhole and the elbow,</text>
+<text x="459.756" y="651.541" font-size="1.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_5_R-decor-soutache" class="decor-soutache">
 </g>
@@ -475,13 +495,14 @@
 <g id="piece-pane_6_R-drills" class="drills">
 </g>
 <g id="piece-pane_6_R-labels" class="labels">
-<text x="962.035" y="601.395" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 6</text>
-<text x="962.035" y="603.387" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="962.035" y="605.077" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="962.035" y="606.767" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="962.035" y="608.457" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="962.035" y="610.147" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="962.035" y="611.837" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green; long edges bound (no allowance); the ends sewn in with the lining at the armhole and the elbow, free between.</text>
+<text x="962.485" y="600.1" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLEEVE PANE 6</text>
+<text x="962.485" y="602.092" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm</text>
+<text x="962.485" y="603.782" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stature; Cut 2 (mirror pair); Fabric:</text>
+<text x="962.485" y="605.472" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">green wool; SA included: 10 mm;</text>
+<text x="962.485" y="607.162" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0; Green; long edges bound (no</text>
+<text x="962.485" y="608.852" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">allowance); the ends sewn in with the</text>
+<text x="962.485" y="610.542" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">lining at the armhole and the elbow,</text>
+<text x="962.485" y="612.232" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">free between.</text>
 </g>
 <g id="piece-pane_6_R-decor-soutache" class="decor-soutache">
 </g>
@@ -509,13 +530,8 @@
 <g id="piece-wrist_frill_R-drills" class="drills">
 </g>
 <g id="piece-wrist_frill_R-labels" class="labels">
-<text x="133.255" y="859.598" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">WRIST FRILL</text>
-<text x="133.255" y="861.59" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="133.255" y="863.28" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="133.255" y="864.97" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: pink wool</text>
-<text x="133.255" y="866.66" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="133.255" y="868.35" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="133.255" y="870.04" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Pink, folded to 22 mm, gathered 2:1 under the sleeve hem.</text>
+<text x="286.861" y="836.189" font-size="5.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.68" fill="#000" data-kind="label">WRIST FRILL</text>
+<text x="286.861" y="841.867" font-size="3.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.44" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 2 (mirror pair); Fabric: pink wool; SA included: 10 mm; Round 0; Pink, folded to 22 mm, gathered 2:1 under the sleeve hem.</text>
 </g>
 <g id="piece-wrist_frill_R-decor-soutache" class="decor-soutache">
 </g>
@@ -543,13 +559,9 @@
 <g id="piece-hem_band_pink-drills" class="drills">
 </g>
 <g id="piece-hem_band_pink-labels" class="labels">
-<text x="88.608" y="958.957" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, PINK</text>
-<text x="88.608" y="960.95" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="88.608" y="962.64" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="88.608" y="964.33" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: pink wool</text>
-<text x="88.608" y="966.02" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 5 mm</text>
-<text x="88.608" y="967.71" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="88.608" y="969.4" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Pink wool, 17 mm finished, edges turned 5 mm; round the whole skirt, 35 mm above the hem (join it at a side seam).</text>
+<text x="1144.621" y="961.581" font-size="3.21" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">HEM BAND, PINK</text>
+<text x="1144.621" y="964.775" font-size="2.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1; Fabric: pink wool; SA included: 5 mm; Round 0; Pink</text>
+<text x="1144.621" y="967.484" font-size="2.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">wool, 17 mm finished, edges turned 5 mm; round the whole skirt, 35 mm above the hem (join it at a side seam).</text>
 </g>
 <g id="piece-hem_band_pink-decor-soutache" class="decor-soutache">
 </g>
@@ -577,13 +589,9 @@
 <g id="piece-hem_band_green-drills" class="drills">
 </g>
 <g id="piece-hem_band_green-labels" class="labels">
-<text x="1208.993" y="996.447" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, GREEN</text>
-<text x="1208.993" y="998.439" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="1208.993" y="1000.129" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="1208.993" y="1001.819" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool</text>
-<text x="1208.993" y="1003.509" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 5 mm</text>
-<text x="1208.993" y="1005.199" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="1208.993" y="1006.889" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Green wool, 8 mm finished, edges turned 5 mm; across the skirt front, 62 mm above the hem (join it at a side seam).</text>
+<text x="697.729" y="999.827" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, GREEN</text>
+<text x="697.729" y="1001.819" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1; Fabric: green wool; SA included: 5 mm; Round 0; Green</text>
+<text x="697.729" y="1003.509" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">wool, 8 mm finished, edges turned 5 mm; across the skirt front, 62 mm above the hem (join it at a side seam).</text>
 </g>
 <g id="piece-hem_band_green-decor-soutache" class="decor-soutache">
 </g>
@@ -611,13 +619,9 @@
 <g id="piece-hem_band_blue-drills" class="drills">
 </g>
 <g id="piece-hem_band_blue-labels" class="labels">
-<text x="597.237" y="996.486" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, BLUE</text>
-<text x="597.237" y="998.478" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="597.237" y="1000.168" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="597.237" y="1001.858" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: blue wool</text>
-<text x="597.237" y="1003.548" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 5 mm</text>
-<text x="597.237" y="1005.238" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="597.237" y="1006.928" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Blue wool, 8 mm finished, edges turned 5 mm; across the skirt back, 62 mm above the hem (join it at a side seam).</text>
+<text x="52.112" y="999.866" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, BLUE</text>
+<text x="52.112" y="1001.858" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1; Fabric: blue wool; SA included: 5 mm; Round 0; Blue wool, 8 mm finished, edges</text>
+<text x="52.112" y="1003.548" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">turned 5 mm; across the skirt back, 62 mm above the hem (join it at a side seam).</text>
 </g>
 <g id="piece-hem_band_blue-decor-soutache" class="decor-soutache">
 </g>

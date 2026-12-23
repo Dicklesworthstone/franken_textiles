@@ -150,13 +150,9 @@
 <g id="piece-collar-drills" class="drills">
 </g>
 <g id="piece-collar-labels" class="labels">
-<text x="82.595" y="639.18" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">COLLAR</text>
-<text x="82.595" y="641.172" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_SHIRT  size 1100 mm stature</text>
-<text x="82.595" y="642.862" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="82.595" y="644.552" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="82.595" y="646.242" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="82.595" y="647.932" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="82.595" y="649.622" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Stand collar: white cotton, cut 2 (outer + facing) on the fold, lightly interfaced; its ends lap with the fronts and button at CF. The frill is gathered into its top seam.</text>
+<text x="94.326" y="640.797" font-size="3.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">COLLAR</text>
+<text x="94.326" y="644.079" font-size="2.14" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">ZOUAVE_SHIRT size 1100 mm stature; Cut 1 on fold; Fabric: white cotton; SA included: 10 mm; Round 0; Stand collar: white cotton,</text>
+<text x="94.326" y="646.863" font-size="2.14" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">cut 2 (outer + facing) on the fold, lightly interfaced; its ends lap with the fronts and button at CF. The frill is gathered into its top seam.</text>
 <text x="29.27" y="653.073" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 </g>
 <g id="piece-collar-decor-soutache" class="decor-soutache">
@@ -185,13 +181,12 @@
 <g id="piece-frill-drills" class="drills">
 </g>
 <g id="piece-frill-labels" class="labels">
-<text x="46.529" y="585.385" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FRILL</text>
-<text x="46.529" y="587.377" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_SHIRT  size 1100 mm stature</text>
-<text x="46.529" y="589.067" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="46.529" y="590.757" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="46.529" y="592.447" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="46.529" y="594.137" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="46.529" y="595.827" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">White cotton lawn, folded in half lengthwise to 12 mm; gathered to the collar's top edge (321 mm) and caught in its seam, ends turned in at CF.</text>
+<text x="571.471" y="577.294" font-size="3.14" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">FRILL</text>
+<text x="571.471" y="580.423" font-size="2.04" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">ZOUAVE_SHIRT size 1100 mm stature; Cut 1;</text>
+<text x="571.471" y="583.078" font-size="2.04" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Fabric: white cotton; SA included: 10 mm; Round</text>
+<text x="571.471" y="585.733" font-size="2.04" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">0; White cotton lawn, folded in half lengthwise to</text>
+<text x="571.471" y="588.388" font-size="2.04" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">12 mm; gathered to the collar's top edge (321 mm)</text>
+<text x="571.471" y="591.043" font-size="2.04" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">and caught in its seam, ends turned in at CF.</text>
 </g>
 <g id="piece-frill-decor-soutache" class="decor-soutache">
 </g>
@@ -222,13 +217,9 @@
 <g id="piece-wrist_band_R-drills" class="drills">
 </g>
 <g id="piece-wrist_band_R-labels" class="labels">
-<text x="104.684" y="493.118" font-size="2.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">WRIST BAND</text>
-<text x="104.684" y="495.288" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">ZOUAVE_SHIRT  size 1100 mm stature</text>
-<text x="104.684" y="497.129" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="104.684" y="498.97" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: white cotton</text>
-<text x="104.684" y="500.811" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="104.684" y="502.651" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Round 0</text>
-<text x="104.684" y="504.492" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">White cotton, interfaced. Fold to 24 mm. Gather 233.2 mm to 148 mm and leave a 15 mm button extension. The drape takes up the overlap.</text>
+<text x="101.818" y="496.536" font-size="4.12" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.49" fill="#000" data-kind="label">WRIST BAND</text>
+<text x="101.818" y="500.643" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">ZOUAVE_SHIRT size 1100 mm stature; Cut 2 (mirror pair); Fabric: white cotton; SA included: 10 mm; Round 0; White cotton,</text>
+<text x="101.818" y="504.126" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">interfaced. Fold to 24 mm. Gather 233.2 mm to 148 mm and leave a 15 mm button extension. The drape takes up the overlap.</text>
 <text x="187.418" y="513.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold</text>
 <text x="27.885" y="525.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">button</text>
 <text x="187.505" y="525.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">buttonhole</text>

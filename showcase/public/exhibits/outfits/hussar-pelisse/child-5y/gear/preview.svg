@@ -31,11 +31,8 @@
 <g id="piece-belt-drills" class="drills">
 </g>
 <g id="piece-belt-labels" class="labels">
-<text x="649.277" y="305.33" font-size="2.21" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">BELT</text>
-<text x="649.277" y="307.531" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">HUSSAR_BELT  size 1100 mm stature</text>
-<text x="649.277" y="309.398" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 1</text>
-<text x="649.277" y="311.265" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: gold brocade</text>
-<text x="649.277" y="313.132" font-size="1.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Gold brocade, 50 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (560 mm) over 40 mm of clothing, 110 mm to fasten.</text>
+<text x="549.434" y="307.596" font-size="4.82" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.58" fill="#000" data-kind="label">BELT</text>
+<text x="549.434" y="312.399" font-size="3.13" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">HUSSAR_BELT size 1100 mm stature; Cut 1; Fabric: gold brocade; Gold brocade, 50 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (560 mm) over 40 mm of clothing, 110 mm to fasten.</text>
 <text x="724.252" y="343.717" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
 <text x="724.252" y="299.717" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
 <text x="87.801" y="321.717" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold here round the plate's bar; stitch 10 mm in</text>
@@ -67,11 +64,18 @@
 <g id="piece-keeper-drills" class="drills">
 </g>
 <g id="piece-keeper-labels" class="labels">
-<text x="458.562" y="427.681" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">KEEPER</text>
-<text x="458.562" y="429.674" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT  size 1100 mm stature</text>
-<text x="458.562" y="431.364" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="458.562" y="433.054" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: gold brocade</text>
-<text x="458.562" y="434.744" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Belt keeper: a loop round both layers of the belt, ends skived and stitched.</text>
+<text x="565.883" y="418.649" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">KEEPER</text>
+<text x="565.883" y="420.641" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT</text>
+<text x="565.883" y="422.331" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">size 1100 mm</text>
+<text x="565.883" y="424.021" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stature; Cut 1;</text>
+<text x="565.883" y="425.711" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: gold</text>
+<text x="565.883" y="427.401" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">brocade; Belt</text>
+<text x="565.883" y="429.091" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">keeper: a loop</text>
+<text x="565.883" y="430.781" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">round both</text>
+<text x="565.883" y="432.471" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">layers of the</text>
+<text x="565.883" y="434.161" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">belt, ends</text>
+<text x="565.883" y="435.851" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">skived and</text>
+<text x="565.883" y="437.541" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">stitched.</text>
 </g>
 <g id="piece-keeper-decor-soutache" class="decor-soutache">
 </g>
@@ -103,12 +107,21 @@
 <g id="piece-sabretache_face-drills" class="drills">
 </g>
 <g id="piece-sabretache_face-labels" class="labels">
-<text x="80.449" y="49.004" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SABRETACHE FACE</text>
-<text x="80.449" y="50.996" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT  size 1100 mm stature</text>
-<text x="80.449" y="52.686" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="80.449" y="54.376" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red wool</text>
-<text x="80.449" y="56.066" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="80.449" y="57.756" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red wool over buckram, its 10 mm allowance turned over the back and glued; 120 x 230 mm finished. Gold lace round the edge, a crowned cypher in the middle; three D-rings along the top for the slings.</text>
+<text x="102.91" y="46.012" font-size="4.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.5" fill="#000" data-kind="label">SABRETACHE</text>
+<text x="102.91" y="51.443" font-size="4.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.5" fill="#000" data-kind="label">FACE</text>
+<text x="102.91" y="55.605" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">HUSSAR_BELT size</text>
+<text x="102.91" y="59.135" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">1100 mm stature; Cut 1;</text>
+<text x="102.91" y="62.665" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">Fabric: red wool; SA</text>
+<text x="102.91" y="66.195" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">included: 10 mm; Red</text>
+<text x="102.91" y="69.724" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">wool over buckram, its</text>
+<text x="102.91" y="73.254" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">10 mm allowance turned</text>
+<text x="102.91" y="76.784" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">over the back and glued;</text>
+<text x="102.91" y="80.314" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">120 x 230 mm finished.</text>
+<text x="102.91" y="83.844" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">Gold lace round the</text>
+<text x="102.91" y="87.374" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">edge, a crowned cypher</text>
+<text x="102.91" y="90.904" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">in the middle; three</text>
+<text x="102.91" y="94.434" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">D-rings along the top for</text>
+<text x="102.91" y="97.964" font-size="2.72" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">the slings.</text>
 <text x="80.8" y="131.054" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">crowned cypher, gold embroidery</text>
 <text x="58.083" y="23.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">D-ring</text>
 </g>
@@ -173,11 +186,8 @@
 <g id="piece-sling_1-drills" class="drills">
 </g>
 <g id="piece-sling_1-labels" class="labels">
-<text x="364.766" y="370.072" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 1</text>
-<text x="364.766" y="372.064" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT  size 1100 mm stature</text>
-<text x="364.766" y="373.754" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="364.766" y="375.444" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
-<text x="364.766" y="377.134" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="29.297" y="372.607" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 1</text>
+<text x="29.297" y="374.599" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT size 1100 mm stature; Cut 1; Fabric: red leather; Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
 <text x="404.674" y="369.217" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
 </g>
 <g id="piece-sling_1-decor-soutache" class="decor-soutache">
@@ -207,11 +217,8 @@
 <g id="piece-sling_2-drills" class="drills">
 </g>
 <g id="piece-sling_2-labels" class="labels">
-<text x="411.445" y="400.658" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 2</text>
-<text x="411.445" y="402.65" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT  size 1100 mm stature</text>
-<text x="411.445" y="404.34" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="411.445" y="406.03" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
-<text x="411.445" y="407.72" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="418.164" y="403.193" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 2</text>
+<text x="418.164" y="405.185" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT size 1100 mm stature; Cut 1; Fabric: red leather; Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
 <text x="454.674" y="399.217" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
 </g>
 <g id="piece-sling_2-decor-soutache" class="decor-soutache">
@@ -241,11 +248,8 @@
 <g id="piece-sling_3-drills" class="drills">
 </g>
 <g id="piece-sling_3-labels" class="labels">
-<text x="411.445" y="430.658" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 3</text>
-<text x="411.445" y="432.65" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT  size 1100 mm stature</text>
-<text x="411.445" y="434.34" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="411.445" y="436.03" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
-<text x="411.445" y="437.72" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="418.164" y="433.193" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 3</text>
+<text x="418.164" y="435.185" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_BELT size 1100 mm stature; Cut 1; Fabric: red leather; Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
 <text x="454.674" y="429.217" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
 </g>
 <g id="piece-sling_3-decor-soutache" class="decor-soutache">
