@@ -79,12 +79,14 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const bent = outfit === "viking" && !toddler && side < 0;
     // Keep room under the younger form's arms and clear the Zouaves'
     // balloon trousers with the inside cuff.
-    const target = drum ? 31 : zouave ? (toddler ? 28 : 24) : full || skirt ? 21
+    // The dress's free arm rests over the full skirt, the hand in front of its side.
+    const resting = skirt && !drum;
+    const target = drum ? 31 : resting ? 30 : zouave ? (toddler ? 28 : 24) : full ? 21
       : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
     // The younger seated form has a shorter lap. Lift the palms above the trousers.
     const lap = (side > 0 ? 82 : 79) + (toddler ? 5 : 0);
-    const flex = drum ? 130 : raised ? 115 : bent ? 88 : sash ? 84 : seated ? lap : side > 0 ? 10 : 15;
+    const flex = drum ? 130 : raised ? 115 : bent ? 88 : sash ? 84 : seated ? lap : resting ? 34 : side > 0 ? 10 : 15;
     const cross = raised ? 35 : bent ? 43 : sash ? 46 : seated ? (side > 0 ? 48 : 34) : 0;
     const bend = angle(flex);
     const turn = angle(cross);
@@ -238,9 +240,11 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         }
       }
     }
-    // Balloon trousers reach out as far as the cuffs. They hang from the hips, so the arm leaves them where they are.
-    const legwear = part === "cloth" && panels
-      ? Object.entries(panels).filter(([id]) => /^(trousers|breeches|hose)::/.test(id)).map(([, range]) => range) : [];
+    // Balloon trousers and a gathered skirt reach out as far as the cuffs. They hang from the hips or the waist, so the
+    // arm leaves them where they are.
+    const hanging = part === "cloth" && panels
+      ? Object.entries(panels).filter(([id]) => /^((trousers|breeches|hose)::|skirt_)/.test(id)).map(([, range]) => range) : [];
+    const hangs = (i: number) => hanging.some(([from, to]) => i >= 3 * from && i < 3 * to);
     for (let i = 0; i < points.length; i += 3) {
       if (prop) {
         if (outfit === "viking" && !toddler && part.startsWith("tool_")) {
@@ -286,7 +290,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         points[i+1] -= height * .095 * x;
         continue;
       }
-      if (sleeves && y > .34 && y < .86 && Math.abs(x) > .085 && !legwear.some(([from, to]) => i >= 3 * from && i < 3 * to)) {
+      if (sleeves && y > .34 && y < .86 && Math.abs(x) > .085 && !hangs(i)) {
         (x < 0 ? left : right)(points, i, Math.abs(x), y, part === "form");
       }
       if (legs && y < .40 && Math.abs(x) < .23) {
@@ -299,7 +303,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         if (legs && Math.abs(x) < .18) sit(points, i, y, z, draped);
         points[i+1] -= height * lower;
       }
-      if (skirt && draped && y < .594 && Math.abs(x) < .2) {
+      if (skirt && draped && y < .594 && (part !== "cloth" || hangs(i))) {
         // Release the gathers below the sash. Use a continuous angular
         // coordinate so the hem braid follows the folds across side seams.
         const dz = z - .092;

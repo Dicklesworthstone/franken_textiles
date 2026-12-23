@@ -1641,9 +1641,9 @@ test("a stale fastening or failed retry cannot suppress the newest compatible sh
 test("portrait articulation carries sleeves and footwear without rescaling the cut or moving the drum", async () => {
   const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
   const h = .87, pose = portraitPose("renaissance-dress", 0, h, .347 * h);
-  const at = (point, part) => {
+  const at = (point, part, panels) => {
     const p = Float32Array.from(point, v => v * h);
-    pose(p, part);
+    pose(p, part, panels);
     return p;
   };
   const wrist = [.294, .49, .047];
@@ -1658,10 +1658,14 @@ test("portrait articulation carries sleeves and footwear without rescaling the c
   for (const fixed of [[.09, .61, .07], [.02, .9, 0], [.13, .41, .08]]) {
     assert.deepEqual(at(fixed, "cloth"), Float32Array.from(fixed, v => v * h));
   }
-  const hem = [.17, .18, .02];
-  assert.notDeepEqual(at(hem, "cloth"), Float32Array.from(hem, v => v * h));
-  assert.deepEqual(at(hem, "applied_pink_wool"), at(hem, "cloth"));
-  assert.deepEqual(at(hem, "applied_blue_wool"), at(hem, "cloth"));
+  // The skirt hangs from the waist: the folds reach its whole width and its bands, and the arm leaves it alone.
+  const skirt = { skirt_front: [0, 1] };
+  for (const hem of [[.17, .18, .02], [.25, .18, .06]]) {
+    assert.notDeepEqual(at(hem, "cloth", skirt), Float32Array.from(hem, v => v * h));
+    assert.deepEqual(at(hem, "applied_pink_wool"), at(hem, "cloth", skirt));
+    assert.deepEqual(at(hem, "applied_blue_wool"), at(hem, "cloth", skirt));
+  }
+  assert.ok(Math.abs(at([.22, .45, .05], "cloth", skirt)[1] - .45*h) < 1e-6);
   const stripe = at([.17, .18, .021], "applied_green_wool");
   assert.ok(Math.abs(stripe[1] - .18*h) < 1e-6);
   const shoe = [.1, .02, .04], foot = at(shoe, "form");

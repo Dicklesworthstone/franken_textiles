@@ -450,7 +450,8 @@ class CostumeFit(unittest.TestCase):
         base = str(SITE / "public")+data["renaissance-dress"]["toddler-2y"]["dress"]["drape"]["source"]
         d, m = Drape(base), Mesh()
         pattern = json.loads(Path(base+"-pattern.json").read_text())
-        self.assertEqual(slashes(m, d, pattern, {"stomacher": "#123", "sleeve_lower": "#456"}), 14)
+        # Eight on the stomacher and five on each forearm, as the pattern's labels say.
+        self.assertEqual(slashes(m, d, pattern, {"stomacher": "#123", "sleeve_lower": "#456"}), 8 + 2*5)
         self.assertEqual(len(m.parts["slashes_123"]["v"]), 8)
         self.assertNotIn("fold_trim", m.parts)
         for panel in m.parts["slashes_456"]["v"]:

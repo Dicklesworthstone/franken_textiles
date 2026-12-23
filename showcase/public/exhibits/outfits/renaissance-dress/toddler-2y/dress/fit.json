@@ -43,11 +43,11 @@
       "id": "bicep",
       "instance": "sleeve.R",
       "kind": "width",
-      "label": "Upper-arm ease (puffed lining, +96 mm over the fitted sleeve)",
+      "label": "Upper-arm ease (puffed lining, +154 mm over the fitted sleeve)",
       "target_mm": [
-        131,
-        146,
-        166
+        189,
+        204,
+        224
       ]
     },
     {

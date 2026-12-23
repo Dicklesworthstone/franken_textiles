@@ -1089,10 +1089,17 @@ def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=
             band = trunk[(np.abs(trunk[:, 0]-x) < width*.8) & (np.abs(trunk[:, 2]-z) < .01)]
             if len(band):
                 rows.append([x, sign*((sign*band[:, 1]).max()+lift), z])
-        # A pulled strap bridges the hollow above the top hoop.
+        # A strap pulled by its load runs taut: straight from the hoop to
+        # the chest, following the cloth only where that stands proud.
         if len(rear_turn) and sign == -1:
-            for j, q in enumerate(rows):
-                q[1] = min(q[1], end[1]+(len(rows)-j)*.003)
+            hull = []
+            for q in [*rows, end]:
+                while len(hull) > 1 and ((hull[-2][2]-hull[-1][2])*(q[1]-hull[-2][1]) <=
+                                         (hull[-1][1]-hull[-2][1])*(hull[-2][2]-q[2])):
+                    hull.pop()
+                hull.append(q)
+            line = np.array(hull)
+            rows = [[x, np.interp(-z, -line[:, 2], line[:, 1]), z] for x, _, z in rows]
         return rows + [end]
 
     pts = np.array([*rear_turn, *across(back, 1)[::-1], *arc, *across(front, -1)])
@@ -1106,14 +1113,15 @@ def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=
     out[:, 0] *= 1-turn
     if len(rear_turn):
         out[-9:] = [0., -1., 0.]
-    if pid == "cross_strap":
+    if pid in ("cross_strap", "drum_webbing"):
         # Smoothing the centreline cuts across the shoulder and the raised
         # fronts. Support the whole strap width on the underlying surfaces.
         # The path runs from back to front over the shoulder in the yz plane.
         outward = np.column_stack([np.zeros(len(t)), t[:, 2], -t[:, 1]])
         outward /= np.linalg.norm(outward, axis=1, keepdims=True)
         across_width = np.cross(outward, t)
-        shifts = np.zeros(len(pts))
+        shifts, lean = np.zeros(len(pts)), np.zeros(len(pts))
+        slung = pid == "drum_webbing"  # a loose strap leans with the slope of the shoulder
         # A shoulder ridge can run between the vertices of a coarse cloth.
         corners = fig.d.cloth[fig.d.faces]
         support = np.vstack([trunk, corners.mean(1), *((corners[:, k]+corners[:, k-1])/2 for k in range(3))])
@@ -1122,18 +1130,27 @@ def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=
             local = delta[(np.abs(delta @ outward[i]) < width) &
                           (np.abs(delta @ t[i]) < .010) &
                           (np.abs(delta @ across_width[i]) < width*.8)]
-            if len(local):
-                shifts[i] = max(0., (local @ outward[i]).max() + lift*.6)
+            if not len(local):
+                continue
+            high, edge = local @ outward[i], local @ across_width[i]
+            if slung and edge.min() < 0. < edge.max():
+                lean[i] = np.clip((high[edge > 0].max() - high[edge < 0].max())/(width*.8), -.8, .8)
+            shifts[i] = max(-lift if slung else 0., (high - lean[i]*edge).max() + lift*.6)
+        for _ in range(4):
+            lean[1:-1] = (lean[2:] + 2*lean[1:-1] + lean[:-2]) / 4
         for rows in (shifts, shifts[::-1]):
             for i in range(1, len(rows)-1):
                 rows[i] = max(rows[i], rows[i-1] - .002)
         # The last few sections curl round the belt rather than lying
-        # against the chest. Retain the twist into the two keepers.
-        blend = np.clip((pts[:, 2] - front[2])/width - 1, 0., 1.)[:, None]
+        # against the chest. Retain the twist into the two keepers. The
+        # drum's webbing needs the support over the shoulder only: below
+        # that it bridges to the lugs.
+        rise = (pts[:, 2] - front[2])/width - 1 if pid == "cross_strap" else (pts[:, 2] - z0)/.03 + 1
+        blend = np.clip(rise, 0., 1.)[:, None]
         pts += shifts[:, None]*outward*blend
         t = np.gradient(pts, axis=0)
         t /= np.linalg.norm(t, axis=1, keepdims=True)
-        out = outward*blend + out/np.linalg.norm(out, axis=1, keepdims=True)*(1-blend)
+        out = (outward - lean[:, None]*across_width)*blend + out/np.linalg.norm(out, axis=1, keepdims=True)*(1-blend)
     w = np.cross(out, t)
     w /= np.linalg.norm(w, axis=1, keepdims=True)
     h = np.cross(t, w)*.001
@@ -2897,30 +2914,38 @@ def bow(mesh, fig, *, colour, centre, seat=None):
         mesh.add("bow", "cloth", colour, *loft(rows, closed=False))
         for edge in (0, -1):
             mesh.add("bow_selvedge", "cloth", "#f0a9b8", *tube(np.asarray(rows)[:, edge], .0008, 6, cap=False))
-        tail = []
-        for u in np.linspace(0, 1, 34):
-            z = centre - (.133 + .010*s)*u
-            q = p + side*s*(.005 + .034*u + .006*math.sin(math.pi*u)) - d*.01
-            q[2] = z
-            row = np.array([q + side*t*(.010+.014*u) + d*.0032*math.sin(4*t+3*u)
-                            - up*.020*u**7*t*s for t in np.linspace(-1, 1, 13)])
-            # A broad bias-cut end spans several skirt folds. Bridge them
-            # without letting a pleat break through either edge of the tail.
-            panel = fig.dressed
-            strip = panel[(np.abs(panel[:, 0]-q[0]) < .017+.014*u) &
-                          (np.abs(panel[:, 2]-z) < .009+.020*u**7)]
-            if len(strip):
-                row[:, 1] -= max(0., row[:, 1].max()-strip[:, 1].min()+.004)
-            tail.append(row)
-        tail = np.array(tail)
-        for seq in (tail, tail[::-1]):
-            for prev, row in zip(seq, seq[1:]):
-                row[:, 1] -= max(0., (row[:, 1]-prev[:, 1]).max()-.004)
-        # A ribbon bridges close peaks. Fair its centre line only outward
-        # (-y), retaining both the transverse curl and the clearance above.
-        for _ in range(12):
-            y = tail[:, :, 1]
-            y[1:-1] -= np.maximum(0., (y[1:-1]-.5*(y[:-2]+y[2:])).mean(1))[:, None]
+        def hang(drop):
+            tail = []
+            for u in np.linspace(0, 1, 34):
+                z = centre - drop*u
+                q = p + side*s*(.005 + .034*u + .006*math.sin(math.pi*u)) - d*.01
+                q[2] = z
+                row = np.array([q + side*t*(.010+.014*u) + d*.0032*math.sin(4*t+3*u)
+                                - up*.020*u**7*t*s for t in np.linspace(-1, 1, 13)])
+                # A broad bias-cut end spans several skirt folds. Bridge them
+                # without letting a pleat break through either edge of the tail.
+                panel = fig.dressed
+                strip = panel[(np.abs(panel[:, 0]-q[0]) < .017+.014*u) &
+                              (np.abs(panel[:, 2]-z) < .009+.020*u**7)]
+                if len(strip):
+                    row[:, 1] -= max(0., row[:, 1].max()-strip[:, 1].min()+.004)
+                tail.append(row)
+            tail = np.array(tail)
+            for seq in (tail, tail[::-1]):
+                for prev, row in zip(seq, seq[1:]):
+                    row[:, 1] -= max(0., (row[:, 1]-prev[:, 1]).max()-.004)
+            # A ribbon bridges close peaks. Fair its centre line only outward
+            # (-y), retaining both the transverse curl and the clearance above.
+            for _ in range(12):
+                y = tail[:, :, 1]
+                y[1:-1] -= np.maximum(0., (y[1:-1]-.5*(y[:-2]+y[2:])).mean(1))[:, None]
+            return tail
+        # The cut length is fixed: over a fuller skirt the end hangs higher.
+        cut = drop = .143 + .008*s
+        for _ in range(4):
+            tail = hang(drop)
+            drop *= cut/np.linalg.norm(np.diff(tail[:, 6], axis=0), axis=1).sum()
+        tail = hang(drop)
         mesh.add("bow", "cloth", colour, *loft(tail, closed=False))
         for edge in (tail[:, 0], tail[:, -1], tail[-1]):
             mesh.add("bow_selvedge", "cloth", "#f0a9b8", *tube(edge, .0008, 6))
