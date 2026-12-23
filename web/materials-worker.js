@@ -1250,6 +1250,12 @@ self.onmessage = async ({ data: msg }) => {
           }
           if (msg.elasticEaN !== 15) settings.elastic_ea_n = msg.elasticEaN;
         }
+        if (msg.spacingMm !== undefined) {
+          if (!Number.isFinite(msg.spacingMm) || msg.spacingMm < 12 || msg.spacingMm > 24) {
+            throw Error("Browser base mesh spacing must be between 12 and 24 mm.");
+          }
+          if (msg.spacingMm !== 12) settings.spacing_mm = msg.spacingMm;
+        }
         if (msg.staticEquilibrium !== undefined) {
           const value = msg.staticEquilibrium;
           if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -1451,7 +1457,7 @@ self.onmessage = async ({ data: msg }) => {
           settings.legs !== "standing" || settings.leg_fraction !== 1 || settings.hip_abduction_deg !== undefined || skinning !== "lbs" ||
           handCollider !== "convex" || footCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
           settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.elastic_ea_n !== undefined ||
-          settings.time_subdivision !== undefined ||
+          settings.spacing_mm !== undefined || settings.time_subdivision !== undefined ||
           settings.newton_strategy !== undefined || settings.integrator !== undefined ||
           settings.step_s !== undefined || settings.sew_steps !== undefined ||
           settings.drape_steps !== undefined || settings.newton_tol_m_s !== undefined ||

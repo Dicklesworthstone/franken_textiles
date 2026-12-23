@@ -1189,7 +1189,9 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   (grip ≥ weight); an elastic that does not hold is an advisory flag. `holds` is an estimate over both rings,
   gathers included, and does not predict sliding: with 15 N the bands of synthetic wearers of 1400 and
   1650 mm slid 29 and 40 mm at an estimated grip three to four times the weight, and with 45 N moved 0.1 and
-  0.4 mm (18 mm mesh). When a band slides on an assumed stiffness an advisory flag says so. A historical KAT 7 run
+  0.4 mm (18 mm mesh); the 15 N band of a 1780 mm wearer held. When a band slides on an assumed stiffness an
+  advisory flag says so. On a body over 1.30 m the run also names an assumed elastic of 15 N or less in a
+  progress line before it solves (`soft_elastic_hint`); that line changes no number. A historical KAT 7 run
   (`tests/kat_elastic.rs`) draped the 92 cm trousers (1.08 N) on the tape-fitted toddler with the elastic
   at 0.85, 0.95, 1.0 and 1.2 × the 530 mm waist, at μ 0.3 and 0.5. It ended 22.9 %, 12.9 % and
   9.1 % stretched with a grip of 6.7, 3.8 and 2.7 N at μ 0.3 (11.1, 6.4 and 4.6 N at 0.5)

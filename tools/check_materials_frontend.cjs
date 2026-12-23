@@ -3374,7 +3374,7 @@ async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}=
   e.drapeHemWidthMm.value='20';e.drapeHemMassMult.value='2.5';e.drapeHemBendMult.value='5';
   e.drapeSeamWidthMm.value='10';e.drapeSeamMassMult.value='2';e.drapeSeamBendMult.value='3';
   e.drapeRepulsionMm.value='4';e.drapeRepulsionStiffness.value='0.5';e.drapeRepulsionPeriod.value='5';e.drapeRepulsionMaxChecks.value='32000000';
-  e.guidedScenarioElasticHold.value='0';e.drapeElasticEa.value='15';
+  e.guidedScenarioElasticHold.value='0';e.drapeElasticEa.value='15';e.drapeSpacing.value='12';
   e.guidedScenarioSubdivisionHalvings.value='8';e.guidedScenarioSubdivisionTrials.value='4096';
   e.guidedScenarioNewtonStrategy.value='projected';e.guidedScenarioNedoIterations.value='8';e.guidedScenarioIntegrator.value='implicit_euler';e.guidedScenarioRhoInf.value='0';
   e.guidedScenarioStaticTolMm.value='0.001';e.guidedScenarioStaticMaxNewton.value='300';
@@ -8502,7 +8502,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   e.drapeAirWindX.value='0';e.drapeAirWindY.value='0';e.drapeAirWindZ.value='0';
   e.drapeRayleighMembraneS.value='0';e.drapeRayleighBendingS.value='0';
   e.drapeStickSlipMus.value='0.5';e.drapeStickSlipMuk.value='0.3';e.drapeStickSlipV.value='0.02';
-  e.drapeElasticEa.value='15';
+  e.drapeElasticEa.value='15';e.drapeSpacing.value='12';
   if(e.drapeSelfStickSlipMus){e.drapeSelfStickSlipMus.value='0.45';e.drapeSelfStickSlipMuk.value='0.25';e.drapeSelfStickSlipV.value='0.02';}
   e.drapeMeshMinMm.value='6';e.drapeMeshCvt.value='6';
   e.drapeHemWidthMm.value='20';e.drapeHemMassMult.value='2.5';e.drapeHemBendMult.value='5';
@@ -31580,6 +31580,65 @@ test('elastic_hold_steps routes end-to-end across both workers, both workbenches
       assert.equal(p.current().messages.length,before,`guided scenario must refuse ${JSON.stringify(bad)}`);
     }
   }
+});
+
+test('a coarser mesh reaches the engine from both workbenches, survives both handoffs and stays inside the browser range', async () => {
+  for(const page of ['index.html','materials.html'])assert.match(read(page),/id="drapeSpacing"[^>]* value="12"/);
+  {
+    const calls=[],fold=()=>({report:()=>'{"gating":[]}',viewer:()=>'<html/>',free(){}});
+    const w=await workerModule({bindings:{default:async()=>{},WebBody:class{free(){}},
+      fold_up:()=>{calls.push('legacy');return fold();},
+      fold_up_configured:(_body,_pattern,_measurements,_fit,raw)=>{calls.push(JSON.parse(raw));return fold();}}});
+    const base={type:'fold',bytes:new ArrayBuffer(1),pattern:'{}',measurements:'{}',fit:'{}',selfContactMm:2};
+    assert.equal((await w.send({...base,spacingMm:12})).type,'result');assert.equal(calls.at(-1),'legacy');
+    const out=await w.send({...base,spacingMm:18});
+    assert.equal(out.type,'result',out.message);assert.equal(calls.at(-1).spacing_mm,18);
+    assert.equal(JSON.parse(out.files.find(f=>f.name==='fold-settings.json').text).spacing_mm,18);
+    const before=calls.length;
+    for(const bad of [11.9,24.1,NaN,'18',null])assert.match((await w.send({...base,spacingMm:bad})).message,/between 12 and 24 mm/);
+    assert.equal(calls.length,before);
+  }
+  const p=draftingPage();await p.e.go.handlers.click();
+  p.result(undefined,{roundSources:{pattern:'{"pieces":[{"placement":{"part":"torso"}}]}',measurements:'{}',fit:'{}'}});
+  p.e.bodyFile.files=[new Blob([new Uint8Array([1,2,3])])];await p.e.bodyFile.handlers.change();
+  p.emit({type:'bodyReady',request:p.last('body').request});
+  const folded=()=>p.emit({type:'folded',request:p.last('fold').request,report:{gating:[]},reportText:'{"gating":[]}',viewer:'<html/>'});
+  await p.e.foldGo.handlers.click();assert.equal(Object.hasOwn(p.last('fold'),'spacingMm'),false);folded();
+  p.e.drapeSpacing.value='18';await p.e.drapeSpacing.handlers.input();
+  await p.e.foldGo.handlers.click();assert.equal(p.last('fold').spacingMm,18);folded();
+  const sent=p.messages.length;
+  for(const bad of ['','11','25','fine']) {
+    p.e.drapeSpacing.value=bad;await p.e.foldGo.handlers.click();
+    assert.equal(p.messages.length,sent,`the page must refuse ${JSON.stringify(bad)}`);
+  }
+  p.e.drapeSpacing.value='18';await p.e.chooseMaterials.handlers.click();
+  const popup=p.popups.at(-1),token=new URL(popup.url).searchParams.get('roundImport');
+  await p.windowEvents.message({origin:'https://unit.invalid',source:popup,data:{type:'ftx-round-sources-ready',token}});
+  const handoff=popup.messages[0].data;assert.equal(handoff.drapeSettings.spacing_mm,18);
+  const mp=await pageModule({roundToken:token});
+  await mp.windowEvents.message({origin:'https://unit.invalid',source:mp.opener,data:handoff});
+  assert.equal(mp.e.drapeSpacing.value,'18');
+  const badToken='e'.repeat(32),mpBad=await pageModule({roundToken:badToken});
+  await mpBad.windowEvents.message({origin:'https://unit.invalid',source:mpBad.opener,
+    data:{...handoff,token:badToken,drapeSettings:{...handoff.drapeSettings,spacing_mm:6}}});
+  assert.match(mpBad.e.roundImportText.textContent,/refused/i);assert.equal(mpBad.e.drapeSpacing.value,'12');
+
+  const m=await pageModule();await m.load();
+  await m.e.bind.onclick();m.emit({pattern:{pieces:[{id:'front'}]},pattern_json:checkedPattern,pieces:[],pattern_sha256:'ac'.repeat(32)});
+  m.select('measurements',checkedPrimary);m.e.measurements.handlers.change();m.select('fit',checkedFit);m.e.fit.handlers.change();
+  m.e.body.files=[new Blob([new Uint8Array([1,3,5])])];m.e.body.handlers.change();
+  m.e.drapeSpacing.value='18';await m.e.fold.onclick();
+  const foldMsg=m.current().messages.at(-1);assert.equal(foldMsg.type,'fold');assert.equal(foldMsg.spacingMm,18);
+  m.current().emit({type:'result',request:foldMsg.request,result:{status:'REVIEW'},files:[],reportText:'{}',
+    evaluatedInputs:{pattern:foldMsg.pattern,fit:foldMsg.fit,measurements:checkedEffective}});
+  checkedAction(m).onclick();
+  const back=m.popups.at(-1),backToken=new URL(back.url).searchParams.get('materialImport');
+  await m.windowEvents.message({origin:'https://unit.invalid',source:back.target,data:{type:'ftx-material-pattern-ready',token:backToken}});
+  const ret=back.messages[0].data;assert.equal(ret.evaluatedInputs.drapeSettings.spacing_mm,18);
+  m.e.drapeSpacing.value='12';m.e.drapeSpacing.handlers.input();assert.equal(section(m,'fold').hidden,true);
+  const dp=draftingPage({materialToken:backToken});
+  await dp.windowEvents.message({origin:'https://unit.invalid',source:dp.opener,data:ret});
+  assert.equal(dp.e.drapeSpacing.value,'18');
 });
 
 test('a named elastic stiffness reaches the engine from both workbenches, survives both handoffs and refuses what no elastic can have', async () => {

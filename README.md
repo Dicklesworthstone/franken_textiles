@@ -65,17 +65,23 @@ people at the default spacing, from a full tape and from nine ordinary readings 
 
 "Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
 `--elastic-ea 45`, or 45 in the browser page's "Elastic stiffness" field: the default, 15 N, is a soft band chosen
-for a small child, and most of the larger trousers slid down on it. Adult drapes take many minutes.
-`--spacing-mm 18` shortens them, but the fuller woman's bolero came to rest only at the default spacing.
+for a small child, and most of the larger trousers slid down on it. Above 130 cm the command and the page both say
+so before the drape starts.
 
 The browser page takes these tapes too. Outside 80 to 128 cm no size chart fills an empty box, so measure every row,
 or load the body model under "Use a fitted body" and let it predict the rest (`ftx draft --model` does the same).
 Predicted readings are estimates, and the hand or foot passage must be measured.
 
 On a site that isolates the page (`showcase/public/_headers`) the browser drape runs on up to six threads, with the
-same result to the last byte. On one 8-core Linux machine in Chrome 130, two runs each way, the 165 cm woman's bolero
-took 124 and 136 s on six threads against 176 and 176 s on one; a 128 cm child's trousers took 296 and 317 s against
-380 and 382 s. A page served by a plain local server uses one thread.
+same result to the last byte. On one 8-core Linux machine in Chrome 130, the 165 cm woman's bolero took 125 to
+135 s on six threads (three runs) against 201 and 209 s on one, and her trousers 437 and 447 s against 732 s (one
+run). A page served by a plain local server uses one thread.
+
+**For an adult, try a coarser mesh first.** `--spacing-mm 18`, or 18 in the page's "Mesh spacing" field, brought the
+same bolero down to 42 s and the trousers to 138 s on six threads. In six pairs of drapes, on this woman, the man and
+the 140 cm child, no hem moved by more than 4.3 mm from the default 12 mm, though one advisory about a distorted
+seam showed only at 12. Keep the default for a small child (an 80 cm child's trousers fail at 18) and for the fuller
+woman's bolero, which comes to rest only there.
 
 The refused bolero is a limit of the body model: it could not match her taped neck and shoulders, which it missed by
 36 and 33 mm. A bolero cut to those readings starts with its sleeves crossing the body at the wrists and its own back

@@ -739,6 +739,22 @@ async function directAlterations(browser, origin) {
     assert.match(await adult.textContent("#errorText"),/^missing measurements 'head', .*Use a fitted body/s);
     assert.ok(!await adult.isVisible("#draftFromBody"));await adult.click("#toFittedBody");
     assert.ok(await adult.isVisible("#draftFromBody"));
+    // The default elastic slid on two of three taller test bodies, so tall trousers say so before a drape of many minutes.
+    const tall={waist:74,hip:97,outseam:103,body_rise:26.5,total_crotch_length:69,calf:36,foot_pass:32,thigh:56,inseam:76,
+      belly_depth:21.5,head:55.5,neck_base:37,shoulder_length:12.2,shoulder_slope_deg:21,back_neck_to_waist:40.5,
+      armscye_depth:20.5,arm_length:58.5,waist_height:103,crotch_height:76,knee_height:45,hip_width:34.5,chest:90,
+      chest_width:28.5,chest_depth:22.5,waist_width:26.5,upper_arm:28};
+    await adult.check('input[name="program"][value="zouave_trousers"]');
+    await adult.locator('#tapeRows input[data-name="outseam"]').waitFor();
+    for (const [name,value] of Object.entries(tall)) await adult.fill('#tapeRows input[data-name="'+name+'"]',String(value));
+    await adult.click("#go");await adult.locator("#foldBox:not(.hidden)").waitFor();
+    assert.ok(await adult.isVisible("#elasticHint"));await adult.click("#elasticFirm");
+    assert.equal(await adult.inputValue("#drapeElasticEa"),"45");assert.ok(!await adult.isVisible("#elasticHint"));
+    await adult.fill("#drapeElasticEa","15");assert.ok(await adult.isVisible("#elasticHint"));
+    await adult.check('input[name="bodyMode"][value="chart"]');await adult.fill("#stature","110");
+    await adult.locator("#stature").blur();await adult.click("#go");await adult.locator("#foldBox:not(.hidden)").waitFor();
+    assert.ok(!await adult.isVisible("#elasticHint"));
+    console.log("PASS tall trousers name the soft default elastic before the drape and offer the firm one; a child's do not");
     await adults.close();
     console.log("PASS an adult's tape form lists every reading without a chart value and names the fitted-body way out");
     console.log("PASS private printable muslin worksheet matches both source patterns and independently recomputes signed changes");
@@ -831,11 +847,14 @@ async function directAlterations(browser, origin) {
       await drafted.locator("#foldSettingsStatus").filter({hasText:expected}).waitFor();
     };
     await restore({...defaults,arm_pose:{left_abduction_deg:33,right_abduction_deg:40},
-      skinning:"dqs",legs:"seated",leg_fraction:0.4,hip_abduction_deg:6,elastic_ea_n:45,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
+      skinning:"dqs",legs:"seated",leg_fraction:0.4,hip_abduction_deg:6,elastic_ea_n:45,spacing_mm:18,time_subdivision:{max_halvings:2,max_trials:64}},/Loaded/);
     assert.equal(await drafted.inputValue("#drapeArmRight"),"40");
     assert.equal(await drafted.inputValue("#drapeElasticEa"),"45");
+    assert.equal(await drafted.inputValue("#drapeSpacing"),"18");
     await restore({...defaults,elastic_ea_n:-1},/Elastic stiffness/);
+    await restore({...defaults,spacing_mm:6},/Mesh spacing/);
     assert.equal(await drafted.inputValue("#drapeElasticEa"),"45");
+    assert.equal(await drafted.inputValue("#drapeSpacing"),"18");
     assert.ok(await drafted.isDisabled("#bodyArmDeg"));
     assert.equal(await drafted.inputValue("#drapeSkinning"),"dqs");
     await restore({...defaults,mesh:{cvt_iterations:100}},/cvt_iterations/);
@@ -855,6 +874,7 @@ async function directAlterations(browser, origin) {
     assert.equal(await drafted.inputValue("#drapeLegs"),"standing");
     assert.equal(await drafted.inputValue("#drapeHipDeg"),"0");
     assert.equal(await drafted.inputValue("#drapeElasticEa"),"15");
+    assert.equal(await drafted.inputValue("#drapeSpacing"),"12");
     assert.ok(await drafted.isDisabled("#foldReference") && longZip.equals(await savedZip(drafted)));
     console.log("PASS fold settings restore editable controls before body selection and refuse partial or unrelated changes");
     if (model) {

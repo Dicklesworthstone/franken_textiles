@@ -740,6 +740,9 @@ pub fn drape_observed_with_nedo(
     let material = crate::material::resolve(pattern, opts)?;
     // an elastic casing is simulated at its cut length and drawn up by its elastic
     let elastics = elastic_casings(pattern, material.options.elastic_ea)?;
+    if let Some(hint) = soft_elastic_hint(&elastics, body.collision.0) {
+        progress(&hint);
+    }
     let simulated;
     let pattern = if elastics.is_empty() {
         pattern
@@ -2878,6 +2881,38 @@ fn firmer_elastic_advice(gating: &Value, instance: &str, ea: f64) -> Option<Stri
         })
 }
 
+/// Tallest collision body (m) on which the drafted trousers' default elastic is trusted without a word: it held on
+/// every synthetic wearer up to 1280 mm. Above, it slid 29 mm at 1400 mm and 26 and 40 mm at 1650 mm, and held at
+/// 1780 mm (18 mm mesh); 45 N held on all four wearers tried.
+const SOFT_ELASTIC_TRIED_M: f64 = 1.30;
+
+/// Names an assumed soft elastic before a tall wearer's drape is solved, not only after its waistband slid
+/// ([`firmer_elastic_advice`]). It rests on the synthetic wearers' drapes alone: the report's grip estimate says
+/// "holds" on the ones that slid. `None` for a measured band, a firmer elastic, or a body no taller than those
+/// it held on (a seated one included).
+fn soft_elastic_hint(elastics: &[crate::scene::ElasticCasing], surface: &[Vec3]) -> Option<String> {
+    let casing = elastics
+        .iter()
+        .find(|c| c.material.is_none() && c.ea <= crate::scene::ELASTIC_EA)?;
+    let (low, high) = surface
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| {
+            (low.min(p.z), high.max(p.z))
+        });
+    let tall = high - low;
+    (tall > SOFT_ELASTIC_TRIED_M).then(|| {
+        format!(
+            "{}: an elastic of {} N is a soft band for a small child and may let this garment slide. On drafted \
+             trousers the default 15 N held on test bodies up to 1.28 m tall, but slid 26 to 40 mm on two of three \
+             taller ones; this body is {} m. 45 N held on every taller one: set --elastic-ea 45 (Elastic stiffness \
+             in the browser), or the elastic you will sew in",
+            casing.instance,
+            ftx_core::py::repr_f64(casing.ea),
+            ftx_core::py::fixed(tall, 2)
+        )
+    })
+}
+
 fn self_contact_report(contact: Option<&Contact>, x: &[Vec3]) -> Value {
     let mut report = match contact.and_then(|c| c.self_contact_params().map(|p| (c, p))) {
         Some((c, p)) => json!({
@@ -3056,6 +3091,26 @@ mod self_contact_tests {
         assert!(advice.contains("(--elastic-ea, or Elastic stiffness in the browser)"));
         assert_eq!(firmer_elastic_advice(&slid, "waist", 15.0), None);
         assert_eq!(firmer_elastic_advice(&json!([]), "waistband", 15.0), None);
+    }
+
+    #[test]
+    fn a_soft_elastic_is_named_before_the_drape_only_on_a_body_taller_than_it_held_on() {
+        let casing = |ea| crate::scene::ElasticCasing {
+            instance: "waistband".into(),
+            length: 0.7,
+            ea,
+            material: None,
+            load_instances: vec!["waistband".into()],
+        };
+        // Bodies need not stand on z = 0.
+        let body = |tall: f64| [Vec3::new(0.0, 0.0, -0.8), Vec3::new(0.1, 0.0, tall - 0.8)];
+        let default = [casing(crate::scene::ELASTIC_EA)];
+        let hint = soft_elastic_hint(&default, &body(1.65)).unwrap();
+        assert!(hint.starts_with("waistband: an elastic of 15.0 N is a soft band"));
+        assert!(hint.contains("this body is 1.65 m") && hint.contains("--elastic-ea 45"));
+        assert_eq!(soft_elastic_hint(&default, &body(1.28)), None);
+        assert_eq!(soft_elastic_hint(&[casing(45.0)], &body(1.65)), None);
+        assert_eq!(soft_elastic_hint(&[], &body(1.65)), None);
     }
 
     #[test]
