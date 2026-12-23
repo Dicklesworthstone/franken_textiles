@@ -1376,5 +1376,33 @@ of the three passes:
   satin, the sundress in denim and leather, the trousers and the dolman (120 frames each, smallest gap 0.74 mm on the
   dolman). The dolman's 13 % p95 stretch comes from arms at 100°; it was baked for 45° to 55°.
 - **Not claimed.** These rows time the solver's own steps, not a visitor's frame rate with drawing and dragging. No
-  phone and no other desktop GPU has been measured. The trousers are still below real time: the remaining cost is
-  mostly the dispatches of nine colours, twelve sweeps and five substeps, so fewer colours is the next thing to try.
+  phone and no other desktop GPU has been measured. The trousers are still below real time.
+
+#### Six vertex colours instead of nine (2026-12-23, ftx-jav5)
+
+Every colour costs two dispatches a sweep. Greedy colouring gave all four garments nine. `colourVertices` now starts
+from DSATUR and removes one colour at a time by tabu search, down to six, in at most 0.1 s when a garment loads. Same
+Mac and page as above, three alternating passes of each engine, milliseconds per displayed frame:
+
+| Scene (block descent unless named) | Nine colours | Six colours | Cloth speed with six |
+|---|---|---|---|
+| bolero, cloth-cloth contact | 15.4-15.5 | 12.2-12.4 | 1.34-1.37x real time |
+| sundress, cloth-cloth contact | 14.7-14.8 | 11.8 | 1.41-1.42x |
+| trousers, cloth-cloth contact | 26.8-27.0 | 21.4-21.5 | 0.77-0.78x |
+| bolero, no cloth-cloth contact | 12.8-12.9 | 9.8-9.9 | 1.68-1.70x |
+| bolero, NeDO with polish | 20.4-20.5 | 17.3-17.4 | 0.96-0.97x |
+| sheet of 4,096 vertices over a sphere | 6.9 | 7.3 | 2.28-2.29x |
+
+- **The sheet gained nothing.** Greedy already gave that regular grid six colours; the new groups are only shaped
+  differently, and it runs about 0.4 ms slower. No page a visitor sees uses it.
+- **As accurate per sweep.** From the same cloth and speeds, one displayed frame was solved with each colouring and
+  compared with its own 600-sweep frame, at ten moments of the scripted motion. RMS error at the shipped sweep counts,
+  nine against six colours: bolero shirting 1.35 / 1.35 mm, silk 1.47 / 1.45, leather 0.49 / 0.50, linen 1.06 / 1.07,
+  sundress 0.166 / 0.168, trousers 0.007 / 0.007, dolman 0.74 / 0.75. The sweep counts stay as they were.
+- **Not the same positions.** The colours set the order the cloth is solved in, so a motion ends elsewhere: 7-12 mm RMS
+  on the bolero, 2.7 mm on the sundress, 1.4 mm on the dolman, 0.02 mm on the trousers. Changing the sweeps by one
+  moves a bolero's end by 9-15 mm with either colouring, so this is how far such a motion scatters, not an error of
+  the new order.
+- **Every shipped cloth passes the audited motion with six colours**: 13 garment and cloth pairs under block descent and
+  the bolero in shirting, linen and silk under NeDO, 120 frames each, no vertex inside the form and no cloth edge
+  through the cloth. The cloth, self-contact, gradient and NeDO suites pass on that GPU.

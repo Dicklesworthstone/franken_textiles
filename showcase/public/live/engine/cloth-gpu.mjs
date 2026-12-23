@@ -1488,27 +1488,74 @@ function incidence(n, tris, hinges, elastics) {
   return out;
 }
 
+/** A colouring by DSATUR: next the vertex whose neighbours show the most colours, then the most connected, then the first. */
+function saturationColours(adj) {
+  const n = adj.length, colour = new Int32Array(n).fill(-1), seen = adj.map(() => new Set());
+  for (let step = 0; step < n; step++) {
+    let v = -1;
+    for (let i = 0; i < n; i++) {
+      if (colour[i] >= 0) continue;
+      if (v < 0 || seen[i].size > seen[v].size || (seen[i].size === seen[v].size && adj[i].length > adj[v].length)) v = i;
+    }
+    let c = 0;
+    while (seen[v].has(c)) c++;
+    colour[v] = c;
+    for (const u of adj[v]) seen[u].add(c);
+  }
+  return colour;
+}
+
+/**
+ * The colouring `from` brought to `k` colours, or null: tabu search from the vertices of the dropped colour, moving one
+ * conflicting vertex a step to where it clashes least. Bounded, and the same on every machine (its own generator).
+ */
+function recolour(adj, from, k) {
+  const n = adj.length, colour = from.map(c => (c < k ? c : 0));
+  const near = new Int32Array(n * k), tabu = new Int32Array(n * k); // neighbours of each colour; the move a colour is barred to
+  for (let v = 0; v < n; v++) for (const u of adj[v]) near[v * k + colour[u]]++;
+  let clashes = 0, seed = 1;
+  for (let v = 0; v < n; v++) clashes += near[v * k + colour[v]];
+  clashes /= 2;
+  const random = m => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % m; };
+  for (let move = 1; clashes && move <= 10_000; move++) {
+    let best = Infinity, v = -1, to = 0, ties = 0, clashing = 0;
+    for (let i = 0; i < n; i++) {
+      const own = near[i * k + colour[i]];
+      if (!own) continue;
+      clashing++;
+      for (let c = 0; c < k; c++) {
+        const change = near[i * k + c] - own;
+        if (c === colour[i] || change > best || (tabu[i * k + c] > move && clashes + change > 0)) continue;
+        ties = change < best ? 1 : ties + 1;
+        if (ties === 1 || random(ties) === 0) [best, v, to] = [change, i, c];
+      }
+    }
+    if (v < 0) continue;
+    const old = colour[v];
+    for (const u of adj[v]) { near[u * k + old]--; near[u * k + to]++; }
+    colour[v] = to;
+    clashes += best;
+    tabu[v * k + old] = move + 10 + random(10) + Math.floor(0.6 * clashing);
+  }
+  return clashes ? null : colour;
+}
+
 /**
  * Vertex colours for block descent: two vertices that share a triangle, a hinge or an elastic segment never share a
- * colour (greedy, most-connected first). Returns the vertices grouped by colour and each colour's [start, count).
+ * colour. Each colour costs two dispatches a sweep, so fewer is faster: DSATUR, then one colour fewer at a time down to
+ * six. The four live garments all reach six in under 0.1 s, and none was found to reach five. Returns the vertices
+ * grouped by colour and each colour's [start, count).
  */
 export function colourVertices(n, tris, hinges, elastics) {
-  const adj = Array.from({ length: n }, () => new Set());
-  const clique = vs => { for (const a of vs) for (const b of vs) if (a !== b) adj[a].add(b); };
+  const sets = Array.from({ length: n }, () => new Set());
+  const clique = vs => { for (const a of vs) for (const b of vs) if (a !== b) sets[a].add(b); };
   for (let t = 0; t < tris.length; t += 3) clique([tris[t], tris[t + 1], tris[t + 2]]);
   for (let h = 0; h < hinges.length; h += 4) clique([hinges[h], hinges[h + 1], hinges[h + 2], hinges[h + 3]]);
   for (let k = 0; elastics && k < elastics.length; k += 2) clique([elastics[k], elastics[k + 1]]);
-  const byDegree = Array.from({ length: n }, (_, i) => i).sort((a, b) => adj[b].size - adj[a].size || a - b);
-  const colour = new Int32Array(n).fill(-1);
-  let colours = 0;
-  for (const v of byDegree) {
-    const used = new Set();
-    for (const u of adj[v]) if (colour[u] >= 0) used.add(colour[u]);
-    let c = 0;
-    while (used.has(c)) c++;
-    colour[v] = c;
-    colours = Math.max(colours, c + 1);
-  }
+  const adj = sets.map(s => [...s]);
+  const byDegree = Array.from({ length: n }, (_, i) => i).sort((a, b) => adj[b].length - adj[a].length || a - b);
+  let colour = saturationColours(adj), colours = colour.reduce((m, c) => Math.max(m, c + 1), 0);
+  for (let fewer; colours > 6 && (fewer = recolour(adj, colour, colours - 1)); colours--) colour = fewer;
   const ranges = Array.from({ length: colours }, () => [0, 0]);
   for (let i = 0; i < n; i++) ranges[colour[i]][1]++;
   for (let c = 1; c < colours; c++) ranges[c][0] = ranges[c - 1][0] + ranges[c - 1][1];

@@ -5,8 +5,10 @@
 //     pinned checkpoint, stays finite, stays outside the sphere and drapes over it.
 //   node --test scripts/live-cloth.test.mjs
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
+import { colourVertices } from "../public/live/engine/cloth-gpu.mjs";
+import { garmentModel } from "../public/live/engine/live-engine.mjs";
 import { launchWebGpu, startServer, webGpuPage } from "./live/webgpu-harness.mjs";
 import { STAGED } from "./stage-nedo-weights.mjs";
 
@@ -18,6 +20,24 @@ before(async () => {
 after(async () => {
   await browser?.close();
   server?.close();
+});
+
+test("every live garment solves in six vertex colours, and no element joins two vertices of one colour", () => {
+  for (const garment of ["bolero", "sundress", "trousers", "dolman"]) {
+    const read = f => readFileSync(new URL(`../public/live/${garment}/${f}`, import.meta.url));
+    const [cloth] = JSON.parse(read("manifest.json")).cloths; // a garment's cloths share one mesh
+    const { n, tris, hinges, elastics } = garmentModel(JSON.parse(read(cloth.header)), new Uint8Array(read(cloth.data)));
+    const { order, ranges, colour } = colourVertices(n, tris, hinges, elastics);
+    assert.equal(ranges.length, 6, garment);
+    assert.deepEqual(Array.from(order).sort((a, b) => a - b), Array.from({ length: n }, (_, i) => i));
+    ranges.forEach(([start, count], c) => assert.ok(order.subarray(start, start + count).every(v => colour[v] === c)));
+    for (const [list, size] of [[tris, 3], [hinges, 4], [elastics ?? [], 2]]) {
+      for (let i = 0; i < list.length; i += size) {
+        const vertices = [...new Set(list.subarray(i, i + size))];
+        assert.equal(new Set(vertices.map(v => colour[v])).size, vertices.length, `${garment}: element at ${i}`);
+      }
+    }
+  }
 });
 
 test("lagged friction and deep contacts follow the moving form, including outside the rest grid", async () => {
