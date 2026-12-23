@@ -162,8 +162,10 @@ warp and weft instead, which stands for folds finer than the mesh without resolv
 cloth model with an authored factor; reports made with it carry `compression_factor`, and softer values solve
 more slowly.
 
-For a Newton step that stalls, `drape --time-subdivision` or `round --sim --time-subdivision`
-can retry smaller intervals without loosening the convergence tolerance. Optional
+A drape divides a time step that stalls, and repeats one that would cross the body in up to 16 shorter
+steps, by itself: start without options. `drape --time-subdivision` or `round --sim --time-subdivision`
+sets your own limits for stalled steps instead, without loosening the convergence tolerance, and gives up
+the repeat of a crossing step; a tall man's trousers settle without it and are refused with it. Optional
 `--subdivision-max-halvings 8` and `--subdivision-max-trials 4096` bound the retries; the trial
 allowance is shared by sewing, draping and extra settling within each run. A failed nominal interval
 restores the complete solver state. Output frames and nominal duration stay unchanged, while

@@ -3681,7 +3681,16 @@ pub(crate) fn run_phase_audited(
                     ..policy
                 },
                 false,
-            )?;
+            )
+            .map_err(|mut refusal| {
+                if refusal.code == RefusalCode::IntersectingTrajectory {
+                    refusal.repairs.insert(
+                        0,
+                        "leave out --time-subdivision (\"Split stalled time steps\" on the page): an ordinary drape divides stalled steps by itself and also repeats a step that crosses the body in up to 16 shorter ones, which a drape with this option does not".into(),
+                    );
+                }
+                refusal
+            })?;
             *trials_used += partition.trials;
             let mut max_speed_m_s = 0.0_f64;
             for part in &partition.accepted {
@@ -4037,6 +4046,11 @@ mod grain_tests {
                 err.message.contains(
                     "swept vertex 0 of cloth triangle 0 crosses displayed body triangle 0"
                 )
+            );
+            // Only a run that gave up the ordinary repeats is told to go back to them.
+            assert_eq!(
+                err.repairs[0].starts_with("leave out --time-subdivision"),
+                policy.is_some()
             );
             let rejected = audit.rejected.unwrap();
             assert_eq!(rejected.steps, 0);
