@@ -4003,19 +4003,16 @@ def chest_cord(mesh, fig, *, colour, from_side, to_theta, to_z, lift=0.009, radi
     z0 = sh[2] - 0.004
     if start is not None:  # an angle and height beside the neck instead of the shoulder's crest
         th0, z0 = start
+    x0, x1 = (fig.outer_point(h, a)[0][0] for h, a in ((z0, th0), (to_z, to_theta)))
     pts = []
     for s in np.linspace(0., 1., 40):
-        angle = th0 + (to_theta-th0)*s
-        # The twin shoulder cords bridge the raised fur facing.
-        extra = 0 if over_pile is None else .034*math.exp(-((angle-over_pile)/.39)**2)
-        z = z0 + (to_z-z0)*s
+        angle, z = th0 + (to_theta-th0)*s, z0 + (to_z-z0)*s
         if start is not None:  # drawn tight, so seen from the front it is a straight line
-            x0, x1 = (fig.outer_point(h, a)[0][0] for h, a in ((z0, th0), (to_z, to_theta)))
             for _ in range(8):
-                p, d = fig.outer_point(z, angle)
-                r = np.linalg.norm(p[:2]-fig.axis)
+                r = np.linalg.norm(fig.outer_point(z, angle)[0][:2]-fig.axis)
                 angle = .5*angle + .5*math.asin(float(np.clip((x0+(x1-x0)*s-fig.axis[0])/r, -.97, .97)))
-            extra = .034*math.exp(-((angle-over_pile)/.39)**2)
+        # The twin cords bridge the raised fur facing.
+        extra = 0 if over_pile is None else .034*math.exp(-((angle-over_pile)/.39)**2)
         pts.append(fig.outer_point(z, angle, lift+extra)[0])
     pts = np.array(pts)
     for _ in range(6):
