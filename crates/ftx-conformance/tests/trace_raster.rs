@@ -601,6 +601,35 @@ fn jpeg_loading_matches_pillow() {
     image_loading_matches_pillow("raster_jpeg", "jpeg");
 }
 
+/// JPEGs with channels at 3:2 and 4:3 of the frame (`raster_jpeg_ratio`, `tools/oracle/capture_jpeg_ratio.py`),
+/// which the reference refuses. Pillow decodes each channel alone and brings it to full size; its rounding
+/// after each direction leaves one level between the two.
+#[test]
+fn jpegs_with_fractional_channel_ratios_match_pillows_channels_resized() {
+    let fx = fixture("trace", "raster_jpeg_ratio");
+    let cases = fx["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 15);
+    for case in cases {
+        let id = case["id"].as_str().unwrap();
+        let img = ftx_trace::raster::load_image(&base64(case["input"]["jpeg"].as_str().unwrap()))
+            .unwrap_or_else(|e| panic!("{id}: refused: {e}"));
+        let want = bytes(&case["output"]["bgr"]);
+        assert_eq!(
+            serde_json::json!([img.h, img.w, 3]),
+            case["output"]["shape"],
+            "{id}"
+        );
+        let worst = img
+            .data
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        let limit = case["tolerance"].as_u64().unwrap() as u8;
+        assert!(worst.unwrap() <= limit, "{id}: off by {worst:?} levels");
+    }
+}
+
 /// `load_image` on WebPs (`raster_webp`, `tools/oracle/capture_webp.py`): lossy and lossless, alpha
 /// composited on white, every Pillow method, cwebp's filters and segments, libvpx's token partitions, the
 /// container's variants and damaged files; bit for bit, or both refuse.

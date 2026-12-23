@@ -16,6 +16,9 @@
 //! - garbage before a marker is skipped;
 //! - a file that ends inside the data it needs is refused, as Pillow refuses it ("image file is truncated").
 //!
+//! Decoded here though libjpeg refuses them: files with a channel sampled at a ratio of the frame that is not
+//! a whole number (3:2, 4:3). It is interpolated linearly between sample centres, the edge samples repeated.
+//!
 //! Refused here, because they are not ported:
 //! - arithmetic, lossless and hierarchical files.
 //!
@@ -342,6 +345,9 @@ enum Up {
     H2v2,
     /// Box replication by these horizontal and vertical factors.
     Int(usize, usize),
+    /// Linear interpolation between sample centres, for a component with `f` samples to the frame's `m` across
+    /// and down (`[f, m]`). libjpeg-turbo refuses these files, so this is an extension of it.
+    Ratio([usize; 2], [usize; 2]),
 }
 
 /// One frame component with its coefficient buffer.
@@ -868,9 +874,6 @@ impl<'a> Decoder<'a> {
             c.coef = vec![[0; 64]; c.stride * c.hib.next_multiple_of(c.v).max(imcu_rows * c.v)];
         }
         self.multi_scan = self.scan.len() < self.comps.len() || self.progressive;
-        for c in &self.comps {
-            upsampler(c, mh, mv)?;
-        }
         let space = if self.comps.len() == 1 {
             Space::Gray
         } else if self.comps.len() == 4 {
@@ -1223,7 +1226,7 @@ impl<'a> Decoder<'a> {
                         }
                     }
                 }
-                let up = upsampler(c, self.max_h, self.max_v).unwrap_or(Up::Full);
+                let up = upsampler(c, self.max_h, self.max_v);
                 upsample(&plane, pw, c.dw, c.dh, up, w, h)
             })
             .collect();
@@ -1665,9 +1668,10 @@ fn ac_refine(
     Ok(())
 }
 
-/// jdsample.c `jinit_upsampler`'s choice for a component (fancy upsampling on, full-size DCT).
-fn upsampler(c: &Comp, mh: usize, mv: usize) -> Result<Up, String> {
-    Ok(if c.h == mh && c.v == mv {
+/// jdsample.c `jinit_upsampler`'s choice for a component (fancy upsampling on, full-size DCT), and
+/// interpolation where it has none (JERR_FRACT_SAMPLE_NOTIMPL).
+fn upsampler(c: &Comp, mh: usize, mv: usize) -> Up {
+    if c.h == mh && c.v == mv {
         Up::Full
     } else if 2 * c.h == mh && c.v == mv {
         if c.dw > 2 { Up::H2v1Fancy } else { Up::H2v1 }
@@ -1678,12 +1682,19 @@ fn upsampler(c: &Comp, mh: usize, mv: usize) -> Result<Up, String> {
     } else if mh.is_multiple_of(c.h) && mv.is_multiple_of(c.v) {
         Up::Int(mh / c.h, mv / c.v)
     } else {
-        // libjpeg-turbo refuses this too (jdsample.c JERR_FRACT_SAMPLE_NOTIMPL).
-        return Err(not_ported(&format!(
-            "a colour channel sampled at {}x{} of {mh}x{mv}, not a whole-number ratio, is not decoded here",
-            c.h, c.v
-        )));
-    })
+        Up::Ratio([c.h, mh], [c.v, mv])
+    }
+}
+
+/// Where the centre of output position `at` falls among the `len` samples of a component with `f` of them to
+/// the frame's `m`: the sample before it, the one after, and that one's weight out of `2 * m`. Beyond the
+/// first and last centres both are the edge sample.
+fn between(at: usize, [f, m]: [usize; 2], len: usize) -> (usize, usize, u32) {
+    let Some(p) = ((2 * at + 1) * f).checked_sub(m) else {
+        return (0, 0, 0);
+    };
+    let i = p / (2 * m);
+    (i, (i + 1).min(len - 1), (p % (2 * m)) as u32)
 }
 
 /// A component plane (`pw` samples per row, `dw`×`dh` of them real) brought to `w`×`h`. Context rows
@@ -1714,6 +1725,17 @@ fn upsample(plane: &[u8], pw: usize, dw: usize, dh: usize, up: Up, w: usize, h: 
                 .iter_mut()
                 .enumerate()
                 .for_each(|(x, v)| *v = row(y / ve)[x / he]),
+            Up::Ratio(across, down) => {
+                let (top, bottom, wy) = between(y, down, dh);
+                let (a, b) = (row(top), row(bottom));
+                let (nx, ny) = (2 * across[1] as u32, 2 * down[1] as u32);
+                for (x, v) in o.iter_mut().enumerate() {
+                    let (l, r, wx) = between(x, across, dw);
+                    let mix = |s: &[u8]| (nx - wx) * u32::from(s[l]) + wx * u32::from(s[r]);
+                    // rounded once, half up
+                    *v = (((ny - wy) * mix(a) + wy * mix(b) + nx * ny / 2) / (nx * ny)) as u8;
+                }
+            }
             Up::H1v2Fancy => {
                 let bias = if y % 2 == 0 { 1 } else { 2 };
                 for ((v, &a), &b) in o.iter_mut().zip(row(near)).zip(row(far)) {
@@ -2108,25 +2130,38 @@ mod tests {
     }
 
     #[test]
-    fn a_fractional_chroma_ratio_is_refused_with_the_way_round_it() {
-        // Luma 3x1 with chroma 2x1 (GitHub issue 2); whole ratios get past the frame check.
-        let frame = |luma: u8, chroma: u8| -> Vec<u8> {
+    fn a_fractional_ratio_interpolates_between_sample_centres_and_repeats_the_edge() {
+        // Two samples to three pixels: the pixels' centres fall 1/3, 1 and 5/3 samples along, the samples' at
+        // 1/2 and 3/2. The row padding (7) is never read.
+        let up = Up::Ratio([2, 3], [1, 1]);
+        assert_eq!(
+            upsample(&[0, 90, 180, 60, 7], 5, 4, 1, up, 6, 1),
+            [0, 45, 105, 165, 120, 60]
+        );
+        // The same down, and both ways at once from one sample, which is its own edge.
+        let up = Up::Ratio([1, 1], [2, 3]);
+        assert_eq!(
+            upsample(&[0, 90, 180, 60], 1, 1, 4, up, 1, 6),
+            [0, 45, 105, 165, 120, 60]
+        );
+        assert_eq!(
+            upsample(&[200], 1, 1, 1, Up::Ratio([2, 3], [3, 4]), 1, 1),
+            [200]
+        );
+    }
+
+    #[test]
+    fn a_frame_with_an_impossible_sampling_factor_is_refused() {
+        for sampling in [0x01, 0x10, 0x51, 0x15] {
             let mut b = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0, 8, 0, 24, 3];
-            for (id, sampling) in [(1, luma), (2, chroma), (3, chroma)] {
+            for (id, sampling) in [(1, 0x31), (2, sampling), (3, 0x21)] {
                 b.extend([id, sampling, 0]);
             }
             b.extend([0xFF, 0xDA, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0, 0xFF, 0xD9]);
-            b
-        };
-        for (luma, chroma) in [(0x31, 0x21), (0x13, 0x12)] {
-            let message = decode(&frame(luma, chroma), 40_000_000).unwrap_err();
-            assert!(message.contains("not a whole-number ratio"), "{message}");
-            assert!(message.contains("save it as PNG"), "{message}");
-        }
-        for (luma, chroma) in [(0x21, 0x11), (0x31, 0x11)] {
-            if let Err(message) = decode(&frame(luma, chroma), 40_000_000) {
-                assert!(!message.contains("whole-number"), "{message}");
-            }
+            assert_eq!(
+                decode(&b, 40_000_000).unwrap_err(),
+                "JPEG: bogus sampling factors"
+            );
         }
     }
 
