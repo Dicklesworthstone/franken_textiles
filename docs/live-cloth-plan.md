@@ -1406,3 +1406,22 @@ Mac and page as above, three alternating passes of each engine, milliseconds per
 - **Every shipped cloth passes the audited motion with six colours**: 13 garment and cloth pairs under block descent and
   the bolero in shirting, linen and silk under NeDO, 120 frames each, no vertex inside the form and no cloth edge
   through the cloth. The cloth, self-contact, gradient and NeDO suites pass on that GPU.
+
+#### What the page delivers (2026-12-23, ftx-t3e9, ftx-hb7z)
+
+`/live/` itself on the same Mac: built site, headless Chrome 159, 1440×900 at 2x, block descent, "GPU only", a new pose
+every second for ten seconds, garments and builds alternating. The screen refreshed every 16.7 ms throughout. "Cloth
+speed" is cloth time over wall time; "new frames" are cloth frames drawn a second. Ranges over the passes:
+
+| Garment | Public site (nine colours, 3 passes) | Six colours (6 passes) | Six colours, every frame drawn (3 passes) |
+|---|---|---|---|
+| bolero | 0.86-0.87x, 48-49 new frames | 0.90-0.99x, 43-49 | 0.97x, 58 |
+| sundress | 0.97-0.99x, 30-38 | 0.97-0.99x, 37-57 | 0.98x, 59 |
+| trousers | 0.61x, 37 | 0.75-0.76x, 43-45 | 0.75-0.76x, 45 |
+| dolman | 0.80-0.82x, 46-47 | 0.93-0.95x, 45-52 | 0.93-0.96x, 56-57 |
+
+- **Why frames were lost.** Two readbacks can finish between two refreshes. The engine kept only the newest, so cloth
+  solved in real time still moved in uneven steps. `LiveEngine.nextFrame()` now hands out the older one first and the
+  newest at the next refresh. The picture is at most one refresh later than before.
+- **Not claimed.** Headless, on a shared machine (load average 7 to 14, once 37 just after the first series). No phone,
+  no other desktop GPU, no display latency, and nothing about dragging by hand.

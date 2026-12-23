@@ -146,6 +146,22 @@ test("a failed contact search or invalid readback preserves the last usable clot
       }
       rows.push({ fault, adapter: adapter.info?.description || "SwiftShader", submitted: engine.frame,
         frame: engine.latest.frame, failure: engine.failure });
+      if (fault === "healthy") {
+        // Two frames that finish between two refreshes are both drawn, the older first; then the newest stays.
+        engine.nextFrame();
+        const first = engine.frame;
+        if (!engine.step() || !engine.step()) throw Error("two frames were not submitted");
+        await engine.finishFrames();
+        const drawn = [0, 1, 2].map(() => { const f = engine.nextFrame(); return { frame: f.frame, x: f.positions.slice() }; });
+        if (drawn.some((f, i) => f.frame !== first + Math.min(i, 1))) throw Error(`drew frames ${drawn.map(f => f.frame)} from ${first}`);
+        if (drawn[0].x.every((v, i) => v === drawn[1].x[i])) throw Error("the older frame was overwritten");
+        // A pose put in from outside replaces whatever still waited.
+        if (!engine.step() || !engine.step()) throw Error("two more frames were not submitted");
+        await engine.finishFrames();
+        engine.syncPositions(before);
+        const synced = engine.nextFrame();
+        if (synced !== engine.latest || !synced.positions.every((v, i) => v === before[i])) throw Error("an old frame outlived a new pose");
+      }
       engine.destroy();
     }
     return rows;

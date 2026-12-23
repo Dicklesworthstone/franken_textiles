@@ -434,6 +434,8 @@ export class LiveEngine {
       buffer: device.createBuffer({ size: this.model.n * 16 + 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: false,
     }));
     this.latest = { positions: Float32Array.from(this.model.x), frame: -1, time: 0 };
+    this.waiting = null;  // the frame before `latest`, while it has not been drawn
+    this.drawn = -1;      // the last frame nextFrame() handed out
     this.frame = 0;
     this.clothTime = 0;
     this.inFlight = 0;  // frames submitted and not yet finished on the GPU
@@ -514,7 +516,8 @@ export class LiveEngine {
           return;
         }
       }
-      const out = this.latest.frame < 0 ? new Float32Array(3 * n) : this.latest.positions;
+      if (this.latest.frame > this.drawn) this.waiting = this.latest;
+      const out = this.latest.frame < 0 || this.waiting === this.latest ? new Float32Array(3 * n) : this.latest.positions;
       for (let i = 0; i < n; i++) {
         out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2];
       }
@@ -525,6 +528,17 @@ export class LiveEngine {
       if (slot.buffer.mapState === "mapped") slot.buffer.unmap();
       slot.busy = false;
     }
+  }
+
+  /**
+   * The frame to draw at this refresh. Two can finish between refreshes: the older one is drawn now and the newer at the
+   * next refresh, so none is skipped and the picture is at most one frame late. `latest` is always the newest.
+   */
+  nextFrame() {
+    const next = this.waiting ?? this.latest;
+    this.waiting = null;
+    this.drawn = next.frame;
+    return next;
   }
 
   /**
@@ -604,6 +618,7 @@ export class LiveEngine {
     this.sim.setPositions(copy);
     const synced = this.frame++;
     this.latest = { positions: copy, frame: synced, time: this.clothTime };
+    this.waiting = null;
   }
 
   /** Telemetry: contact clearance, speed, NeDO state (reads back; call a few times a second at most). */

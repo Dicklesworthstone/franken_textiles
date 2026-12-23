@@ -56,6 +56,7 @@ interface Engine {
   transforms(): Affine[];
   canStep(): boolean;
   readbacksComplete(): boolean;
+  nextFrame(): { positions: Float32Array; frame: number; time: number };
   strain(positions: Float32Array): Stretch;
   crossesHand(positions: Float32Array, transforms: Affine[]): boolean;
   step(transforms: Affine[]): boolean;
@@ -1104,7 +1105,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }
       const frame = engine.frame - 1;
       // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
-      const shown = frozen?.frame ?? engine.latest.frame;
+      const next = engine.nextFrame();
+      const shown = frozen?.frame ?? next.frame;
       const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame) ?? engine.transforms();
       if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
       const poseChanged = transforms !== drawnTransforms;
@@ -1133,7 +1135,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       // Readbacks reuse the same typed array. A new frame or a comparison toggle
       // changes the surface. Turning the camera and waiting on the GPU do not.
       const cloth = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live)
-        : engine.latest.positions;
+        : next.positions;
       if (garment && (poseChanged || cloth !== drawnSource || shown !== drawnFrame)) {
         invalidateSurface();
         // A readback mutates its buffer between draws. Keep the cloth that
@@ -1155,7 +1157,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         pausePlayback();
         return;
       }
-      const delivery = playback.present(now, engine.latest.time);
+      const delivery = playback.present(now, next.time);
       if (delivery) {
         Object.assign(status, delivery);
         if (!diagBusy) {
