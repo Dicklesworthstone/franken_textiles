@@ -27,8 +27,9 @@ import { SelfContact, selfContactOptions, SELF_LIST_CAP, SELF_SLOTS } from "./se
 export const VBD_ITERATIONS = 14;
 
 // flags: 1 = principal-strain compression softening (CompressionModel::Principal), 2 = Discrete Shells hinges
-// (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs), 8 = vertex block descent (the step starts
-// from free flight), 16 = rigid translation correction, 32 = bound the deforming part of the initial VBD guess.
+// (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs), 8 = block descent starts from the last
+// step's acceleration (the option steady: false), 16 = rigid translation correction, 32 = bound the deforming part of
+// the initial VBD guess.
 const STRUCTS = /* wgsl */ `
 // eList: the edge endpoint pairs in inc; selfLists: the cloth-cloth pair lists' first vec4 in the contact buffer
 struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, eList: u32, flags: u32, S: u32, selfLists: u32, pad2: u32, pad3: u32 };
@@ -1283,9 +1284,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // air drag and the cloth's internal friction as a velocity damping rate (upstream NeDO's damping_rate)
   let predicted = p.xyz + P.a.y * P.d.x * v[i].xyz;
   xt[i] = vec4f(predicted, xt[i].w);
-  // Vertex block descent starts from x + h·v + h²·ã, ã the part of gravity this vertex last accelerated with
-  // (v.w, written by END; VBD's adaptive initialisation): a cloth at rest starts at rest, a falling one falls. Gravity
-  // itself stays in G, not in x̃.
+  // Bit 8: block descent starts from x + h·v + h²·ã, ã the part of gravity this vertex last accelerated with (v.w,
+  // written by END; VBD's adaptive initialisation), so a large garment follows the body more closely. That also carries
+  // the unconverged part of one solve into the next, which keeps light cloth moving (ftx-1dou): without the bit the
+  // start is free flight. Gravity itself stays in G, not in x̃.
   var start = predicted;
   let gl = length(P.b.xyz);
   if ((C.flags & 8u) != 0u && gl > 0.0) { start += (P.a.y * P.a.y * clamp(v[i].w, 0.0, gl) / gl) * P.b.xyz; }
@@ -1303,7 +1305,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= C.n) { return; }
   let vn = (x[i].xyz - xPrev[i].xyz) / P.a.y;
-  // w: this step's acceleration along gravity (m/s²), BEGIN's adaptive start for block descent
+  // w: this step's acceleration along gravity (m/s²), for BEGIN's bit 8 start
   let gl = length(P.b.xyz);
   var along = 0.0;
   if (gl > 0.0) { along = dot(vn - v[i].xyz, P.b.xyz / gl) / P.a.y; }
@@ -1596,12 +1598,14 @@ export class ClothSim {
    * @param {GPUDevice} device
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
    * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, polish?:number, measure?:boolean, maxStep?:number,
-   *          gravity?:number[], limitPrediction?:boolean, strainRegularization?:number,
+   *          gravity?:number[], limitPrediction?:boolean, steady?:boolean, strainRegularization?:number,
    *          contact?:{radius:number, stiffness:number, friction:number, eps?:number},
    *          nedo?:{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number},
    *          selfContact?:object|null}} o
    *   solver: "vbd" (vertex block descent, the default) or "nedo" (the learned optimizer; needs `nedo` weights);
    *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
+   *   steady: "vbd" only, on unless false: solve so that light cloth comes to rest; false lags less behind a moving
+   *   body on a large garment, whose sweeps stop further from convergence;
    *   limitPrediction: limit the initial VBD guess relative to rigid motion by maxStep and projected edge closure;
    *   strainRegularization: dimensionless multiple of √(Q₁₁ Q₂₂) for principal materials, zero by default;
    *   polish: NeDO only, block-descent sweeps after the guarded NeDO passes (production's default NeDO hands its
@@ -1697,7 +1701,7 @@ export class ClothSim {
     this.edgeListBase = incVertex.length + incEdge.length;
     // the production models of this garment (live_export header compression_model / bending_model)
     this.flags = (model.compressionModel === "principal" ? 1 : 0) | (model.bendingModel === "discrete_shells" ? 2 : 0)
-      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0) | (sweeping && o.coarse !== false ? 16 : 0)
+      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" && o.steady === false ? 8 : 0) | (sweeping && o.coarse !== false ? 16 : 0)
       | (this.solver === "vbd" && o.limitPrediction ? 32 : 0);
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
@@ -1851,13 +1855,16 @@ export class ClothSim {
     if (self || (this.flags & 32)) list.push(w.prepare);
     let unpublished = -1;
     for (let k = 0; k < sweeps; k++) {
-      // For NeDO's polish, alternate around colour zero. This propagates
+      // Standalone block descent goes up through the colours, then back down, so use an even number of sweeps. A
+      // substep stops well short of convergence, and with one fixed order its error is lopsided: that feeds energy
+      // into motion the sweeps correct slowly, and light, stiff cloth starts to shake while it hangs (ftx-1dou).
+      // With bit 8 (steady: false) the order stays fixed.
+      // NeDO's polish alternates around colour zero. This propagates
       // reactions across folds both ways without repeating the last group
-      // at a sweep boundary. Standalone VBD (bit 8) starts from a different
-      // predictor and has lower peak forces with the original order.
-      const reverse = self && !(this.flags & 8) && (k & 1) === 1;
+      // at a sweep boundary.
+      const vbd = this.solver === "vbd", back = (k & 1) === 1 && !(this.flags & 8);
       for (let visit = 0; visit < colours; visit++) {
-        const c = reverse && visit > 0 ? colours - visit : visit;
+        const c = !back ? visit : vbd ? colours - 1 - visit : self && visit > 0 ? colours - visit : visit;
         list.push(w.elements(c, unpublished), w.colour[c]);
         // Same-colour contact reactions read the old snapshot, so the
         // new positions are published only once the colour has finished.

@@ -1441,6 +1441,8 @@ knee 60°), then plays the page's "Bend and turn" and stands. Same Mac, every fr
   lowers the step's own energy kept most of the gain (15 mm) and still drove a strip of the shirting's stiffness from 0.07
   to 0.65 m/s at the page's damping, where today's start lets it fall to 0.02. The five live suites and all 20 audited
   motions passed with the first, unstable version: on a worn garment the body holds the cloth and hides it.
+- **Starting nearby cloth with its limb's change of motion was tried and dropped too (2026-12-24).** It feeds nothing back,
+  so it cannot shake, but it hardly helps: left knee 23.8 to 21.4 mm, the other poses within 1 mm.
 
 #### Cloth-cloth contacts in parallel (2026-12-23, ftx-4kjj)
 
@@ -1468,6 +1470,41 @@ previous engine, best of six, milliseconds per 5-substep frame:
   rows, that path gives the same positions as the normal one.
 - The five live suites pass on both GPUs (27 tests each), and all 20 audited motions pass on the Mac: the 13 garment and
   cloth pairs on the arms, trousers and sundress on the legs, and four under NeDO.
+
+#### Light boleros that shook while they hung (2026-12-24, ftx-1dou)
+
+After arms up, a wave and back to rest, the satin and silk boleros could start to shake with nothing moving them. It
+depended on luck: at the shipped 18 sweeps satin hung quietly for twelve seconds and then burst (99th percentile of the
+vertices' step between displayed frames 16 mm, one vertex over 133 mm); at 28 sweeps it shook within four.
+
+- **Cause 1: every sweep visited the colours in the same order.** A substep stops well short of convergence, and with one
+  fixed order the error it leaves is lopsided, which feeds energy into the motions the sweeps correct slowly, once per
+  substep. Going up through the colours and back down makes it even-handed. A free 4×30 strip with satin's stiffness and
+  weight and no gravity, which can only slow down, sped up from 5 of 12 starts before and none after (M4 Pro).
+- **Cause 2: the start of each solve.** It added the part of the last step's acceleration along gravity, and with it the
+  unconverged part of the last solve. Boleros now start from plain free flight.
+- **Neither is enough alone** on the real garment: with only the first change satin still shook at 18 and 22 sweeps.
+- **Standing for 30 seconds after the wave,** worst of three ten-second windows, 99th percentile of the step between
+  displayed frames, mm (M4 Pro, one run each):
+
+  | Bolero cloth | default | denim | drill | leather | linen | satin | shirting | silk |
+  |---|---|---|---|---|---|---|---|---|
+  | Before | 0.74 | 0.67 | 1.4 | 0.75 | 1.2 | 16.1 | 2.0 | 9.8 |
+  | Now | 0.53 | 1.5 | 0.75 | 0.83 | 0.28 | 0.27 | 0.45 | 0.76 |
+
+  Denim's 1.5 and silk's 0.76 are in the first window, while folds still slide into place (silk's worst vertex moves
+  99 mm); after that they stay under 0.8 and 0.3. Leather and denim never shook and are no calmer than before.
+- **Only the boleros use it** (`steady`, on up to 1,500 vertices). The dolman, sundress and trousers hang still either
+  way, and following the legs the sundress and trousers lagged further behind the 200-sweep path with it: 76 against 47 mm
+  and 20 against 16 mm in the bend (mean over the pose, RMS), 13 / 12 and 27 / 24 mm on the lifted knee. They solve
+  exactly as before, bit for bit. On the six bolero cloths measured (not drill or linen) the lag changed by less than the
+  scatter between two converged runs, up or down, and a frame costs the same.
+- **One start of twelve still keeps moving on SwiftShader** (0.1 to 0.4 m/s over two seconds; at rest on the Mac). It
+  comes to rest without the rigid translation step or with 32 sweeps, so that step still adds a little energy when the
+  solve is far from done. Leaving out only the substep's last translation, which makes the sequence fully symmetric,
+  settles that start and sets off another, so it was not adopted.
+- The new test in `live-cloth.test.mjs` runs two of the strip's starts. The previous engine fails it on both GPUs (0.32 to
+  0.62 m/s where 0.1 is allowed); the new one stays at 0.02.
 
 #### What the page delivers (2026-12-23, ftx-t3e9, ftx-hb7z)
 

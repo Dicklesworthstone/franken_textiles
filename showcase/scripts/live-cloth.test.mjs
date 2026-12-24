@@ -355,7 +355,51 @@ test("Rayleigh references follow the starting stretch and signed fold, including
   await page.close();
 });
 
-test("GPU membrane + hinge gradient equals the f64 reference of the production element formulas", { skip: !existsSync(STAGED) && "weights not staged" }, async () => {
+test("a light, stiff strip left to itself loses its motion in far fewer sweeps than convergence needs", async t => {
+  // Satin's stiffness and weight, no gravity, one end heavy: nothing drives it, so its speed may only fall. With every
+  // sweep in the same colour order both starts ran away, on SwiftShader and on an M4 Pro (ftx-1dou). They were picked
+  // for that: of 12 starts tried, one (11) still keeps moving on SwiftShader, driven by the rigid-translation step.
+  const { page, errors } = await webGpuPage(browser, base);
+  const top = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { readBuffer } = await import("/live/engine/nedo-net.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const s = sheet(4, 30, 0.01), edge = Math.min(...s.uv.filter((_, k) => k % 2 === 1));
+    const model = buildModel(s.uv, s.x, s.tris, { density: 0.125, material: orthotropic(40191, 40191, 0.3, 8038), bending: 1e-5 });
+    const held = i => s.uv[2 * i + 1] - edge < 1e-9;
+    for (let i = 0; i < model.n; i++) if (held(i)) model.mass[i] *= 1e6;
+    const sim = new ClothSim(device, model, { damping: 4.55, rayleighMem: 0.0012, rayleighBend: 0.0012, limitPrediction: true,
+      iterations: 18, gravity: [0, 0, 0] });
+    await sim.ready;
+    const result = [];
+    for (const start of [5, 10]) {
+      sim.setPositions(s.x);
+      const v = new Float32Array(4 * sim.n);
+      for (let i = 0; i < sim.n; i++) if (!held(i)) { v[4 * i + 1] = 0.5; v[4 * i + 2] = 0.05 * Math.sin((14 + start) * s.uv[2 * i + 1] + start); }
+      device.queue.writeBuffer(sim.v, 0, v);
+      let most = 0;
+      for (let done = 0; done < 420;) {
+        sim.step(30); done += 30;
+        if (done < 240) continue;
+        const w = new Float32Array(await readBuffer(device, sim.v, 16 * sim.n));
+        let q = 0, m = 0;
+        for (let i = 0; i < sim.n; i++) if (!held(i)) { q += w[4 * i] ** 2 + w[4 * i + 1] ** 2 + w[4 * i + 2] ** 2; m++; }
+        most = Math.max(most, Math.sqrt(q / m));
+      }
+      result.push(most);
+    }
+    sim.destroy(); device.destroy();
+    return result;
+  });
+  t.diagnostic(`top RMS speed between 0.8 and 1.4 s, m/s: ${top.map(v => v.toFixed(3)).join(" ")}`);
+  assert.equal(top.length, 2);
+  for (const v of top) assert.ok(v < 0.1, `${v} m/s RMS: the strip gained energy`);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("GPU membrane + hinge gradient equals the f64 reference of the production element formulas",{ skip: !existsSync(STAGED) && "weights not staged" }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const result = await page.evaluate(async () => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
