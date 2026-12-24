@@ -1531,9 +1531,10 @@ mm RMS, M4 Pro:
 - **Trousers and sundress only.** The dolman was within 1.5 mm and went to 3.1; the bolero did not change. Both solve
   exactly as before, bit for bit. What is left of the sundress's lag is in its folds.
 - **Cost.** From the same state the turn costs nothing measurable: 15.45 and 15.46 ms a frame with the knee up, 12 sweeps
-  each. Each run on its own path, though, trousers that follow the leg take longer: 14.6 ms with 11 sweeps against 13.8
-  before with 12. On the public page with the new engine swapped in, a visitor dragging the left foot up and down got
-  0.88-0.95x real time with it and 0.86-0.92x without (four passes each). The 0.97-0.99x below is for standing trousers.
+  each. Each on its own path, trousers that follow the leg take longer to solve (16.3 against 15.6 ms), and doing one sweep
+  less more than pays for it: side by side, 13.8 ms a frame now against 14.6 before. On the public page, a visitor dragging
+  the left foot up and down got 0.88-0.95x real time with the new engine swapped in and 0.86-0.92x without (four passes
+  each). The 0.97-0.99x below is for standing trousers.
 - **Checks.** Standing for 30 s after the legs moved, trousers come to rest sooner (worst vertex in the first ten seconds
   5 mm, was 17) and the sundress about as before. Eight motions, six on the legs or arms of the sundress in three cloths and
   two on the trousers' legs, audited every frame: no vertex inside the form, no cloth edge through the cloth, smallest gap
