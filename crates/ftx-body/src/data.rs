@@ -239,7 +239,11 @@ const MAX_MODEL_BYTES: u64 = 512 * 1024 * 1024;
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, Refusal> {
     let io = |e: std::io::Error| {
         Refusal::new(RefusalCode::Io, format!("cannot read {}: {e}", path.display()))
-            .repair("run tools/body-model/convert_anny.py (it writes the default path), or set FTX_ANNY_MODEL")
+            .repair(
+                "download the body model with the installer: install.sh --model-only (Windows: ftx-install.ps1 \
+                 -BodyModel), or set FTX_ANNY_MODEL to a copy you have; in a source checkout, \
+                 tools/body-model/convert_anny.py also writes the default path",
+            )
     };
     let budget = || {
         Refusal::new(
@@ -819,6 +823,8 @@ mod tests {
 
         let missing_err = read_bounded(&dir.join("absent.ftxbody"), 16).unwrap_err();
         assert_eq!(missing_err.code, RefusalCode::Io);
+        // An installed release has no source tree, so the hint must name the installer.
+        assert!(missing_err.repairs[0].contains("install.sh --model-only"));
 
         let dir_err = read_bounded(&dir, 16).unwrap_err();
         assert_eq!(dir_err.code, RefusalCode::InvalidDocument);
