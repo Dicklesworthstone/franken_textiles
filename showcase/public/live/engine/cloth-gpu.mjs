@@ -465,13 +465,14 @@ fn main(@builtin(local_invocation_index) li: u32) {
   }
 }`;
 
+const four = line => [0, 1, 2, 3].map(line).join("\n    ");
 const VBD = STRUCTS + PRINCIPAL + SELF_FNS + /* wgsl */ `
 // where each table starts in topo and coef
 struct Layout { colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32, epBase: u32, cornerBase: u32,
-  firstBase: u32, pairHeads: u32, pairBase: u32, pairRows: u32 };
-// one colour: its vertices in the colour lists, their element corners in the corner list, and the colour solved just
-// before it, whose new positions are still to be published to xSnap (prevCount 0: none)
-struct Colour { start: u32, count: u32, corner: u32, corners: u32, prevStart: u32, prevCount: u32, pad0: u32, pad1: u32 };
+  firstBase: u32, pairHeads: u32, pairBase: u32, pairRows: u32, edgeBase: u32, edgeFirst: u32, edgeRows: u32, pad: u32 };
+// one colour: its vertices in the colour lists, their element corners in the corner list, the colour solved just before
+// it, whose new positions are still to be published to xSnap (prevCount 0: none), and its vertices' edges in the edge list
+struct Colour { start: u32, count: u32, corner: u32, corners: u32, prevStart: u32, prevCount: u32, edge: u32, edges: u32 };
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<uniform> P: Phys;
 @group(0) @binding(2) var<uniform> V: Layout;
@@ -480,14 +481,15 @@ struct Colour { start: u32, count: u32, corner: u32, corners: u32, prevStart: u3
 @group(0) @binding(5) var<storage, read> xPrev: array<vec4f>;
 @group(0) @binding(6) var<storage, read> inc: array<u32>;        // element CSR | edge CSR | edge endpoints (as VERTEX)
 // tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour | their element corners, colour by colour |
-// each colour-ordered vertex's first corner within its colour
+// each colour-ordered vertex's first corner within its colour | their edges (vertex, other end, edge), colour by colour |
+// each colour-ordered vertex's first edge within its colour
 @group(0) @binding(7) var<storage, read> topo: array<u32>;
 @group(0) @binding(8) var<storage, read> coef: array<vec4f>;     // tri g (2 per tri, area in [1].z) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA)
 @group(0) @binding(9) var<storage, read> contact: array<vec4f>;
 // Colour-start positions [n], the substep's Rayleigh references [T, H], then three scratch rows per block: a colour's
-// element corners before its solve, every vertex's exterior block before the rigid translation. With cloth-cloth contact
-// also three rows per contact pair of the colour, each vertex's (first pair, count) [n] and the pairs themselves, in the
-// vertices' colour order.
+// element corners before its solve, every vertex's exterior block before the rigid translation. Then two rows per edge of
+// the colour's vertices (edgePlane). With cloth-cloth contact also three rows per contact pair of the colour, each vertex's
+// (first pair, count) [n] and the pairs themselves, in the vertices' colour order.
 @group(0) @binding(10) var<storage, read_write> xSnap: array<vec4f>;
 @group(0) @binding(11) var<uniform> Q: Colour;
 fn scratchRow(k: u32) -> u32 { return C.n + C.T + C.H + 3u * k; }
@@ -538,7 +540,10 @@ fn colourPairs() -> vec2u {
 // elements() has invocations. Pairs are placed in a fixed order: which ones are left for here must not depend on timing.
 fn pairAt(k: u32, first: u32) -> Pair {
   if (k - first >= Q.corners) { return evaluatePair(xSnap[V.pairBase + k]); }
-  let at = V.pairRows + 3u * (k - first);
+  return pairRow(k - first);
+}
+fn pairRow(k: u32) -> Pair {
+  let at = V.pairRows + 3u * k;
   let a = xSnap[at]; let b = xSnap[at + 1u]; let c = xSnap[at + 2u];
   return Pair(a.xyz, a.w, b.xyz, b.w, c.x, c.y);
 }
@@ -790,12 +795,35 @@ fn elastic(s: u32, j: u32) -> Blk {
   let h = kk * (g2 * outer(u, u) + (g1 / l) * (I3 - outer(u, u)));
   return Blk(select(-f, f, j == 1u), h);
 }
+// The body's plane at an edge's midpoint, seen from one end: (normal, distance) and (sliding part of the midpoint's step,
+// friction per metre of it), into the k-th edge row. No plane: a distance beyond any radius.
+fn edgePlane(k: u32) {
+  let entry = V.edgeBase + 3u * (Q.edge + k);
+  let i = topo[entry]; let o = topo[entry + 1u];
+  let q = 3u * (C.n + topo[entry + 2u]);
+  let anchor = contact[q];
+  var near = vec4f(0.0, 0.0, 0.0, 1e30);
+  var slide = vec4f(0.0);
+  if (anchor.w != 0.0) {
+    let plane = contact[q + 1u];
+    let xi = x[i].xyz; let xo = x[o].xyz;
+    near = vec4f(plane.xyz, dot(plane.xyz, 0.5 * (xi + xo) - anchor.xyz));
+    if (plane.w > 0.0 && P.b.w > 0.0) {
+      let u = 0.5 * ((xi - xPrev[i].xyz) + (xo - xPrev[o].xyz)) - contact[q + 2u].xyz;
+      let ut = u - dot(u, plane.xyz) * plane.xyz;
+      slide = vec4f(ut, 0.5 * P.b.w * plane.w * frictionScale(length(ut), P.c.x));
+    }
+  }
+  xSnap[V.edgeRows + 2u * k] = near;
+  xSnap[V.edgeRows + 2u * k + 1u] = slide;
+}
 // The elements around one colour's vertices, one invocation per corner, into the scratch rows (block columns, gradient
 // in w). A vertex has about twenty of them, and evaluated one after another they set the time of the whole colour.
-// The same dispatch evaluates the colour's contact pairs and publishes the colour solved before: elements and pairs read
-// x, which no one writes here, and the three parts write different rows.
+// The same dispatch evaluates the body planes at the vertices' edges and the colour's contact pairs, and publishes the
+// colour solved before: the first three read x, which no one writes here, and all four write different rows.
 @compute @workgroup_size(64)
 fn elements(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < Q.edges) { edgePlane(id.x); }
   if (id.x < Q.corners) {
     let e = topo[V.cornerBase + Q.corner + id.x];
     let nt = 3u * C.T;
@@ -825,15 +853,34 @@ fn elements(@builtin(global_invocation_id) id: vec3u) {
     xSnap[i] = x[i];
   }
 }
-// one block-descent step of vertex i, whose elements start at the scratch block numbered first
-fn relax(i: u32, first: u32) {
+// The penalty and friction of one contact pair, added to a vertex's force and block. A plane it stands clear of adds no
+// penalty and lowers clear, the length of the shortest step that could reach any such plane.
+fn addPair(p: Pair, f: ptr<function, vec3f>, H: ptr<function, mat3x3f>, clear: ptr<function, f32>) {
+  let ks = P.c.z;
+  let nn = outer(p.n, p.n);
+  if (p.d < p.r) { *f += (p.weight * ks * (p.r - p.d)) * p.n; *H += (2.0 * abs(p.weight) * ks) * nn; }
+  else { *clear = min(*clear, (p.d - p.r) / max(abs(p.weight), 1e-9)); }
+  if (p.drag != 0.0) { *f -= p.drag * p.slide; *H += (2.0 * abs(p.drag)) * (I3 - nn); }
+}
+// one block-descent step of vertex i, whose elements start at the scratch block numbered first and its edges at the edge
+// row numbered firstEdge
+fn relax(i: u32, first: u32, firstEdge: u32) {
   let xi = x[i].xyz;
   let t = xt[i];
   let mh = t.w * P.a.x;
   // f = −∂G/∂x_i, H = ∂²G/∂x_i² (Gauss–Newton)
   var f = -mh * (xi - t.xyz) + t.w * P.b.xyz;
   var H = mh * I3;
-  for (var j = 0u; j < inc[i + 1u] - inc[i]; j++) {
+  // Four rows are read before the first is used, here and for the pairs: read one by one, the waits for memory add up.
+  // They are added in the same order either way.
+  let rows = inc[i + 1u] - inc[i];
+  var j = 0u;
+  for (; j + 4u <= rows; j += 4u) {
+    let k = scratchRow(first + j);
+    ${four(s => `let a${s} = xSnap[k + ${3 * s}u]; let b${s} = xSnap[k + ${3 * s + 1}u]; let c${s} = xSnap[k + ${3 * s + 2}u];`)}
+    ${four(s => `f -= vec3f(a${s}.w, b${s}.w, c${s}.w); H += mat3x3f(a${s}.xyz, b${s}.xyz, c${s}.xyz);`)}
+  }
+  for (; j < rows; j++) {
     let k = scratchRow(first + j);
     let a = xSnap[k]; let b = xSnap[k + 1u]; let c = xSnap[k + 2u];
     f -= vec3f(a.w, b.w, c.w); H += mat3x3f(a.xyz, b.xyz, c.xyz);
@@ -857,24 +904,15 @@ fn relax(i: u32, first: u32) {
     }
   }
   // edge-midpoint planes: ½·k·max(0, r − d)² at m = (x_i + x_o)/2
-  let e0 = inc[C.eBase + i]; let e1 = inc[C.eBase + i + 1u];
-  for (var j = e0; j < e1; j++) {
-    let slot = C.eBase + C.n + 1u + 2u * j;
-    let q = 3u * (C.n + inc[slot]);
-    let ce = contact[q];
-    if (ce.w == 0.0) { continue; }
-    let nrm = contact[q + 1u].xyz;
-    let o = inc[slot + 1u];
-    let d = dot(nrm, 0.5 * (xi + x[o].xyz) - ce.xyz);
-    if (d < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); }
-    let lamE = contact[q + 1u].w;
-    if (lamE > 0.0 && P.b.w > 0.0) {
-      let u = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - contact[q + 2u].xyz;
-      let ut = u - dot(u, nrm) * nrm;
-      let f1y = frictionScale(length(ut), P.c.x);
-      f -= (0.5 * P.b.w * lamE * f1y) * ut;
-      H += (0.25 * P.b.w * lamE * f1y) * (I3 - outer(nrm, nrm));
-    }
+  let e0 = V.edgeRows + 2u * firstEdge;
+  let e1 = e0 + 2u * (inc[C.eBase + i + 1u] - inc[C.eBase + i]);
+  var clear = 1e30;
+  for (var k = e0; k < e1; k += 2u) {
+    let near = xSnap[k]; let slide = xSnap[k + 1u];
+    let nn = outer(near.xyz, near.xyz);
+    if (near.w < r) { f += 0.5 * kc * (r - near.w) * near.xyz; H += (0.25 * kc) * nn; }
+    else { clear = min(clear, 2.0 * (near.w - r)); }
+    if (slide.w > 0.0) { f -= slide.w * slide.xyz; H += (0.5 * slide.w) * (I3 - nn); }
   }
   // cloth-cloth penalty + lagged Coulomb friction (self-gpu.mjs PENALTY, SELF_SLOTS planes/point): opposing layer read
   // from colour-start xSnap with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent
@@ -885,30 +923,27 @@ fn relax(i: u32, first: u32) {
     let head = xSnap[V.pairHeads + i];
     firstPair = u32(head.x); endPair = firstPair + u32(head.y); ofColour = colourPairs().x;
   }
-  // Only inactive planes can enter the active set.
-  var recheckSelf = false;
-  for (var k = firstPair; k < endPair; k++) {
-    let p = pairAt(k, ofColour);
-    let nn = outer(p.n, p.n);
-    if (p.d < p.r) { f += (p.weight * ks * (p.r - p.d)) * p.n; H += (2.0 * abs(p.weight) * ks) * nn; }
-    else { recheckSelf = true; }
-    if (p.drag != 0.0) { f -= p.drag * p.slide; H += (2.0 * abs(p.drag)) * (I3 - nn); }
+  var k = firstPair;
+  if (endPair - ofColour <= Q.corners) {
+    for (; k + 4u <= endPair; k += 4u) {
+      ${four(s => `let p${s} = pairRow(k + ${s}u - ofColour);`)}
+      ${four(s => `addPair(p${s}, &f, &H, &clear);`)}
+    }
   }
+  for (; k < endPair; k++) { addPair(pairAt(k, ofColour), &f, &H, &clear); }
   var dx = solve3(H, f);
   // A step that ends inside a penalty it started outside of would land deep behind it (the model left the penalty out):
   // add those planes (their quadratic on the penalty side) and solve again. One active-set refinement.
   var more = false;
   if (c0.w != 0.0 && d0 >= r && d0 + dot(n0, dx) < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); more = true; }
-  for (var j = e0; j < e1; j++) {
-    let slot = C.eBase + C.n + 1u + 2u * j;
-    let q = 3u * (C.n + inc[slot]);
-    let ce = contact[q];
-    if (ce.w == 0.0) { continue; }
-    let nrm = contact[q + 1u].xyz;
-    let d = dot(nrm, 0.5 * (xi + x[inc[slot + 1u]].xyz) - ce.xyz);
-    if (d >= r && d + 0.5 * dot(nrm, dx) < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); more = true; }
-  }
-  if (recheckSelf) {
+  // Few steps are long enough to reach any plane, so most vertices need no second look (the margin covers rounding).
+  if (1.001 * length(dx) >= clear) {
+    for (var k = e0; k < e1; k += 2u) {
+      let near = xSnap[k];
+      if (near.w >= r && near.w + 0.5 * dot(near.xyz, dx) < r) {
+        f += 0.5 * kc * (r - near.w) * near.xyz; H += (0.25 * kc) * outer(near.xyz, near.xyz); more = true;
+      }
+    }
     for (var k = firstPair; k < endPair; k++) {
       let p = pairAt(k, ofColour);
       if (p.d >= p.r && p.d + p.weight * dot(p.n, dx) < p.r) {
@@ -1140,7 +1175,7 @@ fn prepare(@builtin(local_invocation_index) li: u32) {
 fn colour(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= Q.count) { return; }
   let o = Q.start + id.x;
-  relax(topo[V.colourBase + o], topo[V.firstBase + o]);
+  relax(topo[V.colourBase + o], topo[V.firstBase + o], topo[V.edgeFirst + o]);
 }`;
 
 const VERTEX = STRUCTS + SELF_FNS + /* wgsl */ `
@@ -1639,6 +1674,21 @@ function colourCorners({ order, ranges }, inc, n) {
   return { list, first, ranges: out };
 }
 
+/** The same for the edges at each colour's vertices: `list` holds (vertex, other end, edge), three words per edge end. */
+function colourEdges({ order, ranges }, inc, n) {
+  const list = new Uint32Array(3 * inc[n]), first = new Uint32Array(n), out = [];
+  let end = 0;
+  for (const [start, count] of ranges) {
+    const from = end;
+    for (let o = start; o < start + count; o++) {
+      first[o] = end - from;
+      for (let j = inc[order[o]]; j < inc[order[o] + 1]; j++) list.set([order[o], inc[n + 2 + 2 * j], inc[n + 1 + 2 * j]], 3 * end++);
+    }
+    out.push([from, end - from]);
+  }
+  return { list, first, ranges: out };
+}
+
 function positiveF32(value) {
   if (!Number.isFinite(value)) return false;
   const f = Math.fround(value);
@@ -1769,14 +1819,16 @@ export class ClothSim {
     if (sweeping) {
       this.colours = colourVertices(n, model.tris, model.hinges, model.elastics);
       this.corners = colourCorners(this.colours, incVertex, n);
+      this.colourEdges = colourEdges(this.colours, incEdge, n);
       // topo = [tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour | their element corners | first
-      // corner per vertex], coef (vec4) = [tri g (2) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) |
-      // (rest, EA, -, -)]
+      // corner per vertex | their edges (3) | first edge per vertex], coef (vec4) = [tri g (2) | Q rows (3 per material) |
+      // hinge k | hinge w (4 per vec4) | (rest, EA, -, -)]
       const M = model.materials.length;
-      const colourBase = 4 * T + 4 * H + 2 * nEl, cornerBase = colourBase + n;
-      this.vbdLayout = { hingeBase: 4 * T, elBase: 4 * T + 4 * H, colourBase, cornerBase, firstBase: cornerBase + this.corners.list.length,
+      const colourBase = 4 * T + 4 * H + 2 * nEl, cornerBase = colourBase + n, firstBase = cornerBase + this.corners.list.length;
+      this.vbdLayout = { hingeBase: 4 * T, elBase: 4 * T + 4 * H, colourBase, cornerBase, firstBase,
+        edgeBase: firstBase + n, edgeFirst: firstBase + n + this.colourEdges.list.length,
         matBase: 2 * T, hkBase: 2 * T + 3 * M, hwBase: 2 * T + 3 * M + H, epBase: 2 * T + 3 * M + H + Math.ceil(H / 4) };
-      this.topo = buf((this.vbdLayout.firstBase + n) * 4);
+      this.topo = buf((this.vbdLayout.edgeFirst + n) * 4);
       this.coef = buf((this.vbdLayout.epBase + nEl) * 16);
     }
     this.upload(model);
@@ -1844,14 +1896,15 @@ export class ClothSim {
       }
     }
     if (sweeping) {
-      const L = this.vbdLayout, colours = this.colours.ranges, corners = this.corners.ranges;
-      const layout = buf(48, U), self = (this.flags & 4) !== 0, most = Math.max(...corners.map(r => r[1]));
+      const L = this.vbdLayout, colours = this.colours.ranges, corners = this.corners.ranges, edges = this.colourEdges.ranges;
+      const layout = buf(64, U), self = (this.flags & 4) !== 0, most = Math.max(...corners.map(r => r[1]));
+      const edgeRows = n + T + H + 3 * Math.max(n, most), pairRows = edgeRows + 2 * Math.max(...edges.map(r => r[1]));
       // Room for the most contact pairs there can be: a plane acts on its vertex or its edge's two ends, and on the three
       // corners of its triangle.
-      const pairRows = n + T + H + 3 * Math.max(n, most), pairHeads = pairRows + 3 * most, pairBase = pairHeads + n;
+      const pairHeads = pairRows + 3 * most, pairBase = pairHeads + n;
       const pairRoom = SELF_SLOTS * (4 * n + 5 * this.E);
       device.queue.writeBuffer(layout, 0, new Uint32Array([L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase,
-        L.cornerBase, L.firstBase, pairHeads, pairBase, pairRows]));
+        L.cornerBase, L.firstBase, pairHeads, pairBase, pairRows, L.edgeBase, L.edgeFirst, edgeRows, 0]));
       this.xSnap = buf((self ? pairBase + pairRoom : pairRows) * 16);
       const bound = [this.counts, this.phys, layout, this.x, this.xt, this.xPrev, this.inc, this.topo, this.coef, this.contactBuf, this.xSnap];
       const module = device.createShaderModule({ code: VBD, label: "cloth-vbd" });
@@ -1864,7 +1917,7 @@ export class ClothSim {
       };
       const uniform = (c, prev) => {
         const b = buf(32, U);
-        device.queue.writeBuffer(b, 0, new Uint32Array([...colours[c], ...corners[c], ...(prev < 0 ? [0, 0] : colours[prev]), 0, 0]));
+        device.queue.writeBuffer(b, 0, new Uint32Array([...colours[c], ...corners[c], ...(prev < 0 ? [0, 0] : colours[prev]), ...edges[c]]));
         return b;
       };
       const elements = entry("elements", [0, 1, 2, 3, 5, 6, 7, 8, 9, 10]), colour = entry("colour", [0, 1, 2, 3, 4, 5, 6, 7, 9, 10]);
@@ -1882,7 +1935,7 @@ export class ClothSim {
         // colour c's elements, publishing colour prev's new positions first (-1: none)
         elements: (c, prev) => {
           const key = `${c} ${prev}`;
-          if (!published.has(key)) published.set(key, elements(Math.max(corners[c][1], prev < 0 ? 0 : colours[prev][1]), 64, uniform(c, prev)));
+          if (!published.has(key)) published.set(key, elements(Math.max(corners[c][1], edges[c][1], prev < 0 ? 0 : colours[prev][1]), 64, uniform(c, prev)));
           return published.get(key);
         },
       };
@@ -1911,14 +1964,15 @@ export class ClothSim {
     if (self || (this.flags & 32)) list.push(w.prepare);
     let unpublished = -1;
     for (let k = 0; k < sweeps; k++) {
-      // Standalone block descent goes up through the colours, then back down, so use an even number of sweeps. A
-      // substep stops well short of convergence, and with one fixed order its error is lopsided: that feeds energy
+      // Standalone block descent goes up through the colours for the first half of the sweeps and down for the second.
+      // A substep stops well short of convergence, and with one fixed order its error is lopsided: that feeds energy
       // into motion the sweeps correct slowly, and light, stiff cloth starts to shake while it hangs (ftx-1dou).
+      // Turning round after every sweep is as even-handed, but a free strip of satin then speeds up by itself.
       // With bit 8 (steady: false) the order stays fixed.
       // NeDO's polish alternates around colour zero. This propagates
       // reactions across folds both ways without repeating the last group
       // at a sweep boundary.
-      const vbd = this.solver === "vbd", back = (k & 1) === 1 && !(this.flags & 8);
+      const vbd = this.solver === "vbd", back = (vbd ? 2 * k >= sweeps : (k & 1) === 1) && !(this.flags & 8);
       for (let visit = 0; visit < colours; visit++) {
         const c = !back ? visit : vbd ? colours - 1 - visit : self && visit > 0 ? colours - visit : visit;
         list.push(w.elements(c, unpublished), w.colour[c]);
@@ -2025,13 +2079,15 @@ export class ClothSim {
     }
     if (this.vbdLayout) {
       const L = this.vbdLayout;
-      const topo = new Uint32Array(L.firstBase + n);
+      const topo = new Uint32Array(L.edgeFirst + n);
       topo.set(tri, 0);
       if (H > 0) topo.set(model.hinges, L.hingeBase);
       if (nEl > 0) topo.set(model.elastics, L.elBase);
       topo.set(this.colours.order, L.colourBase);
       topo.set(this.corners.list, L.cornerBase);
       topo.set(this.corners.first, L.firstBase);
+      topo.set(this.colourEdges.list, L.edgeBase);
+      topo.set(this.colourEdges.first, L.edgeFirst);
       device.queue.writeBuffer(this.topo, 0, topo);
       const coef = new Float32Array(4 * (L.epBase + nEl));
       coef.set(triG, 0);

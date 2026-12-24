@@ -1480,8 +1480,9 @@ vertices' step between displayed frames 16 mm, one vertex over 133 mm); at 28 sw
 
 - **Cause 1: every sweep visited the colours in the same order.** A substep stops well short of convergence, and with one
   fixed order the error it leaves is lopsided, which feeds energy into the motions the sweeps correct slowly, once per
-  substep. Going up through the colours and back down makes it even-handed. A free 4×30 strip with satin's stiffness and
-  weight and no gravity, which can only slow down, sped up from 5 of 12 starts before and none after (M4 Pro).
+  substep. Going up through the colours and back down makes it even-handed. The first version turned round after every
+  sweep; since later the same day it goes up for the first half of a substep's sweeps and down for the second (see "The
+  strip test was wrong" below).
 - **Cause 2: the start of each solve.** It added the part of the last step's acceleration along gravity, and with it the
   unconverged part of the last solve. Boleros now start from plain free flight.
 - **Neither is enough alone** on the real garment: with only the first change satin still shook at 18 and 22 sweeps.
@@ -1500,12 +1501,27 @@ vertices' step between displayed frames 16 mm, one vertex over 133 mm); at 28 sw
   and 20 against 16 mm in the bend (mean over the pose, RMS), 13 / 12 and 27 / 24 mm on the lifted knee. They solve
   exactly as before, bit for bit. On the six bolero cloths measured (not drill or linen) the lag changed by less than the
   scatter between two converged runs, up or down, and a frame costs the same.
-- **One start of twelve still keeps moving on SwiftShader** (0.1 to 0.4 m/s over two seconds; at rest on the Mac). It
-  comes to rest without the rigid translation step or with 32 sweeps, so that step still adds a little energy when the
-  solve is far from done. Leaving out only the substep's last translation, which makes the sequence fully symmetric,
-  settles that start and sets off another, so it was not adopted.
-- The new test in `live-cloth.test.mjs` runs two of the strip's starts. The previous engine fails it on both GPUs (0.32 to
-  0.62 m/s where 0.1 is allowed); the new one stays at 0.02.
+- **The strip test was wrong, and it hid a fault in the first version.** The test was a 4×30 strip with satin's stiffness
+  and weight and no gravity, which can only slow down. One end was made a million times too heavy to hold it still, and
+  two starts were run. At that weight rounding decides which starts run away, so an engine that is the same to rounding
+  passed or failed by luck; at 10,000 times none of the three orders runs away at all. A strip with no heavy end settles
+  it. Starts of 96 that keep moving (over 0.1 m/s RMS between 0.8 and 1.4 s, 18 sweeps, M4 Pro):
+
+  | Strip | Same order every sweep | Turning round after every sweep (first version) | Once, halfway (now) |
+  |---|---|---|---|
+  | free | 0 | 89 | 0 |
+  | one end a million times too heavy | 43 | 10 | 1 |
+
+  Without damping a free strip should keep its 0.5 m/s. The first version sped 47 of 48 past 0.6, one to 2.1; now 47 of 48
+  stay below 0.6 and one reaches 0.98, so a little energy can still get in where nothing damps the cloth (the page always
+  does). Why turning round every time feeds a free strip was not found; more sweeps only help slowly (18 of 24 starts
+  still move at 32 sweeps, 2 at 64). The first version was never on the public site.
+- **On the garments the two versions are equally calm.** The same 30 s, all eight cloths, and satin and silk at 13 to 28
+  sweeps with the new order: the 99th percentile step stays under 3 mm in every window (worst 2.9, satin at 20 sweeps, in
+  the first ten seconds), and no run bursts. Neither version is calmer across the cloths; these are single runs. The
+  "Now" row above is the first version's.
+- `live-cloth.test.mjs` now runs free and held strips: 4 and 12 starts on a real GPU, 1 and 2 on SwiftShader, which takes
+  about a minute a start. The free strips fail the first version, the held ones the fixed order.
 
 #### Trousers that keep up with the leg (2026-12-24, ftx-x0vx)
 
@@ -1538,9 +1554,41 @@ mm RMS, M4 Pro:
 - **Checks.** Standing for 30 s after the legs moved, trousers come to rest sooner (worst vertex in the first ten seconds
   5 mm, was 17) and the sundress about as before. Eight motions, six on the legs or arms of the sundress in three cloths and
   two on the trousers' legs, audited every frame: no vertex inside the form, no cloth edge through the cloth, smallest gap
-  1.24 mm. Over six knee lifts the waistband slips 27 mm down; before it was 13, and 40 at 200 sweeps.
+  1.24 mm. Over six knee lifts the waistband slips 27 mm down; before it was 13, and 40 at 200 sweeps. It drops
+  about 21 mm on the first lift and then stays 21 to 32 mm down, and a tenth or ten times the friction's smoothing speed
+  changes nothing, so it takes a lower seat once and does not go on sliding.
 - `live-cloth.test.mjs` checks the shift and turn of a sheet against tilted planes with a direct f64 solve of the six
   unknowns: 0.006 µm apart on a 27.6 µm move. The five live suites pass on that GPU and on SwiftShader (29 tests).
+
+#### Reading ahead, and edge planes in parallel (2026-12-24, ftx-fidj)
+
+GPU timestamps put 6.9 of a trousers frame's 14.8 ms in the per-vertex solve, 21 µs for each of its 330 dispatches, mostly
+waiting for memory. Three changes, none of which changes what is solved:
+
+- the body's planes at a vertex's edges are evaluated in the parallel dispatch before the solve, like the contact pairs;
+- the solve reads four element rows, and four contact pairs, before it uses the first, and adds them in the same order;
+- the second look at planes the vertex was clear of is skipped when its step is too short to reach any of them.
+
+Milliseconds per 5-substep frame, alternating with the previous engine, best of six, M4 Pro:
+
+| Garment | Before | Now |
+|---|---|---|
+| trousers | 13.9 | 11.0 |
+| sundress | 10.0 | 8.0 |
+| dolman | 11.2 | 8.7 |
+| bolero | 11.8 | 9.6 |
+
+- **The same solve, to rounding:** from the same state one sweep differs from the previous engine by at most 8e-5 mm on
+  the trousers, dolman and bolero (the bolero before its change of order above). Folds then drift apart as they do
+  between any two runs that are not bit-identical.
+- **On the public page,** dragging the left foot up and down for 8 s, three passes each: trousers 0.97-0.98x real time and
+  58-59 new frames a second with this engine swapped in, 0.83-0.93x and 50-56 as served. The sundress was already at
+  0.96-0.99x and stays there. Headless Chrome on the same Mac; no phone or other GPU was measured.
+- **Tried and left out:** storing the swept boxes of the contact search (0.2 ms), other cell sizes (at most 16% of the
+  search, and they change the order contacts are found in), sorting in private memory (2-3 times slower).
+- The five live suites pass on that GPU and on SwiftShader (29 tests), and so do 20 two-second motions audited every frame.
+  Longer motions fail, with this engine and with the public one: holding the arms up for seven seconds and then waving
+  leaves a point of the shirting and silk boleros up to 2 mm inside the elbow's crease (ftx-wnp9).
 
 #### What the page delivers (2026-12-23, ftx-t3e9, ftx-hb7z)
 

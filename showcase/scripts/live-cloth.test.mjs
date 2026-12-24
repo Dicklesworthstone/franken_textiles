@@ -356,11 +356,14 @@ test("Rayleigh references follow the starting stretch and signed fold, including
 });
 
 test("a light, stiff strip left to itself loses its motion in far fewer sweeps than convergence needs", async t => {
-  // Satin's stiffness and weight, no gravity, one end heavy: nothing drives it, so its speed may only fall. With every
-  // sweep in the same colour order both starts ran away, on SwiftShader and on an M4 Pro (ftx-1dou). They were picked
-  // for that: of 12 starts tried, one (11) still keeps moving on SwiftShader, driven by the rigid-translation step.
+  // Satin's stiffness and weight, no gravity: nothing drives the strip, so its speed may only fall (ftx-1dou). Two ways
+  // of ordering the sweeps failed that, each on one kind of strip. Turning round after every sweep, 89 of 96 free strips
+  // kept moving; always sweeping the same way, 43 of 96 strips with one end a million times too heavy (M4 Pro). With that
+  // end rounding matters and the outcome changes from start to start, on any engine, so a real GPU counts over twelve.
+  // SwiftShader takes about a minute a start: there one free strip, and the two held ones that always ran away before.
+  const real = process.env.LIVE_GPU === "1";
   const { page, errors } = await webGpuPage(browser, base);
-  const top = await page.evaluate(async () => {
+  const run = (weight, starts) => page.evaluate(async ({ weight, starts }) => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
     const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
     const { readBuffer } = await import("/live/engine/nedo-net.mjs");
@@ -368,12 +371,12 @@ test("a light, stiff strip left to itself loses its motion in far fewer sweeps t
     const s = sheet(4, 30, 0.01), edge = Math.min(...s.uv.filter((_, k) => k % 2 === 1));
     const model = buildModel(s.uv, s.x, s.tris, { density: 0.125, material: orthotropic(40191, 40191, 0.3, 8038), bending: 1e-5 });
     const held = i => s.uv[2 * i + 1] - edge < 1e-9;
-    for (let i = 0; i < model.n; i++) if (held(i)) model.mass[i] *= 1e6;
+    for (let i = 0; i < model.n; i++) if (held(i)) model.mass[i] *= weight;
     const sim = new ClothSim(device, model, { damping: 4.55, rayleighMem: 0.0012, rayleighBend: 0.0012, limitPrediction: true,
       iterations: 18, gravity: [0, 0, 0] });
     await sim.ready;
     const result = [];
-    for (const start of [5, 10]) {
+    for (const start of starts) {
       sim.setPositions(s.x);
       const v = new Float32Array(4 * sim.n);
       for (let i = 0; i < sim.n; i++) if (!held(i)) { v[4 * i + 1] = 0.5; v[4 * i + 2] = 0.05 * Math.sin((14 + start) * s.uv[2 * i + 1] + start); }
@@ -391,10 +394,15 @@ test("a light, stiff strip left to itself loses its motion in far fewer sweeps t
     }
     sim.destroy(); device.destroy();
     return result;
-  });
-  t.diagnostic(`top RMS speed between 0.8 and 1.4 s, m/s: ${top.map(v => v.toFixed(3)).join(" ")}`);
-  assert.equal(top.length, 2);
-  for (const v of top) assert.ok(v < 0.1, `${v} m/s RMS: the strip gained energy`);
+  }, { weight, starts });
+  const text = speeds => speeds.map(v => v.toFixed(3)).join(" ");
+  const free = await run(1, real ? [0, 1, 2, 3] : [0]);
+  const held = await run(1e6, real ? Array.from({ length: 12 }, (_, i) => i) : [5, 10]);
+  t.diagnostic(`top RMS speed between 0.8 and 1.4 s, m/s: free ${text(free)}, held ${text(held)}`);
+  assert.equal(free.length, real ? 4 : 1);
+  assert.equal(held.length, real ? 12 : 2);
+  for (const v of free) assert.ok(v < 0.1, `${v} m/s RMS: the free strip gained energy`);
+  assert.ok(held.filter(v => !(v < 0.1)).length < held.length / 4, `held strips gained energy: ${text(held)}`);
   assert.deepEqual(errors, []);
   await page.close();
 });
