@@ -1587,8 +1587,14 @@ Milliseconds per 5-substep frame, alternating with the previous engine, best of 
 - **Tried and left out:** storing the swept boxes of the contact search (0.2 ms), other cell sizes (at most 16% of the
   search, and they change the order contacts are found in), sorting in private memory (2-3 times slower).
 - The five live suites pass on that GPU and on SwiftShader (29 tests), and so do 20 two-second motions audited every frame.
-  Longer motions fail, with this engine and with the public one: holding the arms up for seven seconds and then waving
-  leaves a point of the shirting and silk boleros up to 2 mm inside the elbow's crease (ftx-wnp9).
+  Longer motions fail, with this engine and with the public one: arms up for seven seconds, then waving. In the crease of
+  the bent elbow the two skins come within 3 mm of each other, too close for two layers of cloth. Five of the eight bolero
+  cloths (default, linen, satin, shirting, silk) then have up to 4 of 1,066 points inside an arm, at most 2.8 mm deep; none
+  is left inside at the end (ftx-wnp9). Two fixes were tried on the M4 Pro and left out:
+  - A body four times stiffer (80,000 N/m) cut the time points spend inside from 38 to 6 point-seconds over the eight
+    boleros and the dolman. But satin and linen still failed the audit, denim went through itself at 5 places where it now
+    passes, and the converged sundress moved by up to 149 mm RMS. At 40,000 N/m three cloths still failed.
+  - One contact plane that clears both skins of a crease gave 30 point-seconds alone and 4.5 with the stiffer body.
 
 #### What the page delivers (2026-12-23, ftx-t3e9, ftx-hb7z)
 
