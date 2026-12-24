@@ -1029,6 +1029,52 @@ fn blocks(@builtin(global_invocation_id) id: vec3u) {
 }
 // This pass visits every vertex, so with cloth-cloth contact it also publishes the next sweep's snapshot.
 override SNAPSHOT: bool = false;
+// With TURN the cloth may turn about its centre of mass as well as shift. The forces inside the cloth have no moment
+// either, so the same external blocks serve; an edge-midpoint plane's stiffness, split over the edge's ends, only grows.
+override TURN: bool = false;
+struct Turn { centre: vec3f, shift: vec3f, spin: vec3f };
+// Sum ten numbers per lane in fixed order; every lane then reads the sums at index 0.
+fn gather(li: u32, a: vec4f, b: vec3f, c: vec3f) {
+  workgroupBarrier();
+  wF[li] = a; wD[li] = b; wO[li] = c;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (li < s) { wF[li] += wF[li + s]; wD[li] += wD[li + s]; wO[li] += wO[li + s]; }
+    workgroupBarrier();
+  }
+}
+fn symmetric(d: vec3f, o: vec3f) -> mat3x3f { return mat3x3f(d.x, o.x, o.y, o.x, d.y, o.z, o.y, o.z, d.z); }
+// The Newton step of G over dx = shift + spin × r: [A Mᵀ; M D] (shift, spin) = (force, moment), M = Σ [r]× H, D = Σ [r]× H [r]×ᵀ.
+fn turnStep(li: u32, f: vec3f, d: vec3f, o: vec3f) -> Turn {
+  var weighed = vec4f(0.0);
+  for (var j = li; j < C.n; j += 256u) { weighed += xt[j].w * vec4f(x[j].xyz, 1.0); }
+  gather(li, weighed, f, vec3f(0.0));
+  let centre = wF[0].xyz / wF[0].w;
+  let force = wD[0];
+  var moment = vec3f(0.0); var M = mat3x3f(); var D = mat3x3f();
+  for (var j = li; j < C.n; j += 256u) {
+    let k = scratchRow(j);
+    let r = x[j].xyz - centre;
+    let H = symmetric(xSnap[k + 1u].xyz, xSnap[k + 2u].xyz);
+    let m = mat3x3f(cross(r, H[0]), cross(r, H[1]), cross(r, H[2]));
+    let mt = transpose(m);
+    moment += cross(r, xSnap[k].xyz);
+    M += m;
+    D += mat3x3f(cross(r, mt[0]), cross(r, mt[1]), cross(r, mt[2]));
+  }
+  gather(li, vec4f(d, 0.0), o, moment);
+  let A = symmetric(wF[0].xyz, wD[0]);
+  let torque = wO[0];
+  gather(li, vec4f(D[0][0], D[1][1], D[2][2], 0.0), vec3f(D[1][0], D[2][0], D[2][1]), M[0]);
+  let turning = symmetric(wF[0].xyz, wD[0]);
+  let m0 = wO[0];
+  gather(li, vec4f(M[1], 0.0), M[2], vec3f(0.0));
+  let coupling = mat3x3f(m0, wF[0].xyz, wD[0]);
+  let back = transpose(coupling);
+  let relieved = mat3x3f(solve3(A, back[0]), solve3(A, back[1]), solve3(A, back[2]));
+  let spin = solve3(turning - coupling * relieved, torque - coupling * solve3(A, force));
+  return Turn(centre, solve3(A, force - back * spin), spin);
+}
 @compute @workgroup_size(256)
 fn translate(@builtin(local_invocation_index) li: u32) {
   var f = vec3f(0.0); var d = vec3f(0.0); var o = vec3f(0.0);
@@ -1036,14 +1082,20 @@ fn translate(@builtin(local_invocation_index) li: u32) {
     let k = scratchRow(j);
     f += xSnap[k].xyz; d += xSnap[k + 1u].xyz; o += xSnap[k + 2u].xyz;
   }
-  var dx = reducedStep(li, f, d, o);
-  let len = length(dx);
+  var step = Turn();
+  if (TURN) { step = turnStep(li, f, d, o); } else { step.shift = reducedStep(li, f, d, o); }
+  // No part of the cloth lies a metre from its centre, so the spin's length bounds what the turn moves.
+  let len = length(step.shift) + length(step.spin);
   let cap = 0.1 * P.c.w;
-  if (len > cap) { dx *= cap / len; }
-  let valid = finite3(dx);
+  if (len > cap) { step.shift *= cap / len; step.spin *= cap / len; }
+  let valid = finite3(step.shift) && finite3(step.spin);
   for (var j = li; j < C.n; j += 256u) {
     var p = x[j];
-    if (valid) { p = vec4f(p.xyz + dx, p.w); x[j] = p; }
+    if (valid) {
+      p = vec4f(p.xyz + step.shift, p.w);
+      if (TURN) { p = vec4f(p.xyz + cross(step.spin, x[j].xyz - step.centre), p.w); }
+      x[j] = p;
+    }
     if (SNAPSHOT) { xSnap[j] = p; }
   }
 }
@@ -1598,7 +1650,7 @@ export class ClothSim {
    * @param {GPUDevice} device
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
    * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, polish?:number, measure?:boolean, maxStep?:number,
-   *          gravity?:number[], limitPrediction?:boolean, steady?:boolean, strainRegularization?:number,
+   *          gravity?:number[], limitPrediction?:boolean, steady?:boolean, turn?:boolean, strainRegularization?:number,
    *          contact?:{radius:number, stiffness:number, friction:number, eps?:number},
    *          nedo?:{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number},
    *          selfContact?:object|null}} o
@@ -1606,6 +1658,8 @@ export class ClothSim {
    *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
    *   steady: "vbd" only, on unless false: solve so that light cloth comes to rest; false lags less behind a moving
    *   body on a large garment, whose sweeps stop further from convergence;
+   *   turn: "vbd" only: once a substep the whole-cloth correction may turn as well as shift, so a large garment
+   *   follows a limb instead of trailing it;
    *   limitPrediction: limit the initial VBD guess relative to rigid motion by maxStep and projected edge closure;
    *   strainRegularization: dimensionless multiple of √(Q₁₁ Q₂₂) for principal materials, zero by default;
    *   polish: NeDO only, block-descent sweeps after the guarded NeDO passes (production's default NeDO hands its
@@ -1658,6 +1712,7 @@ export class ClothSim {
     // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction;
     // internal Rayleigh damping (s) dissipates membrane stretch-rate and dihedral bend-rate vibrations with zero drag on rigid motion
     this.damping = o.damping ?? 0;
+    this.turn = this.solver === "vbd" && o.turn === true;
     this.rayleighMem = o.rayleighMem ?? 0;
     this.rayleighBend = o.rayleighBend ?? 0;
     const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
@@ -1820,8 +1875,9 @@ export class ClothSim {
           entry("storePairs", [0, 2, 6, 9, 10])(n, 64)] : [],
         prepare: entry("prepare", [0, 1, 3, 4, 5, 6, 10])(1, 1),
         blocks: entry("blocks", [0, 1, 3, 4, 5, 6, 9, 10])(n, 64),
-        translate: entry("translate", [0, 1, 3, 10])(1, 1),
-        translateSnapshot: entry("translate", [0, 1, 3, 10], { SNAPSHOT: 1 })(1, 1),
+        translate: entry("translate", [0, 1, 3, 4, 10])(1, 1),
+        translateSnapshot: entry("translate", [0, 1, 3, 4, 10], { SNAPSHOT: 1 })(1, 1),
+        turn: entry("translate", [0, 1, 3, 4, 10], { SNAPSHOT: 1, TURN: 1 })(1, 1),
         colour: colours.map(([, count], c) => colour(count, 64, uniform(c, -1))),
         // colour c's elements, publishing colour prev's new positions first (-1: none)
         elements: (c, prev) => {
@@ -1871,7 +1927,10 @@ export class ClothSim {
         unpublished = self ? c : -1;
       }
       if (coarse) {
-        list.push(w.blocks, self && k + 1 < sweeps ? w.translateSnapshot : w.translate);
+        // Halfway through, the garment may also turn: trousers then trail a lifted knee by 6 mm, not 24 (ftx-x0vx). Once
+        // a substep does better than twice or after every sweep.
+        const turn = this.turn && k + 1 === sweeps >> 1;
+        list.push(w.blocks, turn ? w.turn : self && k + 1 < sweeps ? w.translateSnapshot : w.translate);
         unpublished = -1;
       }
     }

@@ -399,6 +399,66 @@ test("a light, stiff strip left to itself loses its motion in far fewer sweeps t
   await page.close();
 });
 
+test("the whole-cloth step shifts and turns a sheet as a direct solve of the six unknowns does", async t => {
+  // Without the turn, live trousers trailed a lifted knee by 24 mm (ftx-x0vx).
+  const { page, errors } = await webGpuPage(browser, base);
+  const { before, after, target, mass, planes, h, r, k } = await page.evaluate(async () => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const s = sheet(6, 9, 0.02), r = 0.002, k = 1000;
+    const model = buildModel(s.uv, s.x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40), bending: 1e-5 });
+    const sim = new ClothSim(device, model, { iterations: 2, turn: true, gravity: [0, 0, 0], contact: { radius: r, stiffness: k, friction: 0 } });
+    await sim.ready;
+    // every third vertex rests on its own tilted plane, pressed in by up to 0.02 mm; the inertial target is a little off too
+    const n = sim.n, before = Array.from(s.x), target = before.map((v, i) => v + 5e-6 * Math.sin(1.7 * i)), planes = [];
+    const rows = (x, w) => Float32Array.from({ length: 4 * n }, (_, i) => i % 4 === 3 ? w[i >> 2] : x[3 * (i >> 2) + i % 4]);
+    for (let i = 0; i < n; i += 3) {
+      const a = [Math.sin(i), Math.cos(2 * i), 1.5], len = Math.hypot(...a), normal = a.map(v => v / len);
+      const depth = 2e-5 * (0.5 + 0.5 * Math.sin(3 * i)), point = normal.map((v, c) => before[3 * i + c] - v * (r - depth));
+      planes.push({ i, normal, depth });
+      device.queue.writeBuffer(sim.contactBuf, 48 * i, new Float32Array([...point, 1, ...normal, 0, 0, 0, 0, 0]));
+    }
+    device.queue.writeBuffer(sim.x, 0, rows(before, new Float32Array(n)));
+    device.queue.writeBuffer(sim.xPrev, 0, rows(before, new Float32Array(n)));
+    device.queue.writeBuffer(sim.xt, 0, rows(target, model.mass));
+    const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
+    sim.encodePasses(pass, [sim.sweepParts.blocks, sim.sweepParts.turn]);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    const after = Array.from(await sim.readPositions()), mass = Array.from(model.mass);
+    sim.destroy(); device.destroy();
+    return { before, after, target, mass, planes, h: sim.dt, r, k };
+  });
+  // Σ JᵀHJ q = Σ Jᵀf over dx = shift + spin × x, about the origin this time: the motion may not depend on the centre
+  const A = Array.from({ length: 6 }, () => new Float64Array(7)), n = mass.length;
+  const add = (i, normal, weight, force) => {
+    const [x, y, z] = before.slice(3 * i, 3 * i + 3), [a, b, c] = normal;
+    const row = [a, b, c, y * c - z * b, z * a - x * c, x * b - y * a];
+    for (let p = 0; p < 6; p++) { for (let q = 0; q < 6; q++) A[p][q] += weight * row[p] * row[q]; A[p][6] += force * row[p]; }
+  };
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) {
+    const w = mass[i] / (h * h);
+    add(i, [0, 1, 2].map(q => (q === c ? 1 : 0)), w, w * (target[3 * i + c] - before[3 * i + c]));
+  }
+  for (const { i, normal, depth } of planes) add(i, normal, k, k * depth);
+  for (let p = 0; p < 6; p++) for (let q = 0; q < 6; q++) if (q !== p) { const f = A[q][p] / A[p][p]; for (let c = p; c < 7; c++) A[q][c] -= f * A[p][c]; }
+  const [sx, sy, sz, wx, wy, wz] = A.map((row, p) => row[6] / row[p]);
+  let worst = 0, most = 0, turned = 0;
+  for (let i = 0; i < n; i++) {
+    const [x, y, z] = before.slice(3 * i, 3 * i + 3), spin = [wy * z - wz * y, wz * x - wx * z, wx * y - wy * x];
+    const move = [sx + spin[0], sy + spin[1], sz + spin[2]];
+    worst = Math.max(worst, Math.hypot(...move.map((v, c) => v - (after[3 * i + c] - before[3 * i + c]))));
+    most = Math.max(most, Math.hypot(...move));
+    turned = Math.max(turned, Math.hypot(...spin));
+  }
+  t.diagnostic(`moves up to ${(1e6 * most).toFixed(1)} µm, ${(1e6 * turned).toFixed(1)} µm of it by turning; differs from the direct solve by ${(1e6 * worst).toFixed(3)} µm`);
+  assert.ok(turned > 0.3 * most && Math.hypot(sx, sy, sz) + Math.hypot(wx, wy, wz) < 4.5e-4, "the case must turn the sheet, inside the step's cap");
+  assert.ok(worst < 0.01 * most, `${worst} m off the direct solve`);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("GPU membrane + hinge gradient equals the f64 reference of the production element formulas",{ skip: !existsSync(STAGED) && "weights not staged" }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   const result = await page.evaluate(async () => {

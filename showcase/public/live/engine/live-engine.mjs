@@ -380,6 +380,10 @@ export class LiveEngine {
     this.dt = o.dt ?? 1 / 300;
     this.substeps = o.substeps ?? 5;
     this.solver = o.solver ?? "vbd";
+    // Trousers trailed a lifted knee by 24 mm. Letting the whole garment turn once a substep brings that to 6 and helps
+    // the sundress a little (ftx-x0vx). The turn itself costs nothing measurable, but trousers that keep up with the leg
+    // take longer to solve, so these garments do one sweep less. The dolman stays within 2 mm without it.
+    const turn = o.turn ?? (this.solver === "vbd" && this.model.n > 3000);
     // Smoothed lagged friction treats slip below ε_v·h per step as sticking, so a resting garment can creep at up to
     // about ε_v: the production session's ε_v (1 mm/s for these garments). NeDO used to keep the 1 cm/s it was trained
     // with (upstream friction_eps 0.01), and a held garment crept at up to that speed.
@@ -395,12 +399,13 @@ export class LiveEngine {
     this.sim = new ClothSim(device, this.model, {
       strainRegularization: o.strainRegularization ?? (compression === null ? 0 : 1 / compression ** 2),
       solver: this.solver, dt: this.dt,
-      iterations: o.iterations ?? (this.solver === "vbd" ? sweeps : undefined),
+      iterations: o.iterations ?? (this.solver === "vbd" ? sweeps - (turn ? 1 : 0) : undefined),
       polish: o.polish ?? (this.solver === "nedo" ? sweeps : undefined),
       measure: o.measure, maxStep: o.maxStep, coarse: o.coarse, limitPrediction: true,
       // The light boleros shook while they hung (ftx-1dou). The larger garments hang still without this, and the
       // sundress and trousers lagged up to 1.6 times as far behind a moving body with it (docs/live-cloth-plan.md).
       steady: o.steady ?? this.model.n <= 1500,
+      turn,
       damping: o.damping ?? defaults.damping,
       rayleighMem: o.rayleighMem ?? defaults.rayleighMem,
       rayleighBend: o.rayleighBend ?? defaults.rayleighBend,

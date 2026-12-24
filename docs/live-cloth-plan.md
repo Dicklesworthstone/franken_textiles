@@ -1430,8 +1430,9 @@ knee 60°), then plays the page's "Bend and turn" and stands. Same Mac, every fr
   | 16 | 30.3 | 27.6 | 19.8 | 25-26 |
   | 24 | 27.3 | 24.0 | 20.4 | 35 |
 
-  The times are from before the next section's change. The trousers trail a lifting knee by about 3 cm at any sweep count
-  a frame can afford, and are not a measure of where real trousers would be at that moment.
+  The times are from before the next section's change. With sweeps alone the trousers trail a lifting knee by about 3 cm at
+  any count a frame can afford; "Trousers that keep up with the leg" below is what fixed it. None of this measures where
+  real trousers would be at that moment.
 - **More, smaller substeps do not help.** 8 to 15 substeps with 2 to 5 sweeps cost the same time and give the same 33-36 mm.
 - **Starting from the last substep's correction was tried and dropped (ftx-x0vx).** Block descent starts from free flight
   plus the part of the last acceleration along gravity. Starting from 0.75 of everything the last solve added, averaged
@@ -1505,6 +1506,40 @@ vertices' step between displayed frames 16 mm, one vertex over 133 mm); at 28 sw
   settles that start and sets off another, so it was not adopted.
 - The new test in `live-cloth.test.mjs` runs two of the strip's starts. The previous engine fails it on both GPUs (0.32 to
   0.62 m/s where 0.1 is allowed); the new one stays at 0.02.
+
+#### Trousers that keep up with the leg (2026-12-24, ftx-x0vx)
+
+The correction after each sweep moves the whole garment as one rigid piece, but only shifted it. Once a substep, halfway
+through the sweeps, it may now also turn (`turn`): the same external blocks, summed into a 6×6 system instead of a 3×3 one,
+since the forces inside the cloth have no moment either. Distance from the same motion at 200 sweeps, mean over the pose,
+mm RMS, M4 Pro:
+
+| Garment | Solve | Left knee up | Right knee out | Bend and turn | Standing after |
+|---|---|---|---|---|---|
+| trousers | 12 sweeps (before) | 23.8 | 20.4 | 16.1 | 8.0 |
+| trousers | 11 sweeps and the turn (now) | 5.7 | 11.0 | 14.3 | 6.7 |
+| trousers | 199 sweeps (scatter of folds) | 1.8 | 8.2 | 12.0 | 6.0 |
+| sundress, shirting | 12 sweeps / 12 and the turn | 12.4 / 11.7 | 26.3 / 23.5 | 47.3 / 37.5 | 35.7 / 31.7 |
+| sundress, denim | 12 sweeps / 12 and the turn | 8.5 / 8.9 | 30.2 / 26.4 | 46.2 / 43.5 | 22.5 / 20.7 |
+| sundress, leather | 12 sweeps / 12 and the turn | 8.0 / 7.7 | 30.3 / 29.0 | 42.8 / 33.9 | 24.1 / 19.5 |
+
+- **How it was found.** The gain was measured before any GPU code: the engine's own gradient, a finite-difference matrix
+  and a solve on the CPU between sweeps, for 1 to 8 blended regions that shift and turn. Four regions gave 4.6 / 11.2 /
+  12.3 mm on the trousers and one gave 5.4 / 10.9 / 14.1, so one region, which needs no elastic stiffness, was built. The
+  shift-only step after every sweep is still needed: without it the trousers fall 45 to 124 mm behind. Two turns a substep
+  were worse than one (7.4 / 14.7 / 16.5), and so was one after every sweep (7.1 / 16.5 / 20.4).
+- **Trousers and sundress only.** The dolman was within 1.5 mm and went to 3.1; the bolero did not change. Both solve
+  exactly as before, bit for bit. What is left of the sundress's lag is in its folds.
+- **Cost.** From the same state the turn costs nothing measurable: 15.45 and 15.46 ms a frame with the knee up, 12 sweeps
+  each. Each run on its own path, though, trousers that follow the leg take longer: 14.6 ms with 11 sweeps against 13.8
+  before with 12. On the public page with the new engine swapped in, a visitor dragging the left foot up and down got
+  0.88-0.95x real time with it and 0.86-0.92x without (four passes each). The 0.97-0.99x below is for standing trousers.
+- **Checks.** Standing for 30 s after the legs moved, trousers come to rest sooner (worst vertex in the first ten seconds
+  5 mm, was 17) and the sundress about as before. Eight motions, six on the legs or arms of the sundress in three cloths and
+  two on the trousers' legs, audited every frame: no vertex inside the form, no cloth edge through the cloth, smallest gap
+  1.24 mm. Over six knee lifts the waistband slips 27 mm down; before it was 13, and 40 at 200 sweeps.
+- `live-cloth.test.mjs` checks the shift and turn of a sheet against tilted planes with a direct f64 solve of the six
+  unknowns: 0.006 µm apart on a 27.6 µm move. The five live suites pass on that GPU and on SwiftShader (29 tests).
 
 #### What the page delivers (2026-12-23, ftx-t3e9, ftx-hb7z)
 
