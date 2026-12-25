@@ -452,7 +452,9 @@ pub fn offset_curve(line: &[Vec2], d: f64, limit: f64) -> Vec<Vec<Vec2>> {
     if line.len() == 2 {
         return vec![raw];
     }
-    let keep = d * (1.0 - 1.0e-9);
+    // Where the line turns outward by an angle a under 1e-3, GEOS joins the two offsets' ends without a mitre, and
+    // the middle of that stretch lies d*(1 - a*a/4) from the line: up to 2.5e-7 of the distance nearer.
+    let keep = d * (1.0 - 1.0e-6);
     let pieces: Vec<Vec<Vec2>> = split(&raw, None)
         .into_iter()
         .filter(|p| distance_to_line(midpoint(p), line) >= keep)
@@ -576,6 +578,45 @@ mod tests {
             "{c:?}"
         );
         assert!(c.contains(&Vec2::new(8.0, 2.0)), "{c:?}");
+    }
+
+    #[test]
+    fn a_shallow_outward_bow_keeps_its_offset() {
+        // a sleeve hem's bow: every turn is under 1e-3, so GEOS joins without mitres and the curve runs a hair
+        // nearer than the distance. Expected points from shapely 2.1.2 (GEOS 3.13.1).
+        for (bow, d, first, middle) in [
+            (
+                -0.5,
+                35.0,
+                Vec2::new(-100.346_483_021_015_57, 34.498_284_951_067_92),
+                Vec2::new(-0.003_499_999_982_5, 34.999_999_825),
+            ),
+            (
+                -1.1,
+                12.0,
+                Vec2::new(-100.261_298_031_583_51, 10.897_154_801_814_077),
+                Vec2::new(-0.002_639_999_936_112, 11.999_999_709_600_01),
+            ),
+            (
+                -1.6,
+                35.0,
+                Vec2::new(-101.108_244_010_209_32, 33.382_449_817_213_13),
+                Vec2::new(-0.011_199_999_426_56, 34.999_998_208_000_136),
+            ),
+        ] {
+            let line: Vec<Vec2> = (0..=100)
+                .map(|i| -100.0 + 200.0 * f64::from(i) / 100.0)
+                .map(|x| Vec2::new(x, bow * (x / 100.0) * (x / 100.0)))
+                .collect();
+            let secs = offset_curve(&line, d, 3.0);
+            assert_eq!(secs.len(), 1, "bow {bow}: one unbroken curve");
+            let c = &secs[0];
+            assert_eq!(c.len(), 101, "bow {bow}");
+            let last = Vec2::new(-first.x, first.y);
+            for (got, want) in [(c[0], first), (c[50], middle), (c[100], last)] {
+                assert!(dist(got, want) < 1e-9, "bow {bow}: {got:?}, not {want:?}");
+            }
+        }
     }
 
     #[test]
