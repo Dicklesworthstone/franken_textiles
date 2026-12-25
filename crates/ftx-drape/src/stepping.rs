@@ -100,19 +100,21 @@ impl Solver {
         duration_s: f64,
         options: SubdivisionOptions,
     ) -> Result<SubdividedStep, Refusal> {
-        self.step_subdivided_with(duration_s, options, false, |_, _| Ok(()))
+        self.step_subdivided_with(duration_s, options, false, |_, _| Ok(Ok(())))
             .map(|(report, _)| report)
     }
 
     // Collect bounded diagnostics from actual accepted states without retaining full meshes or
     // exposing intermediate states outside a complete nominal interval. `whole_stalled`: the caller
     // has already tried the whole interval, which counts as the first trial, so begin at its halves.
+    // `observe` refuses the interval with its outer error; its inner one has the part divided like a
+    // stalled one, and stands when the part cannot be divided further.
     pub(crate) fn step_subdivided_with<T>(
         &mut self,
         duration_s: f64,
         options: SubdivisionOptions,
         whole_stalled: bool,
-        mut observe: impl FnMut(&Self, f64) -> Result<T, Refusal>,
+        mut observe: impl FnMut(&Self, f64) -> Result<Result<T, Refusal>, Refusal>,
     ) -> Result<(SubdividedStep, Vec<T>), Refusal> {
         options.validate(duration_s)?;
         if self.x.len() != self.model.rest.len()
@@ -135,8 +137,13 @@ impl Solver {
         }
 
         let ticks = 1_u32 << options.max_halvings;
+        // A part's two halves, the earlier one last so that it is taken first.
+        let halves = |start: u32, end: u32, depth: usize| {
+            let middle = start + (end - start) / 2;
+            [(middle, end, depth + 1), (start, middle, depth + 1)]
+        };
         let mut pending = if whole_stalled && options.max_halvings > 0 {
-            vec![(ticks / 2, ticks, 1), (0, ticks / 2, 1)]
+            halves(0, ticks, 0).to_vec()
         } else {
             vec![(0_u32, ticks, 0_usize)]
         };
@@ -176,9 +183,16 @@ impl Solver {
                             "subdivision produced non-finite state",
                         ));
                     }
-                    state = candidate;
                     let end_s = duration_s * (end as f64 / ticks as f64);
-                    observations.push(observe(&state, end_s)?);
+                    match observe(&candidate, end_s)? {
+                        Ok(observation) => observations.push(observation),
+                        Err(refusal) if depth == options.max_halvings => return Err(refusal),
+                        Err(_) => {
+                            pending.extend(halves(start, end, depth));
+                            continue;
+                        }
+                    }
+                    state = candidate;
                     // Adapt barrier stiffness only between internal bisected substeps so an
                     // unsubdivided interval never double-adapts with `scene::run_phase_with_subdivision`.
                     if !pending.is_empty()
@@ -213,9 +227,7 @@ impl Solver {
                     ),
                 ));
             }
-            let middle = start + (end - start) / 2;
-            pending.push((middle, end, depth + 1));
-            pending.push((start, middle, depth + 1));
+            pending.extend(halves(start, end, depth));
         }
         *self = state;
         Ok((result, observations))

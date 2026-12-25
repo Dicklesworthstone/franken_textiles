@@ -388,19 +388,61 @@ fn crossings(poly: &[[f64; 2]], coord: usize, value: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// Neck base girth: the section perpendicular to the neck at its base (the `neck01` head), around the
-/// neck axis; and, in world millimetres, the section's point furthest to the wearer's right (the side neck
-/// point).
+/// Neck base girth: the section perpendicular to the neck where the neck turns into the shoulders; and, in
+/// world millimetres, the section's point furthest to the wearer's right (the side neck point).
+///
+/// A snug tape slid down a neck comes to rest where the surface spreads outwards as fast as it falls: where
+/// the outline, seen along the front, passes 45°. That place is found on each body, between the `head` bone
+/// and as far again below the `neck01` head. A plane fixed at a joint will not do: there the girth of a
+/// grown woman grows about 9 mm for every millimetre the plane drops. The slope is a chord over a fifth of
+/// the neck's length, so the reading moves continuously with the shape. No such place, no reading.
 #[must_use]
 pub fn neck_base(mm: &[Vec3], faces: &[[usize; 3]], frames: &BodyFrames) -> Option<(f64, Vec3)> {
     let f = frames.neck;
+    let length = (frames.head_bone - f.origin).norm();
+    let half_chord = 0.1 * length;
+    if !half_chord.is_finite() || half_chord <= 0.0 {
+        return None;
+    }
     let local = in_frame(mm, f.origin, f.lat, f.front, f.up);
-    let loops = section_loops(&local, faces, 0.0);
+    let neck = Slicer::new(&local, faces, half_chord);
+    let width = |h: f64| -> Option<f64> {
+        let loops = neck.loops(h);
+        let (lo, hi) = outermost_around(&loops, [0.0, 0.0])?
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p[0]), hi.max(p[0]))
+            });
+        Some(hi - lo)
+    };
+    // widths every half chord, from the head bone down; the outline's spread at `i` is the chord from
+    // `i - 1` to `i + 1`: sideways travel of one side per millimetre down
+    let height = |i: usize| length - half_chord * i as f64;
+    let mut above = None;
+    let mut widths = [width(height(0)), width(height(1))];
+    let mut base = None;
+    for i in 1..20 {
+        let below = width(height(i + 1));
+        let spread = widths[0]
+            .zip(below)
+            .map(|(top, bottom)| (bottom - top) / (4.0 * half_chord));
+        if let (Some(a), Some(b)) = (above, spread)
+            && a < 1.0
+            && b >= 1.0
+        {
+            base = Some(height(i - 1) - half_chord * (1.0 - a) / (b - a));
+            break;
+        }
+        above = spread;
+        widths = [widths[1], below];
+    }
+    let base = base?;
+    let loops = neck.loops(base);
     let l = outermost_around(&loops, [0.0, 0.0])?;
     let side = l.iter().copied().min_by(|a, b| a[0].total_cmp(&b[0]))?;
     Some((
         hull_perimeter(l),
-        f.origin + f.lat * side[0] + f.front * side[1],
+        f.origin + f.lat * side[0] + f.front * side[1] + f.up * base,
     ))
 }
 
@@ -964,21 +1006,29 @@ mod tests {
             Vec3::new(-140.0, 90.0, -50.0),
         ] {
             // Independent rectangular sections: the shoulder is flat at z=100 mm, but all
-            // geometry ends above its z=85 mm across-back slice. The separate neck section
-            // supplies the declared side-neck point x=-20, z=100 without inventing anatomy.
+            // geometry ends above its z=85 mm across-back slice. A separate neck, 40 mm wide on a
+            // 160 mm plate whose top is at z=98, supplies the side-neck point without inventing
+            // anatomy. The neck is 30 mm long, so its sections lie 3 mm apart: the outline's slope
+            // is 0 at z=103 and 10 at z=100, and passes 1 at z=102.7.
             let (mut vertices, mut faces) =
                 prism(&[[-80.0, -40.0], [80.0, -40.0], [80.0, 40.0], [-80.0, 40.0]]);
             for p in &mut vertices {
                 p.z = 90.0 + 10.0 * p.z;
             }
-            let (mut neck, neck_faces) =
-                prism(&[[-20.0, 180.0], [20.0, 180.0], [20.0, 220.0], [-20.0, 220.0]]);
-            for p in &mut neck {
-                p.z = 90.0 + 20.0 * p.z;
+            for (half, depth, from, to) in [(20.0, 20.0, 98.0, 140.0), (80.0, 60.0, 90.0, 98.0)] {
+                let (mut part, part_faces) = prism(&[
+                    [-half, 200.0 - depth],
+                    [half, 200.0 - depth],
+                    [half, 200.0 + depth],
+                    [-half, 200.0 + depth],
+                ]);
+                for p in &mut part {
+                    p.z = from + (to - from) * p.z;
+                }
+                let offset = vertices.len();
+                vertices.extend(part);
+                faces.extend(part_faces.iter().map(|f| f.map(|i| i + offset)));
             }
-            let offset = vertices.len();
-            vertices.extend(neck);
-            faces.extend(neck_faces.iter().map(|f| f.map(|i| i + offset)));
             for p in &mut vertices {
                 *p += shift;
             }
@@ -986,6 +1036,7 @@ mod tests {
             frames.torso.origin = shift;
             frames.floor_z = shift.z;
             frames.neck.origin = Vec3::new(0.0, 200.0, 100.0) + shift;
+            frames.head_bone = Vec3::new(0.0, 200.0, 130.0) + shift;
             frames.shoulder_joint_r = Vec3::new(-50.0, 0.0, 95.0) + shift;
             let posed = crate::model::PosedBody {
                 vertices: vertices.iter().map(|p| *p / 1000.0).collect(),
@@ -996,9 +1047,18 @@ mod tests {
                 let readings = crate::fit::partial_tape_readings(&faces, 0.02, &posed, &frames);
                 let shoulder =
                     readings[17].expect("the independent shoulder path remains available");
-                assert!((shoulder - 30.0).abs() < 1e-9, "{shoulder}, {shift:?}");
+                let path = 2.0_f64.hypot(2.7) + 28.0;
+                assert!((shoulder - path).abs() < 1e-9, "{shoulder}, {shift:?}");
                 assert_eq!(readings[18], None);
-                assert!(readings[15].is_some(), "side-neck evidence is retained");
+                let neck = readings[15].expect("side-neck evidence is retained");
+                assert!((neck - 160.0).abs() < 1e-9, "{neck}, {shift:?}");
+
+                // A neck that never turns into a shoulder has no base to put a tape round.
+                let mut no_base = frames.clone();
+                no_base.head_bone.z = shift.z + 139.0;
+                no_base.neck.origin.z = shift.z + 129.0;
+                let bare = crate::fit::partial_tape_readings(&faces, 0.02, &posed, &no_base);
+                assert_eq!((bare[15], bare[17], bare[18]), (None, None, None));
 
                 let mut missing_shoulder = frames.clone();
                 missing_shoulder.shoulder_joint_r.z += 1000.0;

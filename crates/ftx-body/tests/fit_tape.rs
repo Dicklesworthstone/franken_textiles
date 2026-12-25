@@ -363,7 +363,7 @@ fn a_full_tape_far_from_the_average_build_is_not_left_stuck() {
                 fit.params.cupsize,
                 &misses[..6]
             );
-            assert!(misses[0].0.abs() < 45.0, "{name}: {misses:?}");
+            assert!(misses[0].0.abs() < 30.0, "{name}: {misses:?}");
             assert_eq!(fit.params.cupsize != 0.5, name.starts_with("fuller"));
         }
     }

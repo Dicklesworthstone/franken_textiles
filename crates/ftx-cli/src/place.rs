@@ -24,13 +24,13 @@ use ftx_core::{Refusal, RefusalCode, Vec3};
 use ftx_drape::collider::SurfaceAudit;
 use ftx_drape::render::Shading;
 use ftx_drape::scene::{
-    PartFrames, casings_at_cut_length, elastic_casings, placements, wrapped_positions,
+    PartFrames, casings_at_cut_length, elastic_casings, limb_wraps, placements, wrapped_positions,
 };
 use ftx_drape::start::{RELAX_MAX_ITERS, RELAX_TARGET_P95};
 use ftx_drape::start::{edge_strain, face_edges};
 use ftx_drape::{
     GarmentMesh, MeshOptions, NearestTree, SelfRepulsionOptions, WrapPlacement, build_garment,
-    build_garment_with_options, mesh_quality, start_state, start_state_with_repulsion,
+    build_garment_with_options, mesh_quality, start_state_with_repulsion,
 };
 use ftx_pattern::Pattern;
 use serde_json::{Map, Value, json};
@@ -1172,12 +1172,9 @@ fn stages(
     // squat) before it places any cloth. Report that here instead of stopping: the pictures still help.
     let body_surface = body_surface_report(skin);
     let tree = NearestTree::new(skin.0.to_vec(), skin.1.to_vec())?;
-    let start = match start_self_repulsion {
-        Some(repulsion) => {
-            start_state_with_repulsion(&mesh, wrapped.clone(), &tree, Some(repulsion))?
-        }
-        None => start_state(&mesh, wrapped.clone(), &tree),
-    };
+    let limbs = limb_wraps(pattern, &mesh, &places);
+    let start =
+        start_state_with_repulsion(&mesh, wrapped.clone(), &limbs, &tree, start_self_repulsion)?;
     let depth = |x: &[Vec3]| -> Vec<f64> { x.iter().map(|p| tree.signed_distance(*p)).collect() };
     let (wrap_depth, start_depth) = (depth(&wrapped), depth(&start.relaxed));
 

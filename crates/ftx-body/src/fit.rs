@@ -1255,8 +1255,9 @@ fn bounded_tape_step<const N: usize>(a: &[[f64; N]], b: &[f64], th: &[f64; N]) -
     None
 }
 
-/// A reading missed by more than this many of its residual scales (30 mm on a girth, 20 mm on a length)
-/// says the solve may have stopped short rather than reached the best body.
+/// A reading missed by more than this many of its own [`fit_sigma`] (30 mm on a girth, 20 mm on a length)
+/// says the solve may have stopped short rather than reached the best body. How sure the wearer is of a
+/// reading does not move this limit: a tape read to 5 mm would otherwise excuse a 50 mm miss.
 const STUCK_SIGMAS: f64 = 10.0;
 /// How far the residual scales are loosened, stage by stage, when it did.
 const LOOSENED: [f64; 3] = [16.0, 4.0, 1.0];
@@ -1277,8 +1278,10 @@ fn average_start<const N: usize>(height: f64) -> [f64; N] {
 
 fn is_stuck(rows: &[TapeRow], solution: &TapeSolution) -> bool {
     rows.iter().any(|row| {
-        solution.readings[row.field]
-            .is_some_and(|v| (v - row.target).abs() > STUCK_SIGMAS * row.sigma)
+        let scale = TAPE_FIELDS
+            .get(row.field)
+            .map_or(row.sigma, |name| fit_sigma(name));
+        solution.readings[row.field].is_some_and(|v| (v - row.target).abs() > STUCK_SIGMAS * scale)
     })
 }
 

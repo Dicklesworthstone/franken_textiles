@@ -6,6 +6,7 @@
 //! `-20 mm` (tight or escaped), `0 mm` (snug or tight in place), and `+20 mm` (easy or snug with
 //! mean stretch `< 1.0 %` in place).
 
+use ftx_body::fit::CHEST_BELOW_ARMPIT_MM;
 use ftx_core::py::{repr_f64, round};
 use ftx_core::{Refusal, RefusalCode};
 use ftx_pattern::{BodyMeasure, Measurements, SCHEMA};
@@ -51,7 +52,8 @@ fn bad_input(m: impl Into<String>) -> Refusal {
     Refusal::new(RefusalCode::InvalidDocument, m)
 }
 
-/// The fit specification shared by all three qualification bands (spec 04 §7.1).
+/// The fit specification shared by all three qualification bands (spec 04 §7.1). The `chest` landmark of an Anny
+/// body is its armpit; the bands sit, and are read, where the tape reads the chest.
 #[must_use]
 pub fn band_fit_spec() -> Value {
     json!({
@@ -61,6 +63,7 @@ pub fn band_fit_spec() -> Value {
             "kind": "girth",
             "instances": ["band_front", "band_back"],
             "landmark": "chest",
+            "dy": -CHEST_BELOW_ARMPIT_MM,
             "body": "chest",
             "target_mm": [-50, 0, 50]
         }]
@@ -147,7 +150,7 @@ pub fn band_pattern_from_girth(
                 "theta_deg": theta,
                 "x0": x_mid,
                 "y0_landmark": "chest",
-                "y0": 0.0,
+                "y0": CHEST_BELOW_ARMPIT_MM,
                 "clearance_mm": 15,
             }
         }));
@@ -402,7 +405,8 @@ pub fn qualification_basis(
     let chest = body
         .frames
         .landmark_h("torso", "chest")
-        .ok_or_else(|| bad_input("qualification needs the chest landmark"))?;
+        .ok_or_else(|| bad_input("qualification needs the chest landmark"))?
+        - CHEST_BELOW_ARMPIT_MM;
     let body_sha256 = match body.arm_pose {
         Some(arms) => {
             arms.validate()?;

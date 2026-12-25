@@ -377,12 +377,40 @@ fn independent_tape_readings_21(
     })();
 
     let neck_and_snp = (|| {
+        // The tape rests where the outline, seen from the front, first spreads 45° on its way down from
+        // the head bone. Sections 1/10 of the neck's length apart; slopes are chords over two of them.
         let f = frames.neck;
-        let loops = plane_loops(&mm, faces, f.origin, f.lat, f.front, f.up, 0.0);
-        let ring = outermost_containing(&loops, [0.0, 0.0])?;
+        let rise = frames.head_bone - f.origin;
+        let tenth = rise.dot(rise).sqrt() / 10.0;
+        let ring_at = |level: f64| -> Option<Vec<[f64; 2]>> {
+            let loops = plane_loops(&mm, faces, f.origin, f.lat, f.front, f.up, level);
+            outermost_containing(&loops, [0.0, 0.0]).cloned()
+        };
+        let half_widths: Vec<Option<f64>> = (0..=20)
+            .map(|k| {
+                let ring = ring_at(tenth * f64::from(10 - k))?;
+                let xs = ring.iter().map(|p| p[0]);
+                Some(0.5 * (xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min)))
+            })
+            .collect();
+        // slopes[k] belongs to section k + 1
+        let slopes: Vec<Option<f64>> = half_widths
+            .windows(3)
+            .map(|w| Some((w[2]? - w[0]?) / (2.0 * tenth)))
+            .collect();
+        let (k, before, after) =
+            slopes
+                .windows(2)
+                .enumerate()
+                .find_map(|(k, w)| match (w[0], w[1]) {
+                    (Some(a), Some(b)) if a < 1.0 && b >= 1.0 => Some((k, a, b)),
+                    _ => None,
+                })?;
+        let level = tenth * (9.0 - k as f64 - (1.0 - before) / (after - before));
+        let ring = ring_at(level)?;
         let side = ring.iter().copied().min_by(|a, b| a[0].total_cmp(&b[0]))?;
-        let snp = f.origin + f.lat * side[0] + f.front * side[1];
-        Some((closed_perimeter(&jarvis_convex_hull(ring)), snp))
+        let snp = f.origin + f.lat * side[0] + f.front * side[1] + f.up * level;
+        Some((closed_perimeter(&jarvis_convex_hull(&ring)), snp))
     })();
 
     let head = (|| {
@@ -1142,6 +1170,11 @@ fn analytic_articulated_mannequin_recovers_all_21_closed_form_tape_functionals_a
     // `tip_h = 0.8 * 20 * sqrt(2) = 16 * sqrt(2)`.
     let expected_upper_arm_r = 20.0 * 2.0_f64.sqrt();
     let expected_tip_h = 0.8 * expected_upper_arm_r;
+    // The neck runs from z = 855 to the head bone at 920, so its sections lie 6.5 mm apart: 861.5, 855 and
+    // 848.5 are the ones about the shoulder shelf (z = 850, half-widths 45 -> 145). The slope is 0 at 861.5
+    // and 100 / 13 at 855, and passes 1 at 861.5 - 6.5 * 13 / 100 = 860.655. The shoulder path drops from
+    // there to the shelf over its first 2 mm, then runs 88 mm along it.
+    let neck_to_shelf = f64::hypot(2.0, 10.655);
     let expected: [(&str, f64); N_TAPE] = [
         ("stature", 1000.0),
         ("chest", 660.0),
@@ -1160,7 +1193,7 @@ fn analytic_articulated_mannequin_recovers_all_21_closed_form_tape_functionals_a
         ("back_neck_to_waist", 290.0),
         ("neck_base", 360.0),
         ("head", 570.0),
-        ("shoulder_length", 29.0_f64.sqrt() + 88.0),
+        ("shoulder_length", neck_to_shelf + 88.0),
         ("across_back", 270.0),
         ("total_crotch_length", 350.0 + 20.0 * 2.0_f64.sqrt()),
         ("outseam", 560.0 + 325.0_f64.sqrt()),

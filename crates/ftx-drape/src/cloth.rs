@@ -1352,6 +1352,10 @@ impl Solver {
 /// The relative residual an inexact dynamic Newton direction is solved to.
 const PCG_TOL: f64 = 1e-4;
 
+/// What to try when a time step stalls. The command line's names, since it has no Newton budget to raise.
+const STALLED_STEP_REPAIR: &str =
+    "let the step be split further (`--time-subdivision`) or make it shorter (`--time-step-s`)";
+
 /// What potential and time-integration stencil `minimize` is solving.
 #[derive(Clone, Copy)]
 enum StepContext<'a> {
@@ -5519,7 +5523,7 @@ impl Solver {
                 ),
             )
             .repair(if ctx.is_dynamic() {
-                "increase the Newton iteration budget or reduce the time step"
+                STALLED_STEP_REPAIR
             } else {
                 "check that the external loads have static support or increase the Newton iteration budget"
             })
@@ -6071,7 +6075,7 @@ impl Solver {
                 ),
             )
             .repair(if ctx.is_dynamic() {
-                "increase the Newton iteration budget or reduce the time step"
+                STALLED_STEP_REPAIR
             } else {
                 "check that the external loads have static support or increase the Newton iteration budget"
             })

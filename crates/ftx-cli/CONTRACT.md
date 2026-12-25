@@ -406,7 +406,7 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   runs the three known-answer chest bands (`-20`, `0`,
   `+20` mm ease) at zero gravity (70 sew steps, no drape steps) for the uniform garment fabric or for
   every distinct active simulated `piece.fabric` selection. Band widths use the torso girth
-  of the posed collision mesh at the chest placement landmark. The command reports that girth,
+  of the posed collision mesh where the tape reads the chest, 10 mm below the armpit. The command reports that girth,
   the input chest target, `chest_girth_residual_mm`, `collider_pass`, and `wearer_target_aligned`
   in `qualify.json` (`fabric-qualify/1`, spec 04 §7.1) alongside `pass`, `rows`, optional
   `piece_materials`, `fabric_key`, `qualification_basis` and `measurements_sha256`.

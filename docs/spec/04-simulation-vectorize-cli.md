@@ -429,6 +429,20 @@ parts (torso, head, arms, legs) taken together as one triangle soup.
 | Closures | A group made only of closure vertices (§2.8) is not fixed and drives no spreading. After the spread its members move to its target. A button then pinches the two layers it joins at one point. Fixed, a row of buttons down a lap would spread its pull over the whole lap and draw both layers into one surface. |
 | Result | `Q = P + disp`, then `push_out(Q, 0.6·0.008 = 4.8 mm)`. |
 
+**Tubes that miss their limb (native rule, `ftx-jn89`).** The wrap radius is sized for the thickest part of the limb,
+so on a full arm with a narrow wrist the hem row covers only about half a turn. The mean of the underarm seam's two
+edges can then lie inside the wrist, and the nearest skin to it on the panel's own side; or the spread narrows a row
+until the wrist, off the wrap's axis, falls outside it. The sleeve closes *beside* the wrist and nothing later can pull
+it over. Legs keep the steps above: rings made one invented child's ankle-length trousers start crossed that settle
+without them. After those steps, cut each one-piece sleeve and its arm at the heights of the samples of the
+seam that joins the two ends of a row. A limb section counts only when it lies wholly inside the wrap radius; larger ones are the
+trunk's. If at any height the cloth's closed section does not contain the centre of the limb's (the middle of its
+bounding box), lay the lower three quarters of the seam's rows as rings before spreading again: each row a full turn about the
+limb's own centre at its height, panel middle on the panel's side, with radius `max(row width / 2π, limb reach + 8 mm)`.
+Above that only the seam's own samples take their ring positions, and the spread joins the rings to the wrap. A dart
+is not such a seam, because cloth lies outside both its legs. When every tube already goes round its limb the start is
+bit-identical to the steps above.
+
 A plain wrap is not enough. It leaves front and back shoulders 96–208 mm apart, and their springs close through the
 neck (the jacket fell off 1.6 m). Pre-sewing alone leaves ~30 % p95 / 228 % max strain, worst at the cap top.
 
@@ -497,10 +511,14 @@ and settle normally. Record the moved vertex count and maximum displacement when
 On the synthetic 35° bolero with wrist-trimmed contact, 15 of 19 proper edge piercings at
 12 mm were within one mesh edge of the opposite triangle. The full hand also crossed the
 cuff. After the ordinary start repairs fail, a single garment may retry with the same
-4.8 mm push-out clearance on nearby outward-facing display surfaces. On locally crossing
+4.8 mm push-out clearance on nearby outward-facing display surfaces. Faces cross locally when at
+most four mesh edges of the sewn cloth separate them, as in the pocket a sleeve can fold under the arm; the
+vertices on the shortest paths between them then move with them (only immediate neighbours until `ftx-jn89`).
+Which of two layers joined further away lies outside cannot be told from their shape. On locally crossing
 faces, relax welded positions halfway toward their neighbours' mean and push them outside
 the collider. Include one surrounding ring on the first pass to avoid pinching at the
-boundary. Try at most eight passes and reject displacements beyond one mesh spacing.
+boundary. Try at most eight passes and reject displacements beyond two mesh spacings (one until
+`ftx-jn89`: two broad adults' underarm folds clear at 12.1 and 12.6 mm on the 12 mm mesh).
 Apply this only to the initial placement. Recompute start strain, report moved vertices
 and maximum displacement, and require the usual material, body, self-contact and display
 checks. No change to cut lengths, thicknesses, saved positions or the trajectory audit.
@@ -834,11 +852,16 @@ The simulator's stdout ends with the line `SIM_REPORT {"gating", "flags", "settl
 - **Tested:** the summed flat width at y = 0 equals chest + ease to 0.01 mm, and both seams walk.
 
 **Native sizing basis.** `ftx qualify` uses the convex-hull girth of the outermost closed torso
-section surrounding the torso axis, on the posed collision mesh at the chest placement landmark.
+section surrounding the torso axis, on the posed collision mesh at the level the tape reads the chest:
+10 mm below the `chest` landmark (`CHEST_BELOW_ARMPIT_MM`), which on an Anny body is the armpit. The
+bands sit at the same level (`y0` 10, fit-spec `dy` −10). At the armpit itself the arms already widen
+the section: on the 92 cm reference toddler with seven taped readings it is 547.8 mm there and 537.9 mm
+at the tape's level, for a 540 mm chest. Until `ftx-or5d` both were taken at the armpit, so that body
+missed the 5 mm alignment limit and its 0 mm band slid down 11 mm and read `EASY`.
 The measurement input supplies targets for tape fitting. Its chest target can differ from the posed
 section girth, so the native command uses the latter for `chest` in the width formula. If there is
 no positive torso girth at that height, the command refuses. The reference `fab qualify` uses the
-input chest target.
+input chest target, on a dress form whose `chest` landmark is the tape's level.
 
 **Run.** Use eases −20, 0, +20 mm. Each band is in `OUT/band_{ease:+d}/` (`band_-20`, `band_+0`, `band_+20`) with its
 `pattern.json`, a `fit_spec.json`, and `sim/` (no stills; `--sew-frames 70 --drape-frames 0 --fold-frames 2`). The
@@ -866,7 +889,7 @@ Native reports also include `posed_chest_girth_mm`, `input_chest_mm` (null when 
 `chest_girth_residual_mm` (`posed_chest_girth_mm − input_chest_mm`, null when `input_chest_mm` is
 absent), `max_wearer_girth_residual_mm` (`5.0` mm), `collider_pass`, and `wearer_target_aligned`.
 The native `qualification_basis` binds the exact posed collision vertices/triangles, arm angle,
-torso frame and chest landmark (`body_sha256`), plus:
+torso frame and the bands' chest level (`body_sha256`), plus:
 - for uniform garments (`piece.fabric` absent on simulated pieces), `material_sha256` over the
   resolved source snapshot, effective mass, stiffness, bending, compression and body-contact
   parameters;

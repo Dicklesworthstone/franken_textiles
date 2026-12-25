@@ -1324,13 +1324,14 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     let full = displayed_skin(&posed.vertices, &model.data().faces, &skin)?;
     let frames = BodyFrames::new(&model, &posed)?;
     let torso = frames.torso.origin / 1000.0;
+    // Where the tape reads it (spec 04 §7.1): at the landmark, the armpit, the arms widen the section.
     let chest_girth_mm = frames
         .landmark_h("torso", "chest")
         .and_then(|height_mm| {
             ftx_body::tape::girth(
                 &skin.vertices,
                 &skin.triangles,
-                torso.z + height_mm / 1000.0,
+                torso.z + (height_mm - ftx_body::fit::CHEST_BELOW_ARMPIT_MM) / 1000.0,
                 [torso.x, torso.y],
             )
         })
@@ -1339,7 +1340,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
         .ok_or_else(|| {
             Refusal::new(
                 RefusalCode::DegenerateGeometry,
-                "no closed torso section surrounding the axis at the posed chest landmark",
+                "no closed torso section surrounding the axis at the posed chest level",
             )
         })?;
     let input_chest_mm = Measurements(data).value("chest").ok();
@@ -1600,7 +1601,8 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
         publish_ws_qualification(ws, &out, &published)?;
     }
     // spec 04 §7.1's printout: a line per band, then the verdict
-    let mut text = format!("Posed torso girth at the chest landmark: {chest_girth_mm:.2} mm");
+    let mut text =
+        format!("Posed torso girth where the tape reads the chest: {chest_girth_mm:.2} mm");
     if let Some(target) = input_chest_mm {
         text.push_str(&format!(" (input chest: {target:.2} mm)"));
     }

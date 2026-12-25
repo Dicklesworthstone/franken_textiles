@@ -2128,10 +2128,26 @@ fn model_bytes_with_elbows(articulated: bool, local_changes: &[&str], elbows: bo
         // Keep the drafting fixture's upper two rings independent of arm articulation, so its
         // head section is an exact regular polygon with a separately controlled radius.
         let arm_ring = if synthetic_head { 1 } else { 3 };
-        for (r, z) in [0.0, 0.4, 0.8, 1.0].into_iter().enumerate() {
+        // It also has shoulders, just below its neck joint once the height is applied: a tape round the
+        // base of a neck needs a place where the neck turns into them.
+        let rings: &[(f64, f64)] = if synthetic_head {
+            &[
+                (0.1, 0.0),
+                (0.1, 0.4),
+                (0.1, 0.65),
+                (0.16, 0.66),
+                (0.1, 0.67),
+                (0.1, 0.8),
+                (0.1, 1.0),
+            ]
+        } else {
+            &[(0.1, 0.0), (0.1, 0.4), (0.1, 0.8), (0.1, 1.0)]
+        };
+        let top = 16 * (rings.len() as u32 - 1);
+        for (r, &(radius, z)) in rings.iter().enumerate() {
             for i in 0..16 {
                 let (s, c) = ftx_core::det::sin_cos(f64::from(i) * std::f64::consts::TAU / 16.0);
-                vertices.extend([0.1 * c, 0.1 * s, z]);
+                vertices.extend([radius * c, radius * s, z]);
                 influences.push(if r == arm_ring && [15, 0, 1].contains(&i) {
                     if elbows && i == 0 { 3 } else { 1 }
                 } else if r == arm_ring && [7, 8, 9].contains(&i) {
@@ -2149,10 +2165,10 @@ fn model_bytes_with_elbows(articulated: bool, local_changes: &[&str], elbows: bo
         influences.extend([0, 0]);
         for i in 0..16 {
             let j = (i + 1) % 16;
-            faces.extend([64, j, i, 65, 48 + i, 48 + j]);
-            for r in 0..3 {
-                let a = 16 * r + i;
-                let b = 16 * r + j;
+            faces.extend([top + 16, j, i, top + 17, top + i, top + j]);
+            for ring in (0..top).step_by(16) {
+                let a = ring + i;
+                let b = ring + j;
                 faces.extend([a, b, b + 16, a, b + 16, a + 16]);
             }
         }

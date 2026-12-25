@@ -600,6 +600,202 @@ pub fn presew(
     clearance: f64,
     iters: usize,
 ) -> (Vec<Vec3>, Vec<Vec<usize>>) {
+    presew_with_rings(
+        mesh,
+        wrapped,
+        &std::collections::BTreeMap::new(),
+        body,
+        clearance,
+        iters,
+    )
+}
+
+/// The arm or leg an instance is wrapped about (m), in the frame its finished wrap lies in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LimbWrap {
+    /// Instance index in the mesh.
+    pub instance: usize,
+    /// A point on the wrap's axis.
+    pub origin: Vec3,
+    /// The axis's proximal unit direction.
+    pub up: Vec3,
+    /// The wrap radius.
+    pub radius: f64,
+}
+
+/// Start positions, by vertex, for each one-piece sleeve or leg that `presewn` closes beside its limb instead of round
+/// it (spec 04 §4.2, native rule): the rows of its seam laid as rings about the limb's own centre at their height. On a
+/// limb much narrower than the wrap, or off its axis, the seam edges' mean can lie in the limb, and the nearest skin to
+/// it on the panel's own side; the spreading then draws the row off the limb, and no later step can pull it over.
+/// Empty when every tube goes round its limb.
+fn rings_round_limbs(
+    mesh: &GarmentMesh,
+    wrapped: &[Vec3],
+    presewn: &[Vec3],
+    groups: &[Vec<usize>],
+    limbs: &[LimbWrap],
+    skin: (&[Vec3], &[[usize; 3]]),
+    clearance: f64,
+) -> std::collections::BTreeMap<usize, Vec3> {
+    use ftx_body::tape::{Slicer, contains, section_loops};
+    let cut = |v: usize| mesh.verts2d[v];
+    let length = |x: f64, y: f64| (x * x + y * y).sqrt();
+    let mut rings = std::collections::BTreeMap::new();
+    for limb in limbs {
+        let mut seam: Vec<[usize; 2]> = groups
+            .iter()
+            .filter_map(|g| match *g.as_slice() {
+                [a, b]
+                    if [a, b].iter().all(|&v| mesh.owner[v] == limb.instance)
+                        && ends_its_row(mesh, [a, b]) =>
+                {
+                    Some(if cut(a).x < cut(b).x { [a, b] } else { [b, a] })
+                }
+                _ => None,
+            })
+            .collect();
+        seam.sort_by(|p, q| (cut(p[0]).y + cut(p[1]).y).total_cmp(&(cut(q[0]).y + cut(q[1]).y)));
+        let rows: Vec<[f64; 3]> = seam
+            .iter()
+            .map(|&[a, b]| [0.5 * (cut(a).y + cut(b).y), cut(a).x, cut(b).x])
+            .collect();
+        let (Some(&[a, b]), Some(low), Some(high)) = (seam.first(), rows.first(), rows.last())
+        else {
+            continue;
+        };
+        // The wrap's angle grows with the cut's x, so a row's chord is the tangent at the panel's middle.
+        let chord = wrapped[b] - wrapped[a];
+        let side = chord - limb.up * chord.dot(limb.up);
+        if side.norm() < 1e-9 || (low[2] - low[1]) * MM >= std::f64::consts::TAU * limb.radius {
+            continue;
+        }
+        let side = side.normalized();
+        let open = limb.up.cross(side);
+        let local = |p: &Vec3| {
+            let d = *p - limb.origin;
+            Vec3::new(d.dot(side), d.dot(open), d.dot(limb.up))
+        };
+        let skin_points: Vec<Vec3> = skin.0.iter().map(local).collect();
+        let skin_cuts = Slicer::new(&skin_points, skin.1, 0.01);
+        // The limb at each sample: height, centre and reach. A section that leaves the wrap is the trunk's.
+        let sections: Vec<[f64; 4]> = seam
+            .iter()
+            .filter_map(|&[a, b]| {
+                let height = 0.5 * (local(&wrapped[a]).z + local(&wrapped[b]).z);
+                let points: Vec<_> = skin_cuts
+                    .loops(height)
+                    .into_iter()
+                    .filter(|l| l.iter().all(|p| length(p[0], p[1]) < limb.radius))
+                    .flatten()
+                    .collect();
+                let middle = |axis: usize| {
+                    let (lo, hi) = points
+                        .iter()
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                            (lo.min(p[axis]), hi.max(p[axis]))
+                        });
+                    0.5 * (lo + hi)
+                };
+                let (x, y) = (middle(0), middle(1));
+                let reach = points
+                    .iter()
+                    .map(|p| length(p[0] - x, p[1] - y))
+                    .fold(0.0, f64::max);
+                (!points.is_empty()).then_some([height, x, y, reach])
+            })
+            .collect();
+        let mut weld: Vec<usize> = (0..mesh.verts2d.len()).collect();
+        for g in groups {
+            for &v in g {
+                weld[v] = g[0];
+            }
+        }
+        let tube: Vec<[usize; 3]> = mesh
+            .faces
+            .iter()
+            .filter(|f| mesh.owner[f[0]] == limb.instance)
+            .map(|f| f.map(|v| weld[v]))
+            .collect();
+        let cloth: Vec<Vec3> = presewn.iter().map(local).collect();
+        let beside = sections.iter().any(|&[height, x, y, _]| {
+            let loops = section_loops(&cloth, &tube, height);
+            !loops.is_empty() && !loops.iter().any(|l| contains(l, [x, y]))
+        });
+        if !beside {
+            continue;
+        }
+        // The top quarter of the seam is left to the spreading, which joins the rings to the wrap above.
+        let top = low[0] + 0.75 * (high[0] - low[0]);
+        let ends: std::collections::BTreeSet<usize> = seam.iter().flatten().copied().collect();
+        let (first, last) = mesh.inst_range[limb.instance];
+        for (v, p) in wrapped.iter().enumerate().take(last).skip(first) {
+            if cut(v).y > top && !ends.contains(&v) {
+                continue;
+            }
+            let height = local(p).z;
+            let [_, left, right] = between(&rows, cut(v).y);
+            let [_, x, y, reach] = between(&sections, height);
+            let radius = ((right - left) * MM / std::f64::consts::TAU).max(reach + clearance);
+            let turn = ((cut(v).x - left) / (right - left) - 0.5) * std::f64::consts::TAU;
+            let (s, c) = ftx_core::det::sin_cos(turn);
+            rings.insert(
+                v,
+                limb.origin + side * (x + radius * s) + open * (y - radius * c) + limb.up * height,
+            );
+        }
+    }
+    rings
+}
+
+/// The row of `rows` (sorted by their first number, not empty) at `at`: linear between two, the nearest beyond them.
+fn between<const N: usize>(rows: &[[f64; N]], at: f64) -> [f64; N] {
+    let i = rows.partition_point(|r| r[0] < at);
+    if i == 0 || i == rows.len() {
+        return rows[i.min(rows.len() - 1)];
+    }
+    let (p, q) = (rows[i - 1], rows[i]);
+    let t = (at - p[0]) / (q[0] - p[0]);
+    std::array::from_fn(|k| p[k] + (q[k] - p[k]) * t)
+}
+
+/// Whether these two sewn vertices of one piece are the two ends of its row, so that the seam closes a tube: a dart
+/// joins a piece to itself too, with cloth outside both its legs. Each is taken at its own height on the cut.
+fn ends_its_row(mesh: &GarmentMesh, seam: [usize; 2]) -> bool {
+    let at = |v: usize| mesh.verts2d[v];
+    let faces = || {
+        mesh.faces
+            .iter()
+            .filter(|f| mesh.owner[f[0]] == mesh.owner[seam[0]])
+    };
+    let outwards = (at(seam[1]).x - at(seam[0]).x).signum();
+    [(seam[0], -outwards), (seam[1], outwards)]
+        .into_iter()
+        .all(|(end, sign)| {
+            let (x, y) = (at(end).x, at(end).y);
+            faces()
+                .flat_map(|f| [[f[0], f[1]], [f[1], f[2]], [f[2], f[0]]])
+                .map(|e| e.map(at))
+                .filter(|[p, q]| p.y.min(q.y) <= y && y <= p.y.max(q.y))
+                .all(|[p, q]| {
+                    let crossing = if p.y == q.y {
+                        (p.x * sign).max(q.x * sign)
+                    } else {
+                        sign * (p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y))
+                    };
+                    crossing <= sign * x + 1e-6
+                })
+        })
+}
+
+/// [`presew`] with the vertices of `rings` moved to the positions given there before the spreading.
+fn presew_with_rings(
+    mesh: &GarmentMesh,
+    wrapped: &[Vec3],
+    rings: &std::collections::BTreeMap<usize, Vec3>,
+    body: &NearestTree,
+    clearance: f64,
+    iters: usize,
+) -> (Vec<Vec3>, Vec<Vec<usize>>) {
     let n = wrapped.len();
     let mut disp = vec![Vec3::ZERO; n];
     let mut fixed = vec![false; n];
@@ -623,7 +819,11 @@ pub fn presew(
     let mut pinches = Vec::new();
     for g in &groups {
         let staying: Vec<usize> = g.iter().copied().filter(|v| stays.contains(v)).collect();
-        let mut m = mean(wrapped, if staying.is_empty() { g } else { &staying });
+        let ringed: Option<Vec<Vec3>> = g.iter().map(|v| rings.get(v).copied()).collect();
+        let mut m = match &ringed {
+            Some(ends) => ends.iter().fold(Vec3::ZERO, |sum, &p| sum + p) / ends.len() as f64,
+            None => mean(wrapped, if staying.is_empty() { g } else { &staying }),
+        };
         let near = body.nearest(m);
         if (m - near.point).dot(near.normal) < clearance {
             m = near.point + near.normal * clearance;
@@ -634,6 +834,12 @@ pub fn presew(
         }
         for &v in g {
             disp[v] = m - wrapped[v];
+            fixed[v] = true;
+        }
+    }
+    for (&v, &p) in rings {
+        if !fixed[v] {
+            disp[v] = p - wrapped[v];
             fixed[v] = true;
         }
     }
@@ -1949,13 +2155,14 @@ pub struct StartState {
 pub fn start_state(mesh: &GarmentMesh, wrapped: Vec<Vec3>, body: &NearestTree) -> StartState {
     StartRelaxation::uncached(None)
         .expect("legacy relaxation options are valid")
-        .start(mesh, wrapped, body)
+        .start(mesh, wrapped, &[], body)
         .expect("legacy start has no fallible self-repulsion work")
 }
 
 /// As [`start_state`], with optional bounded cloth–cloth and body-feature separation during
-/// relaxation ([`SelfRepulsionOptions`]). When `repulsion` is `None`, the result is bit-identical to
-/// [`start_state`].
+/// relaxation ([`SelfRepulsionOptions`]), and with each piece that closes round one of `limbs` made to go
+/// round it (spec 04 §4.2, native rule). With no `repulsion` and no such seam that would close beside its
+/// limb, the result is bit-identical to [`start_state`].
 ///
 /// # Errors
 /// Invalid settings, non-finite separation geometry, or exhaustion of the allowance shared by all
@@ -1963,10 +2170,11 @@ pub fn start_state(mesh: &GarmentMesh, wrapped: Vec<Vec3>, body: &NearestTree) -
 pub fn start_state_with_repulsion(
     mesh: &GarmentMesh,
     wrapped: Vec<Vec3>,
+    limbs: &[LimbWrap],
     body: &NearestTree,
     repulsion: Option<SelfRepulsionOptions>,
 ) -> Result<StartState, Refusal> {
-    StartRelaxation::uncached(repulsion)?.start(mesh, wrapped, body)
+    StartRelaxation::uncached(repulsion)?.start(mesh, wrapped, limbs, body)
 }
 
 impl StartRelaxation {
@@ -1974,6 +2182,7 @@ impl StartRelaxation {
         &mut self,
         mesh: &GarmentMesh,
         wrapped: Vec<Vec3>,
+        limbs: &[LimbWrap],
         body: &NearestTree,
     ) -> Result<StartState, Refusal> {
         if self.options.is_some() && wrapped.iter().any(|p| !p.is_finite()) {
@@ -1983,7 +2192,20 @@ impl StartRelaxation {
             ));
         }
         let weights = gather_weights(mesh);
-        let (presewn, groups) = presew(mesh, &wrapped, body, PRESEW_CLEARANCE, PRESEW_ITERS);
+        let (mut presewn, groups) = presew(mesh, &wrapped, body, PRESEW_CLEARANCE, PRESEW_ITERS);
+        let rings = rings_round_limbs(
+            mesh,
+            &wrapped,
+            &presewn,
+            &groups,
+            limbs,
+            body.surface(),
+            PRESEW_CLEARANCE,
+        );
+        if !rings.is_empty() {
+            (presewn, _) =
+                presew_with_rings(mesh, &wrapped, &rings, body, PRESEW_CLEARANCE, PRESEW_ITERS);
+        }
         if self.cache_enabled || self.origin.is_some() {
             let identity = relaxation_origin(
                 mesh,
@@ -2691,7 +2913,7 @@ mod tests {
         assert_eq!(legacy, none_rep);
 
         let st_legacy = start_state(&mesh, start.clone(), &body);
-        let st_none = start_state_with_repulsion(&mesh, start.clone(), &body, None).unwrap();
+        let st_none = start_state_with_repulsion(&mesh, start.clone(), &[], &body, None).unwrap();
         assert_eq!(st_legacy.relaxed, st_none.relaxed);
         assert_eq!(st_legacy.block_p95, st_none.block_p95);
 
@@ -2859,11 +3081,11 @@ mod tests {
                 ..SelfRepulsionOptions::default()
             };
             let mut cached = StartRelaxation::new(Some(options)).unwrap();
-            let source = cached.start(&mesh, wrapped.clone(), &body).unwrap();
+            let source = cached.start(&mesh, wrapped.clone(), &[], &body).unwrap();
             let primary_work = cached.candidate_checks();
             let mut uncached = StartRelaxation::new(Some(options)).unwrap();
             uncached.disable_checkpoint_cache();
-            let original = uncached.start(&mesh, wrapped.clone(), &body).unwrap();
+            let original = uncached.start(&mesh, wrapped.clone(), &[], &body).unwrap();
             assert_eq!(bits(&source.relaxed), bits(&original.relaxed));
             assert_eq!(source.block_p95, original.block_p95);
             assert_eq!(primary_work, uncached.candidate_checks());
@@ -3107,7 +3329,7 @@ mod tests {
             assert_eq!(start, before);
         }
         assert_eq!(
-            start_state_with_repulsion(&mesh, start.clone(), &body, Some(opts))
+            start_state_with_repulsion(&mesh, start.clone(), &[], &body, Some(opts))
                 .unwrap_err()
                 .code,
             RefusalCode::BudgetExceeded

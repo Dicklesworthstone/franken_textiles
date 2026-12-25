@@ -638,6 +638,21 @@ fn raise_arms(pattern: &Pattern, crossing: &[&str], arm_deg: f64) -> Option<Stri
     })
 }
 
+/// What to say when a garment with sleeves comes to rest with less than the cloth's full offset from the skin.
+/// Raising the arms from 35° cleared it on both of the invented babies it was seen on.
+fn pinched_under_arm(pattern: &Pattern, arm_deg: f64) -> Option<String> {
+    let sleeved = pattern.raw()["pieces"]
+        .as_array()?
+        .iter()
+        .any(|piece| piece["placement"]["part"] == "arm");
+    (sleeved && arm_deg < RAISED_ARMS_DEG).then(|| {
+        format!(
+            "cloth pinched somewhere rests closer to the skin than its full thickness, usually under an arm held \
+             {arm_deg}° from vertical: drape again with --arm-deg {RAISED_ARMS_DEG} (the page's \"Drape arm angle\")"
+        )
+    })
+}
+
 /// The `blouse_drop` (mm) at which drafted ankle-length trousers settled on the one child of 16 who was refused the
 /// default 40, and on the 4 others tried (`ftx-y2sp`).
 const ANKLE_BLOUSE_DROP_MM: f64 = -15.0;
@@ -1417,7 +1432,12 @@ fn start_scene(
             && opts.start_self_repulsion.is_none()
             && scene.start_repairs_refused.is_empty()
         {
-            let mut repulsion = SelfRepulsionOptions::default();
+            // The last retry there is may do twice the usual work: an ankle-length pair of trousers on a
+            // 105 cm child starts with it, and not with the default.
+            let mut repulsion = SelfRepulsionOptions {
+                max_candidate_checks: 2 * crate::start::DEFAULT_SELF_REPULSION_CANDIDATE_CHECKS,
+                ..SelfRepulsionOptions::default()
+            };
             repulsion.min_separation_m = repulsion.min_separation_m.max(p.thickness + p.dhat);
             let apart_mm = repulsion.min_separation_m / MM;
             progress(&format!(
@@ -1816,6 +1836,13 @@ fn drape_from_start(
         scene.solver.contact.as_ref().map(|c| c.params.thickness),
         scene.target_thickness,
     );
+    if drape.thickness < scene.target_thickness
+        && scene.solver.contact.is_some()
+        && let Some(advice) = pinched_under_arm(pattern, arm_deg)
+        && let Some(flags) = report["flags"].as_array_mut()
+    {
+        flags.push(json!(advice));
+    }
     add_simulation_scope(&mut report, scope);
     report["material"] = material.report;
     add_casing_windows(
@@ -2329,14 +2356,14 @@ fn add_numerical_report(
                 "nominal_intervals":repeated.len(),
                 "accepted_substeps":repeated.iter().map(|s| s.accepted.len()).sum::<usize>(),
                 "trials":repeated.iter().map(|s| s.trials).sum::<usize>(),
-                "basis":"these steps ended clear of the displayed body but the straight line to the end cut through it; each was repeated in equal parts whose lines are clear",
+                "basis":"these steps ended clear of the displayed body but the straight line to the end cut through it; each was repeated in shorter parts whose lines are clear",
             });
             let stalled = repeated.iter().filter(|s| s.stalled).count();
             if stalled > 0 {
                 let entry = &mut report["numerical"]["shortened_steps"];
                 entry["stalled_intervals"] = json!(stalled);
                 entry["basis"] = json!(
-                    "each of these steps either did not converge whole and was bisected until every part did (stalled_intervals), or ended clear of the displayed body with a straight line that cut through it and was repeated in equal parts whose lines are clear; every one advances its original duration"
+                    "each of these steps either did not converge whole and was bisected until every part did (stalled_intervals), or ended clear of the displayed body with a straight line that cut through it and was repeated in shorter parts whose lines are clear; every one advances its original duration"
                 );
             }
         }
@@ -4026,6 +4053,19 @@ mod self_contact_tests {
         assert_eq!(raise_arms(&pattern, &["back", "panel"], 45.0), None);
         assert_eq!(raise_arms(&pattern, &["panel"], 35.0), None);
         assert_eq!(raise_arms(&pattern, &["back", "gusset"], 35.0), None);
+
+        // The same advice for a sleeved garment whose cloth rests pinched, and none without sleeves.
+        let pinched = pinched_under_arm(&pattern, 35.0).unwrap();
+        assert!(
+            pinched.contains("--arm-deg 45") && pinched.contains("35°"),
+            "{pinched}"
+        );
+        assert_eq!(pinched_under_arm(&pattern, 45.0), None);
+        let mut trousers = pattern.raw().clone();
+        for piece in trousers["pieces"].as_array_mut().unwrap() {
+            piece["placement"]["part"] = json!("leg");
+        }
+        assert_eq!(pinched_under_arm(&Pattern::new(trousers), 35.0), None);
     }
 
     #[test]

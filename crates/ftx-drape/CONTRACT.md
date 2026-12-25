@@ -12,11 +12,12 @@ A clean vertex sweep does not certify moving cloth edges, face interiors or swep
 When the solved end is clear and only the straight line to it pierces the body, the interval is repeated
 from its start in 2, 4, 8, then 16 equal parts, each converged and audited the same way and 1 µm past its
 end, so cloth that lands on the skin cannot leave from the far side. The first division that is clear
-throughout replaces the step and `numerical.shortened_steps` reports it; otherwise the original refusal
-stands unchanged. An interval whose solve stalls (`NotConverged`) is bisected instead, to 64ths at most and
-in at most 32 attempts, with every part converged and audited; `stalled_intervals` counts these, and if a
-part still fails, the original refusal stands. Runs with `time_subdivision` keep their own partition and are
-not repeated.
+throughout replaces the step and `numerical.shortened_steps` reports it. An interval whose solve stalls
+(`NotConverged`) is bisected instead, to 64ths at most and in at most 32 attempts, with every part converged
+and audited; `stalled_intervals` counts these. Bisection also divides a part whose end is clear and whose
+line is not, and it takes over when no equal division works (`ftx-jn89`): a step can both stall and pass
+close round the body. If a part still fails, the original refusal stands. Runs with `time_subdivision` keep
+their own policy, with the same two reasons to divide a part.
 
 **FrankenSim-lifted solver, integrator, geometry, adjoint, and microclimate extensions.**
 Five deterministic, `#![forbid(unsafe_code)]`, zero-`libm`, zero-`mul_add` modules adapted from
@@ -360,9 +361,9 @@ The synthetic closed-body regression verifies this formerly unreachable recovery
 qualify the unchanged 385 mm sleeve on Anny or establish physical garment fit.
 
 **Local sewn folds (ftx-upyp).** After the other start repairs fail, a single garment with
-self-contact can clear the nearby displayed skin and relax locally crossed faces and their
-immediate neighbours. The shared candidate budget covers the skin and cloth queries.
-At most eight half-steps are allowed, with displacement bounded by one mesh spacing.
+self-contact can clear the nearby displayed skin and relax locally crossed faces (at most four mesh
+edges apart along the sewn cloth), the cloth between them and their immediate neighbours. The shared candidate budget covers the skin and cloth queries.
+At most eight half-steps are allowed, with displacement bounded by two mesh spacings.
 The replacement must pass the same scene, material and contact checks. The report gives
 the actual start strain and `start_local_repair` gives the number of welded vertices moved
 and largest move in mm. When that fails and parting the legs was refused, the same repair runs once
@@ -385,7 +386,8 @@ admitted here instead, and then drapes with other frames.
 
 **A start relaxed with its layers held apart.** When the start still crosses itself after every repair
 above, `start_scene` relaxes it once more with `start_self_repulsion` at its defaults, or at the
-contact thickness plus `dhat` when that is larger. A start that was admitted before is untouched, bit
+contact thickness plus `dhat` when that is larger, and with twice the default allowance (64 million
+candidate checks). A start that was admitted before is untouched, bit
 for bit. The replacement passes the same admission, and the report gives `start_repulsion_repair`. It
 is not tried on a recorded start, on an outfit of two or more garments, or after a lapped front was
 refused: such a start could be free of crossings with that cloth on the wrong side.
@@ -393,7 +395,8 @@ refused: such a start could be free of crossings with that cloth on the wrong si
 **Optional convergence-driven subdivision.** `DrapeOptions.time_subdivision` connects the existing
 transactional `Solver::step_subdivided` to ordinary sewing, gravity and settling. Explicit
 `max_halvings` and `max_trials` bound the whole run; every requested base interval needs at least
-one available trial. Only `NotConverged` causes deterministic chronological bisection. No source
+one available trial. Two things cause deterministic chronological bisection: `NotConverged`, and a part that
+ends clear of the displayed body on a straight line that cuts it. No source
 domain, tolerance, thickness, contact law or elapsed interval is relaxed. A complete nominal
 interval, its contact-offset ramp, caches, friction and material histories publish together, or
 refuse with no partial frame. Output geometry keeps the original equally spaced nominal clock.
@@ -1040,7 +1043,9 @@ best-aligned normal). Against `tests/fixtures/oracle/drape/start_state.json` (92
 the reference's dress form as triangles): the wrap with the reference's frames and gather weights to
 1.1e-15 relative (91 % bit-exact); pre-sew, relaxation and the whole start state agree with the
 reference's own functions run in float64 with an exact nearest-point query to 1e-14–1.9e-12 m, with the
-same relaxation blocks. Blender's float32 BVH (the reference as shipped) breaks crease ties its own way
+same relaxation blocks. A scene also passes the arms its sleeves are wrapped about (`LimbWrap`): a one-piece
+sleeve that pre-sew closed beside its arm is laid round it as rings first (§4.2, `ftx-jn89`); `presew` and
+`start_state` themselves stay the reference's. Blender's float32 BVH (the reference as shipped) breaks crease ties its own way
 (2 of 128 bolero groups, 5 of 295 trouser groups); there the start differs by up to 19 mm and the bolero
 relaxes for two blocks instead of one.
 
@@ -1197,8 +1202,10 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   resumed as it is.
 - A start refused because an arm piece and a torso piece cross, with the arms under 45° from vertical, says first
   to raise them (`raise_arms`, `ftx-r8cd`). At 35° a broad wearer's arm lies against the chest; at 45° both broad
-  babies refused for this settled. It is advice only: two adults' boleros still crossed at 45°, and the arm angle
-  is never changed on its own.
+  babies refused for this settled, and so did two broad adults (`ftx-jn89`). It is advice only: the arm angle
+  is never changed on its own. A sleeved garment that comes to rest with less than the cloth's full offset from
+  the skin (the gating flag `body thickness ramp did not reach its target`) gets the same advice as an advisory
+  flag (`pinched_under_arm`): both babies it was seen on came clear at 45°.
 - Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
   leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
   cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's
@@ -1484,7 +1491,7 @@ identical. On a body other than the reference's dress form the level heights com
 or feet).
 
 **Qualification and tightness gating** (`qualify.rs`; spec 04 §7). `qualification_basis` binds the exact
-posed collision mesh, arm angle, torso frame and chest landmark (`body_sha256`), plus either `material_sha256`
+posed collision mesh, arm angle, torso frame and the bands' chest level (`body_sha256`), plus either `material_sha256`
 for uniform garments or sorted `piece_material_sha256s` across all active simulated piece materials (`piece.fabric`).
 `check_qualification` separates collider band separation (`collider_pass`) from wearer-blocking tightness
 promotion (`pass`): when `|posed_chest_girth_mm − input_chest_mm| > 5.0` mm (or `input_chest_mm` is absent),
@@ -1528,9 +1535,9 @@ All three sizes pass the ±15 mm bound. Independent anatomy and empirical garmen
 In KAT 10 the 92 cm bolero sewn in 12 and 18 steps has equal final hem heights, landmark
 clearances and seam strains at the report's precision. Fitted KAT 9 hashes the body parameters
 and final garment positions after three sewing and three gravity steps; its re-certified pin
-(`9887c34a...`, after exact-Hessian re-probing `67f0225c` and bounded CCD sweeps `00bb77d0`) matches
+(`c12ba17b...`, 2026-12-25, after the neck tape of `ftx-or5d` changed the fitted body) matches
 bit-identically across native debug and native release (`wasm32-wasip1` was not run in that pass).
-See `FEATURE_PARITY.md` for the digests and prior `66abc1ee` pin.
+See `FEATURE_PARITY.md` for the digests and prior pins.
 
 **Lifted code** (frankensim `93fc9b26`, MIT + rider, provenance headers): `sparse/` (CSR assembly and the
 multifrontal LDLᵀ with AMD and inertia; adds `analyze_with_permutation`; assembly orders triplets by a

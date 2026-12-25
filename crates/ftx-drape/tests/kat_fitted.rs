@@ -151,11 +151,13 @@ fn chart_trousers_self_contact_start() {
         run.scene.start.relax_iterations,
         run.scene.start.block_p95
     );
-    assert_eq!(run.scene.start_backtracked_from, Some(400));
-    assert_eq!(run.scene.start.relax_iterations, 200);
-    assert_eq!(run.report["relax_iters"], 200);
-    assert_eq!(run.report["start_repair"]["rejected_relax_iters"], 400);
-    assert_eq!(run.report["start_repair"]["accepted_relax_iters"], 200);
+    // Block counts of the fitted chart body, re-measured on 2026-12-25 after `ftx-or5d` moved its neck and
+    // shoulders (they were 400 and 200).
+    assert_eq!(run.scene.start_backtracked_from, Some(600));
+    assert_eq!(run.scene.start.relax_iterations, 175);
+    assert_eq!(run.report["relax_iters"], 175);
+    assert_eq!(run.report["start_repair"]["rejected_relax_iters"], 600);
+    assert_eq!(run.report["start_repair"]["accepted_relax_iters"], 175);
     assert_eq!(run.scene.start.block_p95.len(), 1);
     let plain: Vec<_> = ftx_drape::start::face_edges(&run.scene.mesh.faces)
         .into_iter()
@@ -499,14 +501,12 @@ fn kat9_fitted_pipeline_digest() {
     assert!(last.iter().all(|p| p.is_finite()));
     assert_eq!(run.report["numerical"]["sew"]["unconverged"], 0);
     assert_eq!(run.report["numerical"]["drape"]["unconverged"], 0);
-    // Re-certified after exact-Hessian re-probing in Solver::minimize_ctx (67f0225c; replaces the
-    // permanent `projecting = true` latch so buckled garments recover quadratic convergence — active
-    // across sew steps 1–2 and drape step 1 of this 92 cm bolero) and bounded CCD sweeps (00bb77d0).
-    // Previous 66abc1ee pin: 91e3738f1cf40906f364c165c5112114d78295537f92465bfec8571ddc6b8cba.
-    // Verified bit-identical across native debug and native release (ftx-9l7e); KAT 8 (800/920/1160)
-    // and KAT 10 (12 vs 18 sew steps, 0.0 mm spread) pass unchanged.
+    // Re-certified on 2026-12-25 because the neck tape of ftx-or5d changes the fitted body, and so every
+    // vertex. Bit-identical across native debug and native release; KAT 8 (800/920/1160) and KAT 10 pass
+    // unchanged. Previous pin (781f1b3d, after the exact-Hessian re-probing of 67f0225c):
+    // 9887c34a8a153a9b0e0cf474978dd950e554c33a2f3762debdcefa0d790b85e6.
     assert_eq!(
         digest,
-        "9887c34a8a153a9b0e0cf474978dd950e554c33a2f3762debdcefa0d790b85e6"
+        "c12ba17b6304da2d40fab22aeae6ebb78e461779bd31956ab7a26632920b0210"
     );
 }

@@ -21,8 +21,8 @@ use crate::elements::ElasticSegment;
 use crate::garment::{ConstructionField, ConstructionMechanicsOptions, GarmentMesh};
 use crate::nearest::NearestTree;
 use crate::start::{
-    GATHER_COMPRESSION, HemLift, MM, PartFrame, SelfRepulsionOptions, StartRelaxation, StartState,
-    WrapPlacement, wrap_points,
+    GATHER_COMPRESSION, HemLift, LimbWrap, MM, PartFrame, SelfRepulsionOptions, StartRelaxation,
+    StartState, WrapPlacement, wrap_points,
 };
 use crate::stepping::{AcceptedSubstep, SubdivisionOptions};
 
@@ -760,6 +760,39 @@ pub fn wrapped_positions(mesh: &GarmentMesh, placements: &[WrapPlacement]) -> Ve
         x[lo..hi].copy_from_slice(&wrap_points(&mesh.verts2d[lo..hi], p));
     }
     x
+}
+
+/// The arm each sleeve in [`wrapped_positions`] is wrapped about, for the pre-sew (spec 04 §4.2): none for a torso
+/// piece or a level one, and none for a leg, whose ankle-length trousers start crossed when their rows are rings.
+#[must_use]
+pub fn limb_wraps(
+    pattern: &Pattern,
+    mesh: &GarmentMesh,
+    placements: &[WrapPlacement],
+) -> Vec<LimbWrap> {
+    let on_arm = |k: usize| {
+        pattern
+            .instance(&mesh.instances[k])
+            .is_some_and(|i| pattern.raw()["pieces"][i.piece_index]["placement"]["part"] == "arm")
+    };
+    placements
+        .iter()
+        .enumerate()
+        .filter(|&(k, p)| p.plane_y0.is_none() && on_arm(k))
+        .map(|(instance, p)| {
+            let frame = if p.mirrored {
+                reflected(p.frame)
+            } else {
+                p.frame
+            };
+            LimbWrap {
+                instance,
+                origin: frame.origin * MM,
+                up: frame.up,
+                radius: p.radius * MM,
+            }
+        })
+        .collect()
 }
 
 /// Each instance's rest coordinates in metres with its grainline along +u (a rotation; `sim_scale`
@@ -2152,7 +2185,50 @@ fn start_with_positions(
     Some(start)
 }
 
-/// Only unfold a crossing if its two faces are immediate mesh neighbours. Moving
+/// Most mesh edges between two crossed faces for the crossing to be a fold about the cloth between them, which
+/// smoothing opens. An underarm pocket of a sewn sleeve measures 2 to 4.
+const FOLD_REACH: usize = 4;
+
+/// Two crossed faces' vertices and those on the shortest mesh paths between them, or `None` when they lie more than
+/// [`FOLD_REACH`] edges apart.
+fn fold_vertices(
+    cloth: &crate::contact::ClothTopology,
+    a: [usize; 3],
+    b: [usize; 3],
+) -> Option<Vec<usize>> {
+    use std::collections::btree_map::{BTreeMap, Entry};
+    let steps = |face: [usize; 3]| {
+        let mut at = BTreeMap::from(face.map(|v| (v, 0)));
+        let mut edge = face.to_vec();
+        for n in 1..=FOLD_REACH {
+            let mut next = Vec::new();
+            for &v in edge.iter().flat_map(|&v| &cloth.neighbours[v]) {
+                if let Entry::Vacant(new) = at.entry(v) {
+                    new.insert(n);
+                    next.push(v);
+                }
+            }
+            edge = next;
+        }
+        at
+    };
+    let (from, to) = (steps(a), steps(b));
+    let through: Vec<_> = from
+        .iter()
+        .filter_map(|(&v, &n)| Some((n + to.get(&v)?, v)))
+        .collect();
+    let apart = through.iter().map(|&(n, _)| n).min()?;
+    (apart <= FOLD_REACH).then(|| {
+        through
+            .into_iter()
+            .filter_map(|(n, v)| (n == apart).then_some(v))
+            .chain(a)
+            .chain(b)
+            .collect()
+    })
+}
+
+/// Only unfold a crossing if its two faces are joined by a few mesh edges. Moving
 /// arbitrary overlapping panels toward their own centres cannot decide layer order.
 fn mark_crossed_folds(
     cloth: &crate::contact::ClothTopology,
@@ -2182,18 +2258,16 @@ fn mark_crossed_folds(
                 continue;
             }
             crossed = true;
-            if a.iter().any(|&u| {
-                b.iter()
-                    .any(|v| cloth.neighbours[u].binary_search(v).is_ok())
-            }) {
-                for v in a.into_iter().chain(b) {
-                    active[v] = true;
-                }
+            for v in fold_vertices(cloth, a, b).into_iter().flatten() {
+                active[v] = true;
             }
         }
     }
     Ok(crossed)
 }
+
+/// How far [`local_start_repair`] may move a vertex, in mesh spacings.
+const LOCAL_REPAIR_SPACINGS: f64 = 2.0;
 
 /// Last kinematic retry, before initializing material history. The full scene rebuild
 /// remains authoritative even when the mid-surfaces have stopped crossing. Layers that no longer cross
@@ -2210,6 +2284,7 @@ fn local_start_repair(
     work: &mut crate::start::RepulsionWork,
     mut rebuild: impl FnMut(&StartState) -> Result<Scene, Refusal>,
 ) -> Result<Result<Scene, String>, Refusal> {
+    let limit = LOCAL_REPAIR_SPACINGS * spacing;
     let mut why: Option<String> = None;
     let mut uncrossed: Option<Vec<Vec3>> = None;
     let cloth = &scene
@@ -2229,8 +2304,9 @@ fn local_start_repair(
     };
     let too_far = |max: f64| {
         format!(
-            "it takes a move of {:.1} mm, past the limit of one mesh spacing",
-            max / MM
+            "it takes a move of {:.1} mm, past the limit of two mesh spacings ({:.1} mm)",
+            max / MM,
+            limit / MM
         )
     };
     let mut attempt = |x: &[Vec3]| -> Result<Result<Scene, String>, Refusal> {
@@ -2250,7 +2326,7 @@ fn local_start_repair(
             Err(e) => return Err(e),
         };
         let (count, distance) = displacement(&candidate.solver.x);
-        if distance > spacing {
+        if distance > limit {
             return Ok(Err(too_far(distance)));
         }
         candidate.start_backtracked_from = scene.start_backtracked_from;
@@ -2261,7 +2337,7 @@ fn local_start_repair(
     };
     for pass in 0..=8 {
         let (moves, max) = displacement(&x);
-        if max > spacing {
+        if max > limit {
             why.get_or_insert_with(|| too_far(max));
             break;
         }
@@ -2325,7 +2401,7 @@ fn local_start_repair(
             }
             x = next;
             let (_, max) = displacement(&x);
-            if max > spacing {
+            if max > limit {
                 why = Some(too_far(max));
                 break;
             }
@@ -3154,7 +3230,7 @@ fn build_scene_inner(
     let allow_body_recovery = start_override.is_none();
     let mut start = match start_override {
         Some(start) => start,
-        None => relaxation.start(&mesh, wrapped, &tree)?,
+        None => relaxation.start(&mesh, wrapped, &limb_wraps(pattern, &mesh, &places), &tree)?,
     };
     // Weld each sewing group into one vertex.
     let mut weld = vec![usize::MAX; mesh.verts2d.len()];
@@ -3985,7 +4061,22 @@ impl<'a> PhaseAudit<'a> {
         }
     }
 
+    /// Checks the accepted end of a step and the straight line to it, and moves on to that end.
     fn check(
+        &mut self,
+        k: usize,
+        end_s: f64,
+        duration_s: f64,
+        positions: &[Vec3],
+        faces: &[[usize; 3]],
+    ) -> Result<(), Refusal> {
+        self.check_end(k, end_s, duration_s, positions, faces)?;
+        self.check_line(k, end_s, duration_s, positions, faces)?;
+        self.move_on(end_s, duration_s, positions);
+        Ok(())
+    }
+
+    fn check_end(
         &mut self,
         k: usize,
         end_s: f64,
@@ -4008,6 +4099,20 @@ impl<'a> PhaseAudit<'a> {
             });
             return Err(refusal);
         }
+        Ok(())
+    }
+
+    /// Refuses `IntersectingTrajectory` when a vertex's straight line from the last accepted pose cuts the
+    /// displayed body.
+    fn check_line(
+        &mut self,
+        k: usize,
+        end_s: f64,
+        duration_s: f64,
+        positions: &[Vec3],
+        faces: &[[usize; 3]],
+    ) -> Result<(), Refusal> {
+        let frame = self.first_frame + k;
         if let Some(hit) =
             self.display
                 .vertex_piercing(&self.previous, positions, faces, &mut self.remaining)?
@@ -4027,6 +4132,10 @@ impl<'a> PhaseAudit<'a> {
                     hit.vertex, hit.cloth_face, hit.body_face),
             ).repair("inspect the interpolated crossing pose and revise the hand, foot or panel placement"));
         }
+        Ok(())
+    }
+
+    fn move_on(&mut self, end_s: f64, duration_s: f64, positions: &[Vec3]) {
         self.previous.clone_from_slice(positions);
         if end_s == duration_s {
             self.previous_s = 0.0;
@@ -4034,13 +4143,57 @@ impl<'a> PhaseAudit<'a> {
         } else {
             self.previous_s = end_s;
         }
-        Ok(())
+    }
+
+    /// The same checks for one part of a bisected interval. The inner error is a line that cuts the body
+    /// although the part's end is clear: shorter parts can follow the solver's path round it.
+    fn check_part(
+        &mut self,
+        k: usize,
+        end_s: f64,
+        duration_s: f64,
+        positions: &[Vec3],
+        faces: &[[usize; 3]],
+    ) -> Result<Result<(), Refusal>, Refusal> {
+        self.check_end(k, end_s, duration_s, positions, faces)?;
+        let remaining = self.remaining;
+        let past = self.past(positions);
+        match self.check_line(k, end_s, duration_s, &past, faces) {
+            Ok(()) => {
+                self.move_on(end_s, duration_s, positions);
+                Ok(Ok(()))
+            }
+            Err(line) if line.code == RefusalCode::IntersectingTrajectory => {
+                // Only accepted parts draw on the interval's allowance; the trial limit bounds the others.
+                self.remaining = remaining;
+                Ok(Err(line))
+            }
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    /// `positions`, each 1 µm further along its line from the last accepted pose. A part that ends exactly
+    /// on the skin only touches it, and the next would leave from the far side unseen.
+    fn past(&self, positions: &[Vec3]) -> Vec<Vec3> {
+        self.previous
+            .iter()
+            .zip(positions)
+            .map(|(&p, &q)| {
+                let length = (q - p).norm();
+                if length > 0.0 {
+                    q + (q - p) * (1e-6 / length)
+                } else {
+                    q
+                }
+            })
+            .collect()
     }
 
     /// Repeat one interval in 2, 4, 8, then 16 equal parts when its solved end is clear of the displayed
     /// body but the straight line to it is not: the solver's own path went round, and shorter steps follow
-    /// it. Cloth that really passes through the body is caught at every division. `None`, with the original
-    /// rejected pose kept, leaves the original refusal standing.
+    /// it. When one of those stalls or still cuts through, bisect the interval as for a stalled solve. Cloth
+    /// that really passes through the body is caught at every division. `None`, with the original rejected
+    /// pose kept, leaves the original refusal standing.
     fn retry_in_shorter_steps(
         &mut self,
         scene: &Scene,
@@ -4079,21 +4232,7 @@ impl<'a> PhaseAudit<'a> {
                 };
                 let speed = max_speed_or_nan(&solver.v);
                 let positions: Vec<_> = scene.weld.iter().map(|&w| solver.x[w]).collect();
-                // A part that ends exactly on the skin only touches it, and the next would leave from the
-                // far side unseen. Each line is therefore also checked 1 µm past its end.
-                let past: Vec<_> = self
-                    .previous
-                    .iter()
-                    .zip(&positions)
-                    .map(|(&p, &q)| {
-                        let length = (q - p).norm();
-                        if length > 0.0 {
-                            q + (q - p) * (1e-6 / length)
-                        } else {
-                            q
-                        }
-                    })
-                    .collect();
+                let past = self.past(&positions);
                 let faces = &scene.mesh.faces;
                 let clear = solve.converged
                     && speed.is_finite()
@@ -4137,6 +4276,22 @@ impl<'a> PhaseAudit<'a> {
                 ));
             }
         }
+        if clear_end {
+            self.previous = start;
+            self.previous_s = 0.0;
+            self.remaining = DISPLAY_SWEEP_BUDGET;
+            let audit = Some(&mut *self);
+            if let Ok((solver, partition)) =
+                bisect_interval(scene, before.clone(), audit, k, h, STALLED_STEP, true)
+            {
+                let partition = PhaseSubdivision {
+                    trials: trials + partition.trials,
+                    stalled: false,
+                    ..partition
+                };
+                return Some((solver, partition));
+            }
+        }
         self.rejected = rejected;
         None
     }
@@ -4149,8 +4304,9 @@ const STALLED_STEP: SubdivisionOptions = SubdivisionOptions {
     max_trials: 32,
 };
 
-/// Bisect nominal interval `k` from the solver state `solver`, auditing every accepted part's end. The
-/// caller's scene is not touched. `stalled`: the whole interval has already failed to converge.
+/// Bisect nominal interval `k` from the solver state `solver`, auditing every accepted part. A part whose
+/// solve stalls is divided, and so is one whose end is clear of the displayed body but whose straight line is
+/// not. The caller's scene is not touched. `stalled`: the whole interval has already failed.
 fn bisect_interval(
     scene: &Scene,
     mut solver: Solver,
@@ -4168,16 +4324,21 @@ fn bisect_interval(
         solver.step_subdivided_with(h, policy, stalled, |solver, end_s| {
             if let Some(audit) = audit.as_deref_mut() {
                 let positions: Vec<_> = scene.weld.iter().map(|&w| solver.x[w]).collect();
-                audit.check(k, end_s, h, &positions, &scene.mesh.faces)?;
+                if let Err(line) = audit.check_part(k, end_s, h, &positions, &scene.mesh.faces)? {
+                    return Ok(Err(line));
+                }
             }
-            Ok((
+            Ok(Ok((
                 max_speed_or_nan(&solver.v),
                 solver
                     .contact
                     .as_ref()
                     .map(|c| c.accepted_sample(&solver.x)),
-            ))
+            )))
         })?;
+    if let Some(audit) = audit {
+        audit.rejected = None;
+    }
     let mut accepted = Vec::with_capacity(partition.accepted.len());
     for (step, (max_speed_m_s, contact)) in partition.accepted.into_iter().zip(observations) {
         if !max_speed_m_s.is_finite() {
@@ -4250,16 +4411,7 @@ pub(crate) fn run_phase_audited(
                     ..policy
                 },
                 false,
-            )
-            .map_err(|mut refusal| {
-                if refusal.code == RefusalCode::IntersectingTrajectory {
-                    refusal.repairs.insert(
-                        0,
-                        "leave out --time-subdivision (\"Split stalled time steps\" on the page): an ordinary drape divides stalled steps by itself and also repeats a step that crosses the body in up to 16 shorter ones, which a drape with this option does not".into(),
-                    );
-                }
-                refusal
-            })?;
+            )?;
             *trials_used += partition.trials;
             let mut max_speed_m_s = 0.0_f64;
             for part in &partition.accepted {
@@ -4617,11 +4769,7 @@ mod grain_tests {
                     "swept vertex 0 of cloth triangle 0 crosses displayed body triangle 0"
                 )
             );
-            // Only a run that gave up the ordinary repeats is told to go back to them.
-            assert_eq!(
-                err.repairs[0].starts_with("leave out --time-subdivision"),
-                policy.is_some()
-            );
+            // However finely the step is divided, cloth that passes through the body is refused.
             let rejected = audit.rejected.unwrap();
             assert_eq!(rejected.steps, 0);
             assert!((rejected.positions[0].z - z).abs() < 1e-12);
@@ -4686,6 +4834,49 @@ mod grain_tests {
         assert_eq!(sample.solve, partition.accepted[1].step.solve);
         // Two implicit half steps lose three quarters of h² g where one whole step loses all of it.
         assert!((scene.solver.x[0].z - 0.25 * h * h * GRAVITY).abs() < 1e-9);
+    }
+
+    /// Bisecting a stalled step divides a part again when only its straight line cuts the body. The thrown
+    /// panel passes a taller face: the first half's line cuts it, two quarters go over it, and the second half
+    /// needs no more.
+    #[test]
+    fn a_bisected_part_whose_line_cuts_the_body_is_divided_again() {
+        use crate::run::GRAVITY;
+        let scene = subdivision_scene();
+        let initial = vec![Vec3::ZERO, Vec3::new(0.1, 0., 0.), Vec3::new(0., 0.1, 0.)];
+        let gravity = Vec3::new(0., 0., -GRAVITY);
+        let free = [[false; 3]; 3];
+        let mut solver = Solver::new(scene.solver.model.clone(), initial.clone(), &free, gravity);
+        let h = 0.2;
+        solver.v.fill(Vec3::new(5., 0., h * GRAVITY));
+        let post = [
+            Vec3::new(0.5, -0.02, -0.01),
+            Vec3::new(0.5, 0.02, -0.01),
+            Vec3::new(0.5, 0., 0.09),
+        ];
+        let mut display = crate::animation::ReplayContact::new(&post, &[[0, 1, 2]]).unwrap();
+        let mut bisect = |policy| {
+            let mut audit = PhaseAudit::new(&mut display, 1, initial.clone());
+            let done =
+                bisect_interval(&scene, solver.clone(), Some(&mut audit), 0, h, policy, true);
+            (done, audit.rejected.is_some())
+        };
+        let (done, rejected) = bisect(STALLED_STEP);
+        let (_, partition) = done.unwrap();
+        assert!(!rejected);
+        let depths: Vec<_> = partition.accepted.iter().map(|p| p.step.depth).collect();
+        assert_eq!((partition.trials, depths), (5, vec![2, 2, 1]));
+
+        // Not allowed to divide the half again, it refuses with the crossing and its pose.
+        let (refused, rejected) = bisect(SubdivisionOptions {
+            max_halvings: 1,
+            ..STALLED_STEP
+        });
+        assert_eq!(
+            refused.err().unwrap().code,
+            RefusalCode::IntersectingTrajectory
+        );
+        assert!(rejected);
     }
 
     /// A garment drape bisects a step whose solve stalls: the same partition and state as an explicit
@@ -6471,6 +6662,37 @@ mod grain_tests {
         assert!(mark_crossed_folds(&contact(0).cloth, &points, &mut mask, &mut work).unwrap());
         assert_eq!(mask, [true, true, true, true, true, false]);
 
+        // The same two faces joined round a loop of `n` more edges: a pocket up to `FOLD_REACH` edges round.
+        for (n, fold) in [(4, true), (5, false)] {
+            let mut points = points.to_vec();
+            let (mut faces, mut last) = (vec![[0, 1, 2], [5, 3, 4]], 1);
+            for i in 1..=n {
+                let round = |k: f64, r: f64| {
+                    let (s, c) = det::sin_cos(std::f64::consts::TAU * (0.5 + k / n as f64));
+                    Vec3::new(0.045 + r * c, r * s, 0.0)
+                };
+                points.push(round(i as f64 - 0.5, 0.03));
+                let next = if i == n { 5 } else { points.len() };
+                if i < n {
+                    points.push(round(i as f64, 0.02));
+                }
+                faces.push([last, next, points.len() - if i < n { 2 } else { 1 }]);
+                last = next;
+            }
+            let ring = Contact::new(
+                Body::empty(),
+                crate::run::DrapeOptions::default().contact,
+                faces,
+                |_, _| 0.01,
+            );
+            let mut mask = vec![false; points.len()];
+            assert!(mark_crossed_folds(&ring.cloth, &points, &mut mask, &mut work).unwrap());
+            // Both faces and the loop's own vertices move; the corners outside it stay.
+            let moved: Vec<_> = (0..mask.len()).filter(|&v| mask[v]).collect();
+            let pocket = vec![0, 1, 2, 3, 4, 5, 7, 9, 11];
+            assert_eq!(moved, if fold { pocket } else { Vec::new() });
+        }
+
         let mut folded = points;
         folded[3].z = 0.001;
         assert!(
@@ -6550,11 +6772,14 @@ mod grain_tests {
             .check(&recovered.positions(), &recovered.mesh.faces, 87)
             .unwrap();
         assert_eq!(recovered.start_fold_refused, None);
-        let limited = build(5., Some(&mut display));
+        let limited = build(2.5, Some(&mut display));
         assert_eq!(limited.start_local_repair, None);
         // The refused repair says why, and leaves relaxing again with the layers held apart open.
         let why = limited.start_fold_refused.as_deref().unwrap();
-        assert!(why.contains("past the limit of one mesh spacing"), "{why}");
+        assert!(
+            why.contains("past the limit of two mesh spacings (5.0 mm)"),
+            "{why}"
+        );
         assert!(limited.start_repairs_refused.is_empty());
         assert!(
             display
@@ -7201,7 +7426,7 @@ mod grain_tests {
             ..SelfRepulsionOptions::default()
         };
         let mut probe = StartRelaxation::new(Some(options)).unwrap();
-        let initial = probe.start(&mesh, wrapped.clone(), &tree).unwrap();
+        let initial = probe.start(&mesh, wrapped.clone(), &[], &tree).unwrap();
         let primary_work = probe.candidate_checks();
         assert_eq!(initial.relax_iterations, crate::start::RELAX_ITERS);
         let mut checkpoint = StartRelaxation::new(Some(options)).unwrap();
@@ -7241,7 +7466,7 @@ mod grain_tests {
             if !cached {
                 work.disable_checkpoint_cache();
             }
-            let mut start = work.start(&mesh, wrapped.clone(), &tree).unwrap();
+            let mut start = work.start(&mesh, wrapped.clone(), &[], &tree).unwrap();
             // As in the base fixture, an inside-body terminal recording isolates recovery.
             for p in &mut start.relaxed {
                 p.z = 0.01;
@@ -7748,6 +7973,179 @@ mod grain_tests {
             tris.push([2 * i, 2 * j + 1, 2 * i + 1]);
         }
         (pattern, verts, tris)
+    }
+
+    #[test]
+    fn a_sleeve_closes_round_a_narrow_arm_off_the_wraps_axis() {
+        // A one-piece sleeve 240 mm round on a 70 mm wrap: its edges' mean lies 10 mm past the axis on the open side.
+        let pattern = Pattern::new(json!({"schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [{"id": "sleeve", "cut": {"qty": 2},
+                "vertices": {"a": [-120, 0], "b": [120, 0], "c": [120, 100], "d": [-120, 100]},
+                "edges": [{"id": "hem", "from": "a", "to": "b"}, {"id": "under_f", "from": "b", "to": "c"},
+                    {"id": "top", "from": "c", "to": "d"}, {"id": "under_b", "from": "d", "to": "a"}],
+                "placement": {"part": "arm"}}],
+            "seams": [{"id": "under_R", "a": "sleeve.R/under_f", "b": "sleeve.R/under_b", "reverse": true},
+                {"id": "under_L", "a": "sleeve.L/under_f", "b": "sleeve.L/under_b", "reverse": true}]}));
+        let mesh = build_garment(&pattern, 20.0).unwrap();
+        assert_eq!(mesh.instances, ["sleeve.R", "sleeve.L"]);
+        assert!(
+            mesh.pairs
+                .iter()
+                .all(|&(a, b)| mesh.verts2d[a].y == mesh.verts2d[b].y)
+                && mesh.pairs.len() >= 8
+        );
+        let places: Vec<_> = [false, true]
+            .map(|mirrored| WrapPlacement {
+                frame: PartFrame {
+                    origin: Vec3::new(-400.0, 0.0, 0.0),
+                    up: Vec3::new(0.0, 0.0, 1.0),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(1.0, 0.0, 0.0),
+                },
+                h0: 0.0,
+                radius: 70.0,
+                theta_deg: 40.0,
+                x0: 0.0,
+                mirrored,
+                own_side: false,
+                own_side_left: false,
+                plane_y0: None,
+                flutes: None,
+                hem_lift: None,
+            })
+            .to_vec();
+        let wrapped = wrapped_positions(&mesh, &places);
+        let limbs = limb_wraps(&pattern, &mesh, &places);
+        assert_eq!(limbs.len(), 2);
+        let mut leg = pattern.raw().clone();
+        leg["pieces"][0]["placement"]["part"] = json!("leg");
+        assert!(limb_wraps(&Pattern::new(leg), &mesh, &places).is_empty());
+        // Arms of radius 30 mm, off each wrap's axis by `at`: mm to the side, and mm toward the wrap's open side.
+        let (s, c) = det::sin_cos(40.0_f64.to_radians());
+        let centres = |[side, open]: [f64; 2]| {
+            let x = -0.4 + (-s * open + c * side) * MM;
+            let y = (c * open + s * side) * MM;
+            [Vec3::new(x, y, 0.0), Vec3::new(-x, y, 0.0)]
+        };
+        let arms = |at: [f64; 2]| {
+            let (mut v, mut f) = (Vec::new(), Vec::new());
+            for centre in centres(at) {
+                let (n, base) = (24, v.len());
+                for z in [-0.05, 0.15] {
+                    v.push(centre + Vec3::new(0.0, 0.0, z));
+                    for i in 0..n {
+                        let (s, c) = det::sin_cos(std::f64::consts::TAU * i as f64 / n as f64);
+                        v.push(centre + Vec3::new(0.03 * c, 0.03 * s, z));
+                    }
+                }
+                let (low, high) = (base, base + n + 1);
+                for i in 0..n {
+                    let (a, b) = (1 + i, 1 + (i + 1) % n);
+                    f.push([low, low + b, low + a]);
+                    f.push([high, high + a, high + b]);
+                    f.push([low + a, low + b, high + b]);
+                    f.push([low + a, high + b, high + a]);
+                }
+            }
+            NearestTree::new(v, f).unwrap()
+        };
+        // Turns of each sleeve's hem round its own arm.
+        let turns = |x: &[Vec3], at: [f64; 2]| {
+            [0, 1].map(|k| {
+                let (lo, hi) = mesh.inst_range[k];
+                let mut hem: Vec<_> = (lo..hi).filter(|&v| mesh.verts2d[v].y == 0.0).collect();
+                hem.sort_by(|&a, &b| mesh.verts2d[a].x.total_cmp(&mesh.verts2d[b].x));
+                let angle = |v: usize| {
+                    let d = x[v] - centres(at)[k];
+                    det::atan2(d.y, d.x)
+                };
+                let turned: f64 = hem
+                    .windows(2)
+                    .map(|w| {
+                        let d = angle(w[1]) - angle(w[0]);
+                        d - (d / std::f64::consts::TAU).round() * std::f64::consts::TAU
+                    })
+                    .sum();
+                (turned / std::f64::consts::TAU).round().abs()
+            })
+        };
+        // The hem's turns in the reference's pre-sewn start, in ours and in ours relaxed; whether the two are the same.
+        let found = [[9.0, 25.0], [20.0, -5.0], [5.0, -15.0]].map(|at| {
+            let start = |limbs: &[LimbWrap]| {
+                let body = arms(at);
+                let wrapped = wrapped.clone();
+                crate::start::start_state_with_repulsion(&mesh, wrapped, limbs, &body, None)
+                    .unwrap()
+            };
+            let (reference, ours) = (start(&[]), start(&limbs));
+            let hem = [&reference.presewn, &ours.presewn, &ours.relaxed].map(|x| turns(x, at));
+            let same = ours.presewn == reference.presewn && ours.relaxed == reference.relaxed;
+            (hem, same)
+        });
+        let beside = ([[0.0; 2], [1.0; 2], [1.0; 2]], false);
+        assert_eq!(found, [beside, beside, ([[1.0; 2]; 3], true)]);
+    }
+
+    #[test]
+    fn a_dart_in_a_sleeve_stays_where_it_is_cut() {
+        // A 20 mm dart in the middle of the panel joins the piece to itself, but closes no tube.
+        let pattern = Pattern::new(json!({"schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [{"id": "sleeve", "cut": {"qty": 1},
+                "vertices": {"a": [-120, 0], "p": [-10, 0], "tip": [0, 60], "q": [10, 0], "b": [120, 0],
+                    "c": [120, 100], "d": [-120, 100]},
+                "edges": [{"id": "hem_b", "from": "a", "to": "p"}, {"id": "dart_b", "from": "p", "to": "tip"},
+                    {"id": "dart_f", "from": "tip", "to": "q"}, {"id": "hem_f", "from": "q", "to": "b"},
+                    {"id": "under_f", "from": "b", "to": "c"}, {"id": "top", "from": "c", "to": "d"},
+                    {"id": "under_b", "from": "d", "to": "a"}],
+                "placement": {"part": "arm"}}],
+            "seams": [{"id": "dart", "a": "sleeve/dart_b", "b": "sleeve/dart_f", "reverse": true}]}));
+        let mesh = build_garment(&pattern, 20.0).unwrap();
+        assert!(
+            mesh.pairs
+                .iter()
+                .any(|&(a, b)| (mesh.verts2d[a].x - mesh.verts2d[b].x).abs() == 20.0)
+        );
+        let places = [WrapPlacement {
+            frame: PartFrame {
+                origin: Vec3::new(0.0, 0.0, 0.0),
+                up: Vec3::new(0.0, 0.0, 1.0),
+                front: Vec3::new(0.0, -1.0, 0.0),
+                lat: Vec3::new(1.0, 0.0, 0.0),
+            },
+            h0: 0.0,
+            radius: 70.0,
+            theta_deg: 0.0,
+            x0: 0.0,
+            mirrored: false,
+            own_side: false,
+            own_side_left: false,
+            plane_y0: None,
+            flutes: None,
+            hem_lift: None,
+        }];
+        let wrapped = wrapped_positions(&mesh, &places);
+        let limbs = limb_wraps(&pattern, &mesh, &places);
+        assert_eq!(limbs.len(), 1);
+        // A square arm 40 mm wide on the wrap's axis.
+        let corner = |i: usize, z: f64| {
+            let (x, y) = [(-0.02, -0.02), (0.02, -0.02), (0.02, 0.02), (-0.02, 0.02)][i];
+            Vec3::new(x, y, z)
+        };
+        let v: Vec<_> = [-0.05, 0.15]
+            .into_iter()
+            .flat_map(|z| (0..4).map(move |i| corner(i, z)))
+            .collect();
+        let mut f = vec![[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            f.extend([[i, j, j + 4], [i, j + 4, i + 4]]);
+        }
+        let arm = NearestTree::new(v, f).unwrap();
+        let start = |limbs: &[LimbWrap]| {
+            crate::start::start_state_with_repulsion(&mesh, wrapped.clone(), limbs, &arm, None)
+                .unwrap()
+        };
+        assert_eq!(start(&limbs).presewn, start(&[]).presewn);
     }
 
     #[test]

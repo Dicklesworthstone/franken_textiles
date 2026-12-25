@@ -1060,7 +1060,7 @@ pub fn drape_knit_doc_with_nedo(
                     Refusal::finite("knit vertex speed", speed)?;
                     peak = peak.max(speed);
                 }
-                Ok(peak)
+                Ok(Ok(peak))
             })?;
         remaining_trials -= report.trials;
         for (step, speed) in report.accepted.iter().zip(speeds) {

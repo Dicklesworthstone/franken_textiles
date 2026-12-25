@@ -49,10 +49,13 @@ The direct and height-bucketed back-point functions take the full (x, y) torso a
 An independent slanted-prism control checks both the back points and the resulting straight spine path
 under detached/nested sections, translation and triangle order; this qualifies section geometry only.
 The remaining tape definitions are
-neck base (the section across the neck axis at the `neck01` head: below it the section turns into the
-trunk), head (the fullest horizontal section round the head bone's axis, 15–50 % of the way from crown to
-C7), shoulder length (along the top of the shoulder in the coronal section through the shoulder joint,
-from the side neck point to the shoulder point, taken as the top of the shoulder above the joint).
+neck base (the section across the neck axis where the neck turns into the shoulders: where the outline,
+seen from the front, first spreads 45° on its way down from the `head` bone, looked for on sections a tenth
+of the neck's length apart; its rightmost point is the side neck point; a body with no such place within one
+neck length below the `neck01` head gives no neck, shoulder or across-back reading), head (the fullest
+horizontal section round the head bone's axis, 15–50 % of the way from crown to C7), shoulder length
+(along the top of the shoulder in the coronal section through the shoulder joint, from the side neck point
+to the shoulder point, taken as the top of the shoulder above the joint).
 Shoulder crossings belong to the outermost coronal section containing that joint; detached upper
 sections and nested shells cannot replace the shoulder surface. A missing joint-containing section
 yields no reading. A missing across-back section does not erase an independently available shoulder
@@ -110,7 +113,8 @@ When LM stalls, an already evaluated finite-difference probe may resume the solv
 reduces the complete weighted measurement-plus-prior objective by the existing relative gain
 threshold. This handles a zero central derivative at a shape kink without changing priors, bounds,
 target uncertainties or ordinary LM steps; ties use fixed parameter and positive/negative order.
-If a fitted reading is still more than `STUCK_SIGMAS` effective scales from its target, a second solve starts
+If a fitted reading is still more than `STUCK_SIGMAS` of its own `fit_sigma` from its target (30 mm on most
+girths, 20 mm on most lengths, whatever uncertainty the tape declares), a second solve starts
 again from the average build with every measurement scale loosened 16 times, then 4, then not at all, and the
 answer with the lower objective is kept. For a woman of 12 or more that second solve may also move the cup size
 (`BodyParams::cupsize`, prior 0.5 ± 0.5, bounded to [0, 1]). The package's default holds the cup at average,
