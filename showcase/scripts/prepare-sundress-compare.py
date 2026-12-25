@@ -228,8 +228,8 @@ def main():
             },
             {
                 "id": "tight_refused",
-                "label": "Oversized / tight adult (170 cm · 99 / 84 / 106 · REFUSED)",
-                "shortLabel": "Tight 99/84 (Refused)",
+                "label": "Larger adult (170 cm · 99 / 84 / 106)",
+                "shortLabel": "Larger (99/84): too small",
                 "accepted": False,
                 "sourceBase": None,
                 "measures": {

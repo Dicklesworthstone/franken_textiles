@@ -232,25 +232,27 @@ function SideViewportCard({
         />
       ) : (
         <div className="sc-refused-stage" data-refused-garment="true" role="alert">
-          <span className="sc-refused-badge">TOO TIGHT TO DRAPE</span>
+          <span className="sc-refused-badge">Too small</span>
           <h3>This dress does not go on this figure</h3>
-          <p className="sc-refused-msg"><code>{state.refusal.code}</code>: {state.refusal.message}</p>
           <div className="sc-refused-points">
-            <strong>The dress against a {state.measures.chest_mm} mm bust and {state.measures.waist_mm} mm waist:</strong>
+            <strong>The flat check already says so:</strong>
             <ul>
               {state.refusal.flatPoints.map(pt => (
                 <li key={pt.id}>
-                  <code>{pt.id}</code>: finished {pt.finished_mm.toFixed(1)} mm vs body {pt.body_mm.toFixed(1)} mm (
-                  <strong>ease {pt.ease_mm.toFixed(1)} mm · {pt.status}</strong>)
+                  {pt.id === "bust" ? "Bust" : "Waist"}: the finished dress measures {(pt.finished_mm / 10).toFixed(1)} cm and the figure{" "}
+                  {(pt.body_mm / 10).toFixed(1)} cm, so it is <strong>{(-pt.ease_mm / 10).toFixed(1)} cm too small</strong>.
                 </li>
               ))}
             </ul>
           </div>
-          {state.refusal.repairs[0] && (
-            <p className="sc-refused-repair">
-              <strong>What to try:</strong> {state.refusal.repairs[0]}
-            </p>
-          )}
+          <p className="sc-refused-repair">
+            <strong>What to try:</strong> draft the bodice and waist again to this figure&rsquo;s measurements.
+          </p>
+          <details className="sc-refused-msg">
+            <summary>What the simulation said</summary>
+            <p>It never got as far as the dress: this figure&rsquo;s own skin folds through itself in this pose, so there is nothing sound
+              to sew onto. <code>{state.refusal.code}</code></p>
+          </details>
         </div>
       )}
 
@@ -301,7 +303,7 @@ function SideViewportCard({
             </div>
             <div>
               <span>Reason</span>
-              <code data-metric={`sha-${side}`}>{state.refusal.code}</code>
+              <strong data-metric={`sha-${side}`}>Too small</strong>
             </div>
           </div>
         )}

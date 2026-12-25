@@ -337,7 +337,10 @@ test("Compare page loads both native drapes under common world scale, swaps clea
     await page.locator('button[data-pick-right="tight_refused"]').click();
     await page.locator('[data-side="right"] [data-refused-garment="true"]').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('[data-side="right"] canvas').count(), 0, "Refused solve must never render a garment canvas");
-    assert.match(await page.locator('[data-side="right"]').innerText(), /intersecting_start/);
+    const refused = page.locator('[data-side="right"]');
+    assert.match(await refused.innerText(), /Bust: the finished dress measures 94\.0 cm and the figure 99\.0 cm, so it is 5\.0 cm too small/);
+    await refused.getByText("What the simulation said").click();
+    assert.match(await refused.innerText(), /intersecting_start/);
     assert.equal(await leftCanvas.count(), 1, "Accepted left side remains rendered");
     assert.ok(await existingCanvas.evaluate(canvas => canvas.isConnected), "Changing the other form retains the accepted canvas");
 

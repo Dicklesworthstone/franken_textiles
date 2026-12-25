@@ -202,7 +202,7 @@
   padding: 10px 12px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
-  font: 400 12.5px/1.5 var(--sans, sans-serif);
+  font: 400 14.5px/1.55 var(--sans, sans-serif);
 }
 
 .sc-refused-points ul {
@@ -212,7 +212,7 @@
 
 .sc-refused-repair {
   margin: 0;
-  font: 400 12px/1.5 var(--sans, sans-serif);
+  font: 400 14.5px/1.55 var(--sans, sans-serif);
   color: #e6cbc2;
 }
 
@@ -404,9 +404,11 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .sc-canvas-host,
-  .sc-loading,
-  .sc-refused-stage {
+  .sc-loading {
     height: 360px;
+    min-height: 360px;
+  }
+  .sc-refused-stage {
     min-height: 360px;
   }
 }
