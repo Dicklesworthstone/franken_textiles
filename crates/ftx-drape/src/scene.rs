@@ -1419,6 +1419,8 @@ fn separate_lapped_torso_positions(
     spacing_m: f64,
     tree: &NearestTree,
     tuck_inner: bool,
+    outer_leg: bool,
+    drawn_with_inner: &[bool],
 ) -> Option<(Vec<Vec3>, usize, f64)> {
     use std::f64::consts::TAU;
     let n_weld = input.len();
@@ -1453,7 +1455,7 @@ fn separate_lapped_torso_positions(
             owners[w][0] = true;
         } else if inst == outer_inst {
             owners[w][1] = true;
-        } else {
+        } else if !drawn_with_inner[inst] {
             owners[w][2] = true;
         }
     }
@@ -1471,7 +1473,29 @@ fn separate_lapped_torso_positions(
         out
     };
     let inner_tris = collect_tris(inner_inst);
-    let outer_tris = collect_tris(outer_inst);
+    let mut outer_tris = collect_tris(outer_inst);
+    // A leg panel's cloth between the legs has a thigh outside it: it is not around the inner panel, so it neither
+    // tucks that panel nor is lifted over it, which would carry it through the thigh.
+    let mut between = vec![false; n_weld];
+    if outer_leg {
+        let (mut hem, mut far) = (f64::INFINITY, 0.0_f64);
+        for &w in inner_tris.iter().flatten() {
+            let (_, h, r, _) = cyl(input[w]);
+            hem = hem.min(h);
+            far = far.max(r);
+        }
+        for (w, owner) in owners.iter().enumerate() {
+            let (_, h, mut r, er) = cyl(input[w]);
+            if !owner[1] || h < hem - 2.2 * spacing_m {
+                continue;
+            }
+            while !between[w] && r < far {
+                r += 5.0 * MM;
+                between[w] = tree.signed_distance(origin + frame.up * h + er * r) < 0.0;
+            }
+        }
+        outer_tris.retain(|t| t.iter().all(|&w| !between[w]));
+    }
     if inner_tris.is_empty() || outer_tris.is_empty() {
         return None;
     }
@@ -1509,8 +1533,9 @@ fn separate_lapped_torso_positions(
         Some([Vec2::new(u, a), Vec2::new(v, b), Vec2::new(w, c)])
     };
 
-    // Pass 1: Tuck unsewn overhanging `inner` vertices inward behind `outer` whenever `inner`
-    // sticks out ahead of `outer`, stopping at `RELAX_CLEARANCE` outside the collision body.
+    // Pass 1: Tuck unsewn overhanging `inner` vertices, and those sewn only to panels drawn in with
+    // it, inward behind `outer` whenever `inner` sticks out ahead of `outer`, stopping at
+    // `RELAX_CLEARANCE` outside the collision body.
     // Skipped (`tuck_inner` false) where the inner panel already lies on a layer it must not cross.
     let outer_cyl: Vec<(f64, f64, f64)> = pos
         .iter()
@@ -1577,7 +1602,7 @@ fn separate_lapped_torso_positions(
     let inner_flat = spacing_m;
     let outer_pad = 2.2 * spacing_m;
     for (w, owner) in owners.iter().enumerate() {
-        if !owner[1] || owner[0] {
+        if !owner[1] || owner[0] || between[w] {
             continue;
         }
         let (th_u, h_u, r_u, er_u) = cyl(pos[w]);
@@ -1668,14 +1693,49 @@ fn separated_lapped_torso_start(
         .into_iter()
         .map(|(inner, outer)| (inner, outer, inner, true))
         .collect();
-    separated_start(scene, &pairs, clearance_m, spacing_m, tree, plain)
+    separated_start(scene, pattern, &pairs, clearance_m, spacing_m, tree, plain)
+}
+
+/// The arm instance `k` wraps: 1 the right, 2 the left, 0 for a piece placed on any other part.
+fn wrapped_arm(scene: &Scene, pattern: &Pattern, k: usize) -> usize {
+    let Some(inst) = pattern.instance(&scene.mesh.instances[k]) else {
+        return 0;
+    };
+    let piece = &pattern.raw()["pieces"][inst.piece_index];
+    if piece["placement"]["part"].as_str() != Some("arm") {
+        return 0;
+    }
+    let left = match physical_side(piece) {
+        Ok(Some(side)) => side == Side::L,
+        _ => scene.placements[k].mirrored,
+    };
+    1 + usize::from(left)
+}
+
+/// The part (`torso`, `arm`, `leg`) instance `k` is placed on.
+fn placed_part<'a>(scene: &Scene, pattern: &'a Pattern, k: usize) -> Option<&'a str> {
+    let inst = pattern.instance(&scene.mesh.instances[k])?;
+    pattern.raw()["pieces"][inst.piece_index]["placement"]["part"].as_str()
+}
+
+/// The frame about which a start pass measures instance `k`'s cloth. A mirrored sleeve's own frame is the right arm's
+/// and its finished wrap is reflected (see [`placements`]), so its cloth lies about the reflected frame.
+fn pass_frame(scene: &Scene, pattern: &Pattern, k: usize) -> PartFrame {
+    let place = &scene.placements[k];
+    if place.mirrored && wrapped_arm(scene, pattern, k) != 0 {
+        reflected(place.frame)
+    } else {
+        place.frame
+    }
 }
 
 /// A layered outfit's start passes (pieces carrying [`OUTFIT_LAYER`]), as (inner, outer, frame instance, tuck the
 /// inner): each outer garment's torso panels lifted radially outside every inner garment's cloth across their
 /// overlap, and inner torso cloth sticking out ahead of them tucked behind, in the outer panel's own torso frame and from
-/// the innermost layer out; then each lapped front lifted outside its mirror without tucking the mirror inward (it
-/// already lies on the garments under it, and tucked it would cross them). Empty for an unlayered pattern.
+/// the innermost layer out; each outer sleeve likewise over the inner sleeves on its own arm, in that arm's frame; each
+/// outer trouser leg over the inner torso panels tucked into it, in their torso frame; then each lapped front lifted
+/// outside its mirror without tucking the mirror inward (it already lies on the garments under it, and tucked it would
+/// cross them). Empty for an unlayered pattern.
 fn outfit_layer_passes(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize, usize, bool)> {
     let piece = |k: usize| {
         pattern
@@ -1683,16 +1743,22 @@ fn outfit_layer_passes(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize, u
             .map(|i| &pattern.raw()["pieces"][i.piece_index])
     };
     let layer = |k: usize| piece(k).and_then(|p| p[OUTFIT_LAYER].as_u64());
-    let torso =
-        |k: usize| piece(k).is_some_and(|p| p["placement"]["part"].as_str() == Some("torso"));
+    let torso = |k: usize| placed_part(scene, pattern, k) == Some("torso");
+    let leg = |k: usize| placed_part(scene, pattern, k) == Some("leg");
     let count = scene.mesh.instances.len();
+    let arms: Vec<_> = (0..count).map(|k| wrapped_arm(scene, pattern, k)).collect();
     let mut layered = Vec::new();
-    for outer in (0..count).filter(|&k| torso(k)) {
+    for outer in (0..count).filter(|&k| torso(k) || leg(k) || arms[k] != 0) {
         let Some(outer_layer) = layer(outer) else {
             continue;
         };
         for inner in 0..count {
-            if layer(inner).is_some_and(|l| l < outer_layer) {
+            // An inner sleeve hangs beside an outer torso panel, not under it: lifted outside the sleeve, the panel
+            // would wrap the arm. A leg goes over a torso panel tucked into it; one leg over another has no common axis.
+            if arms[inner] == arms[outer]
+                && (torso(inner) || !leg(outer))
+                && layer(inner).is_some_and(|l| l < outer_layer)
+            {
                 layered.push((outer_layer, inner, outer));
             }
         }
@@ -1701,11 +1767,14 @@ fn outfit_layer_passes(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize, u
         return Vec::new();
     }
     layered.sort_unstable();
-    // Only an inner torso panel is tucked: the tuck moves cloth toward the torso's axis, which for a leg or a
-    // sleeve means into the other leg or the body's side.
+    // Under a torso panel only an inner torso panel is tucked: the tuck moves cloth toward the torso's axis, which for
+    // a leg means into the other leg. A sleeve is tucked toward its own arm.
     let mut passes: Vec<_> = layered
         .iter()
-        .map(|&(_, inner, outer)| (inner, outer, outer, torso(inner)))
+        .map(|&(_, inner, outer)| {
+            let frame = if leg(outer) { inner } else { outer };
+            (inner, outer, frame, torso(inner) || arms[inner] != 0)
+        })
         .collect();
     passes.extend(
         lapped_torso_pairs(scene, pattern)
@@ -1718,8 +1787,9 @@ fn outfit_layer_passes(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize, u
 /// The refusal of a layered outfit's start that has a garment inside one it is worn over: free of crossings, it would
 /// drape that way to the end, since contact never lets two cloths change places. Each torso vertex of the outer
 /// garment level with the inner garment's cloth, in its own panel's torso frame, is under it when some of that cloth
-/// lies radially farther out; more than a quarter of them under is the wrong order. Arms are left out: an inner sleeve
-/// hangs outside an outer torso panel. `None` for an unlayered pattern.
+/// lies radially farther out; more than a quarter of them under is the wrong order. Inner sleeves are left out there,
+/// since they hang outside an outer torso panel; each outer sleeve is compared with those on its own arm, about that
+/// arm, and each outer trouser leg with the inner torso cloth, about the torso. `None` for an unlayered pattern.
 pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<Refusal> {
     let piece = |k: usize| {
         pattern
@@ -1727,16 +1797,16 @@ pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<
             .map(|i| &pattern.raw()["pieces"][i.piece_index])
     };
     let layer = |k: usize| piece(k).and_then(|p| p[OUTFIT_LAYER].as_u64());
-    let arm = |k: usize| piece(k).is_some_and(|p| p["placement"]["part"].as_str() == Some("arm"));
-    // (outer layer, inner layer): (the inner garment, the outer garment, vertices under, vertices level with it)
+    let arm = |k: usize| wrapped_arm(scene, pattern, k);
+    // (outer layer, inner layer, arm): (the inner garment, the outer garment, vertices under, vertices level with it)
     let mut found = std::collections::BTreeMap::new();
     let mut outers: Vec<_> = outfit_layer_passes(scene, pattern)
         .into_iter()
         .filter(|&(inner, outer, _, _)| layer(inner) < layer(outer))
-        .map(|(_, outer, _, _)| outer)
+        .map(|(_, outer, frame, _)| (outer, frame))
         .collect();
     outers.sort_unstable();
-    outers.dedup();
+    outers.dedup_by_key(|&mut (outer, _)| outer);
     let turn = |a: f64| {
         let d = a.rem_euclid(std::f64::consts::TAU);
         if d > std::f64::consts::PI {
@@ -1745,9 +1815,10 @@ pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<
             d
         }
     };
-    for outer in outers {
-        let frame = &scene.placements[outer].frame;
-        // Angle, height and radius of every welded vertex about the outer panel's torso axis.
+    for (outer, frame) in outers {
+        let leg = placed_part(scene, pattern, outer) == Some("leg");
+        let frame = pass_frame(scene, pattern, frame);
+        // Angle, height and radius of every welded vertex about the outer panel's torso or arm axis.
         let cyl: Vec<[f64; 3]> = scene
             .solver
             .x
@@ -1779,14 +1850,16 @@ pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<
                 .iter()
                 .filter(|f| {
                     let k = scene.mesh.owner[f[0]];
-                    layer(k) == Some(inner_layer) && !arm(k)
+                    layer(k) == Some(inner_layer)
+                        && arm(k) == arm(outer)
+                        && (!leg || placed_part(scene, pattern, k) == Some("torso"))
                 })
                 .collect();
             let Some(first) = inner.first() else {
                 continue;
             };
             let entry = found
-                .entry((layer(outer)?, inner_layer))
+                .entry((layer(outer)?, inner_layer, arm(outer)))
                 .or_insert_with(|| {
                     (
                         name(scene.mesh.owner[first[0]]),
@@ -1829,14 +1902,15 @@ pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<
         }
     }
     found
-        .into_values()
-        .find(|&(_, _, under, level)| under * 4 > level)
-        .map(|(inner, outer, under, level)| {
+        .into_iter()
+        .find(|&(_, (_, _, under, level))| under * 4 > level)
+        .map(|((_, _, arm), (inner, outer, under, level))| {
+            let part = ["torso", "right sleeve", "left sleeve"][arm];
             Refusal::new(
                 RefusalCode::IntersectingStart,
                 format!(
                     "{outer} starts inside {inner}, which it is declared to be worn over: {inner} cloth lies \
-                     outside {under} of the {level} torso points of {outer} level with it"
+                     outside {under} of the {level} {part} points of {outer} level with it"
                 ),
             )
         })
@@ -1881,9 +1955,15 @@ fn relaxed_over_inner_layers(
             .map(|&(inner, outer, frame, _)| (inner, outer, frame, false))
             .collect();
         for _ in 0..OVER_LAYER_ROUNDS {
-            if let Some((lifted, _, _)) =
-                separated_positions(scene, &lifts, clearance_m, spacing_m, tree, x.clone())
-            {
+            if let Some((lifted, _, _)) = separated_positions(
+                scene,
+                pattern,
+                &lifts,
+                clearance_m,
+                spacing_m,
+                tree,
+                x.clone(),
+            ) {
                 x = lifted;
             }
             let loose = crate::start::relax(
@@ -1909,6 +1989,7 @@ fn relaxed_over_inner_layers(
 /// cylindrical frame of its third instance, and re-record the start's strain; `None` when there is nothing to move.
 fn separated_start(
     scene: &Scene,
+    pattern: &Pattern,
     pairs: &[(usize, usize, usize, bool)],
     clearance_m: f64,
     spacing_m: f64,
@@ -1917,6 +1998,7 @@ fn separated_start(
 ) -> Option<(StartState, usize, f64)> {
     let (positions, moved, max_move) = separated_positions(
         scene,
+        pattern,
         pairs,
         clearance_m,
         spacing_m,
@@ -1931,6 +2013,7 @@ fn separated_start(
 /// pairs and the largest single move (m); `None` when there is nothing to move.
 fn separated_positions(
     scene: &Scene,
+    pattern: &Pattern,
     pairs: &[(usize, usize, usize, bool)],
     clearance_m: f64,
     spacing_m: f64,
@@ -1941,20 +2024,38 @@ fn separated_positions(
         return None;
     }
     let gap_m = (clearance_m * 2.0).max(LAP_GAP_MM * MM);
+    let count = scene.mesh.instances.len();
+    let part = |k: usize| placed_part(scene, pattern, k);
+    let layer = |k: usize| {
+        let inst = pattern.instance(&scene.mesh.instances[k])?;
+        pattern.raw()["pieces"][inst.piece_index][OUTFIT_LAYER].as_u64()
+    };
     let mut total_moved = 0usize;
     let mut max_move = 0.0_f64;
     for &(inner_inst, outer_inst, frame_inst, tuck_inner) in pairs {
+        // A torso panel of a garment tucked into trousers is drawn in with every seam it shares with its own garment:
+        // left out, a side seam would stand as a ridge under the waistband and the front fold over at the armhole.
+        let inner_layer = layer(inner_inst);
+        let tucked = part(inner_inst) == Some("torso")
+            && inner_layer.is_some()
+            && layer(outer_inst) > inner_layer
+            && (0..count).any(|k| part(k) == Some("leg") && layer(k) > inner_layer);
+        let drawn: Vec<_> = (0..count)
+            .map(|k| tucked && layer(k) == inner_layer)
+            .collect();
         if let Some((next_pos, moved, mm_max)) = separate_lapped_torso_positions(
             &positions,
             &scene.weld,
             &scene.mesh,
-            &scene.placements[frame_inst].frame,
+            &pass_frame(scene, pattern, frame_inst),
             inner_inst,
             outer_inst,
             gap_m,
             spacing_m,
             tree,
             tuck_inner,
+            part(outer_inst) == Some("leg"),
+            &drawn,
         ) {
             positions = next_pos;
             total_moved += moved;
@@ -2302,6 +2403,7 @@ pub(crate) fn build_scene_resolved_with_options(
                                 for (positions, leg_moved, leg_max) in bases {
                                     let (positions, moved, max_move) = match separated_positions(
                                         &scene,
+                                        pattern,
                                         &passes,
                                         clearance,
                                         spacing,
@@ -2405,8 +2507,9 @@ pub(crate) fn build_scene_resolved_with_options(
                         // local folds, measuring the displacement limit from the
                         // ordered layers and recording the two moves separately.
                         if next_scene.is_none()
-                            && let Some((start, moved, max_mm)) =
-                                separated_start(&scene, &passes, clearance, spacing, &tree, &plain)
+                            && let Some((start, moved, max_mm)) = separated_start(
+                                &scene, pattern, &passes, clearance, spacing, &tree, &plain,
+                            )
                         {
                             match build(scene.mesh.clone(), Some(start), None) {
                                 Ok(mut base) => {
@@ -2526,6 +2629,7 @@ pub(crate) fn build_scene_resolved_with_options(
                                     );
                                     let over = separated_positions(
                                         &scene,
+                                        pattern,
                                         &passes,
                                         clearance,
                                         spacing,
@@ -6455,8 +6559,16 @@ mod grain_tests {
         let tree = NearestTree::new(body.to_vec(), vec![[0, 1, 2]]).unwrap();
         let placed = as_placed.solver.x.clone();
         let lifts: Vec<_> = passes.iter().map(|p| (p.0, p.1, p.2, false)).collect();
-        let (lifted, _, _) =
-            separated_positions(&as_placed, &lifts, 0.005, 0.01, &tree, placed.clone()).unwrap();
+        let (lifted, _, _) = separated_positions(
+            &as_placed,
+            &layered,
+            &lifts,
+            0.005,
+            0.01,
+            &tree,
+            placed.clone(),
+        )
+        .unwrap();
         let over = relaxed_over_inner_layers(
             &as_placed,
             &layered,
@@ -6484,25 +6596,37 @@ mod grain_tests {
         relaxed.solver.x = over;
         assert!(reversed_outfit_layer(&relaxed, &layered).is_none());
 
-        // Between two close walls every lift meets the body. That refusal leaves the later repairs their turn, and
-        // the start comes back with each of them listed.
-        let walls = [
-            Vec3::new(-0.1, -0.092, 0.4),
-            Vec3::new(0.1, -0.092, 0.4),
-            Vec3::new(0., -0.092, 0.6),
-            Vec3::new(-0.1, -0.1155, 0.4),
-            Vec3::new(0., -0.1155, 0.6),
-            Vec3::new(0.1, -0.1155, 0.4),
-        ];
+        // Between two walls closer than the lift's own gap, a lift alone meets the body. That refusal leaves the
+        // later repairs their turn, and they still put the panels in order while the outer one has the relaxation's
+        // clearance between the inner one and the wall.
+        let walls = |near: f64, far: f64| {
+            [
+                Vec3::new(-0.1, -near, 0.4),
+                Vec3::new(0.1, -near, 0.4),
+                Vec3::new(0., -near, 0.6),
+                Vec3::new(-0.1, -far, 0.4),
+                Vec3::new(0., -far, 0.6),
+                Vec3::new(0.1, -far, 0.4),
+            ]
+        };
+        let sides = [[0, 1, 2], [3, 4, 5]];
         let mut wide = opts;
         wide.self_contact = wide
             .self_contact
             .map(|p| ContactParams { dhat: 0.013, ..p });
-        let refused = build(&layered, &walls, &[[0, 1, 2], [3, 4, 5]], wide).unwrap();
+        let between = build(&layered, &walls(0.092, 0.1155), &sides, wide).unwrap();
+        assert!(between.start_layer_separation.is_some());
+        assert!(reversed_outfit_layer(&between, &layered).is_none());
+
+        // With less room than that, the start comes back out of order and each repair is listed.
+        let refused = build(&layered, &walls(0.0955, 0.1125), &sides, wide).unwrap();
         assert!(refused.start_layer_separation.is_none());
+        assert!(reversed_outfit_layer(&refused, &layered).is_some());
         assert!(
-            refused.start_repairs_refused[0]
-                .contains("Relaxed again over the garments inside them"),
+            refused
+                .start_repairs_refused
+                .iter()
+                .any(|r| r.contains("Relaxed again over the garments inside them")),
             "{:?}",
             refused.start_repairs_refused
         );
@@ -7828,6 +7952,322 @@ mod grain_tests {
     }
 
     #[test]
+    fn an_outer_sleeve_goes_over_the_inner_sleeve_on_its_own_arm() {
+        // Two garments with a pair of sleeves each. The outer garment's sleeves wrap at the smaller radius, on arms
+        // that lean away from the torso, so a pass about the wrong arm's axis cannot put them in order.
+        struct Limbs;
+        impl PartFrames for Limbs {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                if part == "torso" {
+                    return DummyFrames.frame(part);
+                }
+                (part == "arm_R").then_some(PartFrame {
+                    origin: Vec3::new(-200.0, 0.0, 500.0),
+                    up: Vec3::new(0.6, 0.0, 0.8),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(0.8, 0.0, -0.6),
+                })
+            }
+            fn landmark_h(&self, part: &str, _: &str) -> Option<f64> {
+                Some(if part == "torso" { 500.0 } else { 0.0 })
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                30.0
+            }
+        }
+        let outfit = |layers: [Option<u64>; 2]| {
+            let panel = |id: &str, part, qty, layer: Option<u64>, radius| {
+                json!({
+                    "id":id,"outfit_layer":layer,"cut":{"qty":qty},"grain":[[0,-60],[0,-10]],
+                    "vertices":{"a":[-40,-60],"b":[40,-60],"c":[40,0],"d":[-40,0]},
+                    "edges":[{"id":"a","from":"a","to":"b"},{"id":"b","from":"b","to":"c"},
+                        {"id":"c","from":"c","to":"d"},{"id":"d","from":"d","to":"a"}],
+                    "placement":{"part":part,"radius_mm":radius,"y0_landmark":"waist"}
+                })
+            };
+            Pattern::new(json!({
+                "schema":"fabric-pattern/1","units":"mm","seams":[],
+                "pieces":[
+                    panel("inner_sleeve", "arm", 2, layers[0], 48),
+                    panel("outer_sleeve", "arm", 2, layers[1], 38),
+                    panel("outer_back", "torso", 1, layers[1], 100)
+                ]
+            }))
+        };
+        let body = [
+            Vec3::new(-0.02, 0.3, 0.4),
+            Vec3::new(0.02, 0.3, 0.4),
+            Vec3::new(0., 0.3, 0.6),
+        ];
+        let opts = crate::run::DrapeOptions {
+            spacing: 10.,
+            self_contact: Some(ContactParams {
+                dhat: 0.003,
+                thickness: 0.002,
+                ..crate::run::DrapeOptions::default().contact
+            }),
+            ..crate::run::DrapeOptions::default()
+        };
+        let build = |pattern: &Pattern| {
+            build_scene_resolved_with_options(
+                pattern,
+                build_garment(pattern, opts.spacing).unwrap(),
+                &Limbs,
+                (&body, &[[0, 1, 2]]),
+                &crate::material::resolve(pattern, &opts).unwrap(),
+                &[],
+                None,
+                SceneBuildOptions::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let layered = outfit([Some(0), Some(1)]);
+        let as_placed = build(&outfit([None, None]));
+        let names: Vec<_> = outfit_layer_passes(&as_placed, &layered)
+            .into_iter()
+            .map(|(inner, outer, _, _)| {
+                [inner, outer].map(|k| as_placed.mesh.instances[k].as_str())
+            })
+            .collect();
+        // Each sleeve over the one on its own arm, and the back over neither.
+        assert_eq!(
+            names,
+            [
+                ["inner_sleeve.R", "outer_sleeve.R"],
+                ["inner_sleeve.L", "outer_sleeve.L"]
+            ]
+        );
+        let refusal = reversed_outfit_layer(&as_placed, &layered).unwrap();
+        assert!(
+            refusal.message.contains("right sleeve points of"),
+            "{refusal:?}"
+        );
+        // In the other order the same start is right.
+        assert!(reversed_outfit_layer(&as_placed, &outfit([Some(1), Some(0)])).is_none());
+
+        let ordered = build(&layered);
+        assert!(ordered.start_layer_separation.is_some());
+        assert!(reversed_outfit_layer(&ordered, &layered).is_none());
+        // The two arms' starts match: each outer sleeve lies as far out from its own arm's axis. (The two sleeves are
+        // meshed separately, so their points do not pair up.)
+        let radius = |name: &str, side: f64| {
+            let k = ordered
+                .mesh
+                .instances
+                .iter()
+                .position(|i| i == name)
+                .unwrap();
+            let (lo, hi) = ordered.mesh.inst_range[k];
+            let axis = Vec3::new(side * 0.6, 0.0, 0.8);
+            let total: f64 = ordered.positions()[lo..hi]
+                .iter()
+                .map(|&p| {
+                    let rel = p - Vec3::new(side * -0.2, 0.0, 0.5);
+                    (rel - axis * rel.dot(axis)).norm()
+                })
+                .sum();
+            total / (hi - lo) as f64
+        };
+        let (right, left) = (
+            radius("outer_sleeve.R", 1.0),
+            radius("outer_sleeve.L", -1.0),
+        );
+        assert!((right - left).abs() < 1e-3, "{right} {left}");
+        assert!((0.03..0.06).contains(&right), "{right}");
+    }
+
+    #[test]
+    fn trousers_go_over_a_tucked_shirt_and_leave_the_cloth_between_the_legs() {
+        let frame = DummyFrames.frame("torso").unwrap();
+        // One thigh, x from 0.02 to 0.12 m, closed and wound outward.
+        let corner = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let thigh = vec![
+            corner(0.02, -0.06, -0.30),
+            corner(0.12, -0.06, -0.30),
+            corner(0.12, 0.06, -0.30),
+            corner(0.02, 0.06, -0.30),
+            corner(0.02, -0.06, 0.20),
+            corner(0.12, -0.06, 0.20),
+            corner(0.12, 0.06, 0.20),
+            corner(0.02, 0.06, 0.20),
+        ];
+        let sides = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let tris = sides
+            .iter()
+            .flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
+            .collect();
+        let tree = NearestTree::new(thigh, tris).unwrap();
+        // The back of the shirt's tail outside the hip, one trouser leg (a panel inside that tail and one between the
+        // legs), and the shirt's front, sewn to its back along one side.
+        let quad = |x: f64, half: f64, low: f64, high: f64| {
+            [
+                corner(x, -half, low),
+                corner(x, half, low),
+                corner(x, half, high),
+                corner(x, -half, high),
+            ]
+        };
+        let input = [
+            quad(0.150, 0.04, -0.05, 0.10),
+            quad(0.135, 0.04, -0.05, 0.10),
+            quad(0.010, 0.01, -0.06, -0.01),
+            quad(0.150, 0.08, -0.05, 0.10),
+        ]
+        .concat();
+        let mesh = GarmentMesh {
+            instances: vec!["back".into(), "leg".into(), "front".into()],
+            verts2d: vec![Vec2::ZERO; 16],
+            faces: vec![
+                [0, 1, 2],
+                [0, 2, 3],
+                [4, 5, 6],
+                [4, 6, 7],
+                [8, 9, 10],
+                [8, 10, 11],
+                [12, 13, 14],
+                [12, 14, 15],
+            ],
+            owner: vec![0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2],
+            inst_range: vec![(0, 4), (4, 12), (12, 16)],
+            corner: BTreeMap::new(),
+            index: BTreeMap::new(),
+            pairs: vec![],
+            seams: vec![],
+            creases: vec![],
+            closure_pairs: 0,
+        };
+        // The front's near edge is the back's side seam (points 1 and 2).
+        let weld = [&(0..12).collect::<Vec<usize>>()[..], &[1, 13, 14, 2]].concat();
+        let lift = |outer_leg, front_too| {
+            separate_lapped_torso_positions(
+                &input,
+                &weld,
+                &mesh,
+                &frame,
+                0,
+                1,
+                0.006,
+                0.012,
+                &tree,
+                true,
+                outer_leg,
+                &[false, false, front_too],
+            )
+            .unwrap()
+            .0
+        };
+        let radius = |p: Vec3| p.x.hypot(p.y);
+        let out = lift(true, true);
+        for v in 0..4 {
+            assert!(radius(out[v + 4]) - radius(out[v]) >= 0.0055, "{v}");
+            assert!(tree.signed_distance(out[v]) >= crate::start::RELAX_CLEARANCE - 1e-4);
+        }
+        assert_eq!(out[8..], input[8..]);
+        // Only a shirt drawn in whole takes its side seam along.
+        assert!(radius(out[1]) < radius(input[1]) - 0.005);
+        assert_eq!(lift(true, false)[1..3], input[1..3]);
+        // Taken for cloth around the hip, that panel would draw the shirt's hem through the thigh to it.
+        assert!((0..4).any(|v| radius(lift(false, true)[v]) < 0.02));
+    }
+
+    #[test]
+    fn a_shirt_outside_the_trousers_it_is_tucked_into_is_refused() {
+        // Two trouser legs beside each other and a shirt round both, its hem level with theirs.
+        struct Limbs;
+        impl PartFrames for Limbs {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                let mut frame = DummyFrames.frame(part)?;
+                if part == "leg_R" {
+                    frame.origin = Vec3::new(-45.0, 0.0, 500.0);
+                }
+                Some(frame)
+            }
+            fn landmark_h(&self, part: &str, _: &str) -> Option<f64> {
+                Some(if part == "torso" { 500.0 } else { 0.0 })
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                40.0
+            }
+        }
+        let outfit = |layers: [Option<u64>; 2]| {
+            let panel = |id: &str, part, qty, layer: Option<u64>, radius, half: f64| {
+                json!({
+                    "id":id,"outfit_layer":layer,"cut":{"qty":qty},"grain":[[0,-60],[0,-10]],
+                    "vertices":{"a":[-half,-60],"b":[half,-60],"c":[half,0],"d":[-half,0]},
+                    "edges":[{"id":"a","from":"a","to":"b"},{"id":"b","from":"b","to":"c"},
+                        {"id":"c","from":"c","to":"d"},{"id":"d","from":"d","to":"a"}],
+                    "placement":{"part":part,"radius_mm":radius,"y0_landmark":"waist"}
+                })
+            };
+            Pattern::new(json!({
+                "schema":"fabric-pattern/1","units":"mm","seams":[],
+                "pieces":[
+                    panel("shirt", "torso", 1, layers[0], 90, 80.0),
+                    panel("leg", "leg", 2, layers[1], 50, 30.0)
+                ]
+            }))
+        };
+        let body = [
+            Vec3::new(-0.02, 0.3, 0.4),
+            Vec3::new(0.02, 0.3, 0.4),
+            Vec3::new(0., 0.3, 0.6),
+        ];
+        let opts = crate::run::DrapeOptions {
+            spacing: 10.,
+            self_contact: Some(ContactParams {
+                dhat: 0.003,
+                thickness: 0.002,
+                ..crate::run::DrapeOptions::default().contact
+            }),
+            ..crate::run::DrapeOptions::default()
+        };
+        let plain = outfit([None, None]);
+        let as_placed = build_scene_resolved_with_options(
+            &plain,
+            build_garment(&plain, opts.spacing).unwrap(),
+            &Limbs,
+            (&body, &[[0, 1, 2]]),
+            &crate::material::resolve(&plain, &opts).unwrap(),
+            &[],
+            None,
+            SceneBuildOptions::default(),
+            None,
+        )
+        .unwrap();
+        let tucked = outfit([Some(0), Some(1)]);
+        let passes: Vec<_> = outfit_layer_passes(&as_placed, &tucked)
+            .into_iter()
+            .map(|(inner, outer, frame, tuck)| {
+                let name = |k: usize| as_placed.mesh.instances[k].as_str();
+                (name(inner), name(outer), name(frame), tuck)
+            })
+            .collect();
+        // Both legs over the shirt, about its own torso axis.
+        assert_eq!(
+            passes,
+            [
+                ("shirt", "leg.R", "shirt", true),
+                ("shirt", "leg.L", "shirt", true)
+            ]
+        );
+        let refusal = reversed_outfit_layer(&as_placed, &tucked).unwrap();
+        assert!(
+            refusal.message.contains("starts inside shirt"),
+            "{refusal:?}"
+        );
+        // Worn over the trousers, the same start is right.
+        assert!(reversed_outfit_layer(&as_placed, &outfit([Some(1), Some(0)])).is_none());
+    }
+
+    #[test]
     fn separate_lapped_torso_positions_tucks_inner_lap_and_lifts_outer_front_clear_of_body() {
         // Synthetic double-breasted front crossing: inner panel (front.R, inst 0) has a free lap
         // sticking out at r = 0.145 m in front of outer panel (front.L, inst 1) which was pulled
@@ -7897,7 +8337,18 @@ mod grain_tests {
         };
         let weld: Vec<usize> = (0..11).collect();
         let (out, moved, _) = separate_lapped_torso_positions(
-            &input, &weld, &mesh, &frame, 0, 1, 0.006, 0.012, &tree, true,
+            &input,
+            &weld,
+            &mesh,
+            &frame,
+            0,
+            1,
+            0.006,
+            0.012,
+            &tree,
+            true,
+            false,
+            &[false; 2],
         )
         .expect("must separate inverted lapped pair");
         assert!(moved > 0);
@@ -7926,7 +8377,18 @@ mod grain_tests {
         let turn = |p: Vec3| Vec3::new(-p.x, -p.y, p.z);
         let back: Vec<_> = input.iter().copied().map(turn).collect();
         let (rotated, moves, _) = separate_lapped_torso_positions(
-            &back, &weld, &mesh, &frame, 0, 1, 0.006, 0.012, &tree, true,
+            &back,
+            &weld,
+            &mesh,
+            &frame,
+            0,
+            1,
+            0.006,
+            0.012,
+            &tree,
+            true,
+            false,
+            &[false; 2],
         )
         .expect("layers across the angular seam");
         assert_eq!(moves, moved);

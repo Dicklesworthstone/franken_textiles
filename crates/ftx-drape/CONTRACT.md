@@ -1159,8 +1159,12 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   piece carrying `outfit_layer`): after the leg and lapped-front repairs fail, each outer garment's torso
   panels are lifted radially outside the inner garments' cloth across their overlap and inner torso cloth
   ahead of them is tucked behind (the lapped-front separation in the outer panel's torso frame, innermost
-  layer first); then each lapped front is lifted outside its mirror without tucking it. This is tried on the
-  legs as they lie and on each leg-separation candidate, on the relaxed start and then on every earlier
+  layer first); each outer sleeve is likewise lifted outside the inner sleeves on its own arm, in that arm's
+  frame (`ftx-q1pf`), and no torso panel is lifted over an inner sleeve, which hangs beside it; each outer
+  trouser leg is likewise lifted outside a torso garment tucked into it, about the torso, leaving the leg's cloth
+  that has a thigh outside it where it is, and that garment's torso panels are drawn in with their seams;
+  then each lapped front is lifted outside its mirror without tucking it. This is tried on the legs as they
+  lie and on each leg-separation candidate, on the relaxed start and then on every earlier
   relaxation checkpoint, the latest admitted winning; every candidate passes the same body, material,
   cloth-contact and displayed-body checks. The report records `start_layer_repair` (welded-vertex moves
   summed over the passes, the largest displacement in mm), any leg separation and checkpoint under their own
@@ -1174,10 +1178,12 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
 - A layered outfit's start must also be in its declared order (`reversed_outfit_layer`, `ftx-w8q2`):
   relaxing can pull a close jacket through the fuller trousers it is worn over without leaving a crossing,
   and contact would then hold it there. Each torso vertex of an outer garment level with an inner garment's
-  cloth (arms left out), in the outer panel's torso frame, counts as under it when some of that cloth lies
-  farther out; more than a quarter under is the wrong order. Such a start takes the same repairs as a
-  crossing one and is refused (`intersecting_start`, naming the two garments and the counts) when none puts
-  it right. A recorded start is resumed as it is.
+  cloth (inner sleeves left out), in the outer panel's torso frame, counts as under it when some of that cloth
+  lies farther out; each outer sleeve is judged the same way against the inner sleeves on its own arm, and each
+  outer trouser leg, about the torso, against the inner torso cloth. More than a quarter under, on the torso
+  or on either arm, is the wrong order. Such a start takes the same repairs as a crossing one and is refused
+  (`intersecting_start`, naming the two garments and the counts) when none puts it right. A recorded start is
+  resumed as it is.
 - Offset ramp: when an edge of the start passes closer to the body than the cloth offset ξ, contact
   starts at half the smallest distance. `run_phase` tries up to eight increments bounded by 0.25 mm,
   retaining more than a tenth of each preceding gap, including for partial increments. Unsafe final
