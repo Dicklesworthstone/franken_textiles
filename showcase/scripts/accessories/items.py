@@ -1567,8 +1567,9 @@ def garters(mesh, fig):
 
 
 def gaiters(mesh, fig, *, colour, buttons="#947e61"):
-    # The calf cuff of these bloused trousers ends well below the anatomical knee.
-    top = fig.d.cloth[:, 2].min() + 0.018
+    # The calf cuff of these bloused trousers ends well below the anatomical knee. Its hem slopes up about 12 mm to the
+    # outer side and leans out above that, so the gaiter stops just over the hem instead of flaring along the cuff.
+    top = fig.d.cloth[:, 2].min() + 0.013
     for side in (-1, 1):
         zs = np.linspace(fig.ankle_z - 0.012, top, 13)
         rows = [ring(c, r, z) for c, r, z in fig.leg_sections(side, zs, 0.009, tuck=True)]
