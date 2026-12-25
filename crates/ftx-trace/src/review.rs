@@ -144,12 +144,17 @@ impl Canvas {
             self.line(p[0], p[1], colour, radius);
         }
     }
-    fn label(&mut self, s: &str, p: Vec2, cap: f64, colour: [u8; 3], center: bool) {
+    /// Where a label starts once it is kept on the canvas, and its width.
+    fn label_at(&self, s: &str, p: Vec2, cap: f64, center: bool) -> (f64, f64, f64) {
         let width = ascii_text(s).len() as f64 * cap;
         let x = (if center { p.x - width / 2.0 } else { p.x })
             .max(3.0)
             .min((self.0.w as f64 - width - 3.0).max(3.0));
         let y = p.y.max(cap + 3.0).min(self.0.h as f64 - 3.0);
+        (x, y, width)
+    }
+    fn label(&mut self, s: &str, p: Vec2, cap: f64, colour: [u8; 3], center: bool) {
+        let (x, y, width) = self.label_at(s, p, cap, center);
         // A small opaque halo keeps identifiers readable on dark sheets and over stroke lines.
         for yy in (y - cap - 3.0) as i64..=(y + 3.0) as i64 {
             for xx in (x - 3.0) as i64..=(x + width + 2.0).min(self.0.w as f64) as i64 {
@@ -631,7 +636,8 @@ const SEAM_RGB: [[f64; 3]; 10] = [
 ///
 /// `labels` adds the names alterations take (the skill's `preview --labels`, after the pin): on each
 /// unmirrored instance a dot and the id at every vertex, set in towards the area centroid, and every
-/// edge's id inside its middle (`.R` dropped, `.L` twins unnamed). Pixels only: nothing is modified.
+/// edge's id inside its middle (`.R` dropped, `.L` twins unnamed). A name that would cover part of an
+/// earlier one steps a line at a time until both read whole. Pixels only: nothing is modified.
 ///
 /// # Errors
 /// A BLOCKED report (its geometry is not trustworthy), missing, degenerate or non-finite outlines,
@@ -848,6 +854,33 @@ pub fn flat_preview(
     if labels {
         const VERTEX: [u8; 3] = [30, 30, 170];
         const EDGE: [u8; 3] = [190, 80, 25];
+        // Every name drawn so far, halo included: left, top, right, bottom.
+        let mut taken: Vec<[f64; 4]> = Vec::new();
+        // The nearest free line for a name, trying the side towards `into` (a y) first.
+        let mut free = |canvas: &Canvas, s: &str, p: Vec2, cap: f64, center: bool, into: f64| {
+            let area = |q: Vec2| {
+                let (x, y, width) = canvas.label_at(s, q, cap, center);
+                [x - 3.0, y - cap - 3.0, x + width + 2.0, y + 3.0]
+            };
+            let step = if into < p.y { -(cap + 7.0) } else { cap + 7.0 };
+            let q = (0..=8)
+                .flat_map(|n| [f64::from(n) * step, f64::from(-n) * step])
+                .map(|dy| p + Vec2::new(0.0, dy))
+                .find(|&q| {
+                    let a = area(q);
+                    !taken
+                        .iter()
+                        .any(|b| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3])
+                })
+                .unwrap_or(p);
+            taken.push(area(q));
+            q
+        };
+        for (k, s) in shapes.iter().enumerate() {
+            let mean = s.1.iter().fold(Vec2::ZERO, |a, p| a + *p) / s.1.len() as f64;
+            let p = at(k, mean) + Vec2::new(0.0, 7.5);
+            free(&canvas, &s.0.id, p, 15.0, true, p.y);
+        }
         for (k, s) in shapes.iter().enumerate().filter(|(_, s)| !s.0.mirrored) {
             let (inst, ring) = (s.0, &s.1);
             // The area centroid: the sample mean leans towards densely sampled curves.
@@ -863,6 +896,7 @@ pub fn flat_preview(
                 c / (6.0 * a)
             };
             let inset = (0.04 * s.3.x.max(s.3.y)).min(8.0);
+            let into = at(k, centre).y;
             for edge in &inst.edges {
                 if !edge.from.ends_with(".L")
                     && let Some(p) = inst.verts.get(&edge.from)
@@ -888,7 +922,9 @@ pub fn flat_preview(
                         (0.5 * (left + right) - width / 2.0)
                             .clamp(0.0, (canvas.0.w as f64 - width).max(0.0))
                     };
-                    canvas.label(&edge.from, Vec2::new(x, q.y + 5.5), 11.0, VERTEX, false);
+                    let p = Vec2::new(x, q.y + 5.5);
+                    let p = free(&canvas, &edge.from, p, 11.0, false, into);
+                    canvas.label(&edge.from, p, 11.0, VERTEX, false);
                 }
                 if edge.id.ends_with(".L") {
                     continue;
@@ -907,13 +943,9 @@ pub fn flat_preview(
                 };
                 let name = edge.id.strip_suffix(".R").unwrap_or(&edge.id);
                 text_ok(name)?;
-                canvas.label(
-                    name,
-                    at(k, s3[1] + inward * inset) + Vec2::new(0.0, 5.5),
-                    11.0,
-                    EDGE,
-                    true,
-                );
+                let p = at(k, s3[1] + inward * inset) + Vec2::new(0.0, 5.5);
+                let p = free(&canvas, name, p, 11.0, true, into);
+                canvas.label(name, p, 11.0, EDGE, true);
             }
         }
     }
@@ -1656,6 +1688,40 @@ mod tests {
             crimson_right_half > 80,
             "narrow-piece vertex label was clipped off the left margin: {crimson_right_half} px"
         );
+
+        // Names crowded along a short hem all read whole: a pocket too narrow for its hem's three names in one row
+        // shows as much of each name as a wide one does.
+        let named = |width: f64| {
+            let pocket = Pattern::new(json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "pieces": [{
+                    "id": "pocket",
+                    "name": "POCKET",
+                    "cut": {"qty": 1},
+                    "vertices": {
+                        "side_hem": [0, 0],
+                        "front_hem": [width, 0],
+                        "front_top": [width, 200],
+                        "side_top": [0, 200]
+                    },
+                    "edges": [
+                        {"id": "hem", "from": "side_hem", "to": "front_hem"},
+                        {"id": "front", "from": "front_hem", "to": "front_top"},
+                        {"id": "top", "from": "front_top", "to": "side_top"},
+                        {"id": "side", "from": "side_top", "to": "side_hem"}
+                    ],
+                    "grain": [[10, 10], [10, 110]]
+                }],
+                "seams": []
+            }));
+            let png = flat_preview(&pocket, None, true).unwrap();
+            [[30, 30, 170], [190, 80, 25]].map(|colour| pixels(&png, colour) as f64)
+        };
+        let (narrow, wide) = (named(120.0), named(400.0));
+        for (narrow, wide) in narrow.into_iter().zip(wide) {
+            assert!(narrow > 0.97 * wide, "{narrow} of {wide} px of a name left");
+        }
     }
 
     #[test]
