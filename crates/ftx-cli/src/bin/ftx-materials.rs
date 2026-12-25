@@ -20,6 +20,8 @@ mod bench;
 mod finite_stock;
 #[path = "../materials/nonlinear.rs"]
 mod nonlinear_calibration;
+#[path = "../say.rs"]
+mod say;
 #[path = "../materials/scenario.rs"]
 mod scenario;
 #[path = "../materials/screen.rs"]
@@ -757,7 +759,7 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args == ["--help"] || args == ["help"] {
-        println!("{USAGE}");
+        say::say(USAGE);
         return ExitCode::SUCCESS;
     }
     if args == ["--version"] {
@@ -773,7 +775,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(value) => match serde_json::to_string_pretty(&value) {
             Ok(text) => {
-                println!("{text}");
+                say::say(&text);
                 if args.first().is_some_and(|arg| arg == "sew-select")
                     && !value["selected_options_json"].is_string()
                 {

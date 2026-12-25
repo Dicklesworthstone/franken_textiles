@@ -32,6 +32,7 @@ mod outfit;
 mod place;
 mod render;
 mod round;
+mod say;
 mod trace;
 mod two_start;
 mod workspace;
@@ -3032,11 +3033,11 @@ fn emit(command: &str, json_out: bool, outcome: Result<(Value, i32, String), Ref
         }
     };
     if json_out {
-        println!("{envelope}");
+        say::say(&envelope.to_string());
     } else if refused {
         eprintln!("{text}");
     } else if !text.is_empty() {
-        println!("{text}");
+        say::say(&text);
     }
     ExitCode::from(u8::try_from(code).unwrap_or(3))
 }
@@ -3063,7 +3064,7 @@ fn main() -> ExitCode {
         } else {
             option_tokens
         };
-        println!("{}", usage_for(words));
+        say::say(&usage_for(words));
         return ExitCode::SUCCESS;
     }
     let args = match parse(&argv) {

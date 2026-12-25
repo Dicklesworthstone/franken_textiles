@@ -629,3 +629,18 @@ fn validate_out_writes_raw_report_for_preview_and_refuses_bad_outputs() {
     );
     assert!(dir.join("damaged.png").is_file());
 }
+
+/// `ftx materials list --json | head`: the reader leaves before the list (far more than a pipe holds) is written.
+#[test]
+fn a_reader_that_stops_early_is_not_a_crash() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ftx"))
+        .args(["materials", "list", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+}
