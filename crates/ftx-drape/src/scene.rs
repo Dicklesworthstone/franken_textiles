@@ -1842,6 +1842,69 @@ pub(crate) fn reversed_outfit_layer(scene: &Scene, pattern: &Pattern) -> Option<
         })
 }
 
+/// Rounds in which [`relaxed_over_inner_layers`] lifts and relaxes each outer garment.
+const OVER_LAYER_ROUNDS: usize = 12;
+
+/// A layered outfit's welded start with each outer garment relaxed again over the garments inside it, from the
+/// innermost out: its cloth is lifted outside theirs, then relaxed for one push-out interval while theirs stays where
+/// it is, [`OVER_LAYER_ROUNDS`] times. The ordinary relaxation does not know one garment from another, so a close
+/// jacket settles through fuller trousers, and a single lift out of that shape can leave it crossing them.
+fn relaxed_over_inner_layers(
+    scene: &Scene,
+    pattern: &Pattern,
+    passes: &[(usize, usize, usize, bool)],
+    clearance_m: f64,
+    spacing_m: f64,
+    tree: &NearestTree,
+    mut x: Vec<Vec3>,
+) -> Vec<Vec3> {
+    let layers: Vec<_> = scene
+        .mesh
+        .instances
+        .iter()
+        .map(|id| {
+            let instance = pattern.instance(id)?;
+            pattern.raw()["pieces"][instance.piece_index][OUTFIT_LAYER].as_u64()
+        })
+        .collect();
+    let mut outer_layers: Vec<_> = passes
+        .iter()
+        .filter(|p| layers[p.0] < layers[p.1])
+        .map(|p| layers[p.1])
+        .collect();
+    outer_layers.sort_unstable();
+    outer_layers.dedup();
+    for outer in outer_layers {
+        let lifts: Vec<_> = passes
+            .iter()
+            .filter(|p| layers[p.1] == outer)
+            .map(|&(inner, outer, frame, _)| (inner, outer, frame, false))
+            .collect();
+        for _ in 0..OVER_LAYER_ROUNDS {
+            if let Some((lifted, _, _)) =
+                separated_positions(scene, &lifts, clearance_m, spacing_m, tree, x.clone())
+            {
+                x = lifted;
+            }
+            let loose = crate::start::relax(
+                &scene.mesh,
+                &scene.weld.iter().map(|&w| x[w]).collect::<Vec<_>>(),
+                &scene.start.groups,
+                tree,
+                crate::start::RELAX_PUSH_OUT_ITERS,
+                crate::start::RELAX_CLEARANCE,
+                &scene.start.gather_weights,
+            );
+            for (v, &w) in scene.weld.iter().enumerate() {
+                if layers[scene.mesh.owner[v]] == outer {
+                    x[w] = loose[v];
+                }
+            }
+        }
+    }
+    x
+}
+
 /// Separate (inner, outer, frame instance, tuck the inner) pairs in order on the welded start positions, each in the
 /// cylindrical frame of its third instance, and re-record the start's strain; `None` when there is nothing to move.
 fn separated_start(
@@ -2345,10 +2408,22 @@ pub(crate) fn build_scene_resolved_with_options(
                             && let Some((start, moved, max_mm)) =
                                 separated_start(&scene, &passes, clearance, spacing, &tree, &plain)
                         {
-                            let mut base = build(scene.mesh.clone(), Some(start), None)?;
-                            base.start_layer_separation = Some((moved, max_mm));
-                            base.start_backtracked_from = scene.start_backtracked_from;
-                            layer_base = Some(base);
+                            match build(scene.mesh.clone(), Some(start), None) {
+                                Ok(mut base) => {
+                                    base.start_layer_separation = Some((moved, max_mm));
+                                    base.start_backtracked_from = scene.start_backtracked_from;
+                                    layer_base = Some(base);
+                                }
+                                // Lifted layers that meet the body leave no folds to resolve here; the
+                                // repair below can still relax them clear of it.
+                                Err(refusal)
+                                    if matches!(
+                                        refusal.code,
+                                        RefusalCode::IntersectingStart
+                                            | RefusalCode::IntersectingTrajectory
+                                    ) => {}
+                                Err(refusal) => return Err(refusal),
+                            }
                         }
                     }
                     // An ordered outfit can still touch the displayed body where
@@ -2418,6 +2493,126 @@ pub(crate) fn build_scene_resolved_with_options(
                             if next_scene.is_some() {
                                 break;
                             }
+                        }
+                    }
+                    // A garment relaxed as if those inside it were not there can lie so far through them that no
+                    // single lift puts it outside without a crossing. Last, relax it again over them, on the
+                    // relaxed start and then on every earlier checkpoint (latest admitted wins).
+                    if next_scene.is_none() && !passes.is_empty() {
+                        let clearance = params.thickness + params.dhat;
+                        let spacing = material.options.spacing * MM;
+                        let legs = leg_side_owners(&scene);
+                        // (the scene, the layer moves and largest move in mm, the leg moves and largest in mm)
+                        type Relaxed = (Scene, usize, f64, usize, f64);
+                        let mut relaxed_over =
+                            |base: &StartState, welded: Vec<Vec3>| -> Result<Relaxed, Refusal> {
+                                let mut bases = vec![(welded.clone(), 0usize, 0.0_f64)];
+                                if let Some(owners) = &legs {
+                                    bases.extend(separate_leg_position_candidates(
+                                        &welded, owners, clearance, spacing,
+                                    ));
+                                }
+                                let mut last =
+                                    Refusal::new(RefusalCode::IntersectingStart, NOTHING_TO_LIFT);
+                                for (from, leg_moved, leg_max) in bases {
+                                    let over = relaxed_over_inner_layers(
+                                        &scene,
+                                        pattern,
+                                        &passes,
+                                        clearance,
+                                        spacing,
+                                        &tree,
+                                        from.clone(),
+                                    );
+                                    let over = separated_positions(
+                                        &scene,
+                                        &passes,
+                                        clearance,
+                                        spacing,
+                                        &tree,
+                                        over.clone(),
+                                    )
+                                    .map_or(over, |(lifted, _, _)| lifted);
+                                    let (moved, max_move) = over
+                                        .iter()
+                                        .zip(&from)
+                                        .map(|(&a, &b)| (a - b).norm())
+                                        .filter(|&d| d > 0.0)
+                                        .fold((0, 0.0_f64), |(n, max), d| (n + 1, max.max(d)));
+                                    let Some(start) =
+                                        start_with_positions(base, &scene, &over, &plain)
+                                    else {
+                                        continue;
+                                    };
+                                    let built = build(scene.mesh.clone(), Some(start), None)
+                                        .and_then(|built| {
+                                            admit(&built, display_contact.as_deref_mut())?;
+                                            Ok(built)
+                                        });
+                                    match built {
+                                        Ok(built) => {
+                                            return Ok((
+                                                built,
+                                                moved,
+                                                max_move / MM,
+                                                leg_moved,
+                                                leg_max / MM,
+                                            ));
+                                        }
+                                        Err(refusal)
+                                            if matches!(
+                                                refusal.code,
+                                                RefusalCode::IntersectingStart
+                                                    | RefusalCode::IntersectingTrajectory
+                                            ) =>
+                                        {
+                                            last = refusal;
+                                        }
+                                        Err(refusal) => return Err(refusal),
+                                    }
+                                }
+                                Err(last)
+                            };
+                        let mut from = scene.start_backtracked_from;
+                        let found = match relaxed_over(&scene.start, scene.solver.x.clone()) {
+                            Ok(found) => Some(found),
+                            Err(refusal)
+                                if matches!(
+                                    refusal.code,
+                                    RefusalCode::IntersectingStart
+                                        | RefusalCode::IntersectingTrajectory
+                                ) =>
+                            {
+                                if let Some(note) = layer_refusal.as_mut() {
+                                    note.push_str(&format!(
+                                        " Relaxed again over the garments inside them, they were refused too: {}",
+                                        refusal.message
+                                    ));
+                                }
+                                from = Some(rejected);
+                                earlier_relaxed_start(
+                                    &scene.mesh,
+                                    &scene.start,
+                                    rejected,
+                                    &tree,
+                                    &mut relaxation,
+                                    |checkpoint: &StartState| {
+                                        let mut welded = scene.solver.x.clone();
+                                        for (v, &w) in scene.weld.iter().enumerate() {
+                                            welded[w] = checkpoint.relaxed[v];
+                                        }
+                                        relaxed_over(checkpoint, welded)
+                                    },
+                                )?
+                                .map(|(_, found)| found)
+                            }
+                            Err(refusal) => return Err(refusal),
+                        };
+                        if let Some((mut candidate, moved, max_mm, legs, legs_mm)) = found {
+                            candidate.start_backtracked_from = from;
+                            candidate.start_layer_separation = Some((moved, max_mm));
+                            candidate.start_leg_separation = (legs > 0).then_some((legs, legs_mm));
+                            next_scene = Some(candidate);
                         }
                     }
                     // A full leg can fold over the crotch seam while it relaxes, and parting the finished
@@ -6222,22 +6417,24 @@ mod grain_tests {
             }),
             ..crate::run::DrapeOptions::default()
         };
-        let build = |pattern: &Pattern| {
+        let build = |pattern: &Pattern,
+                     skin: &[Vec3],
+                     faces: &[[usize; 3]],
+                     opts: crate::run::DrapeOptions| {
             build_scene_resolved_with_options(
                 pattern,
                 build_garment(pattern, opts.spacing).unwrap(),
                 &DummyFrames,
-                (&body, &[[0, 1, 2]]),
+                (skin, faces),
                 &crate::material::resolve(pattern, &opts).unwrap(),
                 &[],
                 None,
                 SceneBuildOptions::default(),
                 None,
             )
-            .unwrap()
         };
         let layered = outfit([Some(0), Some(1)]);
-        let as_placed = build(&outfit([None, None]));
+        let as_placed = build(&outfit([None, None]), &body, &[[0, 1, 2]], opts).unwrap();
         assert!(as_placed.start_layer_separation.is_none());
         let refusal = reversed_outfit_layer(&as_placed, &layered).unwrap();
         assert_eq!(refusal.code, RefusalCode::IntersectingStart);
@@ -6248,9 +6445,67 @@ mod grain_tests {
         // The same start is in order when the other panel is the outer one.
         assert!(reversed_outfit_layer(&as_placed, &outfit([Some(1), Some(0)])).is_none());
 
-        let ordered = build(&layered);
+        let ordered = build(&layered, &body[..], &[[0, 1, 2]], opts).unwrap();
         assert!(ordered.start_layer_separation.is_some());
         assert!(reversed_outfit_layer(&ordered, &layered).is_none());
+
+        // Relaxed again over the inner panel, the outer one ends outside it and unstretched, where a lift alone
+        // stretches it around the larger radius. The inner panel keeps its place exactly.
+        let passes = outfit_layer_passes(&as_placed, &layered);
+        let tree = NearestTree::new(body.to_vec(), vec![[0, 1, 2]]).unwrap();
+        let placed = as_placed.solver.x.clone();
+        let lifts: Vec<_> = passes.iter().map(|p| (p.0, p.1, p.2, false)).collect();
+        let (lifted, _, _) =
+            separated_positions(&as_placed, &lifts, 0.005, 0.01, &tree, placed.clone()).unwrap();
+        let over = relaxed_over_inner_layers(
+            &as_placed,
+            &layered,
+            &passes,
+            0.005,
+            0.01,
+            &tree,
+            placed.clone(),
+        );
+        let plain = crate::start::face_edges(&as_placed.mesh.faces);
+        let stretch = |x: &[Vec3]| {
+            let at: Vec<_> = as_placed.weld.iter().map(|&w| x[w]).collect();
+            crate::start::edge_strain(&at, &as_placed.mesh.verts2d, &plain)
+                .into_iter()
+                .fold(0.0_f64, f64::max)
+        };
+        assert!(stretch(&lifted) > 0.1, "{}", stretch(&lifted));
+        assert!(stretch(&over) < 0.02, "{}", stretch(&over));
+        for (v, &w) in as_placed.weld.iter().enumerate() {
+            if as_placed.mesh.instances[as_placed.mesh.owner[v]].starts_with("inner") {
+                assert_eq!(over[w], placed[w]);
+            }
+        }
+        let mut relaxed = as_placed;
+        relaxed.solver.x = over;
+        assert!(reversed_outfit_layer(&relaxed, &layered).is_none());
+
+        // Between two close walls every lift meets the body. That refusal leaves the later repairs their turn, and
+        // the start comes back with each of them listed.
+        let walls = [
+            Vec3::new(-0.1, -0.092, 0.4),
+            Vec3::new(0.1, -0.092, 0.4),
+            Vec3::new(0., -0.092, 0.6),
+            Vec3::new(-0.1, -0.1155, 0.4),
+            Vec3::new(0., -0.1155, 0.6),
+            Vec3::new(0.1, -0.1155, 0.4),
+        ];
+        let mut wide = opts;
+        wide.self_contact = wide
+            .self_contact
+            .map(|p| ContactParams { dhat: 0.013, ..p });
+        let refused = build(&layered, &walls, &[[0, 1, 2], [3, 4, 5]], wide).unwrap();
+        assert!(refused.start_layer_separation.is_none());
+        assert!(
+            refused.start_repairs_refused[0]
+                .contains("Relaxed again over the garments inside them"),
+            "{:?}",
+            refused.start_repairs_refused
+        );
     }
 
     #[test]
