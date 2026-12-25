@@ -57,8 +57,8 @@ fn point(what: &str, got: Vec3, want: Vec3, fails: &mut Vec<String>) -> f64 {
 #[ignore = "needs the converted Anny model (tools/body-model/convert_anny.py)"]
 fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
     use ftx_body::{
-        FootCollider, HandCollider, MAX_FOLD_MOVE_M, TapeTarget, Wearer, clothing_collider,
-        clothing_skin_with_limbs, fit_tape,
+        FootCollider, HandCollider, MAX_FOLD_MOVE_M, TAPE_FIELDS, TapeTarget, Wearer,
+        clothing_collider, clothing_skin_with_limbs, fit_tape,
     };
     const NAMES: [&str; 6] = [
         "stature",
@@ -85,7 +85,19 @@ fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
     // Years, gender, the readings' names and values (mm), and whether the posed skin crosses itself.
     type Case<'a> = (f64, f64, &'a [&'a str], &'a [f64], bool);
     // Invented round numbers, nobody's measurements.
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
+        // A full tape of a broad baby: the arm lies on the chest over a hand's breadth of coarse skin, and a
+        // step of fixed length toward the neighbours or inward never ended the crossing.
+        (
+            8.0 / 12.0,
+            0.5,
+            &TAPE_FIELDS,
+            &[
+                680.0, 490.0, 495.0, 510.0, 390.0, 245.0, 270.0, 210.0, 185.0, 135.0, 170.0, 125.0,
+                225.0, 155.0, 180.0, 230.0, 480.0, 60.0, 180.0, 365.0, 400.0,
+            ],
+            true,
+        ),
         (
             4.0 / 12.0,
             0.5,

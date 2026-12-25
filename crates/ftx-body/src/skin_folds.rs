@@ -1,10 +1,12 @@
 //! Skin folds of a posed clothing collider. Skinning gives no flesh contact, so a baby's lips, a full arm
 //! against the chest or a full bust can push a few millimetres into the skin beside it, and a collider that
 //! crosses itself has no inside or outside for cloth. Where that happens both sides give way until they
-//! clear: a bulge sinks, a crease fills, and flat skin retreats inward. (Moving every vertex inward along its
-//! own normal closes a tight crease, such as the corner of the lips, on itself.) The move is bounded and
-//! reported; a deeper overlap is left as it was, for the consumer's surface audit to refuse. A skin that does
-//! not cross itself is returned unchanged, bit for bit. The displayed and measured skin never moves.
+//! clear. Every crossing vertex takes a small step out of the skin it is under and another toward the mean of
+//! its neighbours: the first parts two sheets that lie on each other, such as the arm and the chest in the
+//! armpit, and the second opens a tight crease, such as the corner of the lips, which the first alone crumples.
+//! The move is bounded and reported; a deeper overlap is left as it was, for the consumer's surface audit to
+//! refuse. A skin that does not cross itself is returned unchanged, bit for bit. The displayed and measured
+//! skin never moves.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,17 +19,16 @@ use crate::drape::{
 };
 use crate::model::AnnyModel;
 
-/// The farthest a collider vertex may retreat to clear a skin fold (m).
-pub const MAX_FOLD_MOVE_M: f64 = 5e-3;
+/// The farthest a collider vertex may retreat to clear a skin fold (m). On 39 posed bodies from average to
+/// 16 % broader (babies of 56 to 80 cm and adults) half needed 3 mm, nine in ten 7 mm and the worst 10.4 mm.
+pub const MAX_FOLD_MOVE_M: f64 = 12e-3;
+/// How far a crossing vertex moves out of the skin it is under, per step.
 const STEP_M: f64 = 2.5e-4;
-/// A vertex beside a moved one follows it, less this fraction of their distance, so no crater forms.
-const SPREAD: f64 = 0.5;
-/// How far a crossing vertex heads inward as well as toward the mean of its neighbours, in mean edge
-/// lengths. It decides the direction only where the skin is flat and that mean is the vertex itself.
-const INWARD: f64 = 0.5;
-/// Twice the steps a straight move to [`MAX_FOLD_MOVE_M`] takes. A vertex may turn as it goes, so its
-/// distance alone does not end the search.
-const MAX_STEPS: usize = 40;
+/// It also moves half the way to the mean of its neighbours, at most this far per step: on an adult's long
+/// edges half the way is centimetres.
+const MAX_PULL_M: f64 = 7.5e-4;
+/// Those bodies took 20 steps at most.
+const MAX_STEPS: usize = 30;
 
 /// Where and how far a collider was moved to stop it crossing itself.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -101,129 +102,138 @@ fn press_apart(
     if crossings.is_empty() {
         return Ok(None);
     }
-    let start = vertices.to_vec();
     let mut beside: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    let mut around: Vec<Vec<usize>> = vec![Vec::new(); start.len()];
-    for (f, t) in triangles.iter().enumerate() {
+    for t in triangles {
         for k in 0..3 {
-            around[t[k]].push(f);
             beside
                 .entry(t[k])
                 .or_default()
                 .extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
         }
     }
-    let mut shift = vec![Vec3::ZERO; start.len()];
-    let mut moved = start.clone();
+    let mut moved = vertices.to_vec();
     let mut crossings = crossings.to_vec();
-    let mut steps = 0;
-    while !crossings.is_empty() {
-        if steps == MAX_STEPS {
-            return Ok(None);
-        }
-        steps += 1;
-        let pressed: BTreeSet<usize> = crossings
-            .iter()
-            .flat_map(|&[a, b]| [triangles[a], triangles[b]])
-            .flatten()
-            .collect();
-        for &v in &pressed {
-            let (at, near) = (moved[v], &beside[&v]);
-            let (mut toward, mut reach) = (Vec3::ZERO, 0.0);
-            for &u in near {
-                toward += moved[u] - at;
-                reach += (moved[u] - at).norm();
-            }
-            let mut normal = Vec3::ZERO;
-            for &f in &around[v] {
-                let [a, b, c] = triangles[f].map(|i| moved[i]);
-                normal += (b - a).cross(c - a);
-            }
-            let way = (toward - normal.normalized() * (INWARD * reach)) / near.len() as f64;
-            shift[v] += way.normalized() * STEP_M;
-        }
-        let mut pending: Vec<usize> = pressed.into_iter().collect();
-        while let Some(v) = pending.pop() {
-            let gone = shift[v].norm();
-            for &u in &beside[&v] {
-                let follow = gone - SPREAD * (start[v] - start[u]).norm();
-                if follow > shift[u].norm() + 1e-12 {
-                    shift[u] = shift[v] * (follow / gone);
-                    pending.push(u);
+    for _ in 0..MAX_STEPS {
+        // For every crossing vertex, the summed unit normals of the triangles its own triangles cross.
+        let mut out: BTreeMap<usize, Vec3> = BTreeMap::new();
+        for &[a, b] in &crossings {
+            for (under, over) in [(a, b), (b, a)] {
+                let [p, q, r] = triangles[over].map(|i| moved[i]);
+                let normal = (q - p).cross(r - p).normalized();
+                for v in triangles[under] {
+                    *out.entry(v).or_insert(Vec3::ZERO) += normal;
                 }
             }
         }
-        if shift.iter().any(|s| s.norm() > MAX_FOLD_MOVE_M + 1e-12) {
+        let next: Vec<(usize, Vec3)> = out
+            .into_iter()
+            .map(|(v, way)| {
+                let near = &beside[&v];
+                let sum = near.iter().fold(Vec3::ZERO, |s, &u| s + moved[u]);
+                let at = moved[v];
+                let pull = (sum / near.len() as f64 - at) * 0.5;
+                let pull = pull.normalized() * pull.norm().min(MAX_PULL_M);
+                (v, at + way.normalized() * STEP_M + pull)
+            })
+            .collect();
+        for (v, at) in next {
+            moved[v] = at;
+        }
+        let depth: Vec<f64> = vertices
+            .iter()
+            .zip(&moved)
+            .map(|(&from, &to)| (to - from).norm())
+            .collect();
+        if depth.iter().any(|&d| d > MAX_FOLD_MOVE_M) {
             return Ok(None);
         }
-        for (v, &s) in shift.iter().enumerate() {
-            moved[v] = start[v] + s;
-        }
         crossings = self_crossings(&moved, triangles, DEFAULT_POSE_AUDIT_PAIR_BUDGET)?.1;
+        if crossings.is_empty() {
+            vertices.copy_from_slice(&moved);
+            return Ok(Some(depth));
+        }
     }
-    vertices.copy_from_slice(&moved);
-    Ok(Some(shift.iter().map(|s| s.norm()).collect()))
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Two closed 20 mm cubes whose facing sides overlap by `overlap` metres; the second is smaller across.
-    fn cubes(overlap: f64) -> (Vec<Vec3>, Vec<[usize; 3]>) {
-        let faces = [
-            [0, 2, 1],
-            [0, 3, 2],
-            [4, 5, 6],
-            [4, 6, 7],
-            [0, 1, 5],
-            [0, 5, 4],
-            [1, 2, 6],
-            [1, 6, 5],
-            [2, 3, 7],
-            [2, 7, 6],
-            [3, 0, 4],
-            [3, 4, 7],
-        ];
+    /// Two closed 40 mm boxes with `n` by `n` cells a side, whose facing sides overlap by `overlap` metres; the
+    /// second is smaller across.
+    fn boxes(n: usize, overlap: f64) -> (Vec<Vec3>, Vec<[usize; 3]>) {
         let (mut vertices, mut triangles) = (Vec::new(), Vec::new());
-        for (x0, inset) in [(0.0, 0.0), (0.02 - overlap, 0.004)] {
-            let base = vertices.len();
-            for z in [inset, 0.02 - inset] {
-                for (x, y) in [(0.0, 0.0), (0.02, 0.0), (0.02, 1.0), (0.0, 1.0)] {
-                    vertices.push(Vec3::new(x0 + x, inset + y * (0.02 - 2.0 * inset), z));
+        for (lo, hi) in [
+            ([0.0, 0.0, 0.0], [0.04, 0.04, 0.04]),
+            (
+                [0.04 - overlap, 0.005, 0.003],
+                [0.08 - overlap, 0.034, 0.036],
+            ),
+        ] {
+            let mut index: BTreeMap<[usize; 3], usize> = BTreeMap::new();
+            let mut corner = |c: [usize; 3]| {
+                *index.entry(c).or_insert_with(|| {
+                    let at = |k: usize| lo[k] + (hi[k] - lo[k]) * c[k] as f64 / n as f64;
+                    vertices.push(Vec3::new(at(0), at(1), at(2)));
+                    vertices.len() - 1
+                })
+            };
+            for axis in 0..3 {
+                for (level, a, b) in (0..2 * n * n).map(|i| (i / (n * n) * n, i / n % n, i % n)) {
+                    let mut cell =
+                        [(a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1)].map(|(p, q)| {
+                            let mut c = [level; 3];
+                            c[(axis + 1) % 3] = p;
+                            c[(axis + 2) % 3] = q;
+                            corner(c)
+                        });
+                    if level == 0 {
+                        cell.reverse();
+                    }
+                    let [p, q, r, s] = cell;
+                    triangles.extend([[p, q, r], [p, r, s]]);
                 }
             }
-            triangles.extend(faces.map(|t| t.map(|i| base + i)));
         }
         (vertices, triangles)
     }
 
     fn crossing(vertices: &[Vec3], triangles: &[[usize; 3]]) -> Vec<[usize; 2]> {
-        self_crossings(vertices, triangles, 1000).unwrap().1
+        self_crossings(vertices, triangles, DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+            .unwrap()
+            .1
     }
 
     #[test]
     fn a_shallow_overlap_is_pressed_apart_and_the_rest_stays() {
-        let (mut vertices, triangles) = cubes(0.002);
-        let before = vertices.clone();
-        let pairs = crossing(&vertices, &triangles);
-        assert!(!pairs.is_empty());
-        let depth = press_apart(&mut vertices, &triangles, &pairs)
-            .unwrap()
-            .unwrap();
-        assert!(crossing(&vertices, &triangles).is_empty());
-        for (v, &d) in depth.iter().enumerate() {
-            assert!(d <= MAX_FOLD_MOVE_M);
-            assert!(((vertices[v] - before[v]).norm() - d).abs() < 1e-12);
+        // Coarse and finer sheets, as in an armpit. At 4 mm a step of fixed length toward the neighbours or
+        // inward never ended the crossing on either mesh.
+        for (n, overlap) in [(4, 0.002), (4, 0.004), (6, 0.004)] {
+            let (mut vertices, triangles) = boxes(n, overlap);
+            let before = vertices.clone();
+            let pairs = crossing(&vertices, &triangles);
+            assert!(!pairs.is_empty());
+            let depth = press_apart(&mut vertices, &triangles, &pairs)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{n} cells, {overlap} m: not cleared"));
+            assert!(crossing(&vertices, &triangles).is_empty());
+            for (v, &d) in depth.iter().enumerate() {
+                assert!(d <= MAX_FOLD_MOVE_M);
+                assert!(((vertices[v] - before[v]).norm() - d).abs() < 1e-12);
+            }
+            // Both sides give way, and the far sides stay where they were.
+            let (first, second) = depth.split_at(depth.len() / 2);
+            for side in [first, second] {
+                assert!(side.iter().any(|&d| d > 0.0) && side.contains(&0.0));
+            }
         }
-        // Both sides give way.
-        assert!(depth[..8].iter().any(|&d| d > 0.0) && depth[8..].iter().any(|&d| d > 0.0));
     }
 
     #[test]
     fn a_deep_overlap_and_a_clear_surface_are_left_alone() {
         for overlap in [0.016, -0.001] {
-            let (mut vertices, triangles) = cubes(overlap);
+            let (mut vertices, triangles) = boxes(6, overlap);
             let before = vertices.clone();
             let pairs = crossing(&vertices, &triangles);
             assert_eq!(pairs.is_empty(), overlap < 0.0);

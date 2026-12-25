@@ -470,7 +470,7 @@ dominant-bone wrist/foot regions (or finger bases/first phalanges under opt-in `
 The complete detailed source can self-intersect; that negative must still fail `audit_surface`.
 No audit exclusion or tolerance relaxation is applied to the proxy. Retained source coordinates
 are unchanged unless the posed surface crosses itself: then shallow skin folds are pressed apart by at
-most 5 mm and reported (`body_contact_proxy.skin_folds`, `ftx-body` CONTRACT), and a deeper crossing is
+most 12 mm and reported (`body_contact_proxy.skin_folds`, `ftx-body` CONTRACT), and a deeper crossing is
 still refused. Measurement/display geometry remains complete. Reports retain the selected
 roots, synthetic cap count, and rest-to-posed volume diagnostics (`rest_volume_m3`, `posed_volume_m3`,
 `volume_change_fraction`, `lbs_volume_loss_advisory`) in `body_contact_proxy` (inside the study body
@@ -1184,6 +1184,10 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   or on either arm, is the wrong order. Such a start takes the same repairs as a crossing one and is refused
   (`intersecting_start`, naming the two garments and the counts) when none puts it right. A recorded start is
   resumed as it is.
+- A start refused because an arm piece and a torso piece cross, with the arms under 45° from vertical, says first
+  to raise them (`raise_arms`, `ftx-r8cd`). At 35° a broad wearer's arm lies against the chest; at 45° both broad
+  babies refused for this settled. It is advice only: two adults' boleros still crossed at 45°, and the arm angle
+  is never changed on its own.
 - Offset ramp: when an edge of the start passes closer to the body than the cloth offset ξ, contact
   starts at half the smallest distance. `run_phase` tries up to eight increments bounded by 0.25 mm,
   retaining more than a tenth of each preceding gap, including for partial increments. Unsafe final

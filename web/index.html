@@ -577,7 +577,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         <label>Elastic stiffness (N) <input id="drapeElasticEa" type="number" min="0" step="any" value="15">
           <small>15 is a soft band for a small child. Adult trousers stayed up at 45. 0 is no elastic.</small></label>
         <label>Mesh spacing (mm) <input id="drapeSpacing" type="number" min="12" max="24" step="any" value="12">
-          <small>18 drapes an adult's garment in about a third of the time. In tests hems moved less than 5 mm. Keep 12 for a small child.</small></label></p>
+          <small>18 drapes an adult's garment in about a third of the time. In tests hems moved less than 5 mm. If 18 is refused, try 12. Keep 12 for a small child.</small></label></p>
       <p class="row"><label>Newton solver <select id="drapeNewtonStrategy"><option value="projected">Projected Newton (default)</option><option value="adaptive_ilu">Adaptive ILU-PCG</option><option value="trust_region">Trust-region Steihaug</option><option value="nedo">NeDO + Projected Newton polish (local weights)</option><option value="nedo_fixed">NeDO fixed-budget rollout (local weights, no Newton certificate)</option></select></label>
         <label>Integrator <select id="drapeIntegrator"><option value="implicit_euler">Implicit Euler (default)</option><option value="generalized_alpha">Generalized-α</option></select></label>
         <label>Spectral radius ρ<sub>∞</sub> (0–1) <input id="drapeRhoInf" type="number" min="0" max="1" step="0.05" value="0" disabled></label></p>

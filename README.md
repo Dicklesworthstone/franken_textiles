@@ -51,9 +51,9 @@ is out for Linux, macOS and Windows, built from `8bc79950`, the commit of the pu
 published Linux x86-64 and Apple silicon builds each draft, check, export and drape the 920 mm reference bolero and
 trousers with no gating flags. The Windows ARM64 archive has not been run.
 
-**What the drape covers.** Babies to adults since `v0.1.2`; `v0.1.1` refused babies and many adults. On December 22
-the drafted bolero and trousers were draped on these invented people at the default spacing, from a full tape and
-from nine ordinary readings (chart sizes for 80 to 128 cm):
+**What the drape covers.** Children reliably; most babies and some adults since `v0.1.2`. `v0.1.1` refused babies and
+many adults. On December 22 the drafted bolero and trousers were draped on these invented people at the default
+spacing, from a full tape and from nine ordinary readings (chart sizes for 80 to 128 cm):
 
 | Wearer | Bolero | Trousers |
 |---|---|---|
@@ -62,6 +62,26 @@ from nine ordinary readings (chart sizes for 80 to 128 cm):
 | Child, 140 cm | settles | settles with a firmer elastic |
 | Woman, 165 cm, and man, 178 cm | settles | settles with a firmer elastic |
 | Fuller woman, 162 cm | settles from nine readings; **refused** from a full tape (`ftx-jn89`) | settles with a firmer elastic |
+
+**A wider trial, on December 24, found where `v0.1.2` still refuses.** These people are invented too, with every reading
+of a full tape varied on its own:
+
+| Wearers | Bolero | Trousers |
+|---|---|---|
+| 30 children, 82 to 126 cm | 30 settle | 30 settle |
+| 12 babies, 56 to 80 cm | 9 settle, 3 refused | 9 settle, 3 refused |
+| 8 adults, 162 to 186 cm, 18 mm mesh, firmer elastic | 2 settle, 1 has a gating flag, 5 refused | 6 settle, 1 has a gating flag, 1 refused |
+
+- **Broad babies** were refused because the arm presses into the chest and the repair for that stalled. On `main` it
+  clears, and all three settle in both garments, two of them only with `--arm-deg 45` for the bolero: at the default
+  35° there is no room under the arm for two layers of cloth, and the refusal now says so (`ftx-r8cd`).
+- **Adult boleros are not reliable yet** (`ftx-jn89`). At the default 12 mm, 5 of the 8 settle with no gating flags and 3
+  are refused: they start with a sleeve crossing itself at the hand or the back at the underarm, or stall in the first
+  sewing step. The two pairs of trousers that failed at 18 mm settle at 12. (Five of these boleros ran on `v0.1.2`; the
+  other drapes at 12 mm ran on `main`.)
+- **Ankle-length trousers are refused** (`ftx-y2sp`): the default cut with `cuff_level` set to `ankle`, on all 8 children
+  tried, in every release so far. The trials above use the default calf cuff. Drafted without blousing
+  (`"blouse_drop": -15`), 5 of the 8 settle.
 
 "Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
 `--elastic-ea 45`, or 45 in the browser page's "Elastic stiffness" field: the default, 15 N, is a soft band chosen
@@ -80,11 +100,11 @@ runs) against 12.1 to 12.3 s on one (five), and its trousers 30.4 to 31.7 s agai
 warmups each and with other work on the machine. These are `v0.1.2`'s engines. Safari, and a page served by a plain
 local server, use one thread.
 
-**For an adult, try a coarser mesh first.** `--spacing-mm 18`, or the page's "Use 18 mm" button, brought the same
-bolero down to 42 s and the trousers to 138 s on six threads. In six pairs of drapes, on this woman, the man and
-the 140 cm child, no hem moved by more than 4.3 mm from the default 12 mm, though one advisory about a distorted
-seam showed only at 12. Keep the default for a small child (an 80 cm child's trousers fail at 18) and for the fuller
-woman's bolero, which comes to rest only there.
+**A coarser mesh is faster for an adult, and refuses more.** `--spacing-mm 18`, or the page's "Use 18 mm" button,
+brought the same bolero down to 42 s and the trousers to 138 s on six threads. If it refuses, try the default 12 mm.
+In six pairs of drapes, on this woman, the man and the 140 cm child, no hem moved by more than 4.3 mm from the
+default, though one advisory about a distorted seam showed only at 12. Keep the default for a small child (an 80 cm
+child's trousers fail at 18) and for the fuller woman's bolero, which comes to rest only there.
 
 The refused bolero is a limit of the body model: it could not match her taped neck and shoulders, which it missed by
 36 and 33 mm. A bolero cut to those readings starts with its sleeves crossing the body at the wrists and its own back

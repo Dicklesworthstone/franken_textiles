@@ -610,6 +610,30 @@ pub struct RefusedRun {
     pub start_unrelaxed_p95: Option<f64>,
 }
 
+/// Arm angle (degrees) that opened the underarm of two broad babies whose boleros were refused at 35 (`ftx-r8cd`).
+const RAISED_ARMS_DEG: f64 = 45.0;
+
+/// What to try when a sleeve starts through the body of its garment. At the default angle a broad wearer's arm
+/// lies against the chest, with no room between them for two layers of cloth.
+fn raise_arms(pattern: &Pattern, crossing: &[&str], arm_deg: f64) -> Option<String> {
+    let part = |id: &str| {
+        let piece = pattern.instance(id)?.piece_index;
+        pattern.raw()["pieces"][piece]["placement"]["part"].as_str()
+    };
+    let &[a, b] = crossing else { return None };
+    let underarm = matches!(
+        (part(a), part(b)),
+        (Some("torso"), Some("arm")) | (Some("arm"), Some("torso"))
+    );
+    (underarm && arm_deg < RAISED_ARMS_DEG).then(|| {
+        format!(
+            "Raise the arms: {a} and {b} cross where the arm, held {arm_deg}° from vertical, may leave no room \
+             beside the chest for two layers of cloth. Drape with --arm-deg {RAISED_ARMS_DEG} (the page's \"Drape \
+             arm angle\")."
+        )
+    })
+}
+
 fn start_unrelaxed_p95(scene: &Scene) -> Option<f64> {
     scene.start.block_p95.last().copied().filter(|&p95| {
         scene.start_backtracked_from.is_none()
@@ -1434,6 +1458,12 @@ fn start_scene(
                             "The reported cloth pair belongs to piece instance(s): {}.",
                             owners.join(" and ")
                         ));
+                    }
+                    if let Some(repair) = effective_arm_deg(body)
+                        .ok()
+                        .and_then(|deg| raise_arms(pattern, &owners, deg))
+                    {
+                        refusal.repairs.insert(0, repair);
                     }
                 }
                 refusal
@@ -3945,6 +3975,26 @@ mod self_contact_tests {
                 "opposing leg panels separated in the starting placement",
             ])
         );
+    }
+
+    #[test]
+    fn a_sleeve_that_starts_through_the_body_piece_is_told_to_raise_the_arms() {
+        let mut doc = scope_pattern();
+        let mut back = doc["pieces"][0].clone();
+        back["id"] = json!("back");
+        back["placement"]["part"] = json!("torso");
+        doc["pieces"].as_array_mut().unwrap().push(back);
+        let pattern = Pattern::new(doc);
+        let said = raise_arms(&pattern, &["back", "panel"], 35.0).unwrap();
+        assert!(
+            said.contains("--arm-deg 45") && said.contains("35°"),
+            "{said}"
+        );
+        assert!(raise_arms(&pattern, &["panel", "back"], 35.0).is_some());
+        // Arms already raised, one piece folded on itself, or a piece the pattern does not have.
+        assert_eq!(raise_arms(&pattern, &["back", "panel"], 45.0), None);
+        assert_eq!(raise_arms(&pattern, &["panel"], 35.0), None);
+        assert_eq!(raise_arms(&pattern, &["back", "gusset"], 35.0), None);
     }
 
     #[test]
