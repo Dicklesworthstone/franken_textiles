@@ -49,14 +49,14 @@ test("wrinkle diagnostics distinguish the decoded cuffs from the unchanged input
   const page = await browser.newPage(opts);
   try {
     await page.goto(site + "/experiments/geometry-video/");
-    await page.getByText("No high-frequency flag", { exact: true }).waitFor();
-    await page.getByText("Inject synthetic ringing", { exact: true }).click();
+    await page.getByText("No ripples from compression", { exact: true }).waitFor();
+    await page.getByText("Add a ripple on purpose", { exact: true }).click();
     for (const side of [96, 128, 64, 96]) {
       await page.getByRole("button", { name: `${side}×${side}`, exact: true }).click();
-      await page.getByText("Ringing / HF Jitter Flagged", { exact: true }).waitFor();
+      await page.getByText("Possible ripples from compression", { exact: true }).waitFor();
     }
-    await page.getByText("Inject synthetic ringing", { exact: true }).click();
-    await page.getByText("No high-frequency flag", { exact: true }).waitFor();
+    await page.getByText("Add a ripple on purpose", { exact: true }).click();
+    await page.getByText("No ripples from compression", { exact: true }).waitFor();
     await page.getByRole("button", { name: /Toddler trousers/ }).click();
     const panel = page.getByRole("table", { name: /Per-panel frequency/ });
     const cuff = panel.getByRole("row").filter({ hasText: "cuff.L" });
@@ -119,7 +119,7 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
     assert.equal(await metrics.innerText(), expected);
     assert.equal(await page.locator("#gv-frame").inputValue(), frame);
     assert.equal(await atlas.getAttribute("width"), "384");
-    await button("Run full-sequence round-trip");
+    await button("Try it here");
     const measured = page.locator(".gv-bench-box").getByText(/zeroed temporal/);
     await measured.waitFor();
     for (const side of [128, 64]) {
@@ -129,9 +129,9 @@ test("paused decoded cloth idles until the timeline, view or overlay changes", a
       assert.equal(await page.locator("#gv-frame").inputValue(), frame);
       assert.ok(await originalCanvas.evaluate(c => c.isConnected));
     }
-    await nextDraw(() => button("3D error heatmap"));
+    await nextDraw(() => button("Show the error"));
     assert.equal(await finish.getAttribute("aria-pressed"), "false");
-    await nextDraw(() => button("Reference wireframe"));
+    await nextDraw(() => button("Show the original"));
     await nextDraw(() => page.setViewportSize({ width: 800, height: 740 }));
     const canvas = page.locator(".gv-viewport-3d canvas");
     await canvas.hover();
