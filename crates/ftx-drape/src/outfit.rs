@@ -267,23 +267,36 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
         let fabric = original["fabric"].as_object().ok_or_else(|| {
             invalid("each garment needs an explicit characterized fabric default")
         })?;
-        if fabric.keys().any(|k| {
-            ![
-                "material",
-                "material_id",
-                "interfaces",
-                "role",
-                "id",
-                "name",
-                "kind",
-                "width_mm",
-                "sim_note",
-                "notes",
-            ]
-            .contains(&k.as_str())
-        }) {
-            return Err(invalid(
-                "outfit fabric cannot contain legacy coefficients, inferred layers or unsupported extensions",
+        let refused: Vec<&str> = fabric
+            .keys()
+            .map(String::as_str)
+            .filter(|k| {
+                ![
+                    "material",
+                    "material_id",
+                    "interfaces",
+                    "role",
+                    "id",
+                    "name",
+                    "kind",
+                    "width_mm",
+                    "sim_note",
+                    "notes",
+                ]
+                .contains(k)
+            })
+            .collect();
+        if !refused.is_empty() {
+            return Err(invalid(format!(
+                "garment \"{}\": an outfit cannot use the fabric field(s) {}: it takes each garment's cloth from a \
+                 material record",
+                garment.id,
+                refused.join(", ")
+            ))
+            .repair(
+                "Draft each garment again with --material-bindings, naming the same record as the default for all of \
+                 them (cloths that differ also need a friction entry in interfaces). No catalogued cloth has every \
+                 number a drape needs, so the record is one you write: docs/joint-outfit-drape.md has one to copy.",
             ));
         }
         if let Some(width) = fabric.get("width_mm")

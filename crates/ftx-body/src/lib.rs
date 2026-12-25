@@ -52,4 +52,4 @@ pub use model::{
     anchor_weights,
 };
 pub use selected::SelectedPose;
-pub use skin_folds::{FoldRepair, MAX_FOLD_MOVE_M, clothing_collider};
+pub use skin_folds::{FoldRepair, MAX_FOLD_MOVE_M, clothing_collider, displayed_skin};

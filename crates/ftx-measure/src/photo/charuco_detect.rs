@@ -18,6 +18,9 @@ const SEARCH_SIDES: [usize; 3] = [1000, 2000, 4000];
 /// The corners a usable scale needs (spec 02 A.10). With fewer, a small photo is searched again at double size.
 const USABLE_CORNERS: usize = 12;
 
+/// A chessboard corner's id on the board and its pixel in the image.
+type Corner = (usize, Point);
+
 fn refuse(msg: impl Into<String>) -> Refusal {
     Refusal::new(
         RefusalCode::Unscaled,
@@ -845,12 +848,12 @@ pub fn detect_charuco(
     }))
 }
 
-/// The markers' ids and the chessboard corners (id, pixel) found in one image.
+/// The markers' ids and the chessboard corners found in one image.
 fn find_corners(
     gray: &GrayImage,
     spec: &BoardSpec,
     intrinsics: Option<&Intrinsics>,
-) -> Result<(Vec<usize>, Vec<(usize, Point)>), Refusal> {
+) -> Result<(Vec<usize>, Vec<Corner>), Refusal> {
     let (w, h) = (gray.w, gray.h);
     let board_markers = marker_board_coords(spec);
     let max_id = board_markers.len();
@@ -949,7 +952,7 @@ fn find_corners(
         .enumerate()
         .filter_map(|(id, m)| m.as_ref().map(|_| id))
         .collect();
-    let mut detections: Vec<(usize, Point)> = Vec::new();
+    let mut detections: Vec<Corner> = Vec::new();
     if marker_ids.len() >= 2 {
         let all_marker_vertices: Vec<Point> = marker_ids
             .iter()

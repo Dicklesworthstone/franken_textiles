@@ -5,8 +5,8 @@
 //! its neighbours: the first parts two sheets that lie on each other, such as the arm and the chest in the
 //! armpit, and the second opens a tight crease, such as the corner of the lips, which the first alone crumples.
 //! The move is bounded and reported; a deeper overlap is left as it was, for the consumer's surface audit to
-//! refuse. A skin that does not cross itself is returned unchanged, bit for bit. The displayed and measured
-//! skin never moves.
+//! refuse. A skin that does not cross itself is returned unchanged, bit for bit. The displayed skin takes the
+//! same moves ([`displayed_skin`]); the measured skin never moves.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::drape::{
     DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider, HandCollider, SkinMesh, clothing_skin_with_limbs,
-    self_crossings,
+    self_crossings, skin_mesh,
 };
 use crate::model::AnnyModel;
 
@@ -88,6 +88,39 @@ pub fn clothing_collider(
         max_move_mm: 1000.0 * depth.iter().fold(0.0, |a: f64, &d| a.max(d)),
         bones: bones.into_iter().map(str::to_owned).collect(),
     });
+    skin.remeasure();
+    Ok(skin)
+}
+
+/// The skin to draw and to check a drape against: [`skin_mesh`] of the posed body, with each fold that
+/// `collider` pressed apart in the same place. Skin that passes through itself has no outside there, and
+/// cloth in the gap the collider opened would always cross one side of it. The posed vertices, which are
+/// what is measured, do not change; [`SkinMesh::folds`] says what was moved.
+///
+/// # Errors
+/// As [`skin_mesh`].
+pub fn displayed_skin(
+    vertices: &[Vec3],
+    faces: &[[u32; 3]],
+    collider: &SkinMesh,
+) -> Result<SkinMesh, Refusal> {
+    let mut skin = skin_mesh(vertices, faces)?;
+    if collider.folds.is_none() {
+        return Ok(skin);
+    }
+    let pressed: BTreeMap<usize, Vec3> = collider
+        .source_vertex
+        .iter()
+        .zip(&collider.vertices)
+        .filter(|&(&source, &at)| vertices.get(source).is_some_and(|&from| from != at))
+        .map(|(&source, &at)| (source, at))
+        .collect();
+    for (at, source) in skin.vertices.iter_mut().zip(&skin.source_vertex) {
+        if let Some(&moved) = pressed.get(source) {
+            *at = moved;
+        }
+    }
+    skin.folds.clone_from(&collider.folds);
     skin.remeasure();
     Ok(skin)
 }
@@ -228,6 +261,37 @@ mod tests {
                 assert!(side.iter().any(|&d| d > 0.0) && side.contains(&0.0));
             }
         }
+    }
+
+    #[test]
+    fn the_displayed_skin_takes_the_moves_of_a_pressed_collider_and_no_others() {
+        let (vertices, triangles) = boxes(4, -0.001);
+        let faces: Vec<[u32; 3]> = triangles.iter().map(|t| t.map(|i| i as u32)).collect();
+        let plain = skin_mesh(&vertices, &faces).unwrap();
+        let mut collider = plain.clone();
+        assert_eq!(collider.vertices[5].x, 0.0, "on the face at x = 0");
+        collider.vertices[5] += Vec3::new(-0.002, 0.0, 0.0);
+        // A vertex the collider made itself has no source, whatever its position.
+        collider.vertices.push(Vec3::new(1.0, 1.0, 1.0));
+        collider.source_vertex.push(usize::MAX);
+        let shown = displayed_skin(&vertices, &faces, &collider).unwrap();
+        assert_eq!(shown.vertices, plain.vertices);
+        assert_eq!(shown.folds, None);
+        collider.folds = Some(FoldRepair {
+            crossing_pairs: 1,
+            vertices_moved: 1,
+            max_move_mm: 2.0,
+            bones: Vec::new(),
+        });
+        let shown = displayed_skin(&vertices, &faces, &collider).unwrap();
+        assert_eq!(
+            shown.vertices[..],
+            collider.vertices[..plain.vertices.len()]
+        );
+        assert_ne!(shown.vertices, plain.vertices);
+        assert_eq!(shown.triangles, plain.triangles);
+        assert_eq!(shown.folds, collider.folds);
+        assert!(shown.report.volume != plain.report.volume);
     }
 
     #[test]

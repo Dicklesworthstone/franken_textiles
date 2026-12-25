@@ -213,9 +213,10 @@ not a characterized nappy garment, added body mass or an inferred thermal/fricti
 
 Production `clothing_skin` selects wrists, feet and, where present, paired `levator05` facial-detail
 regions (`HandCollider::Wrist`, preserved for low-level callers and `kat9_fitted_pipeline_digest`).
-`clothing_skin_with_hands` takes a `HandCollider`: `Convex` (canonical default since 2026-12-09) trims
-each wrist on a flat plane `0.5 mm` proximal to the most proximal displayed hand vertex and encloses
-100% of every trimmed wrist and hand vertex inside a closed, strictly outward 3D convex polyhedron
+`clothing_skin_with_hands` takes a `HandCollider`: `Convex` (canonical default since 2026-12-09) cuts
+each forearm on a flat plane at most `4 mm` proximal to the most proximal displayed hand vertex, dividing the
+skin triangles the plane crosses, and encloses
+100% of what lies beyond it inside a closed, strictly outward 3D convex polyhedron
 (`hand_hull.rs`) separated `+0.35 mm` distally from the forearm cap — eliminating both the `Wrist`
 displayed-hand blind spot (frame-87 refusal on default 80/92 cm boleros) and the 13-month baby raw
 finger-web self-intersection present in `Full`; `Wrist` is exactly `clothing_skin` (the reference
@@ -235,11 +236,14 @@ assertions were replayed on the model on 2026-11-21: 11026 vertices, four caps a
 collider's six, no kept vertex moved, no self-intersecting pair in 143780 and 144062 tested).
 `HandCollider::drape_pose_line` (and `drape_pose_line_with_limbs`) is the one sentence reports carry
 about the pose and what the collider leaves out of contact. `clothing_skin_with_limbs` additionally takes
-a `FootCollider`: `Convex` (canonical CLI/WASM default for `ftx-nts7`) trims each ankle on a flat plane
-`0.5 mm` proximal to the most proximal displayed foot vertex and encloses 100% of every trimmed foot
-vertex inside a closed, outward 3D convex polyhedron separated `+0.35 mm` distally from the shin cap,
+a `FootCollider`: `Convex` (canonical CLI/WASM default for `ftx-nts7`) cuts each shin the same way short of
+the most proximal displayed foot vertex and encloses 100% of what lies
+beyond in a closed, outward 3D convex polyhedron separated `+0.35 mm` distally from the shin cap,
 eliminating the displayed-foot blind spot for ankle-level trousers without toe-web self-intersections;
-`Ankle` retains the legacy ankle-capped collider bit-identically. `displayed_triangle_limb_region` names
+`Ankle` retains the legacy ankle-capped collider bit-identically. Until `ftx-y2sp` (2026-12-25) both `Convex`
+colliders dropped every triangle that reached across the cut instead of dividing it, which left a strip of
+skin bare round each limb: up to 15 mm tall at the ankle and 8 mm at the wrist on eight children of
+853–1239 mm. The vertices on the cut are synthetic, like the cap centres (`source_vertex` is `usize::MAX`). `displayed_triangle_limb_region` names
 the exact displayed foot, hand or forearm crossed by a replay-contact triangle index. The pinned detailed face has
 intersections even with correct upstream coordinates. This
 clothing proxy preserves retained source vertices exactly and identifies synthetic cap centres;
@@ -252,8 +256,10 @@ neighbours. No vertex moves more than `MAX_FOLD_MOVE_M` (12 mm); a deeper overla
 `MAX_STEPS` steps, is returned unmoved for the audit to refuse. The bound comes from 39 posed bodies, average to
 16 % broader, of which half needed 3 mm and nine in ten 7 mm (`ftx-r8cd`). A surface that does not cross itself is
 returned bit for bit. `SkinMesh::folds` and `body_contact_proxy.skin_folds` record the crossing pairs, the
-vertices moved, the largest move and the bones; `source_vertices_moved` is then true. Displayed and
-measured skin never move, and nothing here models flesh, pressure or comfort. Tests: `skin_folds::tests`
+vertices moved, the largest move and the bones; `source_vertices_moved` is then true. The skin a drape draws
+and is checked against takes the same moves (`displayed_skin`): against the unpressed skin, cloth in the opened
+armpit would always cross one side of it (`ftx-jn89`). `ftx body` and every measurement keep the posed skin as
+it is, and nothing here models flesh, pressure or comfort. Tests: `skin_folds::tests`
 and `tests/drape_poses.rs::the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult`.
 `SkinMesh::audit_self_intersections`
 evaluates exact `ftx_core::intersection::indexed_triangle_pair` crossings/contacts over a deterministic

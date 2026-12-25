@@ -23,6 +23,8 @@ pub const PRESEW_CLEARANCE: f64 = 0.008;
 /// Push-out clearance during relaxation (m; the reference's literal 0.0048, which is not the double
 /// `0.008 × 0.6` the pre-sew pushes out to).
 pub const RELAX_CLEARANCE: f64 = 0.0048;
+/// Layers this close (m) touch: rounding, not the garment, would decide which lies outside.
+const TOUCHING_M: f64 = 1e-6;
 /// Harmonic spreading iterations of the pre-sew.
 pub const PRESEW_ITERS: usize = 400;
 /// Relaxation block length.
@@ -203,9 +205,35 @@ pub struct WrapPlacement {
     pub plane_y0: Option<f64>,
     /// Optional loose folds around the torso or arm circumference, before relaxation.
     pub flutes: Option<u8>,
+    /// A leg panel squeezed up to a cuff the ankle holds (`ftx-y2sp`). `None`: every height is `h0 + y`.
+    pub hem_lift: Option<HemLift>,
 }
 
-/// The isometric wrap of one instance's 2D points (mm) into metres (spec 04 §3.3–3.4).
+/// A lengthwise squeeze of a leg panel's start: the hem rises to its cuff, nothing at or above the crotch moves.
+/// Only the start is squeezed; the relaxation and the drape keep the cut lengths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HemLift {
+    /// Piece y (mm) of the body's crotch.
+    pub crotch_y: f64,
+    /// Piece y (mm) of the panel's lowest point.
+    pub hem_y: f64,
+    /// How far (mm) that lowest point rises.
+    pub lift: f64,
+}
+
+impl WrapPlacement {
+    /// Height (mm) along `up` at which the start puts piece height `y`.
+    #[must_use]
+    pub fn height(&self, y: f64) -> f64 {
+        let Some(s) = self.hem_lift else {
+            return self.h0 + y;
+        };
+        let share = ((s.crotch_y - y) / (s.crotch_y - s.hem_y)).clamp(0.0, 1.0);
+        self.h0 + y + s.lift * share
+    }
+}
+
+/// The wrap of one instance's 2D points (mm) into metres (spec 04 §3.3–3.4); isometric without a `hem_lift`.
 #[must_use]
 pub fn wrap_points(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec3> {
     wrap_drafted(&drafted(points, p), p)
@@ -299,7 +327,7 @@ pub(crate) fn wrap_drafted(points: &[Vec2], p: &WrapPlacement) -> Vec<Vec3> {
     points
         .iter()
         .map(|q| {
-            let h = p.h0 + q.y;
+            let h = p.height(q.y);
             let th = theta0 + (q.x - p.x0) / p.radius;
             let (s, c) = (ftx_core::det::sin(th), ftx_core::det::cos(th));
             let r = f.lat * s + f.front * c;
@@ -653,6 +681,41 @@ pub fn relax(
         mesh, start, groups, body, iters, clearance, weights, None, None,
     )
     .expect("legacy relaxation has no fallible self-repulsion work")
+}
+
+/// One sweep that moves layers closer than `separation_m` (m) apart along the line between them, then out
+/// of the body. Sewn vertices move as one. Only for a start in which nothing crosses: each layer then lies
+/// on a known side of the next, and stays on it. `false`, and `q` is not to be used, when two layers were
+/// within [`TOUCHING_M`]: nothing then says which of them lies outside.
+///
+/// # Errors
+/// Non-finite geometry or exhausted candidate work.
+pub(crate) fn part_layers(
+    mesh: &GarmentMesh,
+    groups: &[Vec<usize>],
+    q: &mut [Vec3],
+    body: &NearestTree,
+    separation_m: f64,
+    work: &mut RepulsionWork,
+) -> Result<bool, Refusal> {
+    let options = SelfRepulsionOptions {
+        min_separation_m: separation_m,
+        stiffness: 1.0,
+        ..SelfRepulsionOptions::default()
+    };
+    options.validate()?;
+    let closest_m = apply_self_repulsion(
+        q,
+        &mesh.verts2d,
+        &mesh.owner,
+        &RepulsionTopology::build(mesh, groups),
+        body,
+        RELAX_CLEARANCE,
+        options,
+        work,
+    )?;
+    body.push_out(q, RELAX_CLEARANCE);
+    Ok(closest_m > TOUCHING_M)
 }
 
 /// As [`relax`], with optional deterministic cloth–cloth and two-way body-feature separation
@@ -1133,7 +1196,8 @@ struct RepulsionHit {
 
 /// Applies one deterministic Jacobi vertex–triangle/edge–edge cloth separation sweep over
 /// welded vertices, keeping sewing-group members identical, respecting the body surface as a rigid
-/// unilateral floor (`clearance`), and bounding every displacement.
+/// unilateral floor (`clearance`), and bounding every displacement. Returns the smallest distance (m) it
+/// found between cloth closer than the minimum separation, infinite when there was none.
 #[allow(clippy::too_many_arguments)]
 fn apply_self_repulsion(
     q: &mut [Vec3],
@@ -1144,9 +1208,10 @@ fn apply_self_repulsion(
     clearance: f64,
     opts: SelfRepulsionOptions,
     work: &mut RepulsionWork,
-) -> Result<(), Refusal> {
+) -> Result<f64, Refusal> {
+    let mut closest_m = f64::INFINITY;
     if topo.tris.is_empty() || topo.n_weld < 4 {
-        return Ok(());
+        return Ok(closest_m);
     }
     let d_min = opts.min_separation_m;
     let rest_margin_mm = (1.5 * d_min) / MM;
@@ -1209,6 +1274,7 @@ fn apply_self_repulsion(
             if dist >= d_min {
                 return Ok(());
             }
+            closest_m = closest_m.min(dist);
             let dir = if dist > 1e-12 {
                 diff / dist
             } else {
@@ -1329,6 +1395,7 @@ fn apply_self_repulsion(
             if dist >= d_min {
                 continue;
             }
+            closest_m = closest_m.min(dist);
             let dir = if dist > 1e-12 {
                 diff / dist
             } else {
@@ -1516,7 +1583,7 @@ fn apply_self_repulsion(
             "non-finite repelling start",
         ));
     }
-    Ok(())
+    Ok(closest_m)
 }
 
 /// Immutable body feature queries for the opt-in start heuristic. The final contact audit remains

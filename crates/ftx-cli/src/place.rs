@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftx_body::{
-    BodyFrames, FootCollider, HandCollider, SkinningMode, ThumbPose, clothing_collider, skin_mesh,
+    BodyFrames, FootCollider, HandCollider, SkinningMode, ThumbPose, clothing_collider,
+    displayed_skin,
 };
 use ftx_core::intersection::{indexed_triangle_pair, validate_mesh};
 use ftx_core::{Refusal, RefusalCode, Vec3};
@@ -430,8 +431,8 @@ fn instance_report(
                 let t = theta(v.x);
                 t0 = t0.min(t);
                 t1 = t1.max(t);
-                h0 = h0.min(p.h0 + v.y);
-                h1 = h1.max(p.h0 + v.y);
+                h0 = h0.min(p.height(v.y));
+                h1 = h1.max(p.height(v.y));
             }
             let inside = |depth: &[f64]| depth[lo..hi].iter().filter(|d| **d < 0.0).count();
             let deepest = |depth: &[f64]| deepest_mm(&depth[lo..hi]);
@@ -1390,7 +1391,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let rest = model.rest(&params)?;
     let posed = super::pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
     let skin = clothing_collider(&model, &posed.vertices, hands, feet)?;
-    let full = skin_mesh(&posed.vertices, &model.data().faces)?;
+    let full = displayed_skin(&posed.vertices, &model.data().faces, &skin)?;
     let thumb_audit = super::audit_authored_hands(&model, &posed, &skin, hands, thumbs);
     let frames = BodyFrames::new(&model, &posed)?;
     let posed_frames = ftx_drape::scene::PosedFrames::new(&frames, pose.arm_pose);

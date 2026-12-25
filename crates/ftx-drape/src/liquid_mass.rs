@@ -3246,6 +3246,7 @@ pub(crate) mod tests {
                 start_local_repair: None,
                 start_repulsion_repair: None,
                 start_repairs_refused: Vec::new(),
+                start_fold_refused: None,
                 target_thickness: material.options.contact.thickness,
                 solver: s,
                 elastic_rings: vec![],

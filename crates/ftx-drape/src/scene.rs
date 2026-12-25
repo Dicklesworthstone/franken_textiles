@@ -21,7 +21,7 @@ use crate::elements::ElasticSegment;
 use crate::garment::{ConstructionField, ConstructionMechanicsOptions, GarmentMesh};
 use crate::nearest::NearestTree;
 use crate::start::{
-    GATHER_COMPRESSION, MM, PartFrame, SelfRepulsionOptions, StartRelaxation, StartState,
+    GATHER_COMPRESSION, HemLift, MM, PartFrame, SelfRepulsionOptions, StartRelaxation, StartState,
     WrapPlacement, wrap_points,
 };
 use crate::stepping::{AcceptedSubstep, SubdivisionOptions};
@@ -36,6 +36,10 @@ pub trait PartFrames {
     fn landmark_h(&self, part: &str, name: &str) -> Option<f64>;
     /// Largest distance from the part axis to the body near `h` (mm).
     fn section_radius(&self, part: &str, h: f64) -> f64;
+    /// Where the middle of the part is near `h`, `[front, lat]` from its axis (mm); `None` when not known.
+    fn section_middle(&self, _part: &str, _h: f64) -> Option<[f64; 2]> {
+        None
+    }
     /// True for a body whose left and right limbs are posed independently (one arm raised, the other
     /// down). A generated mirror pair's mirrored instance then wraps the left limb itself, not the
     /// reflection of the right limb's wrap, which is the reference convention and assumes a symmetric
@@ -71,6 +75,9 @@ impl PartFrames for BodyFrames {
     fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
         BodyFrames::landmark_h(self, part, name)
     }
+    fn section_middle(&self, part: &str, h: f64) -> Option<[f64; 2]> {
+        BodyFrames::section_middle(self, part, h)
+    }
     fn section_radius(&self, part: &str, h: f64) -> f64 {
         BodyFrames::section_radius(self, part, h)
     }
@@ -103,6 +110,10 @@ impl PartFrames for PosedFrames<'_> {
 
     fn section_radius(&self, part: &str, h: f64) -> f64 {
         PartFrames::section_radius(self.frames, part, h)
+    }
+
+    fn section_middle(&self, part: &str, h: f64) -> Option<[f64; 2]> {
+        PartFrames::section_middle(self.frames, part, h)
     }
 
     fn independent_limbs(&self) -> bool {
@@ -259,6 +270,8 @@ pub fn placements(
     let mut torso_piece = Vec::new();
     let mut part_names: Vec<&str> = Vec::new();
     let mut part_keys: Vec<String> = Vec::new();
+    // For a leg piece anchored at the ankle: which way its frame's `lat` runs against the body's.
+    let mut ankle_lat: Vec<Option<f64>> = Vec::new();
     for (k, id) in mesh.instances.iter().enumerate() {
         let inst = pattern
             .instance(id)
@@ -402,6 +415,11 @@ pub fn placements(
         torso_piece.push((part == "torso" && !plane).then_some(inst.piece_index));
         part_names.push(part);
         part_keys.push(key);
+        let authored = ["frame_offset_mm", "frame_rotation"]
+            .iter()
+            .any(|adjustment| pl.get(adjustment).is_some());
+        let lat_sign = if own_limb { -1.0 } else { 1.0 };
+        ankle_lat.push((part == "leg" && landmark == "ankle" && !authored).then_some(lat_sign));
         out.push(WrapPlacement {
             frame: adjusted_frame(frame, landmark_h, pl, id)?,
             h0,
@@ -414,13 +432,44 @@ pub fn placements(
             own_side_left: physical == Some(Side::L) && part == "leg",
             plane_y0: plane.then_some(y0),
             flutes,
+            hem_lift: None,
         });
     }
     layer_lapped_pairs(mesh, &torso_piece, &mut out);
     uncoil_overwrapped_limbs(mesh, &part_names, &mut out);
     unlap_overwide_leg_pairs(mesh, &part_names, &mut out);
     clear_bloused_leg_cuffs(mesh, &part_names, &part_keys, frames, &mut out);
+    centre_ankle_pieces(mesh, &ankle_lat, &part_keys, frames, &mut out);
     Ok(out)
+}
+
+/// The leg's axis runs from the hip and passes well in front of the ankle. A piece anchored at the
+/// ankle is wrapped about the middle of the leg it goes round instead, at the height where it starts;
+/// about the axis, a cuff with 60 mm of ease still starts with its back inside the skin (`ftx-y2sp`).
+/// `ankle_lat` leaves out every other piece, and those whose placement moves or turns the frame itself.
+fn centre_ankle_pieces(
+    mesh: &GarmentMesh,
+    ankle_lat: &[Option<f64>],
+    part_keys: &[String],
+    frames: &dyn PartFrames,
+    out: &mut [WrapPlacement],
+) {
+    for (k, placed) in out.iter_mut().enumerate() {
+        let Some(lat_sign) = ankle_lat[k] else {
+            continue;
+        };
+        let (lo, hi) = mesh.inst_range[k];
+        let (bottom, top) = mesh.verts2d[lo..hi]
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+                (a.min(p.y), b.max(p.y))
+            });
+        let at = placed.h0 + 0.5 * (bottom + top);
+        if let Some([front, lat]) = frames.section_middle(&part_keys[k], at) {
+            let frame = &mut placed.frame;
+            frame.origin += frame.front * front + frame.lat * (lat_sign * lat);
+        }
+    }
 }
 
 /// Radial gap (mm) between the two start layers of a mirrored torso pair that laps over itself.
@@ -598,8 +647,9 @@ const CUFF_ANKLE_CLEAR_MM: f64 = 15.0;
 /// `presew`'s seam midpoint pulls `cuff/top` down past `cuff/bottom` while `cuff_end` pins the
 /// cuff's original height, inverting the cuff onto itself (`ftx-wecx`). Lower the cuff's start
 /// height only by the excess above `0.5 × cuff_height` (so the gathered leg hem starts cleanly
-/// above `cuff/bottom`), never below `ankle + 15 mm`. Standard blousing (`40 mm` into a `30 mm`
-/// cuff: `1.33×`) stays untouched.
+/// above `cuff/bottom`), never below `ankle + 15 mm`. What the ankle keeps the cuff from giving, the leg
+/// gives: its start is squeezed below the crotch until the hem is there (`ftx-y2sp`), by at most half that
+/// length. Standard blousing (`40 mm` into a `30 mm` cuff: `1.33×`) at the calf stays untouched.
 fn clear_bloused_leg_cuffs(
     mesh: &GarmentMesh,
     part_names: &[&str],
@@ -680,6 +730,19 @@ fn clear_bloused_leg_cuffs(
             want
         };
         shift[cuff_i] = shift[cuff_i].max(clamped);
+        if want > clamped
+            && let Some(crotch_h) = frames.landmark_h(&part_keys[leg_i], "crotch")
+        {
+            let crotch_y = crotch_h - out[leg_i].h0;
+            let below = crotch_y - leg_ymin;
+            if below > 0.0 {
+                out[leg_i].hem_lift = Some(HemLift {
+                    crotch_y,
+                    hem_y: leg_ymin,
+                    lift: (want - clamped).min(0.5 * below),
+                });
+            }
+        }
     }
     for (k, &s) in shift.iter().enumerate() {
         if s > 0.0 {
@@ -759,6 +822,9 @@ pub struct Scene {
     pub start_repulsion_repair: Option<f64>,
     /// Start repairs that were tried and refused, in words, for the refusal of the start they could not replace.
     pub start_repairs_refused: Vec<String>,
+    /// Why the start was refused with its local folds undone too. Kept apart from `start_repairs_refused`,
+    /// whose entries also rule out relaxing again with the layers held apart.
+    pub start_fold_refused: Option<String>,
     /// The cloth offset the contact ramps up to (m).
     pub target_thickness: f64,
     /// The solver (positions are the welded vertices).
@@ -2130,16 +2196,22 @@ fn mark_crossed_folds(
 }
 
 /// Last kinematic retry, before initializing material history. The full scene rebuild
-/// remains authoritative even when the mid-surfaces have stopped crossing.
+/// remains authoritative even when the mid-surfaces have stopped crossing. Layers that no longer cross
+/// but lie closer than `separation` (m) are pushed apart last. The inner error says why no repaired
+/// start was admitted.
+#[allow(clippy::too_many_arguments)]
 fn local_start_repair(
     scene: &Scene,
     plain: &[(usize, usize)],
     body: &NearestTree,
     mut x: Vec<Vec3>,
     spacing: f64,
+    separation: f64,
     work: &mut crate::start::RepulsionWork,
     mut rebuild: impl FnMut(&StartState) -> Result<Scene, Refusal>,
-) -> Result<Option<Scene>, Refusal> {
+) -> Result<Result<Scene, String>, Refusal> {
+    let mut why: Option<String> = None;
+    let mut uncrossed: Option<Vec<Vec3>> = None;
     let cloth = &scene
         .solver
         .contact
@@ -2155,34 +2227,52 @@ fn local_start_repair(
             .filter(|&d| d != 0.0)
             .fold((0, 0.0_f64), |(n, max), d| (n + 1, max.max(d)))
     };
+    let too_far = |max: f64| {
+        format!(
+            "it takes a move of {:.1} mm, past the limit of one mesh spacing",
+            max / MM
+        )
+    };
+    let mut attempt = |x: &[Vec3]| -> Result<Result<Scene, String>, Refusal> {
+        let Some(start) = start_with_positions(&scene.start, scene, x, plain) else {
+            return Ok(Err("the start was not relaxed".to_owned()));
+        };
+        let mut candidate = match rebuild(&start) {
+            Ok(candidate) => candidate,
+            Err(e)
+                if matches!(
+                    e.code,
+                    RefusalCode::IntersectingStart | RefusalCode::IntersectingTrajectory
+                ) =>
+            {
+                return Ok(Err(e.message));
+            }
+            Err(e) => return Err(e),
+        };
+        let (count, distance) = displacement(&candidate.solver.x);
+        if distance > spacing {
+            return Ok(Err(too_far(distance)));
+        }
+        candidate.start_backtracked_from = scene.start_backtracked_from;
+        candidate.start_layer_separation = scene.start_layer_separation;
+        candidate.start_leg_separation = scene.start_leg_separation;
+        candidate.start_local_repair = (count > 0).then_some((count, distance / MM));
+        Ok(Ok(candidate))
+    };
     for pass in 0..=8 {
         let (moves, max) = displacement(&x);
         if max > spacing {
+            why.get_or_insert_with(|| too_far(max));
             break;
         }
-        if !mark_crossed_folds(cloth, &x, &mut active, work)?
-            && (moves > 0 || scene.start_leg_separation.is_some())
-            && let Some(start) = start_with_positions(&scene.start, scene, &x, plain)
-        {
-            match rebuild(&start) {
-                Ok(mut candidate) => {
-                    let (count, distance) = displacement(&candidate.solver.x);
-                    if distance <= spacing {
-                        candidate.start_backtracked_from = scene.start_backtracked_from;
-                        candidate.start_layer_separation = scene.start_layer_separation;
-                        candidate.start_leg_separation = scene.start_leg_separation;
-                        candidate.start_local_repair =
-                            (count > 0).then_some((count, distance / MM));
-                        return Ok(Some(candidate));
-                    }
+        if !mark_crossed_folds(cloth, &x, &mut active, work)? {
+            if moves > 0 || scene.start_leg_separation.is_some() {
+                match attempt(&x)? {
+                    Ok(candidate) => return Ok(Ok(candidate)),
+                    Err(refused) => why = Some(refused),
                 }
-                Err(e)
-                    if matches!(
-                        e.code,
-                        RefusalCode::IntersectingStart | RefusalCode::IntersectingTrajectory
-                    ) => {}
-                Err(e) => return Err(e),
             }
+            uncrossed.get_or_insert_with(|| x.clone());
         }
         if pass == 8 || !active.contains(&true) {
             break;
@@ -2209,7 +2299,45 @@ fn local_start_repair(
             }
         }
     }
-    Ok(None)
+    // Smoothing on would only draw such layers closer. From the first positions with nothing crossed,
+    // every layer is on a known side of the next unless they touch, so the ones that are too close can be
+    // pushed apart.
+    if let Some(mut x) = uncrossed {
+        for _ in 0..8 {
+            let mut apart: Vec<_> = scene.weld.iter().map(|&w| x[w]).collect();
+            if !crate::start::part_layers(
+                &scene.mesh,
+                &scene.start.groups,
+                &mut apart,
+                body,
+                separation,
+                work,
+            )? {
+                why = Some("layers touch, and nothing says which of them lies outside".to_owned());
+                break;
+            }
+            let mut next = x.clone();
+            for (&w, &p) in scene.weld.iter().zip(&apart) {
+                next[w] = p;
+            }
+            if next == x {
+                break;
+            }
+            x = next;
+            let (_, max) = displacement(&x);
+            if max > spacing {
+                why = Some(too_far(max));
+                break;
+            }
+            match attempt(&x)? {
+                Ok(candidate) => return Ok(Ok(candidate)),
+                Err(refused) => why = Some(refused),
+            }
+        }
+    }
+    Ok(Err(why.unwrap_or_else(|| {
+        "cloth still crosses that is not a fold between neighbours".to_owned()
+    })))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2346,6 +2474,7 @@ pub(crate) fn build_scene_resolved_with_options(
                     }
                     // A refused lapped-front separation is listed with the start's refusal, as a refused layering is.
                     let mut lap_refusal = None;
+                    let mut fold_refusal: Option<String> = None;
                     if next_scene.is_none()
                         && let Some((start, moved, max_mm)) = separated_lapped_torso_start(
                             &scene,
@@ -2579,12 +2708,13 @@ pub(crate) fn build_scene_resolved_with_options(
                             if let Some(display) = display_contact.as_deref() {
                                 display.clear_start_band(&mut positions, work)?;
                             }
-                            next_scene = local_start_repair(
+                            let repaired = local_start_repair(
                                 base,
                                 &plain,
                                 &tree,
                                 positions,
                                 material.options.spacing * MM,
+                                clearance,
                                 work,
                                 |start| {
                                     let candidate =
@@ -2593,8 +2723,15 @@ pub(crate) fn build_scene_resolved_with_options(
                                     Ok(candidate)
                                 },
                             )?;
-                            if next_scene.is_some() {
-                                break;
+                            match repaired {
+                                Ok(candidate) => {
+                                    next_scene = Some(candidate);
+                                    break;
+                                }
+                                // The start as it lies comes first and is the one the refusal shows.
+                                Err(why) => {
+                                    fold_refusal.get_or_insert(why);
+                                }
                             }
                         }
                     }
@@ -2786,6 +2923,7 @@ pub(crate) fn build_scene_resolved_with_options(
                     } else {
                         scene.start_repairs_refused.extend(lap_refusal);
                         scene.start_repairs_refused.extend(layer_refusal);
+                        scene.start_fold_refused = fold_refusal;
                     }
                 }
             }
@@ -3410,6 +3548,7 @@ fn build_scene_inner(
         start_local_repair: None,
         start_repulsion_repair: None,
         start_repairs_refused: Vec::new(),
+        start_fold_refused: None,
         target_thickness: contact.thickness,
         solver,
         elastic_rings,
@@ -4329,6 +4468,7 @@ mod grain_tests {
             start_local_repair: None,
             start_repulsion_repair: None,
             start_repairs_refused: Vec::new(),
+            start_fold_refused: None,
             target_thickness: 0.,
             solver,
             elastic_rings: vec![],
@@ -6409,13 +6549,87 @@ mod grain_tests {
         display
             .check(&recovered.positions(), &recovered.mesh.faces, 87)
             .unwrap();
+        assert_eq!(recovered.start_fold_refused, None);
         let limited = build(5., Some(&mut display));
         assert_eq!(limited.start_local_repair, None);
+        // The refused repair says why, and leaves relaxing again with the layers held apart open.
+        let why = limited.start_fold_refused.as_deref().unwrap();
+        assert!(why.contains("past the limit of one mesh spacing"), "{why}");
+        assert!(limited.start_repairs_refused.is_empty());
         assert!(
             display
                 .check(&limited.positions(), &limited.mesh.faces, 87)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_start_with_layers_too_close_but_not_crossed_is_pushed_apart() {
+        // Two panels wrapped `gap` mm apart, with no declared order. The cloth is 2 mm thick.
+        let build = |gap: f64| {
+            let panel = |id, radius| {
+                json!({
+                    "id":id,"cut":{"qty":1},"grain":[[10,0],[10,20]],
+                    "vertices":{"a":[0,0],"b":[20,0],"c":[20,20],"d":[0,20]},
+                    "edges":[{"id":"a","from":"a","to":"b"},{"id":"b","from":"b","to":"c"},
+                        {"id":"c","from":"c","to":"d"},{"id":"d","from":"d","to":"a"}],
+                    "placement":{"part":"torso","radius_mm":radius,"y0_landmark":"waist","x0":10}
+                })
+            };
+            let pattern = Pattern::new(json!({
+                "schema":"fabric-pattern/1","units":"mm","seams":[],
+                "pieces":[panel("inner", 100.), panel("outer", 100. + gap)]
+            }));
+            let opts = crate::run::DrapeOptions {
+                spacing: 10.,
+                self_contact: Some(ContactParams {
+                    thickness: 0.002,
+                    ..crate::run::DrapeOptions::default().contact
+                }),
+                ..crate::run::DrapeOptions::default()
+            };
+            let collider = [
+                Vec3::new(-0.1, -0.07, 0.4),
+                Vec3::new(0.1, -0.07, 0.4),
+                Vec3::new(0., -0.07, 0.6),
+            ];
+            build_scene_resolved_with_options(
+                &pattern,
+                build_garment(&pattern, opts.spacing).unwrap(),
+                &DummyFrames,
+                (&collider, &[[0, 1, 2]]),
+                &crate::material::resolve(&pattern, &opts).unwrap(),
+                &[],
+                None,
+                SceneBuildOptions::default(),
+                None,
+            )
+            .unwrap()
+        };
+        let clear = build(2.5);
+        assert_eq!(clear.start_local_repair, None);
+        let close = build(1.5);
+        let (moved, max_mm) = close.start_local_repair.unwrap();
+        assert!(
+            moved > 0 && (0.25..1.5).contains(&max_mm),
+            "{moved} {max_mm}"
+        );
+        assert_eq!(close.start_fold_refused, None);
+        // The outer panel is still the outer one, now by more than the cloth is thick.
+        let radii = |instance: usize| {
+            let (lo, hi) = close.mesh.inst_range[instance];
+            close.positions()[lo..hi]
+                .iter()
+                .map(|p| p.x.hypot(p.y))
+                .fold((f64::MAX, f64::MIN), |(a, b), r| (a.min(r), b.max(r)))
+        };
+        let (inner, outer) = (radii(0), radii(1));
+        assert!(outer.0 - inner.1 > 0.0019, "{inner:?} {outer:?}");
+        // In the same place there is no outer one, and none is made up.
+        let same = build(0.0);
+        assert_eq!(same.start_local_repair, None);
+        let why = same.start_fold_refused.as_deref().unwrap();
+        assert!(why.contains("nothing says which"), "{why}");
     }
 
     #[test]
@@ -7729,6 +7943,7 @@ mod grain_tests {
             fn landmark_h(&self, _: &str, name: &str) -> Option<f64> {
                 match name {
                     "waist" => Some(101.6),
+                    "crotch" => Some(-80.0),
                     "calf" => Some(-243.2),
                     "ankle" => Some(-355.5),
                     _ => None,
@@ -7802,6 +8017,100 @@ mod grain_tests {
             c60.h0
         );
         assert!(c60.h0 >= -355.5 + CUFF_ANKLE_CLEAR_MM);
+        assert!(pl40.iter().chain(&pl60).all(|p| p.hem_lift.is_none()));
+
+        // 120 mm asks for 105 mm, the ankle allows 82.3 mm: the hem rises the other 22.7 mm to the middle
+        // of the cuff, and the leg at and above the crotch stays where it was.
+        let p120 = make_pat(120.0);
+        let m120 = build_garment(&p120, 20.0).unwrap();
+        let pl120 = placements(&p120, &m120, &ZouaveFrames).unwrap();
+        let at = |id: &str| pl120[m120.instances.iter().position(|i| i == id).unwrap()];
+        for side in ["R", "L"] {
+            let (leg, cuff) = (at(&format!("tr_front.{side}")), at(&format!("cuff.{side}")));
+            assert!((cuff.h0 - (-355.5 + CUFF_ANKLE_CLEAR_MM)).abs() < 1e-6);
+            let hem = leg.height(-329.8 - 120.0);
+            assert!((hem - (cuff.h0 + 15.0)).abs() < 1e-6, "hem starts at {hem}");
+            for y in [0.0, -100.0, -80.0 - 101.6] {
+                assert!((leg.height(y) - (leg.h0 + y)).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn an_ankle_cuff_is_wrapped_about_the_middle_of_its_leg() {
+        // The ankle is 16 mm behind the leg's axis and 12 mm outside it, on either side of the body.
+        struct Legs {
+            middle: bool,
+            independent: bool,
+        }
+        impl PartFrames for Legs {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                let x = match part {
+                    "leg_R" => -60.0,
+                    "leg_L" => 60.0,
+                    _ => return None,
+                };
+                Some(PartFrame {
+                    origin: Vec3::new(x, 0.0, 400.0),
+                    up: Vec3::new(0.0, 0.0, 1.0),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(1.0, 0.0, 0.0),
+                })
+            }
+            fn landmark_h(&self, _: &str, _: &str) -> Option<f64> {
+                Some(-300.0)
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                30.0
+            }
+            fn section_middle(&self, part: &str, h: f64) -> Option<[f64; 2]> {
+                assert!(
+                    (h - -285.0).abs() < 1e-9,
+                    "asked at {h}, not half way up the cuff"
+                );
+                let out = if part == "leg_L" { 12.0 } else { -12.0 };
+                self.middle.then_some([-16.0, out])
+            }
+            fn independent_limbs(&self) -> bool {
+                self.independent
+            }
+        }
+        let origins = |placement: Value, middle: bool, independent: bool| {
+            let pattern = Pattern::new(json!({
+                "schema": "fabric-pattern/1", "units": "mm", "seams": [],
+                "pieces": [{
+                    "id": "cuff", "cut": {"qty": 2}, "grain": [[20, 15], [180, 15]],
+                    "vertices": {"a": [0, 0], "b": [200, 0], "c": [200, 30], "d": [0, 30]},
+                    "edges": [{"id": "a", "from": "a", "to": "b"}, {"id": "b", "from": "b", "to": "c"},
+                        {"id": "c", "from": "c", "to": "d"}, {"id": "d", "from": "d", "to": "a"}],
+                    "placement": placement,
+                }],
+            }));
+            let mesh = build_garment(&pattern, 20.0).unwrap();
+            let legs = Legs {
+                middle,
+                independent,
+            };
+            placements(&pattern, &mesh, &legs)
+                .unwrap()
+                .iter()
+                .map(|p| p.frame.origin)
+                .collect::<Vec<_>>()
+        };
+        let at =
+            |landmark: &str| json!({"part": "leg", "radius_mm": 40.0, "y0_landmark": landmark});
+        let mut authored = at("ankle");
+        authored["frame_offset_mm"] = json!([0.0, 0.0, 0.0]);
+        // The mirrored cuff is placed in the right leg's convention and reflected afterwards, so both
+        // read the same here, whether it follows the right leg or wraps an independently posed left one.
+        for independent in [false, true] {
+            let on_axis = vec![Vec3::new(-60.0, 0.0, 400.0); 2];
+            let centred = vec![Vec3::new(-72.0, 16.0, 400.0); 2];
+            assert_eq!(origins(at("ankle"), true, independent), centred);
+            assert_eq!(origins(at("ankle"), false, independent), on_axis);
+            assert_eq!(origins(at("calf"), true, independent), on_axis);
+            assert_eq!(origins(authored.clone(), true, independent), on_axis);
+        }
     }
 
     #[test]

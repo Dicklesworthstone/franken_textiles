@@ -58,7 +58,7 @@ fn point(what: &str, got: Vec3, want: Vec3, fails: &mut Vec<String>) -> f64 {
 fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
     use ftx_body::{
         FootCollider, HandCollider, MAX_FOLD_MOVE_M, TAPE_FIELDS, TapeTarget, Wearer,
-        clothing_collider, clothing_skin_with_limbs, fit_tape,
+        clothing_collider, clothing_skin_with_limbs, displayed_skin, fit_tape,
     };
     const NAMES: [&str; 6] = [
         "stature",
@@ -174,6 +174,18 @@ fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
         assert_eq!(collider.triangles, raw.triangles);
         assert_eq!(collider.source_vertex, raw.source_vertex);
         assert_eq!(collider.folds.is_some(), crosses);
+        // The displayed skin has the collider's folds, so cloth clear of the one can clear the other.
+        let shown = displayed_skin(&posed.vertices, &m.data().faces, &collider).unwrap();
+        let plain = skin_mesh(&posed.vertices, &m.data().faces).unwrap();
+        assert_eq!(shown.vertices != plain.vertices, crosses, "{years} y");
+        for (at, source) in shown.vertices.iter().zip(&shown.source_vertex) {
+            let felt = collider.source_vertex.iter().position(|s| s == source);
+            if let Some(felt) = felt {
+                assert_eq!(*at, collider.vertices[felt], "{years} y, vertex {source}");
+            } else {
+                assert_eq!(*at, posed.vertices[*source], "{years} y, vertex {source}");
+            }
+        }
         if crosses {
             let worst = raw
                 .vertices

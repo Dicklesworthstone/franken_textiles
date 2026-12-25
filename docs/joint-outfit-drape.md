@@ -55,6 +55,42 @@ sheet thicknesses and friction; the self-contact option is not permission to rep
 evidence. `--fabric` and `--two-start-sew` are refused on this scoped path. Explicit selections and one
 joint starting configuration must be retained rather than silently overridden.
 
+## Two drafts, one drape
+
+A plain draft names its cloth with `areal_g_m2`, `bending_Nm` and `tensile_N_m`. An outfit refuses those and asks
+for a material record. No catalogued cloth has every number a drape needs, so write one. This one holds the
+numbers of the repository's test cloth: they are **estimates for software tests, measured on no fabric**, and
+`allow_estimates` is what admits them. Save it as `cloth.json`:
+
+```json
+{"schema": "ftx-material-bindings/1", "default": {"id": "test-cloth", "allow_estimates": true, "record": {
+  "id": "test-cloth", "name": "Test cloth (estimates)", "form": "woven",
+  "sources": {"guess": {"reference": "test:cloth", "accessed_on": "2026-12-25", "note": "Not measured"}},
+  "properties": {
+    "areal_density":     {"value": 0.2,     "unit": "kg/m2", "source": "guess", "evidence": "estimate", "method": "guess"},
+    "thickness":         {"value": 0.0004,  "unit": "m",     "source": "guess", "evidence": "estimate", "method": "guess"},
+    "warp_stiffness":    {"value": 640,     "unit": "N/m",   "source": "guess", "evidence": "estimate", "method": "guess"},
+    "weft_stiffness":    {"value": 420,     "unit": "N/m",   "source": "guess", "evidence": "estimate", "method": "guess"},
+    "shear_stiffness":   {"value": 95,      "unit": "N/m",   "source": "guess", "evidence": "estimate", "method": "guess"},
+    "poisson_warp_weft": {"value": 0.2,     "unit": "1",     "source": "guess", "evidence": "estimate", "method": "guess"},
+    "bending_rigidity":  {"value": 0.000028, "unit": "N*m",  "source": "guess", "evidence": "estimate", "method": "guess"},
+    "friction_skin":     {"value": 0.24,    "unit": "1",     "source": "guess", "evidence": "estimate", "method": "guess"},
+    "friction_self":     {"value": 0.36,    "unit": "1",     "source": "guess", "evidence": "estimate", "method": "guess"}
+  }}}}
+```
+
+```sh
+ftx draft zouave_trousers --measurements measurements.json --material-bindings cloth.json --out trousers
+ftx draft zouave_bolero   --measurements measurements.json --material-bindings cloth.json --out bolero
+python3 -c "
+import json
+worn = [{'id': g, 'pattern': json.load(open(g + '/pattern.json'))} for g in ('trousers', 'bolero')]
+json.dump({'schema': 'ftx-outfit-drape/1', 'layered': True, 'garments': worn, 'interfaces': []}, open('outfit.json', 'x'))"
+ftx drape outfit.json --measurements measurements.json --self-contact-mm 2 --out worn
+```
+
+Both garments use the same record, so `interfaces` stays empty. `layered` lists them from the skin out.
+
 ## Source preservation and contact
 
 Each garment receives a unique ASCII ID containing letters, digits, underscores or hyphens. Pieces and

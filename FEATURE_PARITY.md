@@ -137,7 +137,9 @@ Executing `tools/run_anny_tests.sh` against pinned `anny-0.6.1-default.ftxbody` 
 the displayed foot; `--feet ankle` preserves the legacy cap), paired with `AnkleClearedFrames`
 malleoli clearance, overwide leg unlapping, bloused cuff lowering, and opposing-cap slit lateral
 escape. Combined with `HandCollider::Convex`, all 10 children's costumes under
-`showcase/public/exhibits/outfits/` settle and clear the full body.
+`showcase/public/exhibits/outfits/` settle and clear the full body. The drafted trousers with an ankle cuff did not
+settle on any of 8 invented children until 2026-12-25, when both convex colliders stopped leaving a strip of skin bare at
+their cut and the cuffs were wrapped about the ankle itself; since then 15 of 16 do (`ftx-y2sp`, spec 04 §3.4 and 05).
 
 **Resolved (2026-12-09, `ftx-default-bolero-collider-hand-pose-2ilu` / `ftx-jnqs`):**
 - **Unified default hand collider (`HandCollider::Convex`):** Rather than weakening

@@ -549,6 +549,42 @@ impl BodyFrames {
         }
     }
 
+    /// Where the middle of a leg is near height `h`, `[front, lat]` from the part axis (mm): the centre
+    /// of the box round the skin within [`SLAB`], or within three times that where an adult's rows of
+    /// vertices are too far apart to go all the way round. The axis runs from the hip and lies 16 to
+    /// 23 mm in front of a child's ankle. `None` for any other part and past the end of the leg.
+    #[must_use]
+    pub fn section_middle(&self, part: &str, h: f64) -> Option<[f64; 2]> {
+        let (f, points) = match part {
+            "leg_R" => (&self.leg_r, &self.leg_points),
+            "leg_L" => (&self.leg_l, &self.leg_points_l),
+            _ => return None,
+        };
+        [SLAB, 3.0 * SLAB].into_iter().find_map(|reach| {
+            let skin: Vec<[f64; 2]> = points
+                .iter()
+                .map(|p| *p - f.origin)
+                .filter(|d| (d.dot(f.up) - h).abs() <= reach)
+                .map(|d| [d.dot(f.front), d.dot(f.lat)])
+                .collect();
+            let middle = [0, 1].map(|k| {
+                let (lo, hi) = skin
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                        (lo.min(p[k]), hi.max(p[k]))
+                    });
+                0.5 * (lo + hi)
+            });
+            [(false, false), (false, true), (true, false), (true, true)]
+                .iter()
+                .all(|&side| {
+                    skin.iter()
+                        .any(|p| (p[0] > middle[0], p[1] > middle[1]) == side)
+                })
+                .then_some(middle)
+        })
+    }
+
     /// Largest distance from the part axis to the body near height `h` (mm; see the module table).
     #[must_use]
     pub fn section_radius(&self, part: &str, h: f64) -> f64 {
@@ -707,6 +743,29 @@ mod tests {
                 assert_eq!(tall.section_radius(part, h), want, "{part} at {h}");
             }
         }
+
+        // Rings of skin 50 mm apart, the lower one 16 mm behind the axis: read at a ring, between two, and
+        // not where the skin is all on one side or there is none.
+        let ring = |z: f64, front: f64| {
+            [(30.0, 0.0), (20.0, 20.0), (0.0, 30.0), (-20.0, 20.0)]
+                .into_iter()
+                .flat_map(move |(a, b)| [(a, b), (-a, -b)])
+                .map(move |(a, b)| up_z.front * (front + a) + up_z.lat * (b - 12.0) + up_z.up * z)
+        };
+        let shin = BodyFrames {
+            leg_points: ring(-50.0, -8.0).chain(ring(-100.0, -16.0)).collect(),
+            ..tall
+        };
+        let middle = |part: &str, h: f64| {
+            shin.section_middle(part, h)
+                .map(|m| m.map(|v| v.round() as i64))
+        };
+        assert_eq!(middle("leg_R", -94.0), Some([-16, -12]));
+        assert_eq!(middle("leg_R", -52.0), Some([-8, -12]));
+        assert_eq!(middle("leg_R", -75.0), Some([-12, -12]));
+        assert_eq!(middle("leg_R", -140.0), None);
+        assert_eq!(middle("leg_L", -50.0), None, "one point is no ring");
+        assert_eq!(middle("torso", -50.0), None);
     }
 
     #[test]

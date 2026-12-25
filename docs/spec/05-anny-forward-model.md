@@ -879,14 +879,26 @@ selected roots and synthetic cap count; a failed cap remains a refusal.
 2.5-year-old the retained skin can still cross itself in the 35° drape pose. Measured on 2026-12-22 on
 synthetic bodies: the lips of a 62 cm and a 74 cm baby (at most 0.5 mm deep, at every arm angle), and the
 front armpit of a baby and of a fuller 162 cm adult, where the arm presses into the chest (1–2 mm typical,
-8 mm the most measured). The drape collider is this section's surface with such folds pressed apart: every
-vertex of a crossing triangle retreats along its inward normal in 0.25 mm steps, its neighbours following
-by at least the retreat less half their distance, until the surface no longer crosses itself. The bound is 5 mm
+8 mm the most measured). The drape collider is this section's surface with such folds pressed apart: in each
+step every vertex of a crossing triangle moves 0.25 mm out of the skin it is under and half the way, at most
+0.75 mm, toward the mean of its neighbours, until the surface no longer crosses itself. The bound is 12 mm
 per vertex; past it the surface is returned unmoved and the ordinary strict audit refuses it. A surface
-with no crossing is returned unchanged, bit for bit, so the results above are unaffected. The move is
-reported, not a claim about how flesh deforms.
+with no crossing is returned unchanged, bit for bit, so the results above are unaffected. The displayed skin
+of a drape takes the same moves, so that cloth is never asked to clear skin that passes through itself. The
+move is reported, not a claim about how flesh deforms.
 
-**Hand colliders (native, opt-in).** The default collider is capped at `wrist.R/L`, so no hand takes
+**Convex hands and feet (native; the default of `ftx` and the browser, not of the library calls).** A hand
+or foot is replaced by the convex hull of itself, cut off from its limb by a plane. The plane is normal to
+the boundary loop between the limb's bone and the hand's or foot's (Newell), lies at most 4 mm short of the
+nearest vertex of the hand or foot, and there goes to the middle of the widest gap between the limb's own
+vertices. Skin triangles that cross the plane are divided on it: their near parts and a flat cap close the
+limb. The hull starts 0.35 mm further on, with the skin's own outline there, and holds every vertex beyond. So contact
+covers the displayed skin except for that gap. Until 2026-12-25 the triangles across the plane were dropped
+whole. Their near parts were then in neither surface, and cloth could enter the displayed leg there without
+meeting anything: a strip up to 15 mm tall and 940 to 1,480 mm² per ankle, and up to 8 mm and 230 to
+400 mm² per wrist, measured on the fitted bodies of eight invented children of 853 to 1239 mm (`ftx-y2sp`).
+
+**Hand colliders (native, opt-in).** The library default is capped at `wrist.R/L`, so no hand takes
 part in contact, while the full-body trajectory check (04 §9.1) tests cloth against the complete display
 skin. A sleeve cuff that reaches the hand therefore passes through it and is refused. Three opt-in
 variants keep part or all of each hand, by the same dominant-bone trim and centroid caps and with every

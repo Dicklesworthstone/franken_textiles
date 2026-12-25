@@ -615,6 +615,9 @@ impl<'a, 'body> Session<'a, 'body> {
             if let Some(n) = p.flutes {
                 placement["flutes"] = json!(n);
             }
+            if let Some(s) = p.hem_lift {
+                placement["hem_lift"] = json!({"crotch_y":s.crotch_y,"hem_y":s.hem_y,"lift":s.lift});
+            }
             placement
         }).collect();
         let mut result = json!({"schema":"ftx-drape-scenario-result/1", "pattern_sha256":hash(pattern.raw())?,

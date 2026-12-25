@@ -321,6 +321,19 @@ fn missing_physics_cannot_turn_into_a_successful_frozen_overlay() {
 }
 
 #[test]
+fn a_plain_draft_in_an_outfit_is_told_which_fabric_fields_and_what_to_do() {
+    let mut i = input();
+    let id = i.garments[1].id.clone();
+    i.garments[1].pattern["fabric"] =
+        json!({"id":"shell","areal_g_m2":380,"bending_Nm":0.00012,"tensile_N_m":10000.0});
+    let refusal = prepare(&i, &options()).err().unwrap();
+    for word in [id.as_str(), "areal_g_m2", "bending_Nm", "tensile_N_m"] {
+        assert!(refusal.message.contains(word), "{}", refusal.message);
+    }
+    assert!(refusal.repairs[0].contains("--material-bindings"));
+}
+
+#[test]
 fn coincident_garment_starts_refuse_instead_of_inventing_layer_offsets() {
     let mut input = input();
     input.garments[1].pattern = input.garments[0].pattern.clone();

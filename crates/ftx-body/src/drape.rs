@@ -1889,13 +1889,22 @@ pub fn trimmed_skin(
         })
         .collect();
     let trim_roots: Vec<String> = roots.iter().map(|label| (*label).to_owned()).collect();
-    trimmed_skin_with_dropped(model, vertices, &dropped, trim_roots)
+    trimmed_skin_with_dropped(model, vertices, &dropped, CutSkin::default(), trim_roots)
+}
+
+/// The kept parts of skin triangles that a cutting plane divides. `triangles` index the vertices of
+/// [`skin_mesh`] and, from its vertex count on, `vertices`: the points where the plane meets their edges.
+#[derive(Default)]
+struct CutSkin {
+    vertices: Vec<Vec3>,
+    triangles: Vec<[usize; 3]>,
 }
 
 fn trimmed_skin_with_dropped(
     model: &AnnyModel,
     vertices: &[Vec3],
     dropped: &[bool],
+    cut: CutSkin,
     trim_roots: Vec<String>,
 ) -> Result<SkinMesh, Refusal> {
     let data = model.data();
@@ -1903,6 +1912,8 @@ fn trimmed_skin_with_dropped(
     let keep = |t: &[usize; 3]| t.iter().all(|&i| !dropped[skin.source_vertex[i]]);
     let mut tris: Vec<[usize; 3]> = skin.triangles.iter().filter(|t| keep(t)).copied().collect();
     let mut verts = skin.vertices.clone();
+    verts.extend(cut.vertices);
+    tris.extend(cut.triangles);
     // Openings: directed edges without their reverse, chained into loops.
     let mut directed: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for t in &tris {
@@ -1954,7 +1965,7 @@ fn trimmed_skin_with_dropped(
         .map(|t| t.map(|i| u32::try_from(i).unwrap_or(u32::MAX)))
         .collect();
     let mut out = skin_mesh(&verts, &faces)?;
-    // Source indices of the original mesh (cap centres get usize::MAX).
+    // Source indices of the original mesh (cap centres and cut edges get usize::MAX).
     out.source_vertex = out
         .source_vertex
         .iter()
@@ -2334,12 +2345,17 @@ pub fn displayed_triangle_limb_region(
     None
 }
 
+/// How far short of the hand or foot a limb may be cut (m). The plane goes where, in this reach, it is
+/// farthest from every vertex, so that the triangles it divides leave no slivers.
+const LIMB_CUT_WINDOW_M: f64 = 0.004;
+
 /// Build a collider with convex 3D polyhedron enclosures on hands (`HandCollider::Convex`) and/or
-/// feet (`FootCollider::Convex`): trims every requested distal limb strictly on a flat plane
-/// `0.5 mm` proximal to the most proximal displayed limb vertex so zero distal triangles protrude
-/// behind the cut plane, caps the trimmed limb opening, and appends a closed, strictly outward 3D
-/// convex polyhedron enclosing 100% of every trimmed limb vertex strictly distal to the cap
-/// (`+0.35 mm` separation).
+/// feet (`FootCollider::Convex`): cuts every requested limb on a flat plane at most
+/// [`LIMB_CUT_WINDOW_M`] proximal to the most proximal displayed hand or foot vertex, dividing the
+/// skin triangles that plane crosses, caps the opening, and appends a closed, strictly outward 3D
+/// convex polyhedron enclosing 100% of everything beyond the plane (`+0.35 mm` separation). The
+/// skin is covered up to the plane and the polyhedron from there on, so no displayed skin but that
+/// gap is out of contact.
 fn convex_limb_clothing_skin(
     model: &AnnyModel,
     vertices: &[Vec3],
@@ -2415,6 +2431,7 @@ fn convex_limb_clothing_skin(
         ]);
     }
     let mut side_hulls: Vec<(Vec<Vec3>, Vec<[usize; 3]>)> = Vec::with_capacity(limb_specs.len());
+    let mut cut_skin = CutSkin::default();
     let mut trim_roots: Vec<String> = Vec::with_capacity(limb_specs.len() + base_roots.len());
 
     for (distal_label, parent_label, convex_label) in limb_specs {
@@ -2489,61 +2506,124 @@ fn convex_limb_clothing_skin(
         let n_distal =
             crate::hand_hull::ring_normal(&ring_verts, &ring_idx, distal_center - ring_center)?;
 
-        // Planar trim at s_trim = (most proximal displayed limb vertex) - 0.5 mm so EVERY
-        // kept proximal vertex near the joint has s <= s_trim while EVERY displayed distal vertex
-        // has s >= s_trim + 0.5 mm. Every trimmed lip vertex is included inside the convex hull
-        // so zero displayed triangles are ever uncovered.
-        let s_distal_min = raw_distal_verts
+        // The cut: short of every displayed distal vertex, in the middle of the widest gap between the
+        // stations of the limb's own vertices there.
+        let station: Vec<f64> = full
+            .vertices
             .iter()
             .map(|&v| (v - ring_center).dot(n_distal))
+            .collect();
+        let s_distal_min = station
+            .iter()
+            .zip(&distal_flag)
+            .filter_map(|(&s, &h)| h.then_some(s))
             .fold(f64::INFINITY, f64::min);
-        let s_trim = s_distal_min - 0.0005;
+        let mut levels = vec![s_distal_min - LIMB_CUT_WINDOW_M, s_distal_min];
+        levels.extend(
+            station
+                .iter()
+                .zip(&full.source_vertex)
+                .filter(|&(&s, &sv)| {
+                    s > s_distal_min - LIMB_CUT_WINDOW_M
+                        && s < s_distal_min
+                        && dom_bone(sv) == parent_bone
+                })
+                .map(|(&s, _)| s),
+        );
+        levels.sort_by(f64::total_cmp);
+        let s_cut = levels
+            .windows(2)
+            .fold((0.0, s_distal_min), |best, w| {
+                if w[1] - w[0] > best.0 {
+                    (w[1] - w[0], 0.5 * (w[0] + w[1]))
+                } else {
+                    best
+                }
+            })
+            .1;
 
-        let mut side_dropped = vec![false; full.vertices.len()];
+        // Everything beyond the plane that the hand or foot reaches over the skin goes to the hull.
+        let mut side_dropped = distal_flag;
+        loop {
+            let mut grew = false;
+            for t in &full.triangles {
+                if t.iter().any(|&v| side_dropped[v]) {
+                    for &v in t {
+                        if !side_dropped[v] && station[v] > s_cut {
+                            side_dropped[v] = true;
+                            grew = true;
+                        }
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
         let mut enclosed_verts: Vec<Vec3> = Vec::with_capacity(raw_distal_verts.len() + 64);
         for (i, &sv) in full.source_vertex.iter().enumerate() {
-            let db = dom_bone(sv);
-            let s = (full.vertices[i] - ring_center).dot(n_distal);
-            if in_distal_bone[db] || (db == parent_bone && s > s_trim) {
-                side_dropped[i] = true;
+            if side_dropped[i] {
                 dropped[sv] = true;
                 enclosed_verts.push(full.vertices[i]);
             }
         }
-        // Gather the trimmed proximal boundary ring vertices (all at s <= s_trim) so the convex
-        // hull proximal face matches the limb circumference cleanly.
-        let mut trimmed_ring_verts: Vec<Vec3> = Vec::new();
-        let mut seen_ring = std::collections::BTreeSet::new();
-        for &[a, b, c] in &full.triangles {
-            let tri = [a, b, c];
-            if tri.iter().any(|&v| side_dropped[v]) {
-                for v in tri {
-                    if !side_dropped[v] && seen_ring.insert(v) {
-                        trimmed_ring_verts.push(full.vertices[v]);
+
+        // Divide the triangles the plane crosses and keep their near part, in their own winding.
+        let mut crossing: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut on_plane = |kept: usize, gone: usize| -> usize {
+            *crossing.entry((kept, gone)).or_insert_with(|| {
+                let (a, b) = (full.vertices[kept], full.vertices[gone]);
+                let t = (s_cut - station[kept]) / (station[gone] - station[kept]);
+                cut_skin.vertices.push(a + (b - a) * t);
+                full.vertices.len() + cut_skin.vertices.len() - 1
+            })
+        };
+        for t in &full.triangles {
+            for e in 0..3 {
+                let [i, j, l] = [t[e], t[(e + 1) % 3], t[(e + 2) % 3]];
+                match [i, j, l].map(|v| side_dropped[v]) {
+                    [false, true, true] => {
+                        let near = [i, on_plane(i, j), on_plane(i, l)];
+                        cut_skin.triangles.push(near);
                     }
+                    [false, false, true] => {
+                        let (from_j, from_i) = (on_plane(j, l), on_plane(i, l));
+                        cut_skin.triangles.push([i, j, from_j]);
+                        cut_skin.triangles.push([i, from_j, from_i]);
+                    }
+                    _ => {}
                 }
             }
         }
-        let s_kept_max = trimmed_ring_verts
-            .iter()
-            .map(|&v| (v - ring_center).dot(n_distal))
-            .fold(f64::NEG_INFINITY, f64::max);
-        if trimmed_ring_verts.len() < 3 || !s_kept_max.is_finite() {
+        // The polyhedron starts with the skin's outline at its own plane. The outline at the cut is
+        // narrower where a foot flares, and left the skin up to 0.3 mm outside.
+        let gap_m = 0.00035;
+        let s_hull = s_cut + gap_m;
+        let mut outline: Vec<Vec3> = Vec::new();
+        for t in &full.triangles {
+            for e in 0..3 {
+                let (i, j) = (t[e], t[(e + 1) % 3]);
+                if side_dropped[j] && station[i] < s_hull && station[j] >= s_hull {
+                    let (a, b) = (full.vertices[i], full.vertices[j]);
+                    let t = (s_hull - station[i]) / (station[j] - station[i]);
+                    outline.push(a + (b - a) * t);
+                }
+            }
+        }
+        if outline.len() < 3 {
             return Err(Refusal::new(
                 RefusalCode::DegenerateGeometry,
                 format!(
-                    "convex limb collider {convex_label}: trimmed boundary has only {} vertices",
-                    trimmed_ring_verts.len()
+                    "convex limb collider {convex_label}: the cut meets only {} edges of the skin",
+                    outline.len()
                 ),
             ));
         }
-        let gap_m = 0.00035;
-        let s_cut = s_kept_max + gap_m;
         let hull = crate::hand_hull::build_convex_hand_component_on_plane(
             ring_center,
             n_distal,
-            s_cut,
-            &trimmed_ring_verts,
+            s_hull,
+            &outline,
             &enclosed_verts,
             gap_m,
         )?;
@@ -2552,7 +2632,7 @@ fn convex_limb_clothing_skin(
     }
 
     trim_roots.extend(base_roots.iter().map(|r| (*r).to_owned()));
-    let mut body = trimmed_skin_with_dropped(model, vertices, &dropped, trim_roots)?;
+    let mut body = trimmed_skin_with_dropped(model, vertices, &dropped, cut_skin, trim_roots)?;
 
     let mut add_vol6 = 0.0;
     let mut add_area = 0.0;
@@ -4120,11 +4200,13 @@ mod tests {
             (0.04, -0.02, 0.032, 0.045, 2), // instep (foot.R)
             (0.01, -0.04, 0.034, 0.065, 3), // forefoot/toes (toe1-1.R)
         ];
-        for &(z, cy, rx, ry, b) in rings {
+        for (r, &(z, cy, rx, ry, b)) in rings.iter().enumerate() {
             for k in 0..ring_n {
                 let a = 2.0 * std::f64::consts::PI * k as f64 / ring_n as f64;
                 let (s, c) = a.sin_cos();
-                verts.push(Vec3::new(rx * c, cy + ry * s, z));
+                // The body model's ankle rim is not level: its vertices are up to 15 mm apart in height.
+                let jag = if r == 2 && k % 2 == 0 { 0.012 } else { 0.0 };
+                verts.push(Vec3::new(rx * c, cy + ry * s, z + jag));
                 weights.push(1.0);
                 indices.push(b);
             }
@@ -4253,6 +4335,54 @@ mod tests {
             audit.intersecting_pairs, 0,
             "convex foot hull must have zero self-intersections: {audit:?}"
         );
+        // Cloth meets the shin up to the cut and the foot from there on: all that may be bare is the
+        // 0.35 mm between them, round a leg of about 220 mm.
+        let bare = bare_skin_mm2(&display, &convex);
+        assert!(
+            bare < 0.6 * 220.0,
+            "{bare:.0} mm2 of skin is out of contact"
+        );
+        assert!(bare_skin_mm2(&display, &ankle) > 5_000.0);
+    }
+
+    /// The area of `display` (mm²) that `collider` leaves bare: the part whose points, taken just under
+    /// the skin, are outside the closed collider (winding number, van Oosterom and Strackee 1983).
+    fn bare_skin_mm2(display: &SkinMesh, collider: &SkinMesh) -> f64 {
+        const N: usize = 1000;
+        let outside = |p: Vec3| {
+            let solid_angle: f64 = collider
+                .triangles
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| collider.vertices[i] - p);
+                    let (la, lb, lc) = (a.norm(), b.norm(), c.norm());
+                    let d = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+                    2.0 * a.dot(b.cross(c)).atan2(d)
+                })
+                .sum();
+            solid_angle < 2.0 * std::f64::consts::PI
+        };
+        let mut bare = 0.0;
+        for t in &display.triangles {
+            let [a, b, c] = t.map(|i| display.vertices[i]);
+            let normal = (b - a).cross(c - a);
+            let (area, inward) = (0.5 * normal.norm(), -normal.normalized() * 5e-5);
+            // Points spread by the plastic number (the R2 sequence). An even grid has rows millimetres
+            // apart, and the strip looked for is a third of one: it read 0 to 160 mm² for one shape.
+            for i in 0..N {
+                let u = (0.5 + i as f64 * 0.754_877_666_246_692_7).fract();
+                let v = (0.5 + i as f64 * 0.569_840_290_998_053_2).fract();
+                let (u, v) = if u + v > 1.0 {
+                    (1.0 - u, 1.0 - v)
+                } else {
+                    (u, v)
+                };
+                if outside(a + (b - a) * u + (c - a) * v + inward) {
+                    bare += area / N as f64;
+                }
+            }
+        }
+        bare * 1e6
     }
 
     #[test]

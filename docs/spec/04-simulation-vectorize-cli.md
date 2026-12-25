@@ -332,6 +332,25 @@ adjustment. Omitted adjustments and explicit zero adjustments retain the origina
 without extra floating-point arithmetic. These controls do not infer clearance, modify a
 collider or establish that the pre-sewn or dynamically evolved garment is admissible.
 
+**Native extension: ankle cuffs (`ftx-nts7`, `ftx-wecx`, `ftx-y2sp`).** The reference starts a leg piece
+anchored at `ankle` on the leg's axis at the ankle joint: inside the foot, and off the middle of the ankle,
+because the axis runs from the hip. Four rules move the start only; the cut, the seams and the rest
+lengths stay as drafted.
+1. The ankle landmark is raised until the piece's lower edge starts 30 mm above the ankle joint, or half the
+   way to the calf if that is less. A piece with `frame_offset_mm` is not lifted.
+2. When the leg is cut to hang over its cuff (blousing) and its hem would start more than 1.5 cuff heights
+   below the cuff's top, the cuff starts lower by what the hem lacks to reach half the cuff's height, but
+   not below 15 mm above the ankle landmark of rule 1. So a cuff that rule 1 raised stays where it is.
+3. What rule 2 cannot give, the leg gives. Between crotch and hem its heights are squeezed linearly, so
+   that the hem starts at that point of the cuff; the hem rises by at most half that length. Nothing at or
+   above the crotch moves. The relaxation (§5) then works from the cut lengths.
+4. The wrap axis is moved, parallel to itself, to the middle of the leg at the height of the piece's own
+   middle: the centre of the box round the leg's skin within 10 mm of it, or within 30 mm when the skin has
+   too few vertices there. A piece with `frame_offset_mm` or `frame_rotation` keeps the frame it was given,
+   and so does any body that cannot say where its leg is, the size-chart form among them. On eight invented
+   children the ankle lay 16 to 23 mm behind the axis and 10 to 13 mm outside it, against a cuff radius of
+   39 mm.
+
 ### 3.5 Inferred placement (pieces without one; traced sheets)
 
 The round step (§11.5) runs this for every piece without a placement whose `sim` is not false, unless the pattern is

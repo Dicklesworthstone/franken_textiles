@@ -6,9 +6,9 @@ use ftx_body::{
     Affine, AnnyModel, BodyFrames, BodyParams, DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider,
     HandCollider, HandPose, Legs, NappyOccupancy, Pose, RestBody, SkinMesh, SkinningMode,
     TAPE_FIELDS, ThumbPose, Wearer, accepted_shape::AcceptedShape, clothing_collider,
-    clothing_skin_with_hands, clothing_skin_with_limbs, fit_tape, joint_rotations,
+    clothing_skin_with_hands, clothing_skin_with_limbs, displayed_skin, fit_tape, joint_rotations,
     partial_tape_readings, pose_deltas, pose_deltas_with_thumbs, pose_rotation_vectors_with_thumbs,
-    skin_mesh, tape_targets,
+    tape_targets,
 };
 use ftx_core::{Mat3, Refusal, Vec3, det};
 use ftx_pattern::{instance::PyError, validate::BodyMeasure};
@@ -493,7 +493,7 @@ impl FittedBody {
                 }
             })
             .transpose()?;
-        let display = skin_mesh(&posed.vertices, &model.data().faces)?;
+        let display = displayed_skin(&posed.vertices, &model.data().faces, &collision)?;
         let frames = BodyFrames::new(model, &posed)?;
         report["measurements_sha256"] = json!(hash(&request.measurements)?);
         report["shape_parameters"] = parameters(&params);

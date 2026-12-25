@@ -597,8 +597,17 @@ pub fn simulation_scope(pattern: &Pattern) -> Result<Value, Refusal> {
         .repair("Set sim:false only for pieces deliberately excluded from this drape; their attachment seams will be reported as excluded."));
     }
     if simulated_instances.is_empty() {
-        return Err(invalid("nothing to drape: no active physical instances in the declared simulation scope".into())
-            .repair("Choose at least one piece to simulate and supply its placement; retain sim:false on deliberate exclusions."));
+        if excluded_instances.is_empty() {
+            return Err(invalid(
+                "nothing to drape: this pattern has no pieces to cut".into(),
+            ));
+        }
+        return Err(invalid(
+            "nothing to drape: every piece is marked sim:false, so this pattern is judged flat"
+                .into(),
+        )
+        .repair("Check it flat: ftx validate PATTERN --measurements M --fit F.")
+        .repair("To drape a piece, give it a placement and take away its sim:false."));
     }
     Ok(
         json!({"basis":if excluded_instances.is_empty() {"complete_pattern"} else {"declared_subset"},
@@ -3085,7 +3094,11 @@ mod tests {
         raw["pieces"][0]["sim"] = json!(false);
         let refusal = simulation_scope(&Pattern::new(raw)).unwrap_err();
         assert!(refusal.message.contains("nothing to drape"));
-        assert!(!refusal.repairs.is_empty());
+        assert!(refusal.message.contains("judged flat"));
+        assert!(refusal.repairs[0].contains("ftx validate"));
+        let empty = json!({"schema":"fabric-pattern/1","units":"mm","pieces":[],"seams":[]});
+        let refusal = simulation_scope(&Pattern::new(empty)).unwrap_err();
+        assert!(refusal.message.contains("no pieces"));
     }
 
     /// A skirt top gathered 1.3 to 1 into a band. A seam that declares nothing has no relief field, so the

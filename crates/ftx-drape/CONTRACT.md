@@ -372,6 +372,17 @@ from the parted legs, and the leg move keeps its own entry in the report. Last, 
 relaxation checkpoint are parted, latest admitted first (`ftx-wmic`). This changes initial placement
 only. Sewing, trajectory admission and numerical settling can still fail.
 
+When those half-steps leave nothing crossed but layers still closer than the cloth is thick, more
+smoothing only draws them closer. The repair then goes back to the first positions with nothing crossed
+and pushes such layers apart along the line between them, in at most eight sweeps toward the contact
+thickness plus `dhat` (`part_layers`; `ftx-y2sp`, `ftx-jn89`). With nothing crossed, each layer lies on
+a known side of the next and stays there. The first start admitted is taken, the limit is still one mesh
+spacing, and a start with cloth still crossed is never treated this way. Nor is one where two layers touch
+(within 1 µm, as two copies of a piece in one place do): nothing says which lies outside, so it is refused.
+Declared outfit layers are lifted into their order before this step. A start admitted by any repair
+above is unchanged. One that used to need the relaxation with its layers held apart (next) can now be
+admitted here instead, and then drapes with other frames.
+
 **A start relaxed with its layers held apart.** When the start still crosses itself after every repair
 above, `start_scene` relaxes it once more with `start_self_repulsion` at its defaults, or at the
 contact thickness plus `dhat` when that is larger. A start that was admitted before is untouched, bit
@@ -1188,6 +1199,16 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   to raise them (`raise_arms`, `ftx-r8cd`). At 35° a broad wearer's arm lies against the chest; at 45° both broad
   babies refused for this settled. It is advice only: two adults' boleros still crossed at 45°, and the arm angle
   is never changed on its own.
+- Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
+  leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
+  cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's
+  axis, which passes the ankle 16–23 mm in front of its middle. At the default cut (`blouse_drop` 40) 15 of 16 invented
+  children settle with no gating flags, 3 of them by pushing apart layers that start too close (above); before, none
+  of 8 did. The other one is refused at the start.
+- Drafted trousers with ankle cuffs and any blousing, refused at the start, are told first to draft with
+  `blouse_drop` -15 (`blouse_less`). That settled the child just named and the 4 others it was tried on. This is
+  advice, not a repair: the pattern is never changed.
+- A start refused because cloth crosses says why undoing its local folds did not help (`start_fold_refused`).
 - Offset ramp: when an edge of the start passes closer to the body than the cloth offset ξ, contact
   starts at half the smallest distance. `run_phase` tries up to eight increments bounded by 0.25 mm,
   retaining more than a tenth of each preceding gap, including for partial increments. Unsafe final

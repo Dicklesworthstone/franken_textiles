@@ -103,6 +103,7 @@ fn start_states_match_the_reference() {
                 own_side_left: false,
                 plane_y0: None,
                 flutes: None,
+                hem_lift: None,
             };
             let (lo, hi) = mesh.inst_range[k];
             let pts: Vec<Vec2> = mesh.verts2d[lo..hi].to_vec();

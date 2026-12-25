@@ -21,7 +21,9 @@ use ftx_body::knit_shell::{
     AnnyAnatomicalShell, AnnyKnitShell, anatomical_shell_json, body_mesh_sha256,
     validate_ease_profile,
 };
-use ftx_body::{BodyFrames, clothing_collider, clothing_skin_with_hands, skin_mesh};
+use ftx_body::{
+    BodyFrames, clothing_collider, clothing_skin_with_hands, displayed_skin, skin_mesh,
+};
 use ftx_core::receipt::sha256_hex;
 use ftx_core::shaping::{EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
@@ -2448,7 +2450,7 @@ pub(super) fn cmd_drape_knit(
     let rest = model.rest(&params)?;
     let posed = pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
     let skin = clothing_collider(&model, &posed.vertices, hands, feet)?;
-    let full = skin_mesh(&posed.vertices, &model.data().faces)?;
+    let full = displayed_skin(&posed.vertices, &model.data().faces, &skin)?;
     let frames = BodyFrames::new(&model, &posed)?;
     let posed_frames = ftx_drape::scene::PosedFrames::new(&frames, pose.arm_pose);
     let body = ftx_drape::run::DrapeBody {

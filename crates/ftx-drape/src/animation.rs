@@ -1291,6 +1291,7 @@ mod tests {
                 own_side_left: false,
                 plane_y0: None,
                 flutes: None,
+                hem_lift: None,
             })
             .collect();
         let board = board_layout(&mesh);

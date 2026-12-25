@@ -161,6 +161,10 @@ impl PartFrames for AnkleClearedFrames<'_> {
         self.inner.section_radius(part, h)
     }
 
+    fn section_middle(&self, part: &str, h: f64) -> Option<[f64; 2]> {
+        self.inner.section_middle(part, h)
+    }
+
     fn independent_limbs(&self) -> bool {
         self.inner.independent_limbs()
     }
@@ -630,6 +634,25 @@ fn raise_arms(pattern: &Pattern, crossing: &[&str], arm_deg: f64) -> Option<Stri
             "Raise the arms: {a} and {b} cross where the arm, held {arm_deg}° from vertical, may leave no room \
              beside the chest for two layers of cloth. Drape with --arm-deg {RAISED_ARMS_DEG} (the page's \"Drape \
              arm angle\")."
+        )
+    })
+}
+
+/// The `blouse_drop` (mm) at which drafted ankle-length trousers settled on the one child of 16 who was refused the
+/// default 40, and on the 4 others tried (`ftx-y2sp`).
+const ANKLE_BLOUSE_DROP_MM: f64 = -15.0;
+
+/// What to try when drafted trousers with ankle cuffs are refused at the start. The cuff starts above the foot and
+/// cannot move down to meet a leg cut to blouse over it, so the leg's extra length starts squeezed above it.
+fn blouse_less(pattern: &Pattern) -> Option<String> {
+    let style = &pattern.raw()["meta"]["style"];
+    let drop = style["blouse_drop"].as_f64()?;
+    (style["cuff_level"] == "ankle" && drop > ANKLE_BLOUSE_DROP_MM).then(|| {
+        format!(
+            "Draft these ankle-length trousers without blousing: \"blouse_drop\": {ANKLE_BLOUSE_DROP_MM} in the style, \
+             now {drop}. Their cuffs sit just above the foot, where the drape has little room for the extra length. \
+             That settled all 5 invented children it was tried on, one of them refused at the default 40. A calf cuff \
+             settled every child tried."
         )
     })
 }
@@ -1466,9 +1489,17 @@ fn start_scene(
                         refusal.repairs.insert(0, repair);
                     }
                 }
+                if let Some(repair) = blouse_less(pattern) {
+                    refusal.repairs.insert(0, repair);
+                }
                 refusal
                     .repairs
                     .extend(scene.start_repairs_refused.iter().cloned());
+                refusal
+                    .repairs
+                    .extend(scene.start_fold_refused.iter().map(|why| {
+                        format!("The start with its local folds undone was refused too: {why}")
+                    }));
                 let start_fallback = scene
                     .start_backtracked_from
                     .map(|rejected| (scene.start.relax_iterations, rejected));
@@ -2737,7 +2768,7 @@ fn add_run_fields(
             .and_then(Value::as_array_mut)
             .expect("metrics flags exist")
             .push(json!(
-                "local folds or display clearance required a repaired starting placement"
+                "local folds, layers too close or display clearance required a repaired starting placement"
             ));
     }
     if let Some(separation_m) = scene.start_repulsion_repair {
@@ -3995,6 +4026,30 @@ mod self_contact_tests {
         assert_eq!(raise_arms(&pattern, &["back", "panel"], 45.0), None);
         assert_eq!(raise_arms(&pattern, &["panel"], 35.0), None);
         assert_eq!(raise_arms(&pattern, &["back", "gusset"], 35.0), None);
+    }
+
+    #[test]
+    fn refused_ankle_length_trousers_are_told_to_drop_the_blousing() {
+        let said = |style: Value| {
+            let mut doc = scope_pattern();
+            doc["meta"]["style"] = style;
+            blouse_less(&Pattern::new(doc))
+        };
+        let full = said(json!({"cuff_level": "ankle", "blouse_drop": 40.0})).unwrap();
+        assert!(
+            full.contains("\"blouse_drop\": -15 ") && full.contains("now 40."),
+            "{full}"
+        );
+        // Already without blousing, another cuff, or a pattern that is not a trousers draft.
+        assert_eq!(
+            said(json!({"cuff_level": "ankle", "blouse_drop": -15.0})),
+            None
+        );
+        assert_eq!(
+            said(json!({"cuff_level": "calf", "blouse_drop": 40.0})),
+            None
+        );
+        assert_eq!(said(Value::Null), None);
     }
 
     #[test]

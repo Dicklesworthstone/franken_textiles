@@ -73,15 +73,18 @@ of a full tape varied on its own:
 | 8 adults, 162 to 186 cm, 18 mm mesh, firmer elastic | 2 settle, 1 has a gating flag, 5 refused | 6 settle, 1 has a gating flag, 1 refused |
 
 - **Broad babies** were refused because the arm presses into the chest and the repair for that stalled. On `main` it
-  clears, and all three settle in both garments, two of them only with `--arm-deg 45` for the bolero: at the default
-  35° there is no room under the arm for two layers of cloth, and the refusal now says so (`ftx-r8cd`).
+  clears, and all 12 babies settle in both garments at the default arm angle (`ftx-r8cd`, `ftx-jn89`).
 - **Adult boleros are not reliable yet** (`ftx-jn89`). At the default 12 mm, 5 of the 8 settle with no gating flags and 3
   are refused: they start with a sleeve crossing itself at the hand or the back at the underarm, or stall in the first
   sewing step. The two pairs of trousers that failed at 18 mm settle at 12. (Five of these boleros ran on `v0.1.2`; the
   other drapes at 12 mm ran on `main`.)
-- **Ankle-length trousers are refused** (`ftx-y2sp`): the default cut with `cuff_level` set to `ankle`, on all 8 children
-  tried, in every release so far. The trials above use the default calf cuff. Drafted without blousing
-  (`"blouse_drop": -15`), 5 of the 8 settle.
+- **Ankle-length trousers settle on most children on `main`, and on none in a release** (`ftx-y2sp`). `v0.1.2` and
+  earlier refused the default cut with `cuff_level` set to `ankle` on all 8 children tried. On `main` 15 of 16 settle
+  with no gating flags. The other one is refused before the first sewing step, and settles when drafted without
+  blousing (`"blouse_drop": -15`). The trials above use the default calf cuff.
+- **The bolero over the trousers**, draped together, settles on 5 of 6 children (`ftx-46r8` is the sixth). A drape of
+  several garments needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to copy.
+- **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
 
 "Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
 `--elastic-ea 45`, or 45 in the browser page's "Elastic stiffness" field: the default, 15 N, is a soft band chosen

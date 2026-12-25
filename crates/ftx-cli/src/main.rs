@@ -46,7 +46,7 @@ use std::sync::Arc;
 use ftx_body::{
     AnnyModel, BodyFrames, FREE, FootCollider, HandCollider, HandPose, Legs, Pose, PosedBody,
     RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_collider,
-    clothing_skin_with_hands, clothing_skin_with_limbs, default_model_path,
+    clothing_skin_with_hands, clothing_skin_with_limbs, default_model_path, displayed_skin,
     displayed_triangle_limb_region, fit_tape, hand_section_diagnostics, pose_deltas,
     pose_deltas_with_thumbs, skin_mesh, tape_targets,
 };
@@ -2341,7 +2341,7 @@ fn cmd_drape_bound(
     let rest_skin = clothing_skin_with_limbs(&model, &rest.vertices, hands, feet)?;
     let posed = pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
     let skin = clothing_collider(&model, &posed.vertices, hands, feet)?;
-    let full = skin_mesh(&posed.vertices, &model.data().faces)?;
+    let full = displayed_skin(&posed.vertices, &model.data().faces, &skin)?;
     let authored_hand_surface = audit_authored_hands(&model, &posed, &skin, hands, thumbs)
         .transpose()
         .map_err(|refusal| {

@@ -6,8 +6,8 @@ use ftx_body::drape::ArmPose;
 use ftx_body::{
     AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider, HandCollider,
     HandPose, Legs, Pose, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_collider,
-    clothing_skin_with_hands, clothing_skin_with_limbs, fit_tape, hand_section_diagnostics,
-    pose_deltas, pose_deltas_with_thumbs, skin_mesh, tape_targets,
+    clothing_skin_with_hands, clothing_skin_with_limbs, displayed_skin, fit_tape,
+    hand_section_diagnostics, pose_deltas, pose_deltas_with_thumbs, tape_targets,
 };
 use ftx_drape::{
     run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape_with_nedo, viewer},
@@ -774,7 +774,7 @@ fn fold_on_source(
     if let Some(audit) = authored_hand_surface {
         description["authored_hand_surface_pairs_tested"] = json!(audit.pairs_tested);
     }
-    let full = skin_mesh(&posed.vertices, &model.data().faces).map_err(m)?;
+    let full = displayed_skin(&posed.vertices, &model.data().faces, &skin).map_err(m)?;
     let frames = BodyFrames::new(model, &posed).map_err(m)?;
     if let Ok(diag) = hand_section_diagnostics(model, &posed, &frames) {
         description["hand_diagnostics"] = json!(diag);
