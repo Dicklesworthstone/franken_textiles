@@ -61,6 +61,9 @@
 .wb .wb-sample{font-weight:600;color:var(--action);font-size:14px}
 .wb .wb-example-row{margin-bottom:12px}
 .wb :where(input,select,textarea,button){font:inherit;max-width:100%}
+/* In Safari a long chosen option widens the page past the list's own box. An iPhone draws every list as one line; elsewhere a tall list must scroll. */
+.wb select:not([multiple],[size]){overflow:hidden}
+@supports (-webkit-touch-callout:none){.wb select{overflow:hidden}}
 .wb label,.wb legend{color:var(--text);font-size:14px;font-weight:600}
 .wb label{margin:.7rem 0;line-height:1.45}
 .wb label :where(input:not([type=radio],[type=checkbox]),select,textarea){margin-top:5px}
