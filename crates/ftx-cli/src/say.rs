@@ -7,7 +7,7 @@ use std::io::{ErrorKind, Write};
 ///
 /// # Panics
 /// When stdout fails in any other way, as `println!` does.
-pub fn say(text: &str) {
+pub(crate) fn say(text: &str) {
     let mut out = std::io::stdout().lock();
     if let Err(e) = writeln!(out, "{text}").and_then(|()| out.flush()) {
         assert!(
