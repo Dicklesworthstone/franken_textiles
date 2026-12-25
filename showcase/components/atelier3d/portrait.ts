@@ -78,10 +78,11 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const raised = outfit === "dress-tunic" && !toddler && side < 0;
     const bent = outfit === "viking" && !toddler && side < 0;
     // Keep room under the younger form's arms and clear the Zouaves'
-    // balloon trousers with the inside cuff.
+    // balloon trousers with the inside cuff. The turbaned one's are the fullest.
+    const balloon = outfit === "zouave-turban" && !sash;
     // The dress's free arm rests over the full skirt, the hand in front of its side.
     const resting = skirt && !drum;
-    const target = drum ? 31 : resting ? 30 : zouave ? (toddler ? 28 : 24) : full ? 21
+    const target = drum ? 31 : resting ? 30 : balloon ? 33 : zouave ? (toddler ? 28 : 24) : full ? 21
       : seated || raised || toddler || outfit === "viking" ? 20 : 15;
     const upper = angle(opening - target);
     // The younger seated form has a shorter lap. Lift the palms above the trousers.

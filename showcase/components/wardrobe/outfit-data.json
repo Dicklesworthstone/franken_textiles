@@ -589,7 +589,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -609,11 +609,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/trousers/drape-1ae1e6292138",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/trousers/drape-76f3a712bae8",
      "recording": {
-      "sourcePc2Sha256": "15313f74ed1a11983fa0b1397ce53c2fc1a7aba3ca8a68ef619b0b0c120ef140",
-      "layoutIntegrity": "sha256-ZuCmMJmD17WHfAu4VNQyTefE1eBxMBe3jV8AZpbL7Rw=",
-      "geometryIntegrity": "sha256-aWN+Kuds+5CkhA9k+0jG1eEVOkmmIoGGPL1ZPjDKZs0="
+      "sourcePc2Sha256": "d806b618ad46e2f99eca099d6e5861d6d4e05d5351a6b9842da45979f11c6615",
+      "layoutIntegrity": "sha256-o1IL2GCw7/qI7dKX0w+nMC9Oqt46LAGj1eiwmp7DiVk=",
+      "geometryIntegrity": "sha256-WiMQsFXGHfC6eHHWM8XFPyZDaLiV4uislIjD+mkzzAQ="
      },
      "cloths": {
       "colours": {

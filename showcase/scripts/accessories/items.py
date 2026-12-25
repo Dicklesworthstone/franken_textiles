@@ -2001,14 +2001,22 @@ def zouave_waist(mesh, fig):
     The return behind the jacket is not modelled. The full waist sections
     still determine the strap profile over the shirt and gathered trousers."""
     waist = fig.waist_z
-    shirt_front(mesh, fig, z_lo=waist-.010, half_width=.069, yoke_half_width=.034)
+    # End the shirt just above the casing's front edge, behind the sash. The elastic can hold the casing closer to the
+    # form than the shirt lies, so a tail tucked into it would show through.
+    casing = next((s for k, s in fig.d.panels.items() if k == "trousers::waistband"), None)
+    if casing is None:
+        raise ValueError("Zouave belt needs the draped trousers")
+    band = fig.d.cloth[slice(*casing)]
+    band = band[(np.abs(band[:, 0]-fig.axis[0]) < .069) & (band[:, 1] < fig.axis[1])]
+    hem = band[:, 2].max()+.002
+    if not hem < waist+.025:
+        raise ValueError("the sash does not reach the shirt over the casing")
+    shirt_front(mesh, fig, z_lo=hem, half_width=.069, yoke_half_width=.034)
     # _waist samples both the dressed vertices and the edges of each panel.
     # Leave the original figure intact for the sleeve, shoe and trim builders.
     inner = copy(fig)
     inner.d = copy(fig.d)
     inner.d.panels = {k: v for k, v in fig.d.panels.items() if k.startswith("trousers::")}
-    if not inner.d.panels:
-        raise ValueError("Zouave belt needs the draped trousers")
     inner.dressed = np.vstack([mesh.parts["shirt"]["v"][0],
                                *(fig.d.cloth[a:b] for a, b in inner.d.panels.values())])
 
