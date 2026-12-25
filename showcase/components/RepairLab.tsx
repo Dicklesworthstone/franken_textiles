@@ -251,7 +251,7 @@ export default function RepairLab() {
       worker.current.onerror = () => {
         worker.current?.terminate();
         worker.current = null;
-        if (id === serial.current) setError("The local seam-repair WASM engine could not load.");
+        if (id === serial.current) setError("The seam repair could not load. Reload the page to try again.");
       };
       worker.current.postMessage({ id, mismatchMm });
     } catch (err) {
@@ -283,12 +283,12 @@ export default function RepairLab() {
       <div className="rl-controls">
         <h3>Find &amp; repair a mismatched seam</h3>
         <p>
-          Walk the actual sewing line (separate from the 10 mm seam allowance), catch a pre-cut length error on{" "}
-          <code>side_R</code> / <code>side_L</code>, and true the seam back to zero residual in local Rust WebAssembly.
+          Two edges that are sewn together have to be the same length along the stitching. Make one side seam too long,
+          see the check catch it before any cloth is cut, then put it right.
         </p>
 
         <fieldset className="rl-offsets">
-          <legend>Synthetic mismatch on back:side_hem</legend>
+          <legend>Make the back side seam longer by</legend>
           <div className="rl-offset-row" role="group" aria-label="Synthetic seam mismatch amount">
             {OFFSETS.map(mm => (
               <button
@@ -336,7 +336,7 @@ export default function RepairLab() {
                 ? "Flat seam walk"
                 : stageId === "broken"
                   ? "Reversible alteration & validator flag"
-                  : "Native true-seam history"}
+                  : "What the repair did"}
             </strong>
             {stageId === "original"
               ? `All ${active.passedSeams} of ${active.totalSeams} seams pass on the flat pattern. Side seams front.R/side and back/side.R both measure ${active.sideR.len_a_mm.toFixed(1)} mm along the sewing line.`
@@ -380,7 +380,7 @@ export default function RepairLab() {
           {!ready && (
             <div className="rl-overlay" role="status">
               <div>
-                <p>{error || "Running flat validation and true-seam in local Rust WASM…"}</p>
+                <p>{error || "Checking every seam…"}</p>
                 {error && (
                   <button type="button" onClick={() => setRetry(n => n + 1)}>
                     Retry
@@ -394,39 +394,39 @@ export default function RepairLab() {
         <div className="rl-legend">
           <div className="rl-legend-items">
             <span><i className="rl-swatch-sa" /> Cut line (+10 mm seam allowance)</span>
-            <span><i className="rl-swatch-sew" /> Walked sewing line</span>
+            <span><i className="rl-swatch-sew" /> Sewing line</span>
             <span>
               <i className="rl-swatch-edge" data-state={active?.sideR.status !== "PASS" ? "fail" : "pass"} />
-              Active paired seam ({active?.sideR.status ?? "…"})
+              The side seam {active ? (active.sideR.status === "PASS" ? "(matches)" : "(does not match)") : "…"}
             </span>
           </div>
-          <span>Units: mm · 1:1 scale</span>
+          <span>Millimetres, full size</span>
         </div>
 
         <dl className="rl-metrics" aria-live="polite">
           <div>
-            <dt>Flat status</dt>
-            <dd data-metric="flat-status" data-state={active?.status === "CONVERGED" ? "pass" : "fail"}>
-              {active ? active.status : "—"}
-              <small>{active ? `${active.passedSeams}/${active.totalSeams} seams pass` : ""}</small>
+            <dt>Pattern check</dt>
+            <dd data-metric="flat-status" data-status={active?.status} data-state={active?.status === "CONVERGED" ? "pass" : "fail"}>
+              {active ? (active.status === "CONVERGED" ? "Ready to cut" : "Not ready") : "—"}
+              <small>{active ? `${active.passedSeams}/${active.totalSeams} seams match` : ""}</small>
             </dd>
           </div>
           <div>
-            <dt>front.R/side (sew)</dt>
+            <dt>Front, side seam</dt>
             <dd data-metric="len-a">
               {active ? `${active.sideR.len_a_mm.toFixed(1)} mm` : "—"}
-              <small>side a · reference</small>
+              <small>unchanged</small>
             </dd>
           </div>
           <div>
-            <dt>back/side.R (sew)</dt>
+            <dt>Back, side seam</dt>
             <dd data-metric="len-b">
               {active ? `${active.sideR.len_b_mm.toFixed(1)} mm` : "—"}
-              <small>side b · altered</small>
+              <small>the edge you changed</small>
             </dd>
           </div>
           <div>
-            <dt>Residual</dt>
+            <dt>Mismatch</dt>
             <dd data-metric="residual" data-state={active && Math.abs(active.sideR.residual_mm) > 0.01 ? "fail" : "pass"}>
               {active ? `${active.sideR.residual_mm >= 0 ? "+" : ""}${active.sideR.residual_mm.toFixed(1)} mm` : "—"}
               <small>{active ? `ratio ${active.sideR.ratio.toFixed(3)}` : ""}</small>
@@ -434,7 +434,7 @@ export default function RepairLab() {
           </div>
         </dl>
 
-        <div className="rl-cli" title="Equivalent native CLI command">
+        <div className="rl-cli" title="The same repair on the command line">
           <span>$</span> {cliCmd}
         </div>
       </div>

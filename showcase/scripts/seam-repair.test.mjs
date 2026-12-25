@@ -54,14 +54,14 @@ test("seam repair studio matches native CLI for original, broken, and repaired s
   const sideOf = r => r.seams.find(s => s.seam === "side_R");
 
   const page = await browser.newPage({ ...opts, reducedMotion: "reduce" });
-  const flatStatus = () => page.locator('[data-metric="flat-status"]').evaluate(el => el.firstChild?.textContent?.trim());
+  const flatStatus = () => page.locator('[data-metric="flat-status"]').getAttribute("data-status");
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
 
   try {
     await page.goto(new URL("/sections/repair/", site).href, { waitUntil: "domcontentloaded" });
     // Default stage is "broken" at +20 mm
-    await page.locator('[data-metric="flat-status"]').filter({ hasText: cli20.brk.status }).waitFor({ timeout: 60000 });
+    await page.locator(`[data-metric="flat-status"][data-status="${cli20.brk.status}"]`).waitFor({ timeout: 60000 });
     assert.equal(await flatStatus(), cli20.brk.status);
     assert.ok((await page.locator('[data-metric="len-a"]').innerText()).includes(`${sideOf(cli20.brk).len_a_mm.toFixed(1)} mm`));
     assert.ok((await page.locator('[data-metric="len-b"]').innerText()).includes(`${sideOf(cli20.brk).len_b_mm.toFixed(1)} mm`));
@@ -102,7 +102,7 @@ test("seam repair studio matches native CLI for original, broken, and repaired s
     await page.getByRole("button", { name: /Break the side seam/ }).click();
     await page.locator('[data-metric="len-b"]').filter({ hasText: `${sideOf(cli30.brk).len_b_mm.toFixed(1)} mm` }).waitFor({ timeout: 30000 });
     await page.getByRole("button", { name: /Apply true-seam repair/ }).click();
-    await page.locator('[data-metric="flat-status"]').filter({ hasText: /^CONVERGED/ }).waitFor({ timeout: 30000 });
+    await page.locator('[data-metric="flat-status"][data-status="CONVERGED"]').waitFor({ timeout: 30000 });
     assert.equal(await flatStatus(), cli30.rep.status);
 
     // Responsive check

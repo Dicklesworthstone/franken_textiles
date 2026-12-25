@@ -87,34 +87,34 @@ test("Friction sled page steps across stick-to-slip, switches histories & direct
     await page.goto(new URL("/experiments/friction/", site).href, { waitUntil: "domcontentloaded" });
     await page.locator('[data-metric="wasm-mu"]').waitFor({ timeout: 20000 });
 
-    // Initial state A (mu = 0.40) verifies live WASM mu = 0.4000 and READY admission.
-    assert.equal(await page.locator('[data-metric="wasm-mu"]').innerText(), "0.4000 (1)");
-    assert.match(await page.locator('[data-metric="wasm-ready"]').innerText(), /READY/);
+    // Initial state A (mu = 0.40) verifies live WASM mu = 0.4000 and that the pair may be used.
+    assert.equal(await page.locator('[data-metric="wasm-mu"]').innerText(), "0.4000");
+    assert.match(await page.locator('[data-metric="wasm-ready"]').innerText(), /Yes/);
     assert.equal(await page.locator('[data-metric="threshold"]').innerText(), "0.800 N");
 
     // Step 0 is STICK; advancing to final step is SLIP with positive displacement along +x.
     const scrubber = page.getByRole("slider", { name: /Recorded friction sled step cursor/i });
     await scrubber.fill("0");
-    assert.match(await page.locator('[data-metric="regime"]').innerText(), /STICK/i);
+    assert.match(await page.locator('[data-metric="regime"]').innerText(), /Holding/);
     await scrubber.fill("44");
-    assert.match(await page.locator('[data-metric="regime"]').innerText(), /SLIP/i);
+    assert.match(await page.locator('[data-metric="regime"]').innerText(), /Slipping/);
     assert.match(await page.locator('[data-metric="normal"]').innerText(), /^2\.00\d N$/);
 
     // Unchecking allow_estimates immediately surfaces the real Rust/WASM consent refusal.
-    await page.getByLabel(/Admit synthetic estimate/i).uncheck();
-    await page.waitForFunction(() => /REFUSED/i.test(document.querySelector('[data-metric="wasm-ready"]')?.textContent ?? ""));
-    await page.getByLabel(/Admit synthetic estimate/i).check();
-    await page.waitForFunction(() => /READY/i.test(document.querySelector('[data-metric="wasm-ready"]')?.textContent ?? ""));
+    await page.getByLabel("Allow example data").uncheck();
+    await page.waitForFunction(() => /No:/.test(document.querySelector('[data-metric="wasm-ready"]')?.textContent ?? ""));
+    await page.getByLabel("Allow example data").check();
+    await page.waitForFunction(() => /Yes/.test(document.querySelector('[data-metric="wasm-ready"]')?.textContent ?? ""));
 
     // Switch to higher-grip synthetic state (mu = 0.75) and confirm WASM re-identifies 0.7500 & threshold 1.500 N.
     await page.locator('button[data-surface="synthetic_pair_075"]').click();
-    await page.waitForFunction(() => document.querySelector('[data-metric="wasm-mu"]')?.textContent === "0.7500 (1)");
+    await page.waitForFunction(() => document.querySelector('[data-metric="wasm-mu"]')?.textContent === "0.7500");
     assert.equal(await page.locator('[data-metric="threshold"]').innerText(), "1.500 N");
 
     // Switch to unavailable catalog textiles: sled curve is removed and unavailability refusal is displayed.
     await page.locator('button[data-surface="catalog_unavailable"]').click();
     await page.locator('[data-unavailable="true"]').waitFor({ timeout: 10000 });
-    assert.match(await page.locator('[data-unavailable="true"]').innerText(), /missing source-qualified friction/i);
+    assert.match(await page.locator('[data-unavailable="true"]').innerText(), /No measured friction for real fabrics yet/);
     assert.equal(await page.locator(".fs-svg").count(), 0);
 
     // Download link returns valid JSON report.

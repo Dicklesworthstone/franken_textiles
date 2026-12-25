@@ -33,30 +33,30 @@ type SourceSpec = {
 const SOURCES: SourceSpec[] = [
   {
     key: "dolman_front.R",
-    label: "Right chest front (dolman_front.R)",
+    label: "Right chest",
     panelName: "dolman_front.R",
     dstHref: "/exhibits/hussar/dolman-front-R.dst",
     dstName: "HUSSAR_BLUE_dolman_front_R_soutache.dst",
     defaultCam: "right-chest",
-    note: "Registered directly to solved 3D dolman_front.R panel triangles via exact flat barycentric coordinates.",
+    note: "Every needle point is carried from the flat piece to the same spot on the sewn jacket.",
   },
   {
     key: "dolman_front.L",
-    label: "Left chest front (dolman_front.L)",
+    label: "Left chest",
     panelName: "dolman_front.L",
     dstHref: "/exhibits/hussar/dolman-front-L.dst",
     dstName: "HUSSAR_BLUE_dolman_front_L_soutache.dst",
     defaultCam: "left-chest",
-    note: "Mirrored left chest front registered directly to solved 3D dolman_front.L panel triangles.",
+    note: "The mirror image of the right chest, carried onto the sewn jacket the same way.",
   },
   {
     key: "braid-sampler",
-    label: "Unregistered flat sampler (100 × 36 mm)",
+    label: "Practice sampler (100 × 36 mm)",
     panelName: null,
     dstHref: "/wardrobe/hussar/braid-sampler.dst",
     dstName: "hussar-braid-sampler.dst",
     defaultCam: "chest-front",
-    note: "Standalone flat loop sample with no garment panel correspondence — all stitches remain on the flat board.",
+    note: "A loop to try on scrap cloth before you stitch the jacket.",
   },
 ];
 
@@ -395,16 +395,16 @@ export default function HussarStitchLab() {
   const active = reg && total > 0 ? reg.points[Math.min(cursor, total - 1)] : null;
   const atStop = Boolean(dst && dst.stopIndex >= 0 && cursor === dst.stopIndex);
   const phaseLabel = !active
-    ? "Loading DST…"
+    ? "Loading the stitches…"
     : atStop
       ? "Stop · lay the soutache braid"
       : active.pass === "placement"
-        ? "Colour 1 · Placement run"
+        ? "Colour 1 · marking where the braid goes"
         : cursor >= total - 1
           ? reg?.registered
-            ? "Complete · 12 chest cords tacked"
-            : "Complete · flat sampler loop finished"
-          : "Colour 2 · Couching tack run";
+            ? "Done · all 12 cords stitched down"
+            : "Done · sampler finished"
+          : "Colour 2 · stitching the braid down";
 
   const pdfHref = regiment === "Blue" ? "/patterns/hussar-blue.pdf" : "/patterns/hussar-yellow.pdf";
 
@@ -412,18 +412,16 @@ export default function HussarStitchLab() {
     <>
       <SiteHeader />
       <main id="main" className="hs-page">
-        <Crumbs trail={[["Exhibition", "/"], ["Hussar’s cabinet", "/wardrobe/hussar/"], ["Chest embroidery trace"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["Hussar’s cabinet", "/wardrobe/hussar/"], ["Chest embroidery"]]} />
         <div className="wrap hs-wrap">
           <div className="hs-heading">
             <div>
-              <p className="kicker">Tajima DST · Panel-to-surface registration</p>
+              <p className="kicker">Machine embroidery · 1761</p>
               <h1>Trace every stitch onto the <em>dolman.</em></h1>
             </div>
             <p>
-              Follow the real exported Tajima <code>.dst</code> placement and soutache couching runs from the flat
-              embroidery hoop straight onto the solved 3D 1761 Swedish hussar dolman chest. Pause at the exact machine
-              stop to orbit the chest, inspect barycentric mesh coordinates, and verify that jump moves and unregistered
-              samplers stay strictly on the flat board.
+              Follow a real embroidery-machine file, stitch by stitch, from the flat hoop to the chest of a 1761 Swedish
+              hussar jacket. Pause where the machine stops to lay the braid, then turn the jacket for a closer look.
             </p>
           </div>
 
@@ -454,7 +452,7 @@ export default function HussarStitchLab() {
                   setPlaying(p => !p);
                 }}
               >
-                {playing ? "Pause" : atStop ? "Resume couching" : cursor >= total - 1 ? "Replay DST" : "Play stitches"}
+                {playing ? "Pause" : atStop ? "Carry on stitching" : cursor >= total - 1 ? "Play again" : "Play stitches"}
               </button>
               <button
                 type="button"
@@ -502,10 +500,10 @@ export default function HussarStitchLab() {
                 {phaseLabel}
               </span>
               <strong>
-                Record {total ? cursor + 1 : 0} / {total}
+                Stitch {total ? cursor + 1 : 0} / {total}
               </strong>
               {dst && dst.stopIndex >= 0 && (
-                <span>Braid stop at record #{dst.stopIndex + 1}</span>
+                <span>Stops for the braid at {dst.stopIndex + 1}</span>
               )}
             </div>
             <input
@@ -525,31 +523,31 @@ export default function HussarStitchLab() {
             <section className="hs-card" aria-label="Flat embroidery hoop and panel view">
               <div className="hs-card-head">
                 <span>
-                  {reg?.registered ? `FLAT PANEL · ${reg.panelName?.toUpperCase()}` : "FLAT SAMPLE ONLY · UNREGISTERED"}
+                  {reg?.registered ? "THE FLAT PIECE" : "THE SAMPLER"}
                 </span>
                 <label className="hs-jump-toggle">
                   <input type="checkbox" checked={showJumps} onChange={e => setShowJumps(e.target.checked)} />
-                  Show flat-only jumps ({reg?.flatOnlyJumps ?? 0})
+                  Show jumps ({reg?.flatOnlyJumps ?? 0})
                 </label>
               </div>
               <div className="hs-flat-wrap">
                 {reg ? (
                   <FlatEmbroiderySvg reg={reg} panelLoops={panelLoops} cursor={cursor} showJumps={showJumps} />
                 ) : (
-                  <p className="hs-loading" role="status">{error || "Decoding Tajima DST & registering panel coordinates…"}</p>
+                  <p className="hs-loading" role="status">{error || "Reading the embroidery file…"}</p>
                 )}
               </div>
               <div className="hs-legend">
                 <span><i className="sw-place" /> Placement (Colour 1)</span>
                 <span><i className="sw-couch" /> Couching (Colour 2)</span>
-                <span><i className="sw-jump" /> Flat-only jumps</span>
-                <span><i className="sw-needle" /> Active needle</span>
+                <span><i className="sw-jump" /> Jumps, thread off the cloth</span>
+                <span><i className="sw-needle" /> Needle</span>
               </div>
             </section>
 
-            <section className="hs-card" aria-label="Settled 3D dolman chest embroidery view">
+            <section className="hs-card" aria-label="The embroidery on the sewn jacket">
               <div className="hs-card-head">
-                <span>3D DOLMAN CHEST · {regiment.toUpperCase()} REGIMENT</span>
+                <span>ON THE JACKET · {regiment.toUpperCase()} REGIMENT</span>
                 <div className="hs-3d-controls">
                   {(["Blue", "Yellow"] as const).map(r => (
                     <button key={r} type="button" aria-pressed={regiment === r} onClick={() => setRegiment(r)}>
@@ -564,8 +562,7 @@ export default function HussarStitchLab() {
               <div className="hs-3d-wrap">
                 {webglFailed ? (
                   <p className="hs-3d-status" role="status">
-                    WebGL is unavailable on this device. Flat hoop geometry, registered triangle coordinates, and DST
-                    downloads remain available below.
+                    This device cannot show the 3D view. The flat stitching and the downloads still work.
                   </p>
                 ) : dolman && reg ? (
                   <>
@@ -580,15 +577,15 @@ export default function HussarStitchLab() {
                       onReady={onReady}
                       onError={onError}
                     />
-                    {!webglReady && <span className="hs-3d-status" role="status">Loading 3D dolman…</span>}
+                    {!webglReady && <span className="hs-3d-status" role="status">Loading the jacket…</span>}
                     {!reg.registered && (
                       <div className="hs-unregistered-banner" role="status">
-                        No panel-to-surface correspondence — standalone sampler stays on the flat board (0 3D stitches).
+                        This sampler is stitched on a flat piece of cloth, so it has no place on the jacket.
                       </div>
                     )}
                   </>
                 ) : (
-                  <span className="hs-3d-status" role="status">{error || "Loading solved 3D dolman mesh…"}</span>
+                  <span className="hs-3d-status" role="status">{error || "Loading the jacket…"}</span>
                 )}
               </div>
               <div className="hs-cam-bar" role="group" aria-label="3D chest camera presets">
@@ -617,38 +614,38 @@ export default function HussarStitchLab() {
           {/* Correspondence inspector & real files */}
           <div className="hs-lower">
             <section className="hs-panel-card" aria-label="Needle registration and correspondence telemetry">
-              <h2>Panel-to-surface correspondence</h2>
+              <h2>From the flat piece to the chest</h2>
               <p className="hs-note-lead">{source.note}</p>
               <dl className="hs-kpis" aria-live="polite">
                 <div>
-                  <dt>Registered 3D stitches</dt>
+                  <dt>Stitches on the chest</dt>
                   <dd data-metric="registered">{reg ? `${reg.registeredStitches}` : "—"}</dd>
                   <small>
                     {reg
                       ? reg.registered
-                        ? `Within ≤ ${reg.toleranceMm} mm render tolerance`
-                        : `${reg.unmatchedStitches} flat-only stitches`
+                        ? `Each placed within ${reg.toleranceMm} mm`
+                          : `${reg.unmatchedStitches} on the flat cloth only`
                       : "Pending"}
                   </small>
                 </div>
                 <div>
-                  <dt>Flat-only segments</dt>
+                  <dt>Shown flat only</dt>
                   <dd data-metric="flat-only">
                     {reg ? `${reg.flatOnlyJumps + reg.unmatchedStitches}` : "—"}
                   </dd>
-                  <small>Jumps, stop &amp; unmatched never drawn on 3D</small>
+                  <small>Jumps and stops leave no stitch</small>
                 </div>
                 <div>
-                  <dt>Max flat residual</dt>
+                  <dt>Largest placing error</dt>
                   <dd data-metric="residual">
                     {reg?.maxResidualMm !== null && reg?.maxResidualMm !== undefined
                       ? `${reg.maxResidualMm.toFixed(3)} mm`
-                      : "Unregistered"}
+                      : "—"}
                   </dd>
-                  <small>Stated render tolerance: {RENDER_TOLERANCE_MM.toFixed(2)} mm</small>
+                  <small>Up to {RENDER_TOLERANCE_MM.toFixed(2)} mm is allowed</small>
                 </div>
                 <div>
-                  <dt>Active record</dt>
+                  <dt>This stitch</dt>
                   <dd data-metric="active-status">
                     {active ? (active.onSurface ? `Tri #${active.tri}` : active.reason) : "—"}
                   </dd>
@@ -659,15 +656,15 @@ export default function HussarStitchLab() {
               {active && (
                 <div className="hs-coord-grid">
                   <div>
-                    <span>Flat hoop (DST 0.1 mm)</span>
+                    <span>In the hoop</span>
                     <code>({active.xMm.toFixed(1)}, {active.yMm.toFixed(1)}) mm</code>
                   </div>
                   <div>
-                    <span>Flat panel board</span>
+                    <span>On the flat piece</span>
                     <code>({active.flatMm[0].toFixed(2)}, {active.flatMm[1].toFixed(2)}) mm</code>
                   </div>
                   <div>
-                    <span>Barycentric (w₀, u, v)</span>
+                    <span>Within its mesh triangle</span>
                     <code>
                       {active.bary
                         ? `(${active.bary[0].toFixed(3)}, ${active.bary[1].toFixed(3)}, ${active.bary[2].toFixed(3)})`
@@ -675,11 +672,11 @@ export default function HussarStitchLab() {
                     </code>
                   </div>
                   <div>
-                    <span>Settled 3D chest (X, Y, Z)</span>
+                    <span>On the chest (X, Y, Z)</span>
                     <code>
                       {active.pos3d
                         ? `(${(active.pos3d[0] * 1000).toFixed(1)}, ${(active.pos3d[1] * 1000).toFixed(1)}, ${(active.pos3d[2] * 1000).toFixed(1)}) mm`
-                        : "Not mapped to 3D surface"}
+                        : "Not on the jacket"}
                     </code>
                   </div>
                 </div>
@@ -687,7 +684,7 @@ export default function HussarStitchLab() {
             </section>
 
             <aside className="hs-panel-card" aria-label="Downloadable Tajima DST and pattern files">
-              <h2>Original DST &amp; pattern files</h2>
+              <h2>Files</h2>
               <p className="hs-note-lead">
                 Every stitch on the chest comes directly from the downloadable Tajima <code>.dst</code> exported by
                 FrankenTextiles from the 1761 dolman pattern.
@@ -700,10 +697,10 @@ export default function HussarStitchLab() {
                   Download {regiment} regiment pattern PDF ↓
                 </a>
                 <a className="hs-dl-secondary" href="/exhibits/hussar/dolman-embroidery-manifest.json" download>
-                  Dolman embroidery manifest (JSON · 2 fronts) ↓
+                  Embroidery details, both fronts (JSON) ↓
                 </a>
                 <a className="hs-dl-secondary" href="/exhibits/hussar/dolman-pattern.json" download>
-                  Dolman pattern JSON (12 soutache lines) ↓
+                  Dolman pattern file, 12 braid lines (JSON) ↓
                 </a>
               </div>
               <p className="hs-back-link">

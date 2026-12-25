@@ -156,7 +156,7 @@ test("Hussar embroidery trace page pauses at braid stop, registers 3D chest stit
     // Advance into couching pass ("All stitches") and verify registered triangle + 3D chest coordinates.
     await page.getByRole("button", { name: "All stitches" }).click();
     assert.match(await page.locator('[data-metric="active-status"]').innerText(), /^Tri #\d+$/);
-    assert.match(await page.locator(".hs-coord-grid").innerText(), /Settled 3D chest/i);
+    assert.match(await page.locator(".hs-coord-grid").innerText(), /On the chest/i);
 
     // Clicking "Pause at braid stop" returns cleanly to the stop record.
     await page.getByRole("button", { name: "Pause at braid stop" }).click();
@@ -171,20 +171,20 @@ test("Hussar embroidery trace page pauses at braid stop, registers 3D chest stit
     await page.locator('button[data-source="braid-sampler"]').click();
     await page.locator(".hs-unregistered-banner").waitFor({ timeout: 10000 });
     assert.equal(await page.locator('[data-metric="registered"]').innerText(), "0");
-    assert.match(await page.locator(".hs-unregistered-banner").innerText(), /No panel-to-surface correspondence/i);
+    assert.match(await page.locator(".hs-unregistered-banner").innerText(), /no place on the jacket/i);
     await page.getByRole("button", { name: "All stitches" }).click();
-    assert.match(await page.locator(".hs-scrub-meta").innerText(), /flat sampler loop finished/i);
+    assert.match(await page.locator(".hs-scrub-meta").innerText(), /sampler finished/i);
 
     // Switch back to dolman_front.R, replay from record 0, verify automatic pause at braid stop (#296), and verify DST/PDF downloads.
     await page.locator('button[data-source="dolman_front.R"]').click();
     await page.waitForFunction(() => document.querySelector('[data-metric="registered"]')?.textContent === "2172");
     await page.getByRole("button", { name: "All stitches" }).click();
-    await page.getByRole("button", { name: "Replay DST" }).click();
+    await page.getByRole("button", { name: "Play again" }).click();
     await page.waitForFunction(
       () => document.querySelector(".hs-phase-badge")?.getAttribute("data-stop") === "true",
       { timeout: 10000 },
     );
-    assert.match(await page.locator(".hs-scrub-meta").innerText(), /Record 296 \/ 2248/);
+    assert.match(await page.locator(".hs-scrub-meta").innerText(), /Stitch 296 \/ 2248/);
     const dstHref = await page.locator("a.hs-dl-primary").getAttribute("href");
     const dstRes = await page.request.get(new URL(dstHref, site).href);
     assert.equal(dstRes.status(), 200);

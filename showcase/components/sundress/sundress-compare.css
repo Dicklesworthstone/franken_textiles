@@ -27,7 +27,7 @@
   font-style: italic;
 }
 
-.sc-heading p {
+.sc-heading p:not(.kicker) {
   margin: 0;
   font: 400 15px/1.6 var(--sans, system-ui, sans-serif);
   color: #36474b;

@@ -1,9 +1,11 @@
 .gv-page {
   background: var(--paper, #f7f4ed);
   color: var(--ink, #202c33);
-  padding-bottom: clamp(54px, 7vw, 96px);
-}
-.gv-wrap { padding-top: 18px; }
+  }
+
+.gv-wrap { padding-bottom: clamp(54px, 7vw, 96px); }
+/* The breadcrumb sits inside this wrap here, so it must not add the wrap's side padding again. */
+.gv-wrap > .ft-crumbs { padding-inline: 0; }
 .gv-heading {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);

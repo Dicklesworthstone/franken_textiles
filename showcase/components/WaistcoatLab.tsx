@@ -421,18 +421,17 @@ export default function WaistcoatLab() {
     <>
       <SiteHeader />
       <main id="main" className="wc-page">
-        <Crumbs trail={[["Exhibition", "/"], ["Wardrobe", "/sections/wardrobe/"], ["1780s Waistcoat (V&A 256-1880)"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["Wardrobe", "/sections/wardrobe/"], ["1780s waistcoat"]]} />
         <div className="wrap wc-wrap">
           <div className="wc-heading">
             <div>
-              <p className="kicker">Historical wardrobe · Victoria and Albert Museum 256-1880</p>
+              <p className="kicker">From the V&amp;A · 1780s</p>
               <h1>Cut and sew an <em>eighteenth-century waistcoat.</em></h1>
             </div>
             <p>
-              Reconstructed from V&amp;A accession <code>256-1880</code> (<code>O112019</code>, 1780s: chest{" "}
-              <code>107.5 cm</code>, front <code>69 cm</code>, back <code>67 cm</code>). Inspect separate silk fronts,
-              plain silk facings, linen linings, and slit welt pockets, trace how the flat slash becomes a visible
-              detail, and open the full-size master SVG at published dimensions.
+              Rebuilt from a silk waistcoat in the Victoria and Albert Museum, to its published size. Look at each
+              piece, from the silk fronts to the linen lining, see how a flat slash becomes a pocket, and print the
+              pattern at full size.
             </p>
           </div>
 
@@ -460,10 +459,10 @@ export default function WaistcoatLab() {
                   </code>
                 </div>
                 <div>
-                  <span>Native validation</span>
+                  <span>Pattern check</span>
                   <code>
-                    {manifest.validation.status} · {manifest.validation.seamsPassing}/{manifest.validation.seamsTotal}{" "}
-                    seams · {manifest.validation.truingPassing}/{manifest.validation.truingTotal} truing
+                    {manifest.validation.seamsPassing} of {manifest.validation.seamsTotal} seams match ·{" "}
+                    {manifest.validation.truingPassing} of {manifest.validation.truingTotal} joins run true
                   </code>
                 </div>
                 <div className="wc-prov-links">
@@ -471,7 +470,7 @@ export default function WaistcoatLab() {
                     V&amp;A catalogue record ({manifest.provenance.systemNumber}) ↗
                   </a>
                   <a className="wc-inside-link" href="/wardrobe/waistcoat/inside-out/">
-                    Turn this waistcoat inside out (3D layers) →
+                    Turn this waistcoat inside out →
                   </a>
                 </div>
               </div>
@@ -543,23 +542,22 @@ export default function WaistcoatLab() {
                   </div>
                 </section>
 
-                <section className="wc-card wc-card-light" aria-label="Sewing landmarks and native seams">
+                <section className="wc-card wc-card-light" aria-label="Sewing landmarks and seams">
                   <h2 data-metric="selected-title">{outline.name}</h2>
                   <p className="wc-note">{outline.note}</p>
 
                   {/* Sewing landmarks */}
                   <div className="wc-subblock">
                     <h3>
-                      Sewing landmarks &amp; internal marks ({outline.internals.length} marks · {outline.notches.length}{" "}
-                      notches)
+                      Marks to copy onto the cloth ({outline.internals.length} marks, {outline.notches.length} notches)
                     </h3>
                     {outline.internals.length === 0 && outline.notches.length === 0 ? (
-                      <p className="wc-muted">Perimeter seams only (no internal slash or buttonhole marks on this template).</p>
+                      <p className="wc-muted">No inside marks on this piece.</p>
                     ) : (
                       <ul className="wc-landmarks" data-landmarks-count={outline.internals.length + outline.notches.length}>
                         {outline.notches.map(n => (
                           <li key={n.id}>
-                            <code>{n.id}</code> — {n.type} notch on edge <code>{n.edge}</code> (s = {n.s})
+                            <strong>{n.id.replaceAll("_", " ")}:</strong> {n.type} notch on the {n.edge.replaceAll("_", " ")} edge
                           </li>
                         ))}
                         {outline.internals.slice(0, 8).map((m, i) => (
@@ -578,16 +576,16 @@ export default function WaistcoatLab() {
 
                   {/* Linked native seams */}
                   <div className="wc-subblock">
-                    <h3>Paired native seams ({linkedSeams.length})</h3>
+                    <h3>Seams on this piece ({linkedSeams.length})</h3>
                     <div className="wc-table-scroll">
                       <table>
                         <thead>
                           <tr>
                             <th>#</th>
-                            <th>Seam ID</th>
-                            <th>Joins</th>
-                            <th>Length</th>
-                            <th>Residual</th>
+                            <th>Seam</th>
+                          <th>Joins</th>
+                          <th>Length</th>
+                          <th>Mismatch</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -609,7 +607,7 @@ export default function WaistcoatLab() {
 
                   {linkedUnpaired.length > 0 && (
                     <div className="wc-subblock wc-unpaired-box">
-                      <h3>Unpaired / internal-slash edges on {outline.instance} ({linkedUnpaired.length})</h3>
+                      <h3>Edges not sewn to another piece ({linkedUnpaired.length})</h3>
                       <ul>
                         {linkedUnpaired.map(u => (
                           <li key={u.ref}>
@@ -628,7 +626,7 @@ export default function WaistcoatLab() {
                   <div className="wc-welt-head">
                     <div>
                       <p className="kicker">Construction detail</p>
-                      <h2>How the flat welt slash becomes a visible pocket</h2>
+                      <h2>How a flat slash becomes a pocket</h2>
                     </div>
                     <div className="wc-stage-pills" role="group" aria-label="Choose welt pocket stage">
                       {WELT_STAGES.map((st, idx) => (
@@ -652,31 +650,30 @@ export default function WaistcoatLab() {
                     {WELT_STAGES[weltStage].summary}
                   </p>
                   <div className="wc-welt-shortcuts">
-                    <span>Jump straight to cut pieces:</span>
+                    <span>See the pieces:</span>
                     <button type="button" onClick={() => setSelectedPieceId("wc_front")}>
-                      Inspect front shell (wc_front)
+                      Waistcoat front
                     </button>
                     <button type="button" onClick={() => setSelectedPieceId("wc_welt")}>
-                      Inspect pocket welt (wc_welt)
+                      Pocket welt
                     </button>
                     <button type="button" onClick={() => setSelectedPieceId("wc_pocket_outer")}>
-                      Inspect lower pocket bag (wc_pocket_outer)
+                      Lower pocket bag
                     </button>
                     <button type="button" onClick={() => setSelectedPieceId("wc_pocket_inner")}>
-                      Inspect upper pocket bag (wc_pocket_inner)
+                      Upper pocket bag
                     </button>
                   </div>
                 </section>
 
                 <aside className="wc-panel-card" aria-label="Published SVG dimensions and verified downloads">
-                  <h2>Verified pattern files</h2>
+                  <h2>Print the pattern</h2>
                   <p className="wc-note">
-                    Exported by native <code>ftx export</code> and verified by <code>ftx check</code>. Master SVG opens
-                    at exact published physical dimensions:{" "}
+                    Every piece at full size, with every seam checked. The SVG opens at its true size:{" "}
                     <code data-metric="svg-dims">
                       {manifest.svgDimensions.widthAttr} × {manifest.svgDimensions.heightAttr}
-                    </code>{" "}
-                    (<code>viewBox=&quot;{manifest.svgDimensions.viewBox}&quot;</code>).
+                    </code>
+                    .
                   </p>
                   <div className="wc-downloads">
                     <a
@@ -684,20 +681,20 @@ export default function WaistcoatLab() {
                       href="/exhibits/waistcoat/waistcoat-master.svg"
                       download="frankentextiles-waistcoat-1780s-master.svg"
                     >
-                      Download 1:1 mm master SVG ({manifest.svgDimensions.widthAttr}) ↓
+                      Download the full-size SVG ↓
                     </a>
                     <a
                       className="wc-dl-sec"
                       href="/exhibits/waistcoat/waistcoat-A4.pdf"
                       download="frankentextiles-waistcoat-1780s-A4.pdf"
                     >
-                      Download tiled A4 PDF ↓
+                      Download the A4 PDF ↓
                     </a>
                     <a className="wc-dl-sec" href="/exhibits/waistcoat/waistcoat-pattern.json" download>
-                      Waistcoat pattern JSON (fabric-pattern/1) ↓
+                      Pattern file (JSON) ↓
                     </a>
                     <a className="wc-dl-sec" href="/exhibits/waistcoat/waistcoat-manifest.json" download>
-                      Provenance &amp; seam audit JSON ↓
+                      Sources and seam checks (JSON) ↓
                     </a>
                   </div>
                   <p className="wc-sha">

@@ -127,21 +127,21 @@ test("wash, shrink & recut page renders overlay, switches to compensate, refuses
     assert.match(text, /103\.5 → 98\.5 mm/);
 
     // Switch to pre-wash compensation recut.
-    await page.getByRole("button", { name: "Denim 1 · Pre-wash recut (compensate)" }).click();
+    await page.getByRole("button", { name: "The same denim · cut larger to allow for it" }).click();
     await page.waitForFunction(() => document.querySelector(".ws-kpis")?.innerText.includes("108.8 mm"));
     text = await page.locator(".ws-kpis").innerText();
     assert.match(text, /\+5\.08%/);
     assert.match(text, /\+5\.82%/);
 
     // Switch to unsupported material refusal.
-    await page.getByRole("button", { name: "Cotton muslin + Denim 1 wash (refusal)" }).click();
+    await page.getByRole("button", { name: "Cotton muslin · not measured yet" }).click();
     await page.locator(".ws-refusal-box").waitFor({ timeout: 20000 });
     assert.match(await page.locator(".ws-refusal-box").innerText(), /does not match the transition BEFORE snapshot/i);
     assert.equal(await page.locator(".ws-svg").count(), 0);
-    assert.match(await page.locator(".ws-kpis").innerText(), /REFUSED/);
+    assert.match(await page.locator(".ws-kpis").innerText(), /Not calculated/);
 
     // Recover to Denim 5.
-    await page.getByRole("button", { name: "Denim 5 (0.5% elastane) · Post-wash" }).click();
+    await page.getByRole("button", { name: "Denim, 0.5% elastane · after five washes" }).click();
     await page.waitForFunction(() => document.querySelector(".ws-kpis")?.innerText.includes("101.9 mm"));
     assert.equal(await page.locator(".ws-refusal-box").count(), 0);
 

@@ -110,32 +110,32 @@ export function Manifesto() {
 
 const pillars = [
   {
-    tag: "449 records · zero invented numbers",
-    title: "Source-bearing textiles & shrinkage",
-    body: "Browse measured linen, muslin, habotai silk, 33 Sperl 2022 production knits, 10 Wang 2011 specimens, 10 bovine leather groups, and 5 laundered denim pairs. Missing properties stay explicitly absent. Apply measured warp/weft wash shrinkage to compensate cutting patterns in the grain frame.",
+    tag: "449 fabrics · every number has a source",
+    title: "Real fabrics",
+    body: "Browse measured linen, muslin, silk, knits, leather and denim. Each number names the study it came from, and a missing one stays blank. For denim you can also cut the pattern larger, so that it washes down to size.",
     href: workbench("materials"),
-    cta: "Open Material Workbench",
+    cta: "Browse the fabrics",
   },
   {
-    tag: "Thermal · moisture · viscoelastic",
-    title: "Heat, vapor & constitutive solvers",
-    body: "Run steady 1D Fourier conduction on measured sheets, transient exterior convection and gray-diffuse radiation on layer stacks or saved drapes, inspect vapor resistance and compression thermal histories, lower Fractional-Zener curves via Prony recursion, and calibrate strip or cylinder fixtures with exact adjoint gradients.",
+    tag: "Heat · moisture · stretch",
+    title: "Warmth and wear",
+    body: "See how much heat gets through layers of real cloth, how it changes as the weather does, and how easily moisture escapes. Fit the simulation to your own cloth from a stretch or twist test.",
     href: "/experiments/thermal/",
-    cta: "Build a thermal sandwich",
+    cta: "Layer two fabrics",
   },
   {
-    tag: "27 ChArUco families · local only",
-    title: "Camera calibration & photogrammetry",
-    body: "Print calibrated Letter or A4 ChArUco sheets, detect corners in pure Rust without OpenCV, recover plain-sheet photo scale with EXIF orientation and bootstrap σ, propagate Brown lens covariance, and run multi-frame articulated body fits with held-out CHECK gates.",
+    tag: "Photos never leave your device",
+    title: "Measuring from photos",
+    body: "Lay a sheet of A4 or Letter paper in the picture and read lengths straight off the photo. For more precision, print a calibration sheet. Every length comes with how far off it could be.",
     href: workbench("photo"),
-    cta: "Open Photo Workbench",
+    cta: "Measure a photo",
   },
   {
-    tag: "GarmentCode · nesting · stitch cells",
-    title: "Import, cut-room & sewing planners",
-    body: "Import evaluated GarmentCode panels with explicit bounded circular-arc tolerances and REVIEW_REQUIRED reports. Plan finite-stock roll markers with planar knife/fixture clearance and drill cycles, allocate split supplier thread orders, and emit ordered multi-cell sewing schedules.",
+    tag: "Layouts · cutting · sewing order",
+    title: "From one garment to a batch",
+    body: "Bring in a GarmentCode design, lay the pieces out on the cloth you have, plan the cutter's path and the thread to buy, and get the seams in the order to sew them.",
     href: "/get-started/#command-line",
-    cta: "Explore CLI workflows",
+    cta: "See the commands",
   },
 ] as const;
 
@@ -144,7 +144,7 @@ export function PlatformCapabilities({ heading: Heading = "h2" }: { heading?: El
     <div className="ft-section-top">
       <div><p className="kicker">Beyond the fitting room</p>
         <Heading id="capabilities-title" className="section-title">Textiles, cameras &amp; production<span>.</span></Heading></div>
-      <p>The same deterministic Rust engine extends from a single garment round into sourced fabric physics, calibrated photogrammetry, and cutting-room planning — without inventing missing evidence.</p>
+      <p>The same engine that drafts one garment also knows its fabrics, reads measurements from photos and plans the cutting table.</p>
     </div>
     <div className="ft-pillar-grid">
       {pillars.map(p => <article key={p.title} className="ft-pillar" data-reveal>

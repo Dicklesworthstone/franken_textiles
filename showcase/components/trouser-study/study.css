@@ -1,5 +1,5 @@
 .ts-page{--ts-paper:#f3efe4;--ts-ink:#253d36;--ts-line:#c6bcaa;background:var(--ts-paper);color:var(--ts-ink);min-height:100vh;padding-bottom:48px}
-.ts-wrap,.ts-nav{width:min(1280px,92%);margin:auto}
+.ts-wrap,.ts-nav{width:min(1440px,100%);margin:auto;padding-inline:clamp(22px,5.3vw,88px)}
 .ts-nav{display:flex;align-items:center;justify-content:space-between;min-height:65px;border-bottom:1px solid var(--ts-line);font-size:13px}
 .ts-nav a:first-child{display:flex;gap:6px;align-items:center;font-size:21px;font-weight:600;letter-spacing:-.055em}
 .ts-heading{display:flex;align-items:end;justify-content:space-between;gap:35px;margin:34px 0 24px}

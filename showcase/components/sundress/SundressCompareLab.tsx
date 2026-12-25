@@ -13,7 +13,7 @@ import "./sundress-compare.css";
 
 const SundressCompareScene = dynamic(() => import("./SundressCompareScene"), {
   ssr: false,
-  loading: () => <div className="sc-loading">Loading native 3D drape…</div>,
+  loading: () => <div className="sc-loading">Loading the dress…</div>,
 });
 
 type AcceptedState = {
@@ -173,12 +173,12 @@ function WaistClearanceOverlaySvg({
       )}
 
       <text x={cx} y={minY - 14} textAnchor="middle" fill="#1b2d34" fontSize="11" fontWeight="700" fontFamily="var(--mono)">
-        FRONT · {hasLeft ? `L GAP ${left.section.frontGapMm} MM` : "L REFUSED"} ·{" "}
-        {hasRight ? `R GAP ${right.section.frontGapMm} MM` : "R REFUSED"}
+        FRONT · {hasLeft ? `L GAP ${left.section.frontGapMm} MM` : "L TOO TIGHT"} ·{" "}
+        {hasRight ? `R GAP ${right.section.frontGapMm} MM` : "R TOO TIGHT"}
       </text>
       <text x={cx} y={maxY + 22} textAnchor="middle" fill="#465558" fontSize="10.5" fontWeight="700" fontFamily="var(--mono)">
-        BACK · {hasLeft ? `L GAP ${left.section.backGapMm} MM` : "L REFUSED"} ·{" "}
-        {hasRight ? `R GAP ${right.section.backGapMm} MM` : "R REFUSED"} (1:1 MM WAIST SECTION)
+        BACK · {hasLeft ? `L GAP ${left.section.backGapMm} MM` : "L TOO TIGHT"} ·{" "}
+        {hasRight ? `R GAP ${right.section.backGapMm} MM` : "R TOO TIGHT"} (1:1 MM WAIST SECTION)
       </text>
     </svg>
   );
@@ -206,16 +206,16 @@ function SideViewportCard({
       data-state-id={state.id}
       data-accepted={state.accepted ? "true" : "false"}
       data-world-scale={COMMON_WORLD_SCALE_M_PER_UNIT}
-      aria-label={`${side === "left" ? "Left" : "Right"} native drape viewport: ${state.label}`}
+      aria-label={`${side === "left" ? "Left" : "Right"} dress: ${state.label}`}
     >
       <div className="sc-side-head">
         <span>
-          {side === "left" ? "LEFT FORM" : "RIGHT FORM"} · {state.shortLabel.toUpperCase()}
+          {side === "left" ? "LEFT" : "RIGHT"} · {state.shortLabel.toUpperCase()}
         </span>
         <span>
           {state.accepted
-            ? `HEM ${state.world.hemAboveSoleMm.mean.toFixed(1)} MM · SCALE 1:1 M`
-            : `REFUSED (EXIT ${state.refusal.exit})`}
+            ? `HEM ${(state.world.hemAboveSoleMm.mean / 10).toFixed(1)} CM ABOVE THE FLOOR`
+            : "NO DRAPE"}
         </span>
       </div>
 
@@ -228,15 +228,15 @@ function SideViewportCard({
           accentHex={accentHex}
           cameraRef={cameraRef}
           onCameraHome={onCameraHome}
-          label={`Synchronized 3D native drape of fixed sundress on ${state.label} at 1:1 metre common world scale`}
+          label={`The sundress on ${state.label}, both sides at one scale`}
         />
       ) : (
         <div className="sc-refused-stage" data-refused-garment="true" role="alert">
-          <span className="sc-refused-badge">NATIVE SOLVER REFUSAL · NO COMPLETED GARMENT</span>
-          <h3>Refused: <code>{state.refusal.code}</code> (exit {state.refusal.exit})</h3>
-          <p className="sc-refused-msg">{state.refusal.message}</p>
+          <span className="sc-refused-badge">TOO TIGHT TO DRAPE</span>
+          <h3>This dress does not go on this figure</h3>
+          <p className="sc-refused-msg"><code>{state.refusal.code}</code>: {state.refusal.message}</p>
           <div className="sc-refused-points">
-            <strong>Flat pattern ease on {state.measures.chest_mm}/{state.measures.waist_mm} mm body:</strong>
+            <strong>The dress against a {state.measures.chest_mm} mm bust and {state.measures.waist_mm} mm waist:</strong>
             <ul>
               {state.refusal.flatPoints.map(pt => (
                 <li key={pt.id}>
@@ -248,7 +248,7 @@ function SideViewportCard({
           </div>
           {state.refusal.repairs[0] && (
             <p className="sc-refused-repair">
-              <strong>Native repair note:</strong> {state.refusal.repairs[0]}
+              <strong>What to try:</strong> {state.refusal.repairs[0]}
             </p>
           )}
         </div>
@@ -272,18 +272,19 @@ function SideViewportCard({
                 </strong>
               </div>
               <div>
-                <span>Strain P95</span>
+                <span>Stretch (P95)</span>
                 <strong data-metric={`strain-${side}`}>{state.summary.edgeStrainPercent.p95.toFixed(2)}%</strong>
               </div>
               <div>
-                <span>PC2 SHA-256</span>
+                <span>Recording</span>
                 <code data-metric={`sha-${side}`}>{state.summary.sourcePc2Sha256.slice(0, 12)}</code>
               </div>
             </div>
             <details className="sc-flags">
               <summary>
-                {state.summary.settled ? "Settled" : "Unsettled"} · {state.summary.gating.length} gating ·{" "}
-                {state.summary.flags.length} solver notes
+                {state.summary.settled ? "The cloth has come to rest" : "The cloth is still moving"} ·{" "}
+                {state.summary.gating.length > 0 && `${state.summary.gating.length} failed checks · `}
+                {state.summary.flags.length} notes from the simulation
               </summary>
               <ul>
                 {state.summary.flags.map((f, i) => (
@@ -295,11 +296,11 @@ function SideViewportCard({
         ) : (
           <div className="sc-mini-kpis">
             <div>
-              <span>Drape admission</span>
-              <strong data-metric={`hem-${side}`}>REFUSED</strong>
+              <span>Drape</span>
+              <strong data-metric={`hem-${side}`}>None</strong>
             </div>
             <div>
-              <span>Refusal code</span>
+              <span>Reason</span>
               <code data-metric={`sha-${side}`}>{state.refusal.code}</code>
             </div>
           </div>
@@ -392,13 +393,12 @@ export default function SundressCompareLab() {
         <div className="wrap sc-wrap">
           <div className="sc-heading">
             <div>
-              <p className="kicker">Identical cut · Synchronized camera &amp; 1:1 metre scale</p>
-              <h1>Compare two native drapes of <em>one fixed dress.</em></h1>
+              <p className="kicker">One pattern, unaltered</p>
+              <h1>One dress on <em>two bodies.</em></h1>
             </div>
             <p>
-              One Garden Sundress pattern, one <code>20 mm</code> mesh (<code>3,458</code> vertices), one set of solver
-              settings: stand its native drapes on two synthetic adult forms side by side and see exactly how the hem
-              and waist change.
+              The same garden sundress, simulated on two adult figures of different sizes. Turn them together and see how
+              the hem and the waist change.
             </p>
           </div>
 
@@ -418,7 +418,7 @@ export default function SundressCompareLab() {
               <section className="sc-bar" aria-label="Choose left and right synthetic adult forms and shared camera">
                 <div className="sc-bar-row">
                   <div className="sc-side-picker">
-                    <span>Left viewport:</span>
+                    <span>Left:</span>
                     <div className="sc-btn-group" role="group" aria-label="Select left synthetic adult form">
                       {manifest.states.map(s => (
                         <button
@@ -443,12 +443,12 @@ export default function SundressCompareLab() {
                       data-action="match-same"
                       onClick={() => setRightId(leftId)}
                     >
-                      Match same state
+                      Same on both sides
                     </button>
                   </div>
 
                   <div className="sc-side-picker">
-                    <span>Right viewport:</span>
+                    <span>Right:</span>
                     <div className="sc-btn-group" role="group" aria-label="Select right synthetic adult form">
                       {manifest.states.map(s => (
                         <button
@@ -466,7 +466,7 @@ export default function SundressCompareLab() {
                 </div>
 
                 <div className="sc-cam-row">
-                  <span>Shared synchronized camera (drag either viewport to turn both):</span>
+                  <span>Drag either dress to turn both:</span>
                   <div className="sc-btn-group" role="group" aria-label="Shared 3D camera presets">
                     {CAMERA_NAMES.map(name => (
                       <button key={name} type="button" aria-pressed={camPreset === name} onClick={() => applyPreset(name)}>
@@ -500,24 +500,22 @@ export default function SundressCompareLab() {
               {/* Lower: Hem & Geometric Clearance Delta Table + Waist Section Overlay + Identical Solver Provenance */}
               <div className="sc-lower">
                 <section className="sc-card-light" aria-label="Hem elevation and waist geometric clearance comparison">
-                  <h2>Hem elevation &amp; waist clearance (Right − Left)</h2>
+                  <h2>Hem and waist, right against left</h2>
                   {metrics.deltas ? (
                     <>
                       <p className="sc-note" data-metric="delta-summary">
                         {metrics.sameState ? (
                           <strong>
-                            Exact match: identical state ({leftState.shortLabel}) loaded on both sides — all hem,
-                            clearance, and strain deltas are 0.0.
+                            Both sides show the same figure ({leftState.shortLabel}), so every difference is zero.
                           </strong>
                         ) : (
                           <>
-                            Both forms stand on the exact same world sole plane (<code>Y = 0.000 m</code>). Mean hem
-                            shifts by{" "}
+                            Both figures stand on the same floor. From left to right the hem shifts on average by{" "}
                             <strong>
                               {metrics.deltas.hemMeanMm > 0 ? "+" : ""}
                               {metrics.deltas.hemMeanMm.toFixed(1)} mm
                             </strong>{" "}
-                            and waist centre-back clearance shifts by{" "}
+                            and the room at the centre back of the waist by{" "}
                             <strong>
                               {metrics.deltas.backGapMm > 0 ? "+" : ""}
                               {metrics.deltas.backGapMm.toFixed(1)} mm
@@ -530,15 +528,15 @@ export default function SundressCompareLab() {
                         <table>
                           <thead>
                             <tr>
-                              <th>Measurement (common world frame)</th>
+                              <th>Measurement</th>
                               <th>Left ({leftState.shortLabel})</th>
                               <th>Right ({rightState.shortLabel})</th>
-                              <th>Δ (R − L)</th>
+                              <th>Difference</th>
                             </tr>
                           </thead>
                           <tbody>
                             <tr>
-                              <td>Front hem above sole</td>
+                              <td>Front hem above the floor</td>
                               <td>{leftState.accepted ? `${leftState.world.hemAboveSoleMm.front.toFixed(1)} mm` : "—"}</td>
                               <td>{rightState.accepted ? `${rightState.world.hemAboveSoleMm.front.toFixed(1)} mm` : "—"}</td>
                               <td data-metric="delta-hem-front">
@@ -546,7 +544,7 @@ export default function SundressCompareLab() {
                               </td>
                             </tr>
                             <tr>
-                              <td>Back hem above sole</td>
+                              <td>Back hem above the floor</td>
                               <td>{leftState.accepted ? `${leftState.world.hemAboveSoleMm.back.toFixed(1)} mm` : "—"}</td>
                               <td>{rightState.accepted ? `${rightState.world.hemAboveSoleMm.back.toFixed(1)} mm` : "—"}</td>
                               <td data-metric="delta-hem-back">
@@ -554,7 +552,7 @@ export default function SundressCompareLab() {
                               </td>
                             </tr>
                             <tr>
-                              <td>Waist centre-front clearance</td>
+                              <td>Room at the waist, centre front</td>
                               <td>{leftState.accepted ? `${leftState.section.frontGapMm.toFixed(1)} mm` : "—"}</td>
                               <td>{rightState.accepted ? `${rightState.section.frontGapMm.toFixed(1)} mm` : "—"}</td>
                               <td data-metric="delta-front-gap">
@@ -562,7 +560,7 @@ export default function SundressCompareLab() {
                               </td>
                             </tr>
                             <tr>
-                              <td>Waist centre-back clearance</td>
+                              <td>Room at the waist, centre back</td>
                               <td>{leftState.accepted ? `${leftState.section.backGapMm.toFixed(1)} mm` : "—"}</td>
                               <td>{rightState.accepted ? `${rightState.section.backGapMm.toFixed(1)} mm` : "—"}</td>
                               <td data-metric="delta-back-gap">
@@ -570,7 +568,7 @@ export default function SundressCompareLab() {
                               </td>
                             </tr>
                             <tr>
-                              <td>Edge strain (P95)</td>
+                              <td>Stretch in the cloth (95th percentile)</td>
                               <td>{leftState.accepted ? `${leftState.summary.edgeStrainPercent.p95.toFixed(2)}%` : "—"}</td>
                               <td>{rightState.accepted ? `${rightState.summary.edgeStrainPercent.p95.toFixed(2)}%` : "—"}</td>
                               <td data-metric="delta-strain">
@@ -593,38 +591,37 @@ export default function SundressCompareLab() {
                 </section>
 
                 <aside className="sc-card-light" aria-label="Identical solver configuration and native artifacts">
-                  <h2>Identical solver &amp; mesh config</h2>
+                  <h2>Only the body changes</h2>
                   <p className="sc-note">
-                    Both accepted drapes solve the exact same fixed pattern (<code>{manifest.fixedPattern.style}</code>,{" "}
-                    <code>{manifest.fixedPattern.vertices.toLocaleString("en")}</code> vertices,{" "}
-                    <code>{manifest.fixedPattern.triangles.toLocaleString("en")}</code> triangles,{" "}
-                    <code>{manifest.fixedPattern.spacingMm} mm</code> spacing) with identical solver settings.
+                    Both dresses are cut from the same pattern and simulated with the same settings, on a mesh of{" "}
+                    {manifest.fixedPattern.vertices.toLocaleString("en")} points and{" "}
+                    {manifest.fixedPattern.triangles.toLocaleString("en")} triangles.
                   </p>
                   <p className="sc-sha">
-                    Fixed pattern SHA-256: <code>{manifest.fixedPattern.patternSha256.slice(0, 20)}…</code>
+                    Pattern fingerprint (SHA-256): <code>{manifest.fixedPattern.patternSha256.slice(0, 20)}…</code>
                   </p>
                   <div className="sc-downloads">
                     <a className="sc-dl-pri" href="/sundress/pattern-A4.pdf" download>
                       Full-size sewing pattern PDF ↓
                     </a>
                     <a className="sc-dl-sec" href={manifestDownload} download="compare.json">
-                      Download comparison manifest (JSON) ↓
+                      Download the comparison data (JSON) ↓
                     </a>
                     <a className="sc-dl-sec" href={manifest.fixedPattern.patternUrl} download="dress-pattern.json">
-                      Fixed sundress pattern (fabric-pattern/1) ↓
+                      Sundress pattern file (JSON) ↓
                     </a>
                     <a className="sc-dl-sec" href="/exhibits/sundress/dress-summary.json" download>
-                      Reference adult solver report ↓
+                      Simulation report, reference adult (JSON) ↓
                     </a>
                     <a className="sc-dl-sec" href="/exhibits/sundress-compare/slender-summary.json" download>
-                      Petite adult solver report ↓
+                      Simulation report, petite adult (JSON) ↓
                     </a>
                     <a className="sc-dl-sec" href="/wardrobe/sundress/redraft/">
-                      Redraft sundress after an ease warning →
+                      Redraft the dress when it is too tight →
                     </a>
                   </div>
                   <details className="sc-flags">
-                    <summary>Rerun the native drapes</summary>
+                    <summary>Run both simulations yourself</summary>
                     <p className="sc-note">
                       Save the fixed pattern, fit specification and the form’s measurements together. Set <code>FTX_ANNY_MODEL</code>{" "}
                       to your converted Anny model and run the command from that directory.

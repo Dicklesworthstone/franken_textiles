@@ -112,7 +112,7 @@ const PRESETS: {
   },
   {
     id: "bolero_bolero_refusal",
-    label: "Bolero → 2nd Bolero (refusal)",
+    label: "Bolero → 2nd Bolero (does not fit)",
     job1Garment: "zouave_bolero",
     job2Garment: "zouave_bolero",
     job2Copies: 1,
@@ -447,16 +447,16 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
           <span>
             {ready && plan
               ? `Stock ${plan.stock.id} · ${plan.config.sheetWidthMm} × ${plan.config.sheetLengthMm} mm`
-              : "Finite remnant planner · Rust WASM"}
+              : "Planning the cut…"}
           </span>
-          <span>{refused ? "Job 2 refused · remnant preserved" : "Two-job receipt chain"}</span>
+          <span>{refused ? "The second garment does not fit" : "Two garments, one sheet"}</span>
         </div>
 
         <div className="cut-board-view">
           {plan && <RemnantSvg plan={plan} selected={selected} onSelect={setSelected} />}
           {!ready && (
             <div className="cut-progress" role="status">
-              {errorMsg || "Running Job 1 → residual receipt → Job 2 in local Rust WASM…"}
+              {errorMsg || "Laying out both garments…"}
               {errorMsg && (
                 <button type="button" onClick={() => setRetry(n => n + 1)}>
                   Retry
@@ -468,8 +468,8 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
 
         <div className="remnant-legend" aria-label="Remnant map legend">
           <span><i className="sw-remnant" /> Usable sheet</span>
-          <span><i className="sw-job1" /> Job 1 · Occupied (locked)</span>
-          <span><i className="sw-job2" /> Job 2 · Cut from remnant</span>
+          <span><i className="sw-job1" /> First garment</span>
+          <span><i className="sw-job2" /> Second garment, from what is left</span>
         </div>
 
         <div className="cut-inspect">
@@ -500,10 +500,9 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
 
       <div className="cut-controls remnant-controls">
         <h3>Cut a second garment from the real remnant</h3>
-        {draft ? <p>Job 1 uses your draft. <strong>{draft.label}</strong></p> : <p>
-          Cut one garment from a named sheet, then plan the next from exactly what is left. Job 1 hands
-          Job 2 a <code>residual_json</code> receipt of every cut-out, so the second garment is planned in the
-          surviving cloth instead of a fresh roll.
+        {draft ? <p>The first garment is your draft. <strong>{draft.label}</strong></p> : <p>
+          Cut one garment from a sheet, then plan the next from exactly what is left, holes and all, instead of
+          opening a new roll.
         </p>}
 
         {draft && <label>Sheet length
@@ -513,7 +512,7 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
         </label>}
 
         <fieldset>
-          <legend>{draft ? "Second garment" : "Two-job finite-stock scenario"}</legend>
+          <legend>{draft ? "Second garment" : "What to cut"}</legend>
           <div className="remnant-presets" role="group" aria-label="Remnant cutting scenarios">
             {presets.map(p => (
               <button
@@ -533,34 +532,34 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
 
         {refused && plan?.job2Refusal && (
           <div className="remnant-refusal" role="alert">
-            <strong>Job 2 refused on {plan.stock.id}</strong>
+            <strong>No room for the second garment</strong>
             <p>
               <code>{plan.job2Refusal}</code>
             </p>
             <p>
-              Job 1&apos;s {plan.job1.occupiedCount} occupied cutouts remain locked on{" "}
-              <code>{plan.stock.id}</code>; Job 2 cannot overlap them or assume a fresh roll.
+              The first garment&apos;s {plan.job1.occupiedCount} pieces are already cut, so the second has to fit around
+              them. Try the longer sheet.
             </p>
           </div>
         )}
 
         <dl className="cut-metrics remnant-metrics" aria-live="polite">
           <div>
-            <dt>Physical stock ID</dt>
+            <dt>Sheet</dt>
             <dd className="remnant-dd-mono">{ready && plan ? plan.stock.id : "—"}</dd>
           </div>
           <div>
-            <dt>Fresh roll avoided</dt>
+            <dt>New cloth saved</dt>
             <dd>
               {ready && plan
                 ? plan.job2
                   ? `${(Math.ceil(plan.freshRollJob2.lengthMm) / 1000).toFixed(3)} m`
-                  : "Refused"
+                  : "None"
                 : "—"}
             </dd>
           </div>
           <div>
-            <dt>Sheet utilization</dt>
+            <dt>Sheet used</dt>
             <dd>
               {ready && plan
                 ? plan.job2
@@ -570,7 +569,7 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
             </dd>
           </div>
           <div>
-            <dt>Fresh roll area avoided</dt>
+            <dt>Area saved</dt>
             <dd>
               {ready && plan
                 ? plan.job2
@@ -584,18 +583,18 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
         {ready && plan && (
           <div className="remnant-receipt">
             <div>
-              <strong>Job 1</strong> ({draft ? "Your draft" : GARMENT_NAMES[plan.job1.garment] ?? plan.job1.garment}):{" "}
-              {plan.job1.occupiedCount} pieces locked ({plan.job1.externalCutAreaM2.toFixed(3)} m²)
+              <strong>First garment</strong> ({draft ? "Your draft" : GARMENT_NAMES[plan.job1.garment] ?? plan.job1.garment}):{" "}
+              {plan.job1.occupiedCount} pieces, already cut ({plan.job1.externalCutAreaM2.toFixed(3)} m²)
             </div>
             <div>
-              <strong>Job 2</strong> ({plan.config.job2Copies}×{" "}
+              <strong>Second garment</strong> ({plan.config.job2Copies}×{" "}
               {GARMENT_NAMES[plan.config.job2Garment] ?? plan.config.job2Garment}):{" "}
               {plan.job2
-                ? `${plan.job2.placements.length} pieces cut inside surviving ${plan.job2.availableAreaM2.toFixed(3)} m²`
-                : "0 pieces placed (refused — see diagnostic above)"}
+                ? `${plan.job2.placements.length} pieces, from the ${plan.job2.availableAreaM2.toFixed(3)} m² that was left`
+                : "no pieces placed, see above"}
             </div>
             <div className="remnant-basis">
-              <code>occupied_basis</code>:{" "}
+              Layout fingerprint:{" "}
               <code>{shortHash(plan.job2 ? plan.job2.occupiedBasisOut : plan.job1.occupiedBasis)}</code>
             </div>
           </div>
@@ -609,7 +608,7 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
                 href={downloads.svgUrl}
                 download={`${plan.stock.id}-${plan.job2 ? `job2-${plan.config.job2Garment}` : `job1-${plan.config.job1Garment}`}.svg`}
               >
-                {plan.job2 ? "Download Job 2 remnant SVG" : "Download Job 1 stock SVG"}{" "}
+                {plan.job2 ? "Download the layout, both garments (SVG)" : "Download the layout, first garment (SVG)"}{" "}
                 <span aria-hidden="true">↓</span>
               </a>
             )}
@@ -618,14 +617,14 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
               href={downloads.residualUrl}
               download={`${plan.stock.id}-residual-request.json`}
             >
-              Download updated remnant <span aria-hidden="true">↓</span>
+              Download what is left (JSON) <span aria-hidden="true">↓</span>
             </a>
             <a
               className="cut-save remnant-save-secondary"
               href={downloads.replayUrl}
               download={`${plan.stock.id}-job2-request.json`}
             >
-              Download Job 2 request <span aria-hidden="true">↓</span>
+              Download the second garment’s cut (JSON) <span aria-hidden="true">↓</span>
             </a>
           </div>
         )}

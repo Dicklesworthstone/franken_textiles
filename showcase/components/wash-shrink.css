@@ -4,6 +4,7 @@
   padding-bottom: 64px;
 }
 .ws-wrap {
+  padding-top: 26px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 28px;

@@ -108,6 +108,15 @@ function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
+// The report's own flags, said plainly. A flag this list does not know shows the report's words.
+const FLAG_WORDS: Record<string, [label: string, detail?: string]> = {
+  knit_edge_curl: ["The edges curl"],
+  knit_hysteresis_drift: ["It does not spring straight back", "The yarns slip past each other, so it relaxes along a different path than it stretched."],
+  knit_tight_curvature: ["Very tight curves", "A collar or armhole tighter than ten times the fabric’s thickness would need a closer look."],
+  knit_aperiodic_cable: ["Cables and transfers", "Decrease lines and cables break the repeat this model is built on."],
+  knit_estimate_evidence_only: ["An estimate, not a measurement", "It stays an estimate until a real swatch has been tested."],
+};
+
 function RveViewport({ state }: { state: RveState }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -238,10 +247,10 @@ function ConstitutiveSvg({
         <polyline fill="none" stroke="#a24628" strokeWidth={2.4} points={walePts} />
         <polyline fill="none" stroke="#2b5a4d" strokeWidth={2.2} strokeDasharray="6 4" points={coursePts} />
         <polyline fill="none" stroke="#c88c32" strokeWidth={1.8} strokeDasharray="2 3" points={poinclouxPts} />
-        <text x={padL + 6} y={padT + 14} fontSize={10} fill="#a24628" fontFamily="var(--mono)">Wale Q11+jamming (N/m)</text>
-        <text x={padL + 6} y={padT + 27} fontSize={10} fill="#2b5a4d" fontFamily="var(--mono)">Course Q22 (N/m)</text>
-        <text x={padL + 6} y={padT + 40} fontSize={10} fill="#9c6a1b" fontFamily="var(--mono)">Poincloux Rung-3 prior</text>
-        <text x={W - padR} y={H - 8} textAnchor="end" fontSize={10} fill="#525d5e" fontFamily="var(--mono)">Green strain E (jam e1=0.45)</text>
+        <text x={padL + 6} y={padT + 14} fontSize={10} fill="#a24628" fontFamily="var(--mono)">Lengthways (N/m)</text>
+        <text x={padL + 6} y={padT + 27} fontSize={10} fill="#2b5a4d" fontFamily="var(--mono)">Widthways (N/m)</text>
+        <text x={padL + 6} y={padT + 40} fontSize={10} fill="#9c6a1b" fontFamily="var(--mono)">Published model (Poincloux 2018)</text>
+        <text x={W - padR} y={H - 8} textAnchor="end" fontSize={10} fill="#525d5e" fontFamily="var(--mono)">Stretch (locks up at 0.45)</text>
       </svg>
     );
   }
@@ -304,17 +313,16 @@ export default function MultiscaleKnitLab() {
     <>
       <SiteHeader />
       <main id="main" className="mk-page">
-        <Crumbs trail={[["Exhibition", "/"], ["Materials", "/sections/materials/"], ["Multiscale knit bridge"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["Materials", "/sections/materials/"], ["From loop to pullover"]]} />
         <div className="wrap mk-wrap">
           <div className="mk-heading">
             <div>
-              <p className="kicker">Stockinette loops · Rung 2 shell · Pullover draft</p>
-              <h1>Multiscale <em>yarn-to-garment</em> bridge.</h1>
+              <p className="kicker">Knitting at three sizes</p>
+              <h1>From yarn loop <em>to pullover.</em></h1>
             </div>
             <p>
-              Follow knitting across three scales: a 4-stitch stockinette loop, the homogenized fabric card it becomes
-              (a <code>CoupledKnitMembrane</code> with <code>C³</code> asymmetric bending), and a raglan pullover drafted
-              for the 92 cm synthetic toddler.
+              Four stitches, the fabric they make, and a raglan pullover drafted for a 92 cm toddler: the same knitting,
+              seen closer and further away.
             </p>
           </div>
 
@@ -325,7 +333,7 @@ export default function MultiscaleKnitLab() {
                   of themselves at the loop necks, under the 0.5 mm yarn diameter. */}
               <section className="mk-card" aria-label="Scale 1: 4-stitch stockinette loop illustration">
                 <div className="mk-card-head">
-                  <strong>1. Rung 1 · 4-stitch loops</strong>
+                  <strong>1. Four stitches</strong>
                   <span>Illustration</span>
                 </div>
                 <RveViewport state={rveState} />
@@ -338,10 +346,9 @@ export default function MultiscaleKnitLab() {
                 </div>
                 <ul className="mk-flags-list" aria-label="Loop illustration status" style={{ paddingTop: 14, color: "var(--ink)" }}>
                   <li data-active="true">
-                    <strong>ILLUSTRATION · Loop geometry</strong>
+                    <strong>Pull on the stitches</strong>
                     <span>
-                      Stretch the loops along the wale to see how they deform. In the engine, loop topology is certified
-                      and Rung-1 yarn patches are audited inside knit drapes.
+                      Stretch them lengthways to see how the loops change shape. This is a drawing, not a simulation.
                     </span>
                   </li>
                 </ul>
@@ -350,25 +357,25 @@ export default function MultiscaleKnitLab() {
               {/* Scale 2: Rung 2 Homogenized Card & C011 Honesty */}
               <section className="mk-card is-paper" aria-label="Scale 2: Rung 2 homogenized shell card">
                 <div className="mk-card-head">
-                  <strong>2. Rung 2 · Homogenized card</strong>
-                  <span>{doc.scale2_shell?.rve_card?.evidence ?? "Estimate"} / MODEL_FIT</span>
+                  <strong>2. The fabric they make</strong>
+                    <span>{doc.scale2_shell?.rve_card?.evidence ?? "Estimate"}, from a model</span>
                 </div>
                 <div className="mk-controls" role="group" aria-label="Constitutive curve mode">
                   <button type="button" aria-pressed={curveMode === "membrane"} onClick={() => setCurveMode("membrane")}>
-                    Jamming hull
+                    Stretch
                   </button>
                   <button type="button" aria-pressed={curveMode === "bending"} onClick={() => setCurveMode("bending")}>
-                    C³ asymmetric curl
+                    Curl
                   </button>
                 </div>
                 <div className="mk-svg-stage">
                   <ConstitutiveSvg shell={doc.scale2_shell} mode={curveMode} />
                 </div>
-                <ul className="mk-flags-list" aria-label="C011 homogenization flags">
+                <ul className="mk-flags-list" aria-label="How far to trust this fabric">
                   {(doc.scale2_shell?.c011_honesty_flags ?? []).map((f) => (
                     <li key={f.id} data-active={f.active}>
-                      <strong>{f.active ? "ACTIVE · " : "CLEAR · "}{f.label}</strong>
-                      <span>{f.detail}</span>
+                      <strong>{FLAG_WORDS[f.id]?.[0] ?? f.label}{f.active ? "" : " · not in this fabric"}</strong>
+                      <span>{FLAG_WORDS[f.id]?.[1] ?? f.detail.replace("Drape measured edge curl =", "Simulated curl at the edge:")}</span>
                     </li>
                   ))}
                 </ul>
@@ -377,12 +384,12 @@ export default function MultiscaleKnitLab() {
               {/* Scale 3: the raglan pullover as drafted; the drape engine does not drape it yet */}
               <section className="mk-card is-paper" aria-label="Scale 3: Raglan pullover drafted for a synthetic toddler">
                 <div className="mk-card-head">
-                  <strong>3. Raglan pullover draft</strong>
-                  <span>92 cm Anny prior</span>
+                  <strong>3. The pullover</strong>
+                    <span>92 cm child</span>
                 </div>
                 <dl className="mk-metrics">
                   <div>
-                    <dt>Drafted stitches / xfers</dt>
+                    <dt>Stitches / transfers</dt>
                     <dd>
                       {isFiniteNumber(doc.scale3_garment?.draft_summary?.stitches) ? doc.scale3_garment.draft_summary.stitches.toLocaleString() : "—"} /{" "}
                       {isFiniteNumber(doc.scale3_garment?.draft_summary?.transfers) ? doc.scale3_garment.draft_summary.transfers : "—"}
@@ -393,7 +400,7 @@ export default function MultiscaleKnitLab() {
                     <dd>{isFiniteNumber(doc.scale3_garment?.draft_summary?.chest_stitch_count) ? doc.scale3_garment.draft_summary.chest_stitch_count : "—"}</dd>
                   </div>
                   <div>
-                    <dt>Chest girth residual</dt>
+                    <dt>Chest, off target by</dt>
                     <dd>{doc.scale3_garment?.draft_summary?.chest_girth_residual_mm ? `${doc.scale3_garment.draft_summary.chest_girth_residual_mm} mm` : "—"}</dd>
                   </div>
                   <div>
@@ -403,14 +410,13 @@ export default function MultiscaleKnitLab() {
                 </dl>
                 <ul className="mk-flags-list" aria-label="Pullover draft basis">
                   <li data-active="true">
-                    <strong>PREVIEW GAUGE · 24 × 32 per 100 mm</strong>
+                    <strong>Example tension, 24 × 32 per 100 mm</strong>
                     <span>
-                      These counts reproduce exactly at 24 stitches and 32 rows per 100 mm. Draft from a washed swatch
-                      of your own yarn and the counts follow it.
+                      Draft from a washed swatch of your own yarn and the counts follow it.
                     </span>
                   </li>
                   <li data-active="true">
-                    <strong>KNIT PLAN · {doc.scale3_garment?.draft_summary?.machine ?? "Kniterate 7E"}</strong>
+                    <strong>Planned for a Kniterate, seven needles to the inch</strong>
                     <span>
                       Knitted bottom-up as three tubes, body and two sleeves, joined at the raglan.
                     </span>
@@ -424,7 +430,7 @@ export default function MultiscaleKnitLab() {
 
           <div className="mk-details">
             <section aria-label="Reproduce on the CLI">
-              <h2>Reproduce &amp; empirical audit</h2>
+              <h2>Checked against measured knitting</h2>
               {doc && (
                 <p style={{ fontSize: 14.5, lineHeight: 1.6, color: "#3d4a4e", marginTop: 0 }}>
                   Checked against Poincloux et al. (2018) <code>published-sliding</code> data, 18,141 measured rows:
@@ -433,7 +439,7 @@ export default function MultiscaleKnitLab() {
                   {" "}The held-out stretches miss their limit, so the third command ends with exit code 2.
                 </p>
               )}
-              <CodeBlock title="Reproduce identically on the CLI" code={cliSnippet} />
+              <CodeBlock title="Do the same on the command line" code={cliSnippet} />
             </section>
 
             <aside className="mk-scope" aria-label="Knit it yourself">
@@ -443,7 +449,7 @@ export default function MultiscaleKnitLab() {
               </p>
               <div className="mk-links">
                 <a href={workbench("knit")}>Open the Knitting &amp; Dyeing workbench →</a>
-                <a href="/experiments/dye-regimes/">Compare Dyeing regimes →</a>
+                <a href="/experiments/dye-regimes/">Why flatbed photo-knitting tears →</a>
               </div>
             </aside>
           </div>

@@ -267,10 +267,10 @@ function SledPathSvg({
         return (
           <>
             <text x={midX} y={geom.minY + 16} textAnchor="middle" fill="#1f3035" fontSize={fsTop.toFixed(1)} fontWeight="700" fontFamily="var(--mono)">
-              SWATCH A ON B · 100×100 MM · PULL {history.pull_direction_label}
+              SWATCH A ON SWATCH B · 100 × 100 MM
             </text>
             <text x={midX} y={geom.maxY - 9} textAnchor="middle" fill="#465558" fontSize={fsBot.toFixed(1)} fontFamily="var(--mono)">
-              F_N {sample.retained_normal_n.toFixed(3)} N · GAP {sample.min_gap_mm.toFixed(3)} MM · DIR ({dxDir.toFixed(2)}, {dyDir.toFixed(2)})
+              Pressed at {sample.retained_normal_n.toFixed(2)} N · gap {sample.min_gap_mm.toFixed(3)} mm
             </text>
           </>
         );
@@ -353,7 +353,7 @@ function ReactionCurveSvg({
       {/* Coulomb threshold line mu * Fn */}
       <line x1={padL} y1={threshY} x2={w - padR} y2={threshY} stroke="#a66814" strokeWidth="1.2" strokeDasharray="5 3" />
       <text x={w - padR - 4} y={threshY - 5} textAnchor="end" fill="#8b550d" fontSize="10" fontWeight="700" fontFamily="var(--mono)">
-        μ·Fₙ = {history.coulomb_threshold_n.toFixed(2)} N
+        Grip limit {history.coulomb_threshold_n.toFixed(2)} N
       </text>
 
       {/* Stick-to-slip vertical line */}
@@ -361,7 +361,7 @@ function ReactionCurveSvg({
         <g>
           <line x1={slipX} y1={padT} x2={slipX} y2={padT + plotH} stroke="#b84724" strokeWidth="1.3" strokeDasharray="3 3" />
           <text x={slipX + 4} y={padT + 13} fill="#9c3214" fontSize="10" fontWeight="700" fontFamily="var(--mono)">
-            SLIP (t={history.first_slip_time_s?.toFixed(2)} s)
+            Slips at {history.first_slip_time_s?.toFixed(2)} s
           </text>
         </g>
       )}
@@ -399,7 +399,7 @@ function ReactionCurveSvg({
       <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#1d2c31" strokeWidth="1.2" />
       <line x1={padL} y1={padT + plotH} x2={w - padR} y2={padT + plotH} stroke="#1d2c31" strokeWidth="1.2" />
       <text x={padL + plotW / 2} y={h - 8} textAnchor="middle" fill="#3a4a4e" fontSize="10.5" fontWeight="600" fontFamily="var(--mono)">
-        Time (s) · {history.samples.length} recorded native steps
+        Time (s) · {history.samples.length} recorded steps
       </text>
       <text
         x="14"
@@ -437,7 +437,7 @@ export default function FrictionSledLab() {
     const controller = new AbortController();
     fetch("/materials/friction-sled.json", { signal: controller.signal })
       .then(r => {
-        if (!r.ok) throw new Error(`Could not load native friction-sled report (${r.status}).`);
+        if (!r.ok) throw new Error(`Could not load the friction-sled report (${r.status}).`);
         return r.json() as Promise<SledReport>;
       })
       .then(data => {
@@ -558,13 +558,12 @@ export default function FrictionSledLab() {
         <div className="wrap fs-wrap">
           <div className="fs-heading">
             <div>
-              <p className="kicker">Contact &amp; Coulomb friction · Native sliding fixture</p>
+              <p className="kicker">Cloth on cloth · recorded simulation</p>
               <h1>Put two swatches on a <em>friction sled.</em></h1>
             </div>
             <p>
-              Step through native <code>ftx-drape</code> sled runs and watch a swatch hold, then slide, at{" "}
-              <code>μ·Fₙ</code>. Read the contact reactions at every step, and identify the friction coefficient live
-              in your browser.
+              Press one swatch onto another and pull. It holds, then it slips. Step through the recorded simulation, see
+              the pull and the grip at every moment, and let your browser work out how grippy the pair is.
             </p>
           </div>
 
@@ -578,7 +577,7 @@ export default function FrictionSledLab() {
                   aria-pressed={mode === "synthetic_pair_040"}
                   onClick={() => selectSurfaceMode("synthetic_pair_040")}
                 >
-                  Synthetic pair A/B (μ = 0.40)
+                  Smoother example pair (μ = 0.40)
                 </button>
                 <button
                   type="button"
@@ -586,7 +585,7 @@ export default function FrictionSledLab() {
                   aria-pressed={mode === "synthetic_pair_075"}
                   onClick={() => selectSurfaceMode("synthetic_pair_075")}
                 >
-                  Higher-grip synthetic (μ = 0.75)
+                  Grippier example pair (μ = 0.75)
                 </button>
                 <button
                   type="button"
@@ -594,7 +593,7 @@ export default function FrictionSledLab() {
                   aria-pressed={mode === "catalog_unavailable"}
                   onClick={() => selectSurfaceMode("catalog_unavailable")}
                 >
-                  Catalog textiles (missing μ · unavailable)
+                  Real fabrics (not measured yet)
                 </button>
               </div>
             </div>
@@ -614,7 +613,7 @@ export default function FrictionSledLab() {
                         setStepIndex(h.first_slip_step ?? 0);
                       }}
                     >
-                      {h.label}
+                      {h.normal_load_n.toFixed(1)} N press · {h.id.endsWith("diag") ? "diagonal" : "straight"} pull
                     </button>
                   ))}
                 </div>
@@ -630,7 +629,7 @@ export default function FrictionSledLab() {
                       setPlaying(p => !p);
                     }}
                   >
-                    {playing ? "Pause" : stepIndex >= (activeHistory?.samples.length ?? 1) - 1 ? "Replay ramp" : "Play ramp"}
+                    {playing ? "Pause" : stepIndex >= (activeHistory?.samples.length ?? 1) - 1 ? "Pull again" : "Pull"}
                   </button>
                   <button
                     type="button"
@@ -641,7 +640,7 @@ export default function FrictionSledLab() {
                       setStepIndex(activeHistory.first_slip_step);
                     }}
                   >
-                    Jump to breakaway
+                    Jump to the slip
                   </button>
                   <span className="fs-step-pair">
                     <button
@@ -676,12 +675,11 @@ export default function FrictionSledLab() {
           {mode === "catalog_unavailable" && report ? (
             <section className="fs-unavail-card" aria-label="Missing source-qualified catalog friction refusal" data-unavailable="true">
               <div className="fs-unavail-head">
-                <h2>Unavailable: missing source-qualified friction coefficients</h2>
-                <span className="fs-refusal-pill">0 / {report.catalog_audit.total_materials} CATALOG MATERIALS QUALIFIED</span>
+                <h2>No measured friction for real fabrics yet</h2>
+                <span className="fs-refusal-pill">0 of {report.catalog_audit.total_materials} fabrics on file</span>
               </div>
               <p>
-                FrankenTextiles slides a named fabric only on a measured <code>friction_self</code> or{" "}
-                <code>friction_skin</code> value, never a generic preset.
+                A named fabric slides here only once its friction has been measured, never on a guess.
               </p>
               <div className="fs-unavail-grid">
                 {report.catalog_audit.unavailable_pairs.map(pair => (
@@ -707,14 +705,14 @@ export default function FrictionSledLab() {
                 <div className="fs-scrub-card">
                   <div className="fs-scrub-meta" aria-live="polite">
                     <span className="fs-regime-badge" data-regime={activeSample.regime} data-metric="regime">
-                      {activeSample.regime === "slip" ? "SLIP · SLIDING PAST μ·Fₙ" : "STICK · HELD BELOW μ·Fₙ"}
+                      {activeSample.regime === "slip" ? "Slipping" : "Holding"}
                     </span>
                     <strong>
                       Step {activeSample.step} / {activeHistory.samples.length - 1} · t = {activeSample.time_s.toFixed(2)} s
                     </strong>
                     <span>
-                      Threshold μ·Fₙ = {activeHistory.coulomb_threshold_n.toFixed(2)} N (first slip at step #
-                      {activeHistory.first_slip_step}, F_pull = {activeHistory.first_slip_pull_n?.toFixed(2)} N)
+                      Grip limit {activeHistory.coulomb_threshold_n.toFixed(2)} N · first slips at step{" "}
+                      {activeHistory.first_slip_step}, under a {activeHistory.first_slip_pull_n?.toFixed(2)} N pull
                     </span>
                   </div>
                   <input
@@ -732,23 +730,23 @@ export default function FrictionSledLab() {
                 <div className="fs-dual">
                   <section className="fs-card" aria-label="Recorded 2D friction sled path">
                     <div className="fs-card-head">
-                      <span>RECORDED SLED PATH · {activeHistory.pull_direction_label}</span>
-                      <span>μ = {activeHistory.mu.toFixed(2)} (SYNTHETIC)</span>
+                      <span>Path of the swatch</span>
+                      <span>Example pair, μ = {activeHistory.mu.toFixed(2)}</span>
                     </div>
                     <div className="fs-svg-wrap">
                       <SledPathSvg history={activeHistory} stepIndex={stepIndex} />
                     </div>
                     <div className="fs-legend">
-                      <span><i className="sw-stick" /> Stick path &amp; resisting friction</span>
-                      <span><i className="sw-slip" /> Slip path &amp; applied pull</span>
-                      <span><i className="sw-ghost" /> Initial 100×100 mm swatch footprint</span>
+                      <span><i className="sw-stick" /> Holding, and the grip on it</span>
+                      <span><i className="sw-slip" /> Slipping, and the pull on it</span>
+                      <span><i className="sw-ghost" /> Where the 100 × 100 mm swatch began</span>
                     </div>
                   </section>
 
                   <section className="fs-card" aria-label="Retained normal and tangential reaction curves">
                     <div className="fs-card-head">
-                      <span>RETAINED NORMAL &amp; TANGENTIAL REACTIONS (N)</span>
-                      <span>ε_v = {activeHistory.eps_v_mm_s.toFixed(1)} mm/s</span>
+                      <span>Forces over time</span>
+                      <span>newtons</span>
                     </div>
                     <div className="fs-chart-wrap">
                       <ReactionCurveSvg
@@ -758,10 +756,10 @@ export default function FrictionSledLab() {
                       />
                     </div>
                     <div className="fs-legend">
-                      <span><i className="sw-norm" /> Retained normal Fₙ (N)</span>
-                      <span><i className="sw-slip" /> Tangential friction Fₜ (N)</span>
-                      <span><i className="sw-pull" /> Applied pull ramp (N)</span>
-                      <span><i className="sw-thresh" /> Coulomb threshold μ·Fₙ</span>
+                      <span><i className="sw-norm" /> Pressing down</span>
+                      <span><i className="sw-slip" /> Grip</span>
+                      <span><i className="sw-pull" /> Pull</span>
+                      <span><i className="sw-thresh" /> Grip limit</span>
                     </div>
                   </section>
                 </div>
@@ -769,37 +767,36 @@ export default function FrictionSledLab() {
                 {/* Live Recorded Telemetry KPIs */}
                 <dl className="fs-kpis" aria-live="polite">
                   <div>
-                    <dt>Retained normal Fₙ</dt>
+                    <dt>Pressing down</dt>
                     <dd data-metric="normal">{activeSample.retained_normal_n.toFixed(3)} N</dd>
-                    <small>IPC barrier sum (target {activeHistory.normal_load_n.toFixed(1)} N)</small>
+                    <small>Set to {activeHistory.normal_load_n.toFixed(1)} N</small>
                   </div>
                   <div>
-                    <dt>Tangential reaction Fₜ</dt>
+                    <dt>Grip</dt>
                     <dd data-metric="tangential">{activeSample.tangential_reaction_along_n.toFixed(3)} N</dd>
-                    <small>Applied pull {activeSample.applied_pull_along_n.toFixed(3)} N</small>
+                    <small>Against a {activeSample.applied_pull_along_n.toFixed(3)} N pull</small>
                   </div>
                   <div>
-                    <dt>Coulomb threshold μ·Fₙ</dt>
+                    <dt>Grip limit</dt>
                     <dd data-metric="threshold">{activeHistory.coulomb_threshold_n.toFixed(3)} N</dd>
-                    <small>μ = {activeHistory.mu.toFixed(2)} (dimensionless)</small>
+                    <small>μ {activeHistory.mu.toFixed(2)} × {activeHistory.normal_load_n.toFixed(1)} N pressing down</small>
                   </div>
                   <div>
-                    <dt>Sled travel</dt>
+                    <dt>Distance moved</dt>
                     <dd data-metric="displacement">{activeSample.displacement_mm.toFixed(2)} mm</dd>
                     <small>
-                      ({activeSample.sled_center_mm[0].toFixed(1)}, {activeSample.sled_center_mm[1].toFixed(1)}) mm along{" "}
-                      {activeHistory.pull_direction_label}
+                      From its starting place
                     </small>
                   </div>
                   <div>
-                    <dt>Tangential speed</dt>
+                    <dt>Speed</dt>
                     <dd data-metric="speed">{activeSample.speed_mm_s.toFixed(2)} mm/s</dd>
-                    <small>Stick band ≤ {activeHistory.eps_v_mm_s.toFixed(1)} mm/s</small>
+                    <small>Counts as holding up to {activeHistory.eps_v_mm_s.toFixed(1)} mm/s</small>
                   </div>
                   <div>
-                    <dt>Minimum contact gap</dt>
+                    <dt>Gap between the cloths</dt>
                     <dd data-metric="gap">{activeSample.min_gap_mm.toFixed(3)} mm</dd>
-                    <small>Strictly positive · {activeSample.iterations} Newton its</small>
+                    <small>They never pass through each other</small>
                   </div>
                 </dl>
               </>
@@ -809,54 +806,54 @@ export default function FrictionSledLab() {
           {/* Live WASM Friction Calibration Proof & Native Replay */}
           {report && (
             <div className="fs-lower">
-              <section className="fs-panel-card" aria-label="Live Rust WebAssembly friction calibration">
+              <section className="fs-panel-card" aria-label="Work out the grip">
                 <div className="fs-panel-head">
-                  <h2>Live WASM <code>material_calibrate_friction</code></h2>
+                  <h2>Work out the friction yourself</h2>
                   <label className="fs-consent-check">
                     <input
                       type="checkbox"
                       checked={allowEstimates}
                       onChange={e => setAllowEstimates(e.target.checked)}
                     />
-                    Admit synthetic estimate (<code>--allow-estimates</code>)
+                    Allow example data
                   </label>
                 </div>
 
                 {activeState ? (
                   <>
                     <p className="fs-note">
-                      Identifying kinetic <code>μ</code> directly in your browser from the declared synthetic
-                      steady-pull acquisitions (<code>fit</code> and held-out <code>check</code> partitions).
+                      Your browser finds <code>μ</code> from one set of steady pulls, then checks it against a second set
+                      it was not shown. Both sets are made-up example data, not a real fabric.
                     </p>
-                    {wasmBusy && <p className="fs-wasm-status">Running Rust/WASM calibration…</p>}
+                    {wasmBusy && <p className="fs-wasm-status">Working it out…</p>}
                     {wasmError && (
                       <p className="fs-wasm-refusal" role="alert" data-wasm-refusal="true">
-                        Refused: {wasmError}
+                        Not calculated: {wasmError}
                       </p>
                     )}
                     {wasmResult && (
                       <div className="fs-wasm-grid">
                         <div>
-                          <span>Identified μ (WASM)</span>
-                          <code data-metric="wasm-mu">{wasmResult.mu?.toFixed(4) ?? "—"} (1)</code>
+                          <span>Friction coefficient</span>
+                          <code data-metric="wasm-mu">{wasmResult.mu?.toFixed(4) ?? "—"}</code>
                         </div>
                         <div>
-                          <span>Interface admission</span>
+                          <span>Usable</span>
                           <code data-metric="wasm-ready">
                             {wasmResult.readiness?.ready
-                              ? "READY (interface_only)"
-                              : `REFUSED · ${wasmResult.readiness?.refusal?.message ?? "consent required"}`}
+                              ? "Yes, for this pair of cloths"
+                              : `No: ${wasmResult.readiness?.refusal?.message ?? "example data is not allowed"}`}
                           </code>
                         </div>
                         <div>
-                          <span>Fit / Check RMS scaled</span>
+                          <span>Error, first set / second set</span>
                           <code>
                             {wasmResult.fit?.rms_scaled.toExponential(2)} /{" "}
                             {wasmResult.check?.rms_scaled.toExponential(2) ?? "none"}
                           </code>
                         </div>
                         <div>
-                          <span>Fit load &amp; speed envelope</span>
+                          <span>Loads and speeds covered</span>
                           <code>
                             {wasmResult.fitNormalRangeN?.join("–")} N · {wasmResult.fitSpeedRangeMS?.join("–")} m/s
                           </code>
@@ -866,23 +863,22 @@ export default function FrictionSledLab() {
                   </>
                 ) : (
                   <p className="fs-note">
-                    Select either synthetic surface state above to run live WASM friction identification.
+                    Choose either example pair above to work out its friction.
                   </p>
                 )}
               </section>
 
-              <aside className="fs-panel-card" aria-label="Original native report">
-                <h2>Native report</h2>
+              <aside className="fs-panel-card" aria-label="The recorded report">
+                <h2>The recorded run</h2>
                 <p className="fs-note">
-                  Every run is computed by the production <code>ftx-drape</code> solver, with IPC barrier contact and
-                  smoothed Coulomb friction, and calibrated by the same code as the command line.
+                  Every pull was simulated by the same cloth solver that drapes the garments on this site.
                 </p>
                 <p className="fs-digest">
                   Report SHA-256: <code>{report.report_sha256.slice(0, 16)}…</code>
                 </p>
                 <div className="fs-downloads">
                   <a className="fs-dl-pri" href="/materials/friction-sled.json" download="frankentextiles-friction-sled.json">
-                    Download native sled report (JSON) ↓
+                    Download the recorded run (JSON) ↓
                   </a>
                 </div>
                 <pre className="fs-cli">

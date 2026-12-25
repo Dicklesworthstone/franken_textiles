@@ -583,8 +583,10 @@ test("Sundress redraft page preserves first draft, prevents stale downloads, upd
     await page.locator('[data-download="second-pdf"]').waitFor({ timeout: 25000 });
 
     // Initial Close (93.5 / 77.0 cm): First draft NOT_CONVERGED, Second cut CONVERGED.
-    assert.equal(await page.locator('[data-metric="first-status"]').innerText(), "NOT_CONVERGED");
-    assert.equal(await page.locator('[data-metric="second-status"]').innerText(), "CONVERGED");
+    assert.equal(await page.locator('[data-metric="first-status"]').getAttribute("data-status"), "NOT_CONVERGED");
+    assert.equal(await page.locator('[data-metric="second-status"]').getAttribute("data-status"), "CONVERGED");
+    assert.match(await page.locator('[data-metric="first-status"]').innerText(), /^not as asked$/i);
+    assert.match(await page.locator('[data-metric="second-status"]').innerText(), /^room as asked$/i);
     assert.equal(await page.locator('[data-download="first-pdf"]').getAttribute("download"), "GARDEN_SUNDRESS_A4.pdf");
     assert.equal(await page.locator('[data-download="second-pdf"]').getAttribute("download"), "SUNDRESS_REDRAFT_A4.pdf");
     const initialFp = await page.locator('[data-download="second-pdf"]').getAttribute("data-fingerprint");
@@ -597,8 +599,8 @@ test("Sundress redraft page preserves first draft, prevents stale downloads, upd
     assert.equal(await page.locator('[data-download="second-zip"]').count(), 0);
     assert.equal(await page.locator('[data-download="first-pdf"]').count(), 1, "preserved first draft remains available");
 
-    // Request checked second cut on Reference (unchanged request -> 0.00 mm shift, matching outlines).
-    await page.getByRole("button", { name: "Request checked second cut" }).click();
+    // Redraft on Reference (unchanged request -> 0.00 mm shift, matching outlines).
+    await page.getByRole("button", { name: "Redraft the dress" }).click();
     await page.locator('[data-download="second-pdf"]').waitFor({ timeout: 25000 });
     assert.equal(await page.locator('[data-metric="max-panel-shift"]').innerText(), "0.00 mm");
     const refFp = await page.locator('[data-download="second-pdf"]').getAttribute("data-fingerprint");
@@ -609,19 +611,19 @@ test("Sundress redraft page preserves first draft, prevents stale downloads, upd
     await bustRange.fill("70");
     await page.locator('[data-download-locked="true"]').waitFor({ timeout: 5000 });
     assert.equal(await page.locator('[data-download="second-pdf"]').count(), 0);
-    await page.getByRole("button", { name: "Request checked second cut" }).click();
+    await page.getByRole("button", { name: "Redraft the dress" }).click();
     await page.locator('[data-download="second-pdf"]').waitFor({ timeout: 25000 });
     const boostedFp = await page.locator('[data-download="second-pdf"]').getAttribute("data-fingerprint");
     assert.notEqual(boostedFp, refFp, "increasing bust ease must yield distinct second PDF");
-    assert.equal(await page.locator('[data-metric="first-status"]').innerText(), "NOT_CONVERGED");
-    assert.equal(await page.locator('[data-metric="second-status"]').innerText(), "CONVERGED");
+    assert.equal(await page.locator('[data-metric="first-status"]').getAttribute("data-status"), "NOT_CONVERGED");
+    assert.equal(await page.locator('[data-metric="second-status"]').getAttribute("data-status"), "CONVERGED");
     assert.match(await page.locator('tr[data-seam-row="bodice_side_R"]').innerText(), /\+1\.\d mm/);
 
     // Toggle pin checkbox removes/restores first-draft silhouette path.
     assert.equal(await page.locator(".sr-first-path").count(), 1);
-    await page.getByLabel("Pin first draft silhouette").uncheck();
+    await page.getByLabel("Show the first cut behind it").uncheck();
     assert.equal(await page.locator(".sr-first-path").count(), 0);
-    await page.getByLabel("Pin first draft silhouette").check();
+    await page.getByLabel("Show the first cut behind it").check();
     assert.equal(await page.locator(".sr-first-path").count(), 1);
 
     // Desktop & mobile overflow + single aria-current check.

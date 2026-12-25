@@ -167,21 +167,19 @@ export default function InsideOutLab() {
           trail={[
             ["Exhibition", "/"],
             ["Wardrobe", "/sections/wardrobe/"],
-            ["1780s Waistcoat", "/wardrobe/waistcoat/"],
+            ["1780s waistcoat", "/wardrobe/waistcoat/"],
             ["Turn inside out"],
           ]}
         />
         <div className="wrap io-wrap">
           <div className="io-heading">
             <div>
-              <p className="kicker">Layered construction · V&amp;A 256-1880 (1780s)</p>
+              <p className="kicker">1780s waistcoat · layer by layer</p>
               <h1>Turn a lined garment <em>inside out.</em></h1>
             </div>
             <p>
-              Expose the ivory silk shell, plain silk front facing, unbleached linen lining, and enclosed pocket bags of
-              the documented V&amp;A <code>256-1880</code> waistcoat. Rotate every layer together, toggle the shell off
-              to reveal the lining, pull the layers apart with every native seam index intact, and inspect each open
-              edge, from the collar to the back vent.
+              Take the V&amp;A waistcoat apart without unpicking a stitch. Turn it, hide the silk to see the linen
+              lining, slide the layers apart, and look at every open edge from the collar to the back vent.
             </p>
           </div>
 
@@ -244,7 +242,7 @@ export default function InsideOutLab() {
                 <div className="io-sep-row">
                   <label>
                     <span>
-                      Turn layers apart (radial separation):{" "}
+                      Slide the layers apart:{" "}
                       <strong data-metric="explode-mm">{viewState.explodeMm} mm</strong>
                     </span>
                     <input
@@ -268,7 +266,7 @@ export default function InsideOutLab() {
                         setExplodeMm(16);
                       }}
                     >
-                      Reveal lining only
+                      Lining without the silk
                     </button>
                     <button
                       type="button"
@@ -280,7 +278,7 @@ export default function InsideOutLab() {
                         setExplodeMm(56);
                       }}
                     >
-                      Explode all 4 layers
+                      Separate all four layers
                     </button>
                     <button
                       type="button"
@@ -292,7 +290,7 @@ export default function InsideOutLab() {
                         setExplodeMm(0);
                       }}
                     >
-                      Assembled (0 mm)
+                      Put back together
                     </button>
                   </div>
                 </div>
@@ -310,7 +308,7 @@ export default function InsideOutLab() {
                 >
                   <div className="io-stage-head">
                     <span>
-                      3D LAYERED GARMENT · DRAG TO TURN · PINCH OR CTRL/⌘ + SCROLL TO ZOOM · RIGHT-DRAG TO MOVE
+                      DRAG TO TURN · PINCH OR CTRL/⌘ + SCROLL TO ZOOM · RIGHT-DRAG TO MOVE
                     </span>
                     <span>
                       SHELL {viewState.radialOffsetMm.shell.toFixed(0)} · FACING{" "}
@@ -321,7 +319,7 @@ export default function InsideOutLab() {
 
                   {webglFailed ? (
                     <div className="io-fallback">
-                      <p>WebGL 3D context unavailable — layer radii and exact seam indices remain active in the inspector.</p>
+                      <p>This device cannot show the 3D view. Every seam is still listed beside it.</p>
                     </div>
                   ) : (
                     <InsideOutScene
@@ -347,7 +345,7 @@ export default function InsideOutLab() {
                         <span>
                           <code className="io-side-a">{viewState.selectedSeam.a}</code> ({viewState.selectedSeam.layerA}) ↔{" "}
                           <code className="io-side-b">{viewState.selectedSeam.b}</code> ({viewState.selectedSeam.layerB}) ·{" "}
-                          {viewState.selectedSeam.lenAMm.toFixed(1)} mm · residual{" "}
+                          {viewState.selectedSeam.lenAMm.toFixed(1)} mm · mismatch{" "}
                           {viewState.selectedSeam.residualMm.toFixed(1)} mm
                         </span>
                       </>
@@ -360,7 +358,7 @@ export default function InsideOutLab() {
                         <span>{viewState.selectedUnpaired.reason}</span>
                       </>
                     ) : (
-                      <span>Select any paired construction edge or unpaired/missing-lining audit item on the right.</span>
+                      <span>Choose a seam or an open edge from the list to find it on the waistcoat.</span>
                     )}
                   </div>
                 </section>
@@ -375,7 +373,7 @@ export default function InsideOutLab() {
                       data-tab="seams"
                       onClick={() => setTab("seams")}
                     >
-                      Paired seams ({viewState.seams.length})
+                      Seams ({viewState.seams.length})
                     </button>
                     <button
                       type="button"
@@ -384,15 +382,14 @@ export default function InsideOutLab() {
                       data-tab="audit"
                       onClick={() => setTab("audit")}
                     >
-                      Missing lining &amp; unpaired ({viewState.unpairedAndMissing.length})
+                      Open edges ({viewState.unpairedAndMissing.length})
                     </button>
                   </div>
 
                   {tab === "seams" ? (
                     <div className="io-list-wrap">
                       <p className="io-inspector-note">
-                        Exact 0-based native seam indices from <code>waistcoat-pattern.json</code>. Separating layers or
-                        toggling shell visibility never alters seam numbering.
+                        Choose a seam to find both of its edges on the waistcoat.
                       </p>
                       <ul className="io-seam-list">
                         {viewState.seams.map(s => (
@@ -433,7 +430,7 @@ export default function InsideOutLab() {
                         </span>
                       </div>
                       <p className="io-inspector-note">
-                        Every unpaired edge on V&amp;A 256-1880, straight from the native edge audit:
+                        Every edge that is not sewn to another, and why:
                       </p>
                       <ul className="io-audit-list">
                         {viewState.unpairedAndMissing.map(u => (

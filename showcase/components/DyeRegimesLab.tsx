@@ -105,11 +105,20 @@ interface StarterDoc {
 const DRIFT_PRESETS = [0, 50, 500, 3000] as const;
 
 const REGIME_LABELS: Record<string, string> = {
-  regime1_a_stripes: "I-A · 1D Stripes & Ombré",
-  regime1_b_circular_pooling: "I-B · Circular Pooling",
-  regime2_fiducial_synced: "II · Optical Fiducial Reset (H001)",
-  regime3_inline_dancer: "III · Inline Dancer-Arm Piezo",
-  regime4_multi_carrier_jacquard: "IV · Multi-Carrier Jacquard",
+  regime1_a_stripes: "Stripes and ombré",
+  regime1_b_circular_pooling: "Planned pooling",
+  regime2_fiducial_synced: "Marks on the yarn, read by a sensor",
+  regime3_inline_dancer: "Dyed as it is knitted",
+  regime4_multi_carrier_jacquard: "One yarn for each colour",
+};
+
+// The engine admits each method on one condition: [why it works, what is missing when it does not].
+const REGIME_WHY: Record<string, [works: string, missing: string]> = {
+  regime1_a_stripes: ["Each row is a single colour, so slip along the row does not show. It draws stripes only.", ""],
+  regime1_b_circular_pooling: ["The colours are planned before knitting and nothing corrects the slip on the way.", "The picture has more stitches than the yarn stays in step for."],
+  regime2_fiducial_synced: ["A sensor finds marks on the yarn and brings the picture back in line.", "This machine has no sensor for the marks."],
+  regime3_inline_dancer: ["The yarn is dyed on its way to the needles, so it is never wound up and unwound again.", "This machine cannot hold a loop of yarn between the dyeing and the knitting."],
+  regime4_multi_carrier_jacquard: ["Every colour has its own yarn, so there is nothing to slip.", "This machine carries only one yarn."],
 };
 
 function buildMotifPixels(motif: MotifId, w = 12, h = 12): [number, number, number][] {
@@ -262,7 +271,7 @@ export default function DyeRegimesLab() {
         if (id !== serial.current) return;
         setLivePair(null);
         setSourceTag("unavailable");
-        setError("Local Rust WebAssembly dye worker failed to load.");
+        setError("The dye calculator could not load. Reload the page to try again.");
       };
       workerRef.current.postMessage({
         id,
@@ -313,13 +322,14 @@ export default function DyeRegimesLab() {
         <div className="wrap dr-wrap">
           <div className="dr-heading">
             <div>
-              <p className="kicker">Continuous yarn dyeing · Kubelka–Munk + Sobol CVaR</p>
+              <p className="kicker">Yarn dyed in one run</p>
               <h1>Why flatbed photo-knitting <em>tears.</em></h1>
             </div>
             <p>
-              Knit one 12×12 motif from yarn dyed in a single run. On a <strong>circular tube</strong> every row
-              runs the same way; on a <strong>flatbed</strong> the carriage reverses each row and doubles the shear
-              between neighbours. Pick piezo drops or a dip bath and see which regime keeps the picture sharp.
+              Dye one long yarn so that its colours fall into a picture as it is knitted. On a{" "}
+              <strong>circular machine</strong> every row runs the same way; on a <strong>flatbed</strong> each row turns
+              back on the last, which doubles any slip between neighbours. Choose how the dye goes on and see which
+              keeps the picture sharp.
             </p>
           </div>
 
@@ -328,22 +338,22 @@ export default function DyeRegimesLab() {
               <div className="dr-stage-head">
                 <span>
                   {sourceTag === "live"
-                    ? "Solved live in local Rust WASM"
+                    ? "Calculated in your browser"
                     : sourceTag === "loading"
-                      ? "Evaluating in local Rust WASM…"
+                      ? "Calculating…"
                       : sourceTag === "unavailable"
-                        ? "Not solved: see the engine's message"
-                        : "Verified WASM starter fixture"}
+                        ? "Not calculated: see the message"
+                        : "Worked example"}
                   {" · "}
-                  <strong>{applicator === "dip" ? "Dip-bath (σ_wick = 12.0 mm)" : "Piezo DOD (σ_wick = 0.8 mm)"}</strong>
+                  <strong>{applicator === "dip" ? "Dip bath" : "Ink-jet drops"}</strong>
                 </span>
-                <span>ε = {ppm} ppm · σ_η = {sigmaEta.toFixed(3)}</span>
+                <span>stitch length off by {ppm} ppm</span>
               </div>
 
               <div className="dr-triptych">
                 <article className="dr-panel">
                   <div className="dr-panel-head">
-                    <strong>Target motif</strong>
+                    <strong>The picture</strong>
                     <span>12×12 · 144 st</span>
                   </div>
                   <StitchGridSvg
@@ -354,14 +364,14 @@ export default function DyeRegimesLab() {
                     label="Target 12 by 12 synthetic sRGB motif"
                   />
                   <p className="dr-panel-meta">
-                    Input <code>TargetRaster</code> (synthetic cotton-120tex prior).
+                    In an example cotton yarn.
                   </p>
                 </article>
 
                 <article className="dr-panel">
                   <div className="dr-panel-head">
-                    <strong>Circular tube</strong>
-                    <span>1× drift</span>
+                    <strong>Circular machine</strong>
+                    <span>1× slip</span>
                   </div>
                   <StitchGridSvg
                     pixels={circ?.predicted_stitch_srgb ?? []}
@@ -372,15 +382,15 @@ export default function DyeRegimesLab() {
                   />
                   <p className="dr-panel-meta">
                     {circ
-                      ? `p95 ΔE00 = ${isFiniteNumber(circ.delta_e00_p95) ? circ.delta_e00_p95.toFixed(2) : "—"} · N_max = ${isFiniteNumber(circ.coherent_horizon_circular_stitches) ? circ.coherent_horizon_circular_stitches : "—"} st`
-                      : sourceTag === "unavailable" ? "No result" : "Awaiting solver…"}
+                      ? `Colour error ${isFiniteNumber(circ.delta_e00_p95) ? circ.delta_e00_p95.toFixed(1) : "—"} · sharp for ${isFiniteNumber(circ.coherent_horizon_circular_stitches) ? circ.coherent_horizon_circular_stitches : "—"} stitches`
+                      : sourceTag === "unavailable" ? "No result" : "Calculating…"}
                   </p>
                 </article>
 
                 <article className="dr-panel">
                   <div className="dr-panel-head">
-                    <strong>Flatbed carriage</strong>
-                    <span>2× zipper shear</span>
+                    <strong>Flatbed machine</strong>
+                    <span>2× slip</span>
                   </div>
                   <StitchGridSvg
                     pixels={flat?.predicted_stitch_srgb ?? []}
@@ -391,74 +401,74 @@ export default function DyeRegimesLab() {
                   />
                   <p className="dr-panel-meta">
                     {flat
-                      ? `p95 ΔE00 = ${isFiniteNumber(flat.delta_e00_p95) ? flat.delta_e00_p95.toFixed(2) : "—"} · N_max = ${isFiniteNumber(flat.coherent_horizon_flatbed_stitches) ? flat.coherent_horizon_flatbed_stitches : "—"} st`
-                      : sourceTag === "unavailable" ? "No result" : "Awaiting solver…"}
+                      ? `Colour error ${isFiniteNumber(flat.delta_e00_p95) ? flat.delta_e00_p95.toFixed(1) : "—"} · sharp for ${isFiniteNumber(flat.coherent_horizon_flatbed_stitches) ? flat.coherent_horizon_flatbed_stitches : "—"} stitches`
+                      : sourceTag === "unavailable" ? "No result" : "Calculating…"}
                   </p>
                 </article>
               </div>
 
               <dl className="dr-kpis" aria-live="polite">
                 <div>
-                  <dt>Coherent horizon (Circ / Flat)</dt>
+                  <dt>Stitches before it drifts, circular / flatbed</dt>
                   <dd>
                     {isFiniteNumber(circ?.coherent_horizon_circular_stitches) && isFiniteNumber(circ?.coherent_horizon_flatbed_stitches)
                       ? `${circ.coherent_horizon_circular_stitches} / ${circ.coherent_horizon_flatbed_stitches} st`
                       : "—"}
-                    <small>144 st garment vs 0.5-st bound</small>
+                    <small>This picture has 144</small>
                   </dd>
                 </div>
                 <div>
-                  <dt>Flatbed worst-case shift</dt>
+                  <dt>Worst slip on the flatbed</dt>
                   <dd>
                     {isFiniteNumber(flatShift) ? `±${flatShift.toFixed(2)} st` : "—"}
-                    <small>Topology multiplier {isFiniteNumber(flatTopoMult) ? `${flatTopoMult.toFixed(1)}×` : "—"}</small>
+                    <small>{isFiniteNumber(flatTopoMult) ? `${flatTopoMult.toFixed(1)}×` : "—"} the circular machine</small>
                   </dd>
                 </div>
                 <div>
-                  <dt>Wicking unrecoverable energy</dt>
+                  <dt>Detail lost as the dye spreads</dt>
                   <dd>
                     {isFiniteNumber(flat?.unreproducible_energy_fraction)
                       ? `${(flat.unreproducible_energy_fraction * 100).toFixed(1)}%`
                       : "—"}
-                    <small>σ_wick = {wickMm.toFixed(1)} mm ({applicator})</small>
+                    <small>Dye spreads {wickMm.toFixed(1)} mm along the yarn</small>
                   </dd>
                 </div>
                 <div>
-                  <dt>Gamut floor (ΔE00)</dt>
+                  <dt>Colour the dyes cannot reach (ΔE)</dt>
                   <dd>
                     {isFiniteNumber(flat?.gamut_floor_delta_e00) ? flat.gamut_floor_delta_e00.toFixed(2) : "—"}
-                    <small>Irreducible CMYK substrate floor</small>
+                    <small>The best these four dyes can do</small>
                   </dd>
                 </div>
               </dl>
             </section>
 
             <aside className="dr-console" aria-label="Dye physics controls">
-              <h2>Drift &amp; wicking controls</h2>
+              <h2>Dye and yarn</h2>
 
               <label className="dr-field">
-                Synthetic motif
+                Picture
                 <select value={motif} onChange={(e) => setMotif(e.target.value as MotifId)}>
-                  <option value="checker">Checkerboard (high-frequency 2D 12×12)</option>
-                  <option value="botanical">Botanical lattice (synthetic two-tone 12×12)</option>
-                  <option value="horizon">1D Horizon stripe (course-invariant band)</option>
+                  <option value="checker">Checkerboard</option>
+                  <option value="botanical">Two-tone lattice</option>
+                  <option value="horizon">Stripes</option>
                 </select>
               </label>
 
               <div className="dr-field">
-                <span>Applicator physics</span>
+                <span>How the dye goes on</span>
                 <div className="dr-seg" role="group" aria-label="Applicator type">
                   <button type="button" aria-pressed={applicator === "piezo"} onClick={() => setApplicator("piezo")}>
-                    Piezo DOD (0.8 mm)
+                    Ink-jet drops (0.8 mm)
                   </button>
                   <button type="button" aria-pressed={applicator === "dip"} onClick={() => setApplicator("dip")}>
-                    Dip-bath (12.0 mm)
+                    Dip bath (12 mm)
                   </button>
                 </div>
               </div>
 
               <div className="dr-field">
-                <span>Systematic loop-length drift ε</span>
+                <span>Error in the stitch length</span>
                 <div className="dr-seg" role="group" aria-label="Systematic drift presets">
                   {DRIFT_PRESETS.map((v) => (
                     <button key={v} type="button" aria-pressed={ppm === v} onClick={() => setPpm(v)}>
@@ -469,13 +479,13 @@ export default function DyeRegimesLab() {
               </div>
 
               <label className="dr-slider">
-                <span>Fine drift ε (ppm)</span>
+                <span>Fine adjustment</span>
                 <output>{ppm} ppm ({(ppm * 1e-4).toFixed(3)}%)</output>
                 <input type="range" min={0} max={3000} step={50} value={ppm} onChange={(e) => setPpm(Number(e.target.value))} />
               </label>
 
               <label className="dr-slider">
-                <span>Brownian per-stitch jitter σ_η</span>
+                <span>Random variation, stitch to stitch</span>
                 <output>{sigmaEta.toFixed(3)}</output>
                 <input type="range" min={0} max={0.025} step={0.0025} value={sigmaEta} onChange={(e) => setSigmaEta(Number(e.target.value))} />
               </label>
@@ -483,34 +493,33 @@ export default function DyeRegimesLab() {
               {error && <p className="dr-error" role="alert">{error}</p>}
               <p className="dr-status-line">
                 {sourceTag === "starter"
-                  ? "Exact precomputed WASM output (change any slider for live browser solve)."
+                  ? "Move any slider to calculate it again in your browser."
                   : sourceTag === "live"
-                    ? "Live Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS result from ftx_wasm."
+                    ? "Calculated in your browser for these settings."
                     : sourceTag === "unavailable"
-                      ? "No result for these settings; the engine's message is above."
-                      : "Running dye_optimize_json in local WebAssembly…"}
+                      ? "No result for these settings; the message is above."
+                    : "Calculating…"}
               </p>
             </aside>
           </div>
 
           <div className="dr-details-grid">
             <section aria-label="Five-regime Pareto frontier">
-              <h2>Five-regime Pareto scorecard (Flatbed 12×12)</h2>
+              <h2>Five ways to dye it, compared on a flatbed</h2>
               <p style={{ margin: "0 0 12px", fontSize: 13.5, lineHeight: 1.58, color: "#3d4a4e" }}>
-                Placement error measures how far each regime&apos;s drift, wicking blur or carrier palette moves the
-                target&apos;s own colours, with the dye gamut set aside (the solved p95 ΔE00 above includes its{" "}
-                {isFiniteNumber(flat?.gamut_floor_delta_e00) ? flat.gamut_floor_delta_e00.toFixed(2) : "—"} floor).
-                Complexity ranks hardware and operating effort (1 = simplest).
+                The colour error counts what each method does to the picture: slip, spreading dye, or too few colours. It
+                leaves out the {isFiniteNumber(flat?.gamut_floor_delta_e00) ? flat.gamut_floor_delta_e00.toFixed(1) : "—"} that
+                these dyes cannot reach with any method. Effort runs from 1, the simplest, to 5.
               </p>
               <div className="dr-table-wrap">
                 <table className="dr-table">
                   <thead>
                     <tr>
-                      <th>Regime</th>
-                      <th>Feasible</th>
-                      <th>Placement p95 ΔE00</th>
-                      <th>Complexity</th>
-                      <th>Physical rationale / refusal</th>
+                      <th>Method</th>
+                      <th>Works here</th>
+                      <th>Colour error (p95 ΔE00)</th>
+                      <th>Effort</th>
+                      <th>Why</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -519,19 +528,22 @@ export default function DyeRegimesLab() {
                         <td><strong>{REGIME_LABELS[row.regime] ?? row.regime}</strong></td>
                         <td>
                           <span className="dr-pill" data-ok={row.feasible}>
-                            {row.feasible ? "Feasible" : "Refused"}
+                            {row.feasible ? "Yes" : "No"}
                           </span>
                         </td>
                         <td className="num">{isFiniteNumber(row.expected_delta_e00_p95) ? row.expected_delta_e00_p95.toFixed(2) : "—"}</td>
                         <td className="num">{isFiniteNumber(row.complexity_rank) ? row.complexity_rank : "—"}</td>
-                        <td>{row.refusal_reason ? `${row.refusal_reason}. ${row.rationale}` : row.rationale}</td>
+                        <td title={row.rationale}>
+                          {REGIME_WHY[row.regime]?.[0] ?? row.rationale}
+                          {!row.feasible && ` ${REGIME_WHY[row.regime]?.[1] ?? row.refusal_reason ?? ""}`}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               <div style={{ marginTop: 18 }}>
-                <CodeBlock title="Reproduce identically on the CLI" code={cliSnippet} />
+                <CodeBlock title="Do the same on the command line" code={cliSnippet} />
               </div>
             </section>
 
@@ -544,7 +556,7 @@ export default function DyeRegimesLab() {
               </p>
               <div className="dr-links">
                 <a href={workbench("knit")}>Open the Knitting &amp; Dyeing workbench →</a>
-                <a href="/experiments/multiscale-knit/">Inspect Multiscale knit bridge →</a>
+                <a href="/experiments/multiscale-knit/">From yarn loop to pullover →</a>
               </div>
             </aside>
           </div>

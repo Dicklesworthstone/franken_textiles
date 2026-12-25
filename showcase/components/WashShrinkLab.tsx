@@ -98,7 +98,7 @@ const PRESETS: {
 }[] = [
   {
     id: "denim1_treat",
-    label: "Denim 1 (1.5% elastane) · Post-wash",
+    label: "Denim, 1.5% elastane · after five washes",
     garment: "zouave_bolero",
     transitionKey: "denim1",
     mode: "treat",
@@ -106,7 +106,7 @@ const PRESETS: {
   },
   {
     id: "denim1_compensate",
-    label: "Denim 1 · Pre-wash recut (compensate)",
+    label: "The same denim · cut larger to allow for it",
     garment: "zouave_bolero",
     transitionKey: "denim1",
     mode: "compensate",
@@ -114,7 +114,7 @@ const PRESETS: {
   },
   {
     id: "denim5_treat",
-    label: "Denim 5 (0.5% elastane) · Post-wash",
+    label: "Denim, 0.5% elastane · after five washes",
     garment: "zouave_bolero",
     transitionKey: "denim5",
     mode: "treat",
@@ -122,7 +122,7 @@ const PRESETS: {
   },
   {
     id: "muslin_refusal",
-    label: "Cotton muslin + Denim 1 wash (refusal)",
+    label: "Cotton muslin · not measured yet",
     garment: "zouave_bolero",
     transitionKey: "denim1",
     mode: "treat",
@@ -367,7 +367,7 @@ export default function WashShrinkLab() {
           workerRef.current = null;
           if (starterShown) return;
           setResult(null);
-          setError("The local Rust WebAssembly treatment engine could not load.");
+          setError("The shrinkage calculator could not load. Reload the page to try again.");
           setSourceTag("unavailable");
         };
         workerRef.current.postMessage({
@@ -474,13 +474,12 @@ export default function WashShrinkLab() {
         <div className="wrap ws-wrap">
           <div className="ws-heading">
             <div>
-              <p className="kicker">Source-qualified laundering · Live WASM</p>
+              <p className="kicker">Fabric care · measured denim</p>
               <h1>Wash, shrink &amp; <em>recut.</em></h1>
             </div>
             <p>
-              Apply the measured ISO 6330 wash shrinkage of Kanat &amp; Ozdil (2026) along each piece&apos;s
-              grainline. See every seam after five washes, or get the larger pre-wash cut that shrinks back to the
-              pattern.
+              Denim shrinks in the wash, by a different amount along the grain than across it. See what five washes do
+              to every piece and seam, or cut the pattern larger so that it washes down to size.
             </p>
           </div>
 
@@ -489,16 +488,16 @@ export default function WashShrinkLab() {
               <div className="ws-stage-head">
                 <span>
                   {sourceTag === "starter"
-                    ? "Verified native fixture · Kanat-Ozdil 2026"
+                    ? "Worked example"
                     : sourceTag === "loading"
-                      ? "Evaluating in local Rust WASM…"
+                      ? "Calculating…"
                       : sourceTag === "refusal"
-                        ? "Native Rust WASM · Refused"
+                        ? "No measurement for this fabric"
                         : sourceTag === "unavailable"
-                          ? "Local Rust WASM unavailable"
-                          : "Solved live in local Rust WASM"}
+                          ? "Calculator unavailable"
+                          : "Calculated in your browser"}
                   {" · "}
-                  <strong>{mode === "compensate" ? "Pre-wash recut (compensate)" : "Post-wash (treat)"}</strong>
+                  <strong>{mode === "compensate" ? "Cut larger, before washing" : "After five washes"}</strong>
                 </span>
                 {origPieces.length > 0 && (
                   <label className="ws-piece-pick">
@@ -530,22 +529,22 @@ export default function WashShrinkLab() {
                   <div className="ws-refusal-box" role="alert">
                     <h3>
                       {sourceTag === "unavailable"
-                        ? "The local solver could not start"
-                        : "Unsupported material / treatment pair refused"}
+                        ? "The calculator could not start"
+                        : "No wash measurement for this fabric"}
                     </h3>
                     <p>
                       <code>{error}</code>
                     </p>
                     {sourceTag === "refusal" && (
                       <p>
-                        FrankenTextiles locks every treatment transition to the exact SHA-256 of its measured{" "}
-                        <code>BEFORE</code> material snapshot. Cotton muslin cannot inherit denim wash shrinkage.
+                        Shrinkage belongs to the fabric it was measured on. This wash was measured on denim, so it is
+                        never applied to cotton muslin.
                       </p>
                     )}
                   </div>
                 ) : (
                   <p className="ws-pending" role="status">
-                    Applying dimensional treatment in local Rust WebAssembly…
+                    Working out the washed pattern…
                   </p>
                 )}
               </div>
@@ -570,41 +569,41 @@ export default function WashShrinkLab() {
 
               {result && (
                 <div className="ws-legend">
-                  <span><i className="sw-orig" /> Original drafted outline (1:1 mm)</span>
+                  <span><i className="sw-orig" /> Original outline</span>
                   <span>
                     <i className={result.mode === "compensate" ? "sw-comp" : "sw-treat"} />{" "}
                     {result.mode === "compensate"
-                      ? "Compensated pre-wash cut (shrinks back to original)"
-                      : "Shrunk post-wash outline (after 5 cycles)"}
+                      ? "Larger cut, washes down to the original"
+                      : "After five washes"}
                   </span>
                 </div>
               )}
 
               <dl className="ws-kpis" aria-live="polite">
                 <div>
-                  <dt>Warp scale (grain)</dt>
+                  <dt>Along the grain</dt>
                   <dd>
                     {result && warpFactor !== undefined
                       ? `${((warpFactor - 1) * 100 >= 0 ? "+" : "")}${((warpFactor - 1) * 100).toFixed(2)}%`
                       : "—"}
                   </dd>
                   <small>
-                    {result ? `Measured −${result.transition.warpShrinkPct.toFixed(2)}% contraction` : "Awaiting valid pair"}
+                    {result ? `Measured shrinkage ${result.transition.warpShrinkPct.toFixed(2)}%` : "No measurement"}
                   </small>
                 </div>
                 <div>
-                  <dt>Weft scale (crossgrain)</dt>
+                  <dt>Across the grain</dt>
                   <dd>
                     {result && weftFactor !== undefined
                       ? `${((weftFactor - 1) * 100 >= 0 ? "+" : "")}${((weftFactor - 1) * 100).toFixed(2)}%`
                       : "—"}
                   </dd>
                   <small>
-                    {result ? `Measured −${result.transition.weftShrinkPct.toFixed(2)}% contraction` : "Awaiting valid pair"}
+                    {result ? `Measured shrinkage ${result.transition.weftShrinkPct.toFixed(2)}%` : "No measurement"}
                   </small>
                 </div>
                 <div>
-                  <dt>First seam shift</dt>
+                  <dt>First seam</dt>
                   <dd>
                     {result && seamPairs[0]
                       ? `${seamPairs[0].before.len_a_mm.toFixed(1)} → ${seamPairs[0].after.len_a_mm.toFixed(1)} mm`
@@ -612,26 +611,30 @@ export default function WashShrinkLab() {
                   </dd>
                   <small>
                     {result && seamPairs[0]
-                      ? `${seamPairs[0].before.seam} · residual ${seamPairs[0].after.residual_mm.toFixed(1)} mm`
-                      : "Seam walk"}
+                      ? `${seamPairs[0].before.seam} · ${seamPairs[0].after.residual_mm.toFixed(1)} mm mismatch`
+                      : "Before and after"}
                   </small>
                 </div>
                 <div>
-                  <dt>Flat pattern check</dt>
-                  <dd>{result ? result.revisedStatus : sourceTag === "refusal" ? "REFUSED" : "—"}</dd>
+                  <dt>Finished size</dt>
+                  <dd>
+                    {result
+                      ? result.revisedStatus === "CONVERGED" ? "On target" : "Off target"
+                      : sourceTag === "refusal" ? "Not calculated" : "—"}
+                  </dd>
                   <small>
                     {result
                       ? result.mode === "treat"
-                        ? "Post-wash dimensions vs fit target"
-                        : "Oversized cut before washing"
-                      : "Source lock check"}
+                        ? "Washed size against the fit target"
+                        : "The larger cut, before washing"
+                      : "Against the fit target"}
                   </small>
                 </div>
               </dl>
             </section>
 
             <aside className="ws-console" aria-label="Treatment controls">
-              <h2>Treatment &amp; mode</h2>
+              <h2>Fabric and wash</h2>
               <div className="ws-presets" role="group" aria-label="Measured wash presets">
                 {PRESETS.map(p => (
                   <button
@@ -664,9 +667,9 @@ export default function WashShrinkLab() {
               </label>
 
               <label className="ws-field">
-                Measured fabric &amp; wash transition
+                Measured fabric
                 <select
-                  aria-label="Measured fabric and wash transition"
+                  aria-label="Measured fabric"
                   value={mismatchMaterial ? "muslin_mismatch" : transitionKey}
                   onChange={e => {
                     if (e.target.value === "muslin_mismatch") {
@@ -678,28 +681,28 @@ export default function WashShrinkLab() {
                     }
                   }}
                 >
-                  <option value="denim1">Kanat-Ozdil 2026 Denim 1 · 1.50% elastane (−4.83% warp / −5.50% weft)</option>
-                  <option value="denim5">Kanat-Ozdil 2026 Denim 5 · 0.50% elastane (−1.60% warp / −3.00% weft)</option>
-                  <option value="muslin_mismatch">Cotton muslin 3.5 oz + Denim 1 wash (unsupported — refuses)</option>
+                  <option value="denim1">Denim, 1.50% elastane (−4.83% warp, −5.50% weft)</option>
+                  <option value="denim5">Denim, 0.50% elastane (−1.60% warp, −3.00% weft)</option>
+                  <option value="muslin_mismatch">Cotton muslin, 3.5 oz (not measured yet)</option>
                 </select>
               </label>
 
               <fieldset className="ws-mode-set">
-                <legend>Pattern geometry direction</legend>
-                <div className="ws-mode-row" role="group" aria-label="Treatment geometry mode">
+                <legend>What to show</legend>
+                <div className="ws-mode-row" role="group" aria-label="What to show">
                   <button
                     type="button"
                     aria-pressed={mode === "treat"}
                     onClick={() => setMode("treat")}
                   >
-                    Shrink (treat)
+                    Shrink the pattern
                   </button>
                   <button
                     type="button"
                     aria-pressed={mode === "compensate"}
                     onClick={() => setMode("compensate")}
                   >
-                    Recut oversized (compensate)
+                    Cut larger to allow for it
                   </button>
                 </div>
               </fieldset>
@@ -707,11 +710,11 @@ export default function WashShrinkLab() {
               {result && downloads && (
                 <div className="ws-downloads">
                   <a className="ws-dl-primary" href={downloads.svgUrl} download={downloads.svgName}>
-                    Download revised master SVG ↓
+                    Download this pattern (SVG) ↓
                   </a>
                   {downloads.pdfUrl && (
                     <a className="ws-dl-secondary" href={downloads.pdfUrl} download={downloads.pdfName}>
-                      Download revised A4 PDF ↓
+                      Download this pattern (A4 PDF) ↓
                     </a>
                   )}
                   <a
@@ -719,21 +722,21 @@ export default function WashShrinkLab() {
                     href={downloads.reqUrl}
                     download={`${transitionKey}-${mode}-request.json`}
                   >
-                    Frozen treatment request JSON ↓
+                    Command-line settings (JSON) ↓
                   </a>
                 </div>
               )}
 
               <p className="ws-meta-note">
-                Each wash is locked to the exact fabric it was measured on (by the SHA-256 of its{" "}
-                <code>BEFORE</code> record), in millimetres along each piece&apos;s grainline.
+                Shrinkage follows each piece&apos;s own grainline, and is only ever applied to the fabric it was measured
+                on.
               </p>
             </aside>
           </div>
 
           <div className="ws-details">
             <section className="ws-table-card" aria-label="Seam walk before and after laundering">
-              <h2>Seam walk &amp; residuals</h2>
+              <h2>Every seam, before and after</h2>
               {result ? (
                 <div className="ws-table-scroll">
                   <table className="ws-table">
@@ -741,10 +744,10 @@ export default function WashShrinkLab() {
                       <tr>
                         <th>Seam</th>
                         <th>Before (mm)</th>
-                        <th>{result.mode === "compensate" ? "Compensated (mm)" : "After 5 washes (mm)"}</th>
-                        <th>Δ Length</th>
-                        <th>Residual</th>
-                        <th>Status</th>
+                        <th>{result.mode === "compensate" ? "Larger cut (mm)" : "After five washes (mm)"}</th>
+                        <th>Change</th>
+                        <th>Mismatch</th>
+                        <th>Check</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -763,7 +766,7 @@ export default function WashShrinkLab() {
                             <td className="num">{after.residual_mm.toFixed(1)} mm</td>
                             <td>
                               <span className="ws-pill" data-ok={after.status === "PASS"}>
-                                {after.status}
+                                {after.status === "PASS" ? "Matches" : after.status.toLowerCase().replaceAll("_", " ")}
                               </span>
                             </td>
                           </tr>
@@ -775,19 +778,19 @@ export default function WashShrinkLab() {
               ) : (
                 <p>
                   {sourceTag === "loading"
-                    ? "Computing treated seam walks in local Rust WebAssembly…"
+                    ? "Measuring the washed seams…"
                     : sourceTag === "unavailable"
-                      ? "Seam table unavailable while local Rust WebAssembly cannot load."
-                      : "Seam table unavailable because the requested material/treatment pair was refused."}
+                      ? "The seam table needs the calculator, which could not load."
+                      : "No seam table: this fabric has no wash measurement."}
                 </p>
               )}
               <div style={{ marginTop: 18 }}>
-                <CodeBlock title="Reproduce identically on the CLI" code={cliSnippet} />
+                <CodeBlock title="Do the same on the command line" code={cliSnippet} />
               </div>
             </section>
 
             <aside className="ws-scope" aria-label="Published source">
-              <h2>Published source</h2>
+              <h2>Where the numbers come from</h2>
               {result ? (
                 <>
                   <p>

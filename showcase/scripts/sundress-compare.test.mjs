@@ -263,14 +263,14 @@ test("Comparison retries its manifest and hands off the exact report and native 
     await page.getByRole("alert").filter({ hasText: "Could not load the published comparison data." }).waitFor();
     assert.equal(await page.locator("[data-side]").count(), 0);
     await page.getByRole("button", { name: "Retry comparison" }).click();
-    const report = page.getByRole("link", { name: /download comparison manifest/i });
+    const report = page.getByRole("link", { name: /download the comparison data/i });
     await report.waitFor();
     assert.match(await report.getAttribute("href"), /^blob:/);
-    await page.getByText("Rerun the native drapes", { exact: true }).click();
+    await page.getByText("Run both simulations yourself", { exact: true }).click();
 
     const inputs = [
-      [/download comparison manifest/i, manifestPath],
-      [/fixed sundress pattern/i, "sundress/dress-pattern.json"],
+      [/download the comparison data/i, manifestPath],
+      [/sundress pattern file/i, "sundress/dress-pattern.json"],
       [/shared fit specification/i, "sundress/dress-fit.json"],
       [/reference adult measurements/i, "sundress/dress-measures.json"],
       [/petite adult measurements/i, "sundress-compare/slender-slender-measures.json"],

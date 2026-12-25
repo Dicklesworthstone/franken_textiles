@@ -90,7 +90,7 @@ test("Wrap skirt page compares two tie settings, neutral vs seated poses, serves
     const ovA = await page.locator('[data-metric="waist-overlap-a"]').innerText();
     const ovB = await page.locator('[data-metric="waist-overlap-b"]').innerText();
     assert.notEqual(ovA, ovB, "Setting A and Setting B must display distinct front overlaps");
-    assert.equal(await page.locator('[data-metric="status-a"]').innerText(), "SECURE");
+    assert.equal(await page.locator('[data-metric="status-a"]').innerText(), "Yes");
     assert.deepEqual(await page.locator(".ws-waist-tie").evaluate(tie => {
       const { width, height } = tie.getBBox();
       return [width, height];

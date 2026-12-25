@@ -7,6 +7,8 @@ import Crumbs from "./site/Crumbs";
 import { MIN_BOW_TAIL_MM, MIN_SAFE_OVERLAP_MM, TIE_PRESETS, evaluateWrapSetting } from "../public/labs/wrap-skirt.mjs";
 import "./wrap-skirt.css";
 
+const STATUS_WORDS: Record<string, string> = { SECURE: "Yes", MARGINAL: "Only just", LIMIT_EXCEEDED: "No" };
+
 type SliceData = {
   perimeter_mm: number;
   width_mm: number;
@@ -139,7 +141,7 @@ function WrapCrossSectionSvg({
     <svg
       className="ws-svg"
       role="img"
-      aria-label={`Native Anny ${evalA.posture} ${sliceLevel} slice with schematic arcs for both wrap settings`}
+      aria-label={`Slice through the ${evalA.posture} figure at the ${sliceLevel}, with both ways of tying the skirt`}
       viewBox={vb}
     >
       <defs>
@@ -207,7 +209,7 @@ function WrapCrossSectionSvg({
 
       {/* Orientation labels */}
       <text x={cx} y={cy - ry - 36} textAnchor="middle" fill="#465558" fontSize={Math.max(11, spanX * 0.023).toFixed(1)} fontWeight="700" fontFamily="var(--mono)">
-        BACK · ANNY 0.6.1 ({evalA.posture.toUpperCase()} POSE)
+        BACK
       </text>
       <text x={cx} y={cy + ry + 54} textAnchor="middle" fill={overlapA < 0 ? "#a92914" : "#1c2e34"} fontSize={Math.max(11.5, spanX * 0.024).toFixed(1)} fontWeight="700" fontFamily="var(--mono)">
         {overlapA >= 0
@@ -364,17 +366,16 @@ export default function WrapSkirtLab() {
     <>
       <SiteHeader />
       <main id="main" className="ws-page">
-        <Crumbs trail={[["Exhibition", "/"], ["Studies", "/sections/studies/"], ["Adjustable-overlap wrap skirt"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["Studies", "/sections/studies/"], ["Wrap skirt"]]} />
         <div className="wrap ws-wrap">
           <div className="ws-heading">
             <div>
-              <p className="kicker">Fixed pattern · Neutral vs seated Anny slices</p>
+              <p className="kicker">One pattern, several waists</p>
               <h1>A wrap skirt with <em>adjustable overlap.</em></h1>
             </div>
             <p>
-              Hold one checked wrap-skirt pattern fixed (<code>1,020 mm</code> waistband, <code>1,540 mm</code> hem,
-              two <code>780 mm</code> ties), change the synthetic adult form or sit the body down, and compare two tie
-              settings directly against flat pattern lengths and native Anny 0.6.1 mesh slices.
+              Cut it once, with a 1,020 mm waistband, a 1,540 mm hem and two 780 mm ties. Change the wearer, sit them
+              down, and compare two ways of tying it to see whether the fronts stay closed.
             </p>
           </div>
 
@@ -396,10 +397,10 @@ export default function WrapSkirtLab() {
               </div>
               <div className="ws-group" role="group" aria-label="Choose neutral or seated posture">
                 <button type="button" data-posture="rest" aria-pressed={posture === "rest"} onClick={() => setPosture("rest")}>
-                  Neutral standing (rest)
+                  Standing
                 </button>
                 <button type="button" data-posture="seated" aria-pressed={posture === "seated"} onClick={() => setPosture("seated")}>
-                  Seated synthetic pose
+                  Sitting
                 </button>
               </div>
             </div>
@@ -407,7 +408,7 @@ export default function WrapSkirtLab() {
             <div className="ws-tie-grid">
               <div className="ws-tie-box">
                 <div className="ws-tie-head">
-                  <strong>Tie setting A (primary)</strong>
+                  <strong>Tie A</strong>
                   <span>Ease +{easeA} mm · Slot {(690 + slotShiftA).toFixed(0)} mm</span>
                 </div>
                 <label>
@@ -421,7 +422,7 @@ export default function WrapSkirtLab() {
               </div>
               <div className="ws-tie-box ws-tie-b">
                 <div className="ws-tie-head">
-                  <strong>Tie setting B (comparison)</strong>
+                  <strong>Tie B</strong>
                   <span>Ease +{easeB} mm · Slot {(690 + slotShiftB).toFixed(0)} mm</span>
                 </div>
                 <label>
@@ -436,7 +437,7 @@ export default function WrapSkirtLab() {
             </div>
 
             <div className="ws-preset-row">
-              <span>Quick tie presets for A:</span>
+              <span>Try for tie A:</span>
               {TIE_PRESETS.map(p => (
                 <button
                   key={p.id}
@@ -457,13 +458,13 @@ export default function WrapSkirtLab() {
               <div className="ws-dual">
                 <section className="ws-card" aria-label="Horizontal cross-section overlap comparison">
                   <div className="ws-card-head">
-                    <span>CROSS-SECTION · {posture.toUpperCase()} ANNY SLICE</span>
+                    <span>CROSS-SECTION · {posture === "seated" ? "SITTING" : "STANDING"}</span>
                     <div className="ws-slice-tabs" role="group" aria-label="Choose horizontal slice height">
                       {(
                         [
-                          ["waist", "Waist (0 mm)"],
-                          ["hip", "Hip / seated thighs (-180 mm)"],
-                          ["lap", "Lower thigh / shins (-310 mm)"],
+                          ["waist", "Waist"],
+                          ["hip", "Hip (180 mm down)"],
+                        ["lap", "Lower thigh (310 mm down)"],
                         ] as const
                       ).map(([lvl, lbl]) => (
                         <button key={lvl} type="button" aria-pressed={sliceLevel === lvl} onClick={() => setSliceLevel(lvl)}>
@@ -476,25 +477,25 @@ export default function WrapSkirtLab() {
                     <WrapCrossSectionSvg evalA={evalA} evalB={evalB} sliceLevel={sliceLevel} />
                   </div>
                   <div className="ws-legend">
-                    <span><i className="sw-under" /> Schematic underwrap (front.L)</span>
-                    <span><i className="sw-over" /> Overwrap (front.R · Setting A)</span>
-                    <span><i className="sw-b" /> Setting B comparison arc</span>
-                    <span><i className="sw-gap" /> Negative overlap / parting gap</span>
+                    <span><i className="sw-under" /> Under front</span>
+                    <span><i className="sw-over" /> Over front, tie A</span>
+                    <span><i className="sw-b" /> Over front, tie B</span>
+                    <span><i className="sw-gap" /> Gap where the fronts part</span>
                   </div>
                 </section>
 
                 <section className="ws-card" aria-label="Actual fixed wrap skirt flat pattern">
                   <div className="ws-card-head">
-                    <span>FIXED FLAT PATTERN · 7/7 SEAMS · 4/4 TRUING</span>
+                    <span>THE PATTERN · ALL 7 SEAMS MATCH</span>
                     <span>1,020 MM WAIST · 780 MM TIES</span>
                   </div>
                   <div className="ws-svg-wrap">
                     <FlatPatternPreviewSvg slotAMm={evalA.requestedSlotMm} slotBMm={evalB.requestedSlotMm} />
                   </div>
                   <div className="ws-legend">
-                    <span>Waistband safe slot zone: 350–960 mm</span>
-                    <span>Safe overlap target: ≥ {MIN_SAFE_OVERLAP_MM} mm</span>
-                    <span>Bow tail target: ≥ {MIN_BOW_TAIL_MM} mm</span>
+                    <span>The slot can sit 350–960 mm along the band</span>
+                    <span>Overlap to aim for: {MIN_SAFE_OVERLAP_MM} mm or more</span>
+                    <span>Tie to leave for the bow: {MIN_BOW_TAIL_MM} mm or more</span>
                   </div>
                 </section>
               </div>
@@ -502,19 +503,19 @@ export default function WrapSkirtLab() {
               {/* Setting A vs Setting B Comparison Table + Explicit Limits */}
               <div className="ws-lower">
                 <section className="ws-panel-card" aria-label="Tie setting A versus setting B comparison">
-                  <h2>Setting A vs Setting B on {activeForm.label}</h2>
+                  <h2>Tie A against tie B: {activeForm.label}</h2>
                   <p className="ws-note">
-                    Posture: <strong>{posture === "seated" ? "Seated synthetic Anny mesh" : "Neutral standing (rest) Anny mesh"}</strong>.
-                    Every length comes directly from the fixed <code>WRAP_SKIRT</code> pattern and native Anny slices.
+                    <strong>{posture === "seated" ? "Sitting" : "Standing"}</strong>. Lengths come from the flat pattern and
+                    from slices through the figure.
                   </p>
                   <div className="ws-table-scroll">
                     <table>
                       <thead>
                         <tr>
-                          <th>Metric</th>
-                          <th>Setting A</th>
-                          <th>Setting B</th>
-                          <th>Δ (B − A)</th>
+                          <th>Measurement</th>
+                        <th>Tie A</th>
+                        <th>Tie B</th>
+                        <th>Difference</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -525,36 +526,36 @@ export default function WrapSkirtLab() {
                           <td>{(evalB.waistOverlapMm - evalA.waistOverlapMm).toFixed(1)} mm</td>
                         </tr>
                         <tr>
-                          <td>Hip overlap ({evalA.hipSlicePerimMm} mm slice)</td>
+                          <td>Hip overlap ({evalA.hipSlicePerimMm} mm around)</td>
                           <td data-metric="hip-overlap-a"><strong>{evalA.hipOverlapMm.toFixed(1)} mm</strong></td>
                           <td>{evalB.hipOverlapMm.toFixed(1)} mm</td>
                           <td>{(evalB.hipOverlapMm - evalA.hipOverlapMm).toFixed(1)} mm</td>
                         </tr>
                         <tr>
-                          <td>Lap overlap ({evalA.lapSlicePerimMm} mm slice)</td>
+                          <td>Lower-thigh overlap ({evalA.lapSlicePerimMm} mm around)</td>
                           <td data-metric="lap-overlap-a"><strong>{evalA.lapOverlapMm.toFixed(1)} mm</strong></td>
                           <td>{evalB.lapOverlapMm.toFixed(1)} mm</td>
                           <td>{(evalB.lapOverlapMm - evalA.lapOverlapMm).toFixed(1)} mm</td>
                         </tr>
                         <tr>
-                          <td>Remaining bow tail (min of L/R)</td>
+                          <td>Tie left for the bow, shorter side</td>
                           <td data-metric="tie-tail-a"><strong>{evalA.minTieTailMm.toFixed(1)} mm</strong></td>
                           <td>{evalB.minTieTailMm.toFixed(1)} mm</td>
                           <td>{(evalB.minTieTailMm - evalA.minTieTailMm).toFixed(1)} mm</td>
                         </tr>
                         <tr>
-                          <td>Tie pass-through slot station</td>
-                          <td>{evalA.requestedSlotMm.toFixed(0)} mm ({evalA.slotInBounds ? "OK" : "OUT OF BOUNDS"})</td>
-                          <td>{evalB.requestedSlotMm.toFixed(0)} mm ({evalB.slotInBounds ? "OK" : "OUT OF BOUNDS"})</td>
+                          <td>Slot, along the waistband</td>
+                          <td>{evalA.requestedSlotMm.toFixed(0)} mm ({evalA.slotInBounds ? "fits" : "does not fit"})</td>
+                          <td>{evalB.requestedSlotMm.toFixed(0)} mm ({evalB.slotInBounds ? "fits" : "does not fit"})</td>
                           <td>{(evalB.requestedSlotMm - evalA.requestedSlotMm).toFixed(0)} mm</td>
                         </tr>
                         <tr>
-                          <td>Coverage status</td>
+                          <td>Do the fronts stay closed?</td>
                           <td>
-                            <span className="ws-pill" data-status={evalA.status} data-metric="status-a">{evalA.status}</span>
+                            <span className="ws-pill" data-status={evalA.status} data-metric="status-a">{STATUS_WORDS[evalA.status] ?? evalA.status}</span>
                           </td>
                           <td>
-                            <span className="ws-pill" data-status={evalB.status} data-metric="status-b">{evalB.status}</span>
+                            <span className="ws-pill" data-status={evalB.status} data-metric="status-b">{STATUS_WORDS[evalB.status] ?? evalB.status}</span>
                           </td>
                           <td>—</td>
                         </tr>
@@ -564,9 +565,9 @@ export default function WrapSkirtLab() {
 
                   {/* Explicit Limits */}
                   <div className="ws-limits" data-limits-count={evalA.limits.length}>
-                    <h3>Explicit limits on Setting A ({evalA.limits.length === 0 ? "within flat bounds" : `${evalA.limits.length} limit(s)`})</h3>
+                    <h3>Tie A: {evalA.limits.length === 0 ? "nothing to watch" : `${evalA.limits.length} to watch`}</h3>
                     {evalA.limits.length === 0 ? (
-                      <p>Setting A stays within flat overlap, waistband slot, and tie-tail margins in the {posture} pose.</p>
+                      <p>The fronts overlap enough, the slot sits on the band and there is tie left for a bow.</p>
                     ) : (
                       <ul>
                         {evalA.limits.map((msg, i) => (
@@ -578,27 +579,25 @@ export default function WrapSkirtLab() {
                 </section>
 
                 <aside className="ws-panel-card" aria-label="Printable wrap skirt pattern downloads and scope">
-                  <h2>Print the actual outline</h2>
+                  <h2>Print the pattern</h2>
                   <p className="ws-note">
-                    All 7 flat seams (<code>side_R/L</code>, <code>band_back/front_R/L</code> with piecewise centre-front
-                    notches, and <code>tie_R/L</code>) pass native <code>ftx validate</code> with <code>0.0 mm</code>{" "}
-                    residual.
+                    Full size, with notches at the centre front. Both sides of all seven seams match to 0.0 mm.
                   </p>
                   <div className="ws-downloads">
                     <a className="ws-dl-pri" href="/exhibits/wrap-skirt/wrap-skirt-A4.pdf" download="frankentextiles-wrap-skirt-A4.pdf">
-                      Download full-size A4 pattern PDF ↓
+                      Download the A4 PDF ↓
                     </a>
                     <a className="ws-dl-sec" href="/exhibits/wrap-skirt/wrap-skirt-master.svg" download="frankentextiles-wrap-skirt-master.svg">
-                      Download master pattern SVG (1:1 mm) ↓
+                      Download the full-size SVG ↓
                     </a>
                     <a className="ws-dl-sec" href="/exhibits/wrap-skirt/wrap-skirt-pattern.json" download>
-                      Wrap skirt pattern JSON (fabric-pattern/1) ↓
+                      Pattern file (JSON) ↓
                     </a>
                     <a className="ws-dl-sec" href="/exhibits/wrap-skirt/forms.json" download>
-                      Neutral &amp; seated Anny slices JSON ↓
+                      Slices through the figure (JSON) ↓
                     </a>
                   </div>
-                  <p className="ws-scope">Every overlap reading comes from the validated flat pattern and slices of the fitted Anny 0.6.1 neutral and seated meshes.</p>
+                  <p className="ws-scope">The figures are computer models fitted to each size, standing and sitting, not measured people.</p>
                 </aside>
               </div>
             </>

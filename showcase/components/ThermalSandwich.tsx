@@ -20,12 +20,12 @@ interface MaterialOption {
 
 // Verified built-in catalog records that pass `ftx materials thermal-steady` with `allow_estimates: false`.
 const sheets: readonly MaterialOption[] = [
-  { id: "zagreb/neoprene-2025/m3nob5", short: "M3NOb5 · Unlined neoprene (5.52 mm)", construction: "Closed-cell neoprene sheet", rct: 0.172, thicknessMm: 5.5167, citation: "Potočić Matković et al. 2025", swatch: "#365063" },
-  { id: "zagreb/neoprene-2025/m1no5", short: "M1NO5 · Unlined neoprene (5.15 mm)", construction: "Closed-cell neoprene sheet", rct: 0.0915, thicknessMm: 5.1467, citation: "Potočić Matković et al. 2025", swatch: "#476972" },
-  { id: "zagreb/neoprene-2025/m2bs5", short: "M2BS5 · Double-lined neoprene (6.98 mm)", construction: "Both-sided lined laminate", rct: 0.1175, thicknessMm: 6.9833, citation: "Potočić Matković et al. 2025", swatch: "#5a6b52" },
-  { id: "zagreb/neoprene-2025/m3noa3", short: "M3NOa3 · Unlined neoprene (3.29 mm)", construction: "Closed-cell neoprene sheet", rct: 0.0535, thicknessMm: 3.2933, citation: "Potočić Matković et al. 2025", swatch: "#557180" },
-  { id: "zagreb/neoprene-2025/m4os7", short: "M4OS7 · One-sided lined neoprene (7.20 mm)", construction: "One-sided lined laminate", rct: 0.198, thicknessMm: 7.1967, citation: "Potočić Matković et al. 2025", swatch: "#2c4654" },
-  { id: "zagreb/leather-2022/cr-d-h-back", short: "Cr-D-H · Bovine leather, back (1.71 mm)", construction: "Chrome-tanned cowhide", rct: 0.019, thicknessMm: 1.71, citation: "Zagreb bovine leather 2022", swatch: "#8a5638" },
+  { id: "zagreb/neoprene-2025/m3nob5", short: "Unlined neoprene, 5.52 mm (M3NOb5)", construction: "Closed-cell neoprene sheet", rct: 0.172, thicknessMm: 5.5167, citation: "Potočić Matković et al. 2025", swatch: "#365063" },
+  { id: "zagreb/neoprene-2025/m1no5", short: "Unlined neoprene, 5.15 mm (M1NO5)", construction: "Closed-cell neoprene sheet", rct: 0.0915, thicknessMm: 5.1467, citation: "Potočić Matković et al. 2025", swatch: "#476972" },
+  { id: "zagreb/neoprene-2025/m2bs5", short: "Double-lined neoprene, 6.98 mm (M2BS5)", construction: "Both-sided lined laminate", rct: 0.1175, thicknessMm: 6.9833, citation: "Potočić Matković et al. 2025", swatch: "#5a6b52" },
+  { id: "zagreb/neoprene-2025/m3noa3", short: "Unlined neoprene, 3.29 mm (M3NOa3)", construction: "Closed-cell neoprene sheet", rct: 0.0535, thicknessMm: 3.2933, citation: "Potočić Matković et al. 2025", swatch: "#557180" },
+  { id: "zagreb/neoprene-2025/m4os7", short: "One-sided lined neoprene, 7.20 mm (M4OS7)", construction: "One-sided lined laminate", rct: 0.198, thicknessMm: 7.1967, citation: "Potočić Matković et al. 2025", swatch: "#2c4654" },
+  { id: "zagreb/leather-2022/cr-d-h-back", short: "Cowhide leather, 1.71 mm (Cr-D-H, back)", construction: "Chrome-tanned cowhide", rct: 0.019, thicknessMm: 1.71, citation: "Zagreb bovine leather 2022", swatch: "#8a5638" },
 ];
 
 type FrozenLayer = {
@@ -452,7 +452,7 @@ export default function ThermalSandwich() {
           worker.current?.terminate();
           worker.current = null;
           if (id === serial.current) {
-            setReply({ request, error: "The local thermal WASM engine could not load.", source: "unavailable" });
+            setReply({ request, error: "The calculator could not load.", source: "unavailable" });
           }
         };
         worker.current.postMessage({ id, request });
@@ -514,12 +514,12 @@ ftx materials thermal-steady stack-request.json --json`;
         <div className="wrap th-wrap">
           <div className="th-heading">
             <div>
-              <p className="kicker">Source-bearing steady conduction · Live WASM</p>
+              <p className="kicker">Warmth · measured neoprene and leather</p>
               <h1>Thermal <em>sandwich.</em></h1>
             </div>
             <p>
-              Stack measured neoprene and bovine leather sheets from the built-in catalog, set the contact resistance
-              between them, and read the exact temperature at every face and the heat flowing through.
+              Layer real neoprene and leather, each measured in a laboratory, and see how much heat gets through and how
+              warm each side stays.
             </p>
           </div>
 
@@ -528,26 +528,26 @@ ftx materials thermal-steady stack-request.json --json`;
               <div className="th-stage-head">
                 <span>
                   {sourceTag === "starter"
-                    ? "Verified native fixture · measured-neoprene-steady.json"
+                    ? "Worked example"
                     : sourceTag === "loading"
-                      ? "Solving in local Rust WASM…"
+                      ? "Calculating…"
                       : sourceTag === "refusal"
-                        ? "Native Rust WASM · Refused"
+                        ? "Something is missing"
                         : sourceTag === "unavailable"
-                          ? "Local Rust WASM unavailable"
-                          : "Solved live in local Rust WASM"}
+                          ? "Calculator unavailable"
+                          : "Calculated in your browser"}
                   {" · "}
                   <strong>{activeLayerIds.length} {activeLayerIds.length === 1 ? "layer" : "layers"}</strong>
                 </span>
                 <label className="th-explode-bar">
-                  Explode stack
+                  Pull the layers apart
                   <input
                     type="range"
                     min="0"
                     max="1"
                     step="0.05"
                     value={explode}
-                    aria-label="Explode thermal layer stack"
+                    aria-label="Pull the layers apart"
                     onChange={e => setExplode(Number(e.target.value))}
                   />
                 </label>
@@ -570,25 +570,25 @@ ftx materials thermal-steady stack-request.json --json`;
 
               {error ? (
                 <div className="th-refusal-banner" role="alert">
-                  <h3>{sourceTag === "unavailable" ? "The local solver could not start" : "The solver refused this stack"}</h3>
+                  <h3>{sourceTag === "unavailable" ? "The calculator could not start" : "The gap between the layers is not set"}</h3>
                   <p>
                     <code>{error}</code>
                     {sourceTag === "refusal" && layer2 !== "none" && !hasInterface && (
-                      <> Supply one explicit nonnegative <code>interface_resistance_m2_k_w</code> entry per adjacent pair.</>
+                      <> Two layers never touch perfectly. Set how much the gap between them insulates to get an answer.</>
                     )}
                   </p>
                 </div>
               ) : (
                 <dl className="th-kpis" aria-live="polite">
                   <div>
-                    <dt>Heat flux</dt>
+                    <dt>Heat getting through</dt>
                     <dd data-metric="flux">
                       {result ? `${fmt(result.state.flux_w_m2, 2)} W/m²` : "—"}
                       <small>{result ? `${fmt(result.power_w, 2)} W over ${AREA_M2} m²` : ""}</small>
                     </dd>
                   </div>
                   <div>
-                    <dt>Layer 1 faces</dt>
+                    <dt>Layer 1, inside → outside</dt>
                     <dd data-metric="layer-0-faces">
                       {result ? `${fmt(result.state.layer_faces_c[0][0], 2)} → ${fmt(result.state.layer_faces_c[0][1], 2)} °C` : "—"}
                       <small>
@@ -599,7 +599,7 @@ ftx materials thermal-steady stack-request.json --json`;
                     </dd>
                   </div>
                   <div>
-                    <dt>{result && result.state.layer_faces_c.length === 2 ? "Layer 2 faces" : "Total R"}</dt>
+                    <dt>{result && result.state.layer_faces_c.length === 2 ? "Layer 2, inside → outside" : "Total insulation"}</dt>
                     <dd data-metric="layer-1-faces">
                       {result && result.state.layer_faces_c.length === 2
                         ? `${fmt(result.state.layer_faces_c[1][0], 2)} → ${fmt(result.state.layer_faces_c[1][1], 2)} °C`
@@ -609,12 +609,12 @@ ftx materials thermal-steady stack-request.json --json`;
                       <small>
                         {result && result.state.layer_faces_c.length === 2
                           ? `ΔT ${fmt(result.state.layer_faces_c[1][0] - result.state.layer_faces_c[1][1], 2)} K`
-                          : "films + sheet"}
+                          : "The sheet and the still air on both sides"}
                       </small>
                     </dd>
                   </div>
                   <div>
-                    <dt>{result && result.state.layer_faces_c.length === 2 ? "Interface jump" : "Flux residual"}</dt>
+                    <dt>{result && result.state.layer_faces_c.length === 2 ? "Drop across the gap" : "Balance error"}</dt>
                     <dd data-metric="interface-drop">
                       {result && result.state.layer_faces_c.length === 2
                         ? `${fmt(result.state.layer_faces_c[0][1] - result.state.layer_faces_c[1][0], 2)} K`
@@ -623,8 +623,8 @@ ftx materials thermal-steady stack-request.json --json`;
                           : "—"}
                       <small>
                         {result && result.state.layer_faces_c.length === 2
-                          ? `R_if = ${interfaceR.toFixed(3)} m²·K/W`
-                          : "W/m² solver check"}
+                          ? `Gap insulation ${interfaceR.toFixed(3)} m²·K/W`
+                      : "W/m², heat in against heat out"}
                       </small>
                     </dd>
                   </div>
@@ -633,7 +633,7 @@ ftx materials thermal-steady stack-request.json --json`;
             </section>
 
             <section className="th-console" aria-label="Thermal sandwich controls">
-              <h2>Stack &amp; boundaries</h2>
+              <h2>Layers and temperatures</h2>
               <div className="th-presets" role="group" aria-label="Measured presets">
                 <button
                   type="button"
@@ -646,7 +646,7 @@ ftx materials thermal-steady stack-request.json --json`;
                     setOutsideC(20);
                   }}
                 >
-                  Single neoprene (fixture)
+                  One layer of neoprene
                 </button>
                 <button
                   type="button"
@@ -660,7 +660,7 @@ ftx materials thermal-steady stack-request.json --json`;
                     setOutsideC(20);
                   }}
                 >
-                  Two-sheet sandwich
+                  Two layers of neoprene
                 </button>
                 <button
                   type="button"
@@ -688,12 +688,12 @@ ftx materials thermal-steady stack-request.json --json`;
                     setOutsideC(20);
                   }}
                 >
-                  Omit interface (refusal)
+                  Leave the gap unset
                 </button>
               </div>
 
               <label className="th-field">
-                Layer 1 · Inside measured sheet (no estimates)
+                Layer 1, inside
                 <select aria-label="Layer 1 measured sheet" value={layer1} onChange={e => setLayer1(e.target.value)}>
                   {sheets.map(s => (
                     <option key={s.id} value={s.id}>
@@ -704,9 +704,9 @@ ftx materials thermal-steady stack-request.json --json`;
               </label>
 
               <label className="th-field">
-                Layer 2 · Outside measured sheet
+                Layer 2, outside
                 <select aria-label="Layer 2 measured sheet" value={layer2} onChange={e => setLayer2(e.target.value)}>
-                  <option value="none">None (single sheet)</option>
+                  <option value="none">None</option>
                   {sheets.map(s => (
                     <option key={s.id} value={s.id}>
                       {s.short} · Rct {s.rct.toFixed(4)}
@@ -723,11 +723,11 @@ ftx materials thermal-steady stack-request.json --json`;
                       checked={hasInterface}
                       onChange={e => setHasInterface(e.target.checked)}
                     />
-                    Supply explicit interface resistance (required for 2 layers)
+                    Set the gap between the layers (needed for two)
                   </label>
                   {hasInterface && (
                     <label className="th-slider">
-                      Contact / gap resistance
+                      Insulation of the gap
                       <output>{interfaceR.toFixed(3)} m²·K/W</output>
                       <input
                         type="range"
@@ -735,7 +735,7 @@ ftx materials thermal-steady stack-request.json --json`;
                         max="0.1"
                         step="0.005"
                         value={interfaceR}
-                        aria-label="Interface resistance in square metre kelvin per watt"
+                        aria-label="Insulation of the gap in square metre kelvin per watt"
                         onChange={e => setInterfaceR(Number(e.target.value))}
                       />
                     </label>
@@ -744,7 +744,7 @@ ftx materials thermal-steady stack-request.json --json`;
               )}
 
               <label className="th-slider">
-                Inside reservoir temperature
+                Inside temperature
                 <output>{insideC.toFixed(1)} °C</output>
                 <input
                   type="range"
@@ -752,13 +752,13 @@ ftx materials thermal-steady stack-request.json --json`;
                   max="60"
                   step="1"
                   value={insideC}
-                  aria-label="Inside reservoir temperature in degrees Celsius"
+                  aria-label="Inside temperature in degrees Celsius"
                   onChange={e => setInsideC(Number(e.target.value))}
                 />
               </label>
 
               <label className="th-slider">
-                Outside reservoir temperature
+                Outside temperature
                 <output>{outsideC.toFixed(1)} °C</output>
                 <input
                   type="range"
@@ -766,20 +766,19 @@ ftx materials thermal-steady stack-request.json --json`;
                   max="50"
                   step="1"
                   value={outsideC}
-                  aria-label="Outside reservoir temperature in degrees Celsius"
+                  aria-label="Outside temperature in degrees Celsius"
                   onChange={e => setOutsideC(Number(e.target.value))}
                 />
               </label>
 
               <p className="th-status-line">
-                Scenario constants: area {AREA_M2} m² · inside film {R_IN} m²·K/W · outside film {R_OUT} m²·K/W ·{" "}
-                <code>allow_estimates: false</code>
+                For {AREA_M2} m² of cloth. The still air insulates {R_IN} m²·K/W inside and {R_OUT} m²·K/W outside.
               </p>
 
               {downloads && downloads.result === result && (
                 <div className="th-downloads">
                   <a href={downloads.requestUrl} download="thermal-sandwich-request.json">
-                    Download frozen request JSON ↓
+                    Command-line settings (JSON) ↓
                   </a>
                   <a href={downloads.reportUrl} download="thermal-sandwich-report.json">
                     Full report JSON ↓
@@ -791,14 +790,14 @@ ftx materials thermal-steady stack-request.json --json`;
 
           <div className="th-details-grid">
             <div>
-              <h2>Layer-by-layer breakdown &amp; source provenance</h2>
+              <h2>Layer by layer, and where the numbers come from</h2>
               {result ? (
                 <div className="th-table-wrap">
                   <table className="th-table">
                     <thead>
                       <tr>
-                        <th>Element</th>
-                        <th>Source ID &amp; method</th>
+                        <th>Layer</th>
+                        <th>Source</th>
                         <th>Thickness</th>
                         <th>R (m²·K/W)</th>
                         <th>Faces (°C)</th>
@@ -807,8 +806,8 @@ ftx materials thermal-steady stack-request.json --json`;
                     </thead>
                     <tbody>
                       <tr>
-                        <td><strong>Inside film</strong></td>
-                        <td>Declared scenario boundary</td>
+                        <td><strong>Still air, inside</strong></td>
+                        <td>Set for this example</td>
                         <td className="num">—</td>
                         <td className="num">{R_IN.toFixed(4)}</td>
                         <td className="num">{fmt(insideC, 2)} → {fmt(result.state.layer_faces_c[0][0], 2)}</td>
@@ -842,8 +841,8 @@ ftx materials thermal-steady stack-request.json --json`;
                         if (idx === 0 && result.request.layers.length === 2) {
                           rows.push(
                             <tr key="contact-interface">
-                              <td><strong>Contact interface</strong></td>
-                              <td>Explicit scenario declaration (not inferred)</td>
+                              <td><strong>Gap between the layers</strong></td>
+                              <td>Set by you</td>
                               <td className="num">—</td>
                               <td className="num">{result.request.interface_resistance_m2_k_w[0].toFixed(4)}</td>
                               <td className="num">
@@ -858,8 +857,8 @@ ftx materials thermal-steady stack-request.json --json`;
                         return rows;
                       })}
                       <tr>
-                        <td><strong>Outside film</strong></td>
-                        <td>Declared scenario boundary</td>
+                        <td><strong>Still air, outside</strong></td>
+                        <td>Set for this example</td>
                         <td className="num">—</td>
                         <td className="num">{R_OUT.toFixed(4)}</td>
                         <td className="num">
@@ -875,26 +874,26 @@ ftx materials thermal-steady stack-request.json --json`;
               ) : (
                 <p>
                   {sourceTag === "loading"
-                    ? "Solving the selected stack in local Rust WebAssembly…"
+                    ? "Calculating…"
                     : sourceTag === "unavailable"
-                      ? "Table unavailable while the local Rust WebAssembly solver could not load."
-                      : "Table unavailable while the stack request is refused. Supply an explicit interface resistance to solve."}
+                      ? "The table needs the calculator, which could not load."
+                      : "No table yet: set the gap between the layers first."}
                 </p>
               )}
               <div style={{ marginTop: 18 }}>
-                <CodeBlock title="Reproduce identically on the CLI" code={cliSnippet} />
+                <CodeBlock title="Do the same on the command line" code={cliSnippet} />
               </div>
             </div>
 
             <aside className="th-scope" aria-label="The solver behind the stack">
-              <h2>Measured sheets, exact answers</h2>
+              <h2>Measured, not assumed</h2>
               <p>
-                Every stack runs <code>ftx-thermal-steady/1</code> in the compiled Rust WebAssembly solver, straight from
-                measured catalog records, and gives the same answer as the command line.
+                Every sheet here was measured in a published study. The calculation runs in your browser and gives the
+                same answer as the command line.
               </p>
               {result && (
                 <p className="th-sha">
-                  Frozen <code>request_sha256</code>: {result.request_sha256}
+                  Request fingerprint (<code>request_sha256</code>): {result.request_sha256}
                 </p>
               )}
               <div className="th-links">

@@ -449,13 +449,12 @@ export default function SewingOrderLab() {
         <div className="wrap so-wrap">
           <div className="so-heading">
             <div>
-              <p className="kicker">Native sewing planner · {DATA.schema}</p>
+              <p className="kicker">Sewing plan · {total} steps</p>
               <h1>Play the actual <em>sewing order.</em></h1>
             </div>
             <p>
-              Step through all {total} accepted operations for the 92 cm Zouave bolero jacket on NISTIR 7282 Cotton Duck
-              ({DATA.material.thicknessMm} mm micrometer thickness). Each step lights the exact paired edges on both the
-              flat cut pieces and the three-dimensional jacket, with its prerequisites, unlocked steps, and physical endpoints.
+              {total} steps sew a child&apos;s Zouave bolero in cotton duck. Each one lights up the two edges it joins, on
+              the flat pieces and on the jacket, and tells you what to sew first.
             </p>
           </div>
 
@@ -513,7 +512,7 @@ export default function SewingOrderLab() {
 
             <section className="so-card so-3d-card" aria-label="3D jacket panel view">
               <div className="so-card-head">
-                <span>3D JACKET · SEAM {active.seam.toUpperCase()}</span>
+                <span>THE JACKET · {active.seam.toUpperCase().replaceAll("_", " ")}</span>
                 <div className="so-3d-tools">
                   <label>
                     Explode
@@ -539,8 +538,7 @@ export default function SewingOrderLab() {
               <div className="so-3d-frame">
                 {webglFailed ? (
                   <p className="so-3d-fallback" role="status">
-                    WebGL is unavailable on this device. Inspect the flat pattern board, physical endpoints, and
-                    downloadable stitch program below.
+                    This device cannot show the 3D view. The flat pieces and every step still work.
                   </p>
                 ) : (
                   <>
@@ -573,10 +571,10 @@ export default function SewingOrderLab() {
 
           {/* Operation list + Detailed inspector */}
           <div className="so-lower">
-            <aside className="so-op-list-card" aria-label="Accepted sewing operations in native order">
-              <h2>Native order ({total} operations)</h2>
+            <aside className="so-op-list-card" aria-label="Sewing steps in order">
+              <h2>All {total} steps</h2>
               <p className="so-sub">
-                {DATA.totalStitchIntervals} stitch intervals · {DATA.totalFeedSeconds.toFixed(1)} s feed time total
+                {DATA.totalStitchIntervals} stitches · {DATA.totalFeedSeconds.toFixed(1)} s at the machine
               </p>
               <ol className="so-op-list">
                 {DATA.operations.map((op, i) => {
@@ -614,21 +612,21 @@ export default function SewingOrderLab() {
               <div className="so-inspector-head">
                 <div>
                   <p className="so-stage-kicker">
-                    Operation {step + 1} of {total} · {active.stage}
+                    Step {step + 1} of {total} · {active.stage}
                   </p>
                   <h2>{active.title}</h2>
                 </div>
                 <div className="so-op-pills">
-                  <span>{active.stitchIntervals} intervals</span>
-                  <span>{active.feedSeconds.toFixed(2)} s feed</span>
-                  <span>Stack {active.stackMm.toFixed(2)} mm</span>
+                  <span>{active.stitchIntervals} stitches long</span>
+                  <span>{active.feedSeconds.toFixed(2)} s at the machine</span>
+                  <span>{active.stackMm.toFixed(2)} mm thick</span>
                 </div>
               </div>
 
               {/* Prerequisites & next dependencies */}
               <div className="so-deps">
                 <div className="so-dep-group">
-                  <h3>Requires before sewing</h3>
+                  <h3>Sew these first</h3>
                   <div className="so-dep-chips" data-deps="after">
                     {active.after.length ? (
                       active.after.map(depId => {
@@ -645,12 +643,12 @@ export default function SewingOrderLab() {
                         );
                       })
                     ) : (
-                      <span className="so-chip-none">None — ready at start</span>
+                      <span className="so-chip-none">Nothing: start here</span>
                     )}
                   </div>
                 </div>
                 <div className="so-dep-group">
-                  <h3>Unlocks next</h3>
+                  <h3>Then you can sew</h3>
                   <div className="so-dep-chips" data-deps="unlocks">
                     {active.unlocks.length ? (
                       active.unlocks.map(nextId => {
@@ -667,7 +665,7 @@ export default function SewingOrderLab() {
                         );
                       })
                     ) : (
-                      <span className="so-chip-none">Terminal seam on this sleeve</span>
+                      <span className="so-chip-none">Nothing more on this sleeve</span>
                     )}
                   </div>
                 </div>
@@ -675,17 +673,17 @@ export default function SewingOrderLab() {
 
               {/* Physical endpoints table */}
               <div className="so-block">
-                <h3>Physical endpoints &amp; paired allowances</h3>
+                <h3>Where the seam starts and ends</h3>
                 <div className="so-table-scroll">
                   <table className="so-table">
                     <thead>
                       <tr>
                         <th>Side</th>
-                        <th>Panel / Edge</th>
-                        <th>Arc length</th>
+                        <th>Piece / edge</th>
+                      <th>Length</th>
                         <th>Start (mm)</th>
                         <th>End (mm)</th>
-                        <th>SA / Ply</th>
+                        <th>Allowance · thickness</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -709,20 +707,20 @@ export default function SewingOrderLab() {
                   </table>
                 </div>
                 <p className="so-feed-note">
-                  Differential feed ratio <code>b / a</code>:{" "}
+                  Feed ratio, side B to side A:{" "}
                   <strong>
                     {active.feedRatioRange[0] === active.feedRatioRange[1]
                       ? active.feedRatioRange[0].toFixed(3)
                       : `${active.feedRatioRange[0].toFixed(3)} – ${active.feedRatioRange[1].toFixed(3)}`}
                   </strong>{" "}
-                  · Max stitch <code>{active.maxStitchMm} mm</code> · Speed <code>{active.spm} spm</code> · Needle{" "}
+                  · Longest stitch <code>{active.maxStitchMm} mm</code> · <code>{active.spm}</code> stitches a minute · Needle{" "}
                   <code>{active.needle}</code> · Thread <code>{active.thread}</code>
                 </p>
               </div>
 
               {/* Stitch runs (backtacks + main seam) */}
               <div className="so-block">
-                <h3>Directed stitch runs (backtack + seam)</h3>
+                <h3>Stitching, with backtacks</h3>
                 <div className="so-runs">
                   {active.runs.map((r, ri) => (
                     <div key={ri} className="so-run-chip">
@@ -738,19 +736,19 @@ export default function SewingOrderLab() {
 
               {/* Downloads & machine-file links */}
               <div className="so-downloads-block">
-                <h3>Machine &amp; planning files</h3>
+                <h3>Files for this jacket</h3>
                 <div className="so-downloads">
                   <a className="so-dl-primary" href="/labs/bolero-sew-program.json" download="bolero-sew-program.json">
-                    Directed stitch program (JSON · {DATA.totalDirectedStitches} stitches) ↓
+                    Stitch program ({DATA.totalDirectedStitches} stitches, JSON) ↓
                   </a>
                   <a className="so-dl-secondary" href="/labs/bolero-sew-plan.json" download="bolero-sew-plan.json">
-                    Native sewing plan ({DATA.schema}) ↓
+                    Sewing plan (JSON) ↓
                   </a>
                   <a className="so-dl-secondary" href="/labs/stitch-back.dst" download="frankentextiles-bolero-back.dst">
-                    Tajima embroidery machine file (.dst) ↓
+                    Embroidery for the back (Tajima DST) ↓
                   </a>
                   <a className="so-dl-secondary" href="/patterns/chart-zouave_bolero.pdf" download="frankentextiles-zouave_bolero-A4.pdf">
-                    Full-size A4 jacket pattern (.pdf) ↓
+                    Full-size jacket pattern (A4 PDF) ↓
                   </a>
                 </div>
               </div>
@@ -758,7 +756,7 @@ export default function SewingOrderLab() {
               {/* Material source & reproduction receipts */}
               <div className="so-scope">
                 <p>
-                  <strong>Material thickness source:</strong> {DATA.material.name} ({DATA.material.thicknessMm} mm;{" "}
+                  <strong>Where the cloth thickness comes from:</strong> {DATA.material.name} ({DATA.material.thicknessMm} mm;{" "}
                   {DATA.material.method}).{" "}
                   <a href={DATA.material.sourceUrl} target="_blank" rel="noreferrer">
                     NISTIR 7282 (2005) ↗
@@ -769,7 +767,7 @@ export default function SewingOrderLab() {
                 </p>
                 <div className="so-cli">
                   <div className="so-cli-head">
-                    <span>Reproduce identically with native CLI</span>
+                    <span>Do the same on the command line</span>
                     <button type="button" onClick={copyCli}>
                       {copied ? "Copied" : "Copy"}
                     </button>
@@ -777,7 +775,7 @@ export default function SewingOrderLab() {
                   <pre>{cliCommand}</pre>
                 </div>
                 <p className="so-replay-links">
-                  Download exact CLI inputs:{" "}
+                  Files for that command:{" "}
                   <a href="/labs/bolero-duck.json" download="bolero-duck.json">
                     bolero-duck.json
                   </a>{" "}

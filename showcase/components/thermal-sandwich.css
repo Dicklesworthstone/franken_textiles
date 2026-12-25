@@ -22,7 +22,7 @@
 .th-kpis>div:last-child{border-right:0}
 .th-kpis dt{font:500 10px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#aab8b8;margin-bottom:4px}
 .th-kpis dd{margin:0;font:400 clamp(17px,1.42vw,23px)/1.14 var(--serif);font-variant-numeric:tabular-nums;white-space:nowrap;color:#fff7ea}
-.th-kpis dd small{display:block;margin-top:3px;font:500 11px/1.35 var(--mono);color:#ffbd95}
+.th-kpis dd small{display:block;white-space:normal;margin-top:3px;font:500 11px/1.35 var(--mono);color:#ffbd95}
 .th-refusal-banner{padding:20px 22px;background:#3a1e1a;border-top:2px solid #e67e56;color:#fdece4;display:grid;gap:8px}
 .th-refusal-banner .mono{color:#ffbd95;letter-spacing:.12em}
 .th-refusal-banner h3{margin:0;font:400 26px/1.1 var(--serif);color:#fff6ef}
@@ -57,7 +57,7 @@
 .th-table th,.th-table td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--rule-paper);vertical-align:top}
 .th-table th{font:500 10px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#625c4f;background:var(--paper-2)}
 .th-table td.num{font:500 12.5px/1.4 var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
-.th-scope{padding:18px 20px;background:var(--paper-2);border:1px solid var(--rule-paper);border-radius:4px;display:grid;gap:12px;align-content:start}
+.th-scope{padding:18px 20px;background:var(--paper-2);border:1px solid var(--rule-paper);border-radius:4px;display:grid;gap:12px;align-content:start;align-self:start}
 .th-scope h2,.th-details-grid h2{margin:0 0 8px;font:400 clamp(26px,2.2vw,34px)/1.06 var(--serif)}
 .th-scope p{margin:0;font-size:13.5px;line-height:1.58;color:#3d4a4e}
 .th-tags{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}

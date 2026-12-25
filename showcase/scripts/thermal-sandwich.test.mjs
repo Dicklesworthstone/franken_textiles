@@ -97,7 +97,7 @@ test("thermal sandwich matches native steady conduction for 1 layer, 2 layers, r
     // 2-layer sandwich live via Rust WASM
     await page.locator(".th-downloads a").first().waitFor();
     const loadingWorker = page.waitForRequest("**/labs/thermal-worker.mjs");
-    await page.getByRole("button", { name: "Two-sheet sandwich" }).click();
+    await page.getByRole("button", { name: "Two layers of neoprene" }).click();
     await loadingWorker;
     assert.match(await page.locator(".th-profile-note").innerText(), /Waiting for the current solve/);
     assert.doesNotMatch(await page.locator('[data-metric="flux"]').innerText(), /W\/m²/);
@@ -118,20 +118,20 @@ test("thermal sandwich matches native steady conduction for 1 layer, 2 layers, r
     assert.equal(replayed.state.flux_w_m2, twoLayerNative.state.flux_w_m2);
 
     // Reversed gradient (inside 15 °C < outside 35 °C) -> signed negative flux matches CLI
-    await page.getByLabel("Inside reservoir temperature in degrees Celsius").fill("15");
-    await page.getByLabel("Outside reservoir temperature in degrees Celsius").fill("35");
+    await page.getByLabel("Inside temperature in degrees Celsius").fill("15");
+    await page.getByLabel("Outside temperature in degrees Celsius").fill("35");
     await page.locator('[data-metric="flux"]').filter({ hasText: `${reversedNative.state.flux_w_m2.toFixed(2)} W/m²` }).waitFor({ timeout: 30000 });
     assert.ok(reversedNative.state.flux_w_m2 < 0);
 
     // Omit explicit interface resistance -> blocked by native Rust refusal, no stale numeric KPIs
-    await page.getByRole("button", { name: "Omit interface (refusal)" }).click();
+    await page.getByRole("button", { name: "Leave the gap unset" }).click();
     const alert = page.locator(".th-refusal-banner[role='alert']");
     await alert.waitFor({ timeout: 30000 });
     assert.ok((await alert.innerText()).includes(missingInterface.message));
     assert.equal(await page.locator('[data-metric="flux"]').count(), 0);
 
     // Re-enabling explicit interface resistance restores the valid 2-layer solve
-    await page.getByLabel("Supply explicit interface resistance (required for 2 layers)").check();
+    await page.getByLabel("Set the gap between the layers (needed for two)").check();
     await page.locator('[data-metric="flux"]').filter({ hasText: `${twoLayerNative.state.flux_w_m2.toFixed(2)} W/m²` }).waitFor({ timeout: 30000 });
 
     // Responsive overflow check
@@ -153,12 +153,12 @@ test("thermal sandwich reports an engine download failure and recovers on a new 
   try {
     await page.goto(new URL("/experiments/thermal/", site).href, { waitUntil: "domcontentloaded" });
     await page.locator(".th-downloads a").first().waitFor();
-    await page.getByRole("button", { name: "Two-sheet sandwich" }).click();
-    await page.getByRole("heading", { name: "The local solver could not start" }).waitFor();
+    await page.getByRole("button", { name: "Two layers of neoprene" }).click();
+    await page.getByRole("heading", { name: "The calculator could not start" }).waitFor();
     assert.equal(await page.locator(".th-downloads a").count(), 0);
 
     blockEngine = false;
-    await page.getByLabel("Inside reservoir temperature in degrees Celsius").press("ArrowRight");
+    await page.getByLabel("Inside temperature in degrees Celsius").press("ArrowRight");
     await page.locator('[data-metric="flux"]').filter({ hasText: /W\/m²/ }).waitFor();
     assert.equal(await page.locator(".th-refusal-banner").count(), 0);
   } finally {

@@ -193,6 +193,7 @@
   font: 400 clamp(26px, 2.2vw, 34px)/1.06 var(--serif);
 }
 .mk-scope {
+  align-self: start;
   padding: 18px 20px;
   background: var(--paper-2);
   border: 1px solid var(--rule-paper);

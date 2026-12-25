@@ -1,10 +1,11 @@
 .so-page {
   background: var(--paper, #f4f1e6);
   color: var(--ink, #172328);
-  padding: 20px 0 88px;
+  padding: 0 0 88px;
 }
 
 .so-wrap {
+  padding-top: 26px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 22px;

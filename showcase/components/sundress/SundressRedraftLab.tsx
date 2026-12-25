@@ -113,6 +113,14 @@ type DownloadUrls = {
 
 export type RedraftRequest = RedraftResult["request"];
 
+const STATUS_WORDS: Record<string, string> = {
+  PENDING: "Loading",
+  STALE: "Redraft needed",
+  CONVERGED: "Room as asked",
+  NOT_CONVERGED: "Not as asked",
+};
+const EASE_WORDS: Record<string, string> = { IN_BAND: "as asked", LOW: "too tight", HIGH: "too loose" };
+
 function signed(n: number, digits = 1) {
   const s = n.toFixed(digits);
   return n > 0 ? `+${s}` : s;
@@ -399,17 +407,16 @@ export default function SundressRedraftLab() {
     <>
       <SiteHeader />
       <main id="main" className="sr-page">
-        <Crumbs trail={[["Exhibition", "/"], ["The garden sundress", "/wardrobe/sundress/"], ["Ease redraft"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["The garden sundress", "/wardrobe/sundress/"], ["Redraft for more room"]]} />
         <div className="wrap sr-wrap">
           <div className="sr-heading">
             <div>
-              <p className="kicker">Flat ease check · Native Rust WebAssembly alteration</p>
-              <h1>Redraft after an ease <em>warning.</em></h1>
+              <p className="kicker">Altering · runs in your browser</p>
+              <h1>Too tight? <em>Redraft it.</em></h1>
             </div>
             <p>
-              When the Garden Sundress flags too little bust or waist ease, get a second, fully checked pattern:
-              native <code>alter_pattern</code> redrafts it live, flat validation re-walks every seam, and both
-              silhouettes pin side by side at 1:1 with the first draft untouched.
+              Set the bust and waist of the wearer. When the garden sundress would be too tight, you get a second cut
+              with the room you asked for and every seam checked again, laid over the first so you can see what moved.
             </p>
           </div>
 
@@ -504,11 +511,11 @@ export default function SundressRedraftLab() {
                 disabled={busy}
                 onClick={() => dispatchRedraft({ cut, chestCm, waistCm, reqBustEaseMm, reqWaistEaseMm })}
               >
-                {busy ? "Checking & exporting in WASM…" : "Request checked second cut"}
+                {busy ? "Redrafting…" : "Redraft the dress"}
               </button>
               {isStale && !busy && !error && (
                 <p className="sr-stale-banner" role="status" data-stale="true">
-                  Inputs changed since the last checked export — request a fresh redraft before downloading the second cut.
+                  You changed a measurement. Redraft again before downloading the second cut.
                 </p>
               )}
               {error && (
@@ -520,8 +527,8 @@ export default function SundressRedraftLab() {
               {!isStale && result?.refusal === null && (
                 <p className="sr-fresh-banner" role="status" data-stale="false">
                   {result.outlinesIdentical
-                    ? "Unchanged request — second cut matches the fixed first draft with 0.0 mm shift."
-                    : `Checked second cut ready · bust ${signed(result.deltaBustMm, 0)} mm, waist ${signed(result.deltaWaistMm, 0)} mm · ${result.second.checks}`}
+                    ? "The first cut already has the room you asked for, so the second is the same."
+                    : `The second cut is ready · bust ${signed(result.deltaBustMm, 0)} mm, waist ${signed(result.deltaWaistMm, 0)} mm · ${result.second.checks}`}
                 </p>
               )}
             </div>
@@ -553,7 +560,7 @@ export default function SundressRedraftLab() {
                 </div>
                 <label className="sr-pin-toggle">
                   <input type="checkbox" checked={pinFirst} onChange={e => setPinFirst(e.target.checked)} />
-                  Pin first draft silhouette
+                  Show the first cut behind it
                 </label>
               </div>
               <div className="sr-svg-wrap" data-stale={isStale ? "true" : "false"}>
@@ -561,19 +568,19 @@ export default function SundressRedraftLab() {
                   <PinnedSilhouetteBoard panels={result.panels} selectedId={selectedPanel} pinFirst={pinFirst} />
                 ) : (
                   <p className="sr-loading" role="status">
-                    {error || "Running native flat validation and alteration in WebAssembly…"}
+                    {error || "Redrafting the dress…"}
                   </p>
                 )}
               </div>
               <div className="sr-legend">
                 <span>
-                  <i className="sw-first" /> Pinned first draft (fixed <code>GARDEN_SUNDRESS</code>)
+                  <i className="sw-first" /> First cut
                 </span>
                 <span>
-                  <i className="sw-second" /> Checked second cut (<code>SUNDRESS_REDRAFT</code>)
+                  <i className="sw-second" /> Second cut
                 </span>
                 <span>
-                  <i className="sw-dot" /> Shifted vertices (aligned at waist centerline)
+                  <i className="sw-dot" /> Points that moved, with both waists lined up
                 </span>
               </div>
             </section>
@@ -582,19 +589,19 @@ export default function SundressRedraftLab() {
               {/* First Draft (Always Preserved) */}
               <div className="sr-draft-card sr-first-card">
                 <div className="sr-draft-head">
-                  <h2>1. First draft (preserved)</h2>
+                  <h2>1. First cut</h2>
                   <span
                     className="sr-badge"
                     data-status={result?.first.status ?? "PENDING"}
                     data-metric="first-status"
                   >
-                    {result?.first.status ?? "Loading"}
+                    {STATUS_WORDS[result?.first.status ?? "PENDING"]}
                   </span>
                 </div>
                 {isStale && result && (
                   <p className="sr-stale-note">
-                    Showing last check ({result.request.chestCm.toFixed(1)}/{result.request.waistCm.toFixed(1)} cm ·{" "}
-                    {result.request.cut === "light" ? "1.05× eased" : "1.30× gathered"}). Request a redraft to re-check{" "}
+                    These are the numbers for the last wearer ({result.request.chestCm.toFixed(1)}/{result.request.waistCm.toFixed(1)} cm ·{" "}
+                    {result.request.cut === "light" ? "1.05× eased" : "1.30× gathered"}). Redraft to see{" "}
                     {chestCm.toFixed(1)}/{waistCm.toFixed(1)} cm.
                   </p>
                 )}
@@ -603,7 +610,7 @@ export default function SundressRedraftLab() {
                     <dt>Bust ease</dt>
                     <dd data-metric="first-bust">
                       {firstBust?.ease_mm != null
-                        ? `${signed(firstBust.ease_mm)} mm (${firstBust.status})`
+                        ? `${signed(firstBust.ease_mm)} mm (${EASE_WORDS[firstBust.status] ?? firstBust.status})`
                         : "—"}
                     </dd>
                     <small>
@@ -614,7 +621,7 @@ export default function SundressRedraftLab() {
                     <dt>Waist ease</dt>
                     <dd data-metric="first-waist">
                       {firstWaist?.ease_mm != null
-                        ? `${signed(firstWaist.ease_mm)} mm (${firstWaist.status})`
+                        ? `${signed(firstWaist.ease_mm)} mm (${EASE_WORDS[firstWaist.status] ?? firstWaist.status})`
                         : "—"}
                     </dd>
                     <small>
@@ -639,13 +646,13 @@ export default function SundressRedraftLab() {
               {/* Second Draft (Locked whenever Stale!) */}
               <div className="sr-draft-card sr-second-card" data-stale={isStale ? "true" : "false"}>
                 <div className="sr-draft-head">
-                  <h2>2. Checked second cut</h2>
+                  <h2>2. Second cut</h2>
                   <span
                     className="sr-badge"
                     data-status={isStale ? "STALE" : result?.second.status ?? "PENDING"}
                     data-metric="second-status"
                   >
-                    {isStale ? "STALE · REDRAFT NEEDED" : result?.second.status ?? "Loading"}
+                    {STATUS_WORDS[isStale ? "STALE" : result?.second.status ?? "PENDING"]}
                   </span>
                 </div>
                 <dl className="sr-fit-list">
@@ -653,7 +660,7 @@ export default function SundressRedraftLab() {
                     <dt>Bust ease</dt>
                     <dd data-metric="second-bust">
                       {secondBust?.ease_mm != null
-                        ? `${signed(secondBust.ease_mm)} mm (${secondBust.status})`
+                        ? `${signed(secondBust.ease_mm)} mm (${EASE_WORDS[secondBust.status] ?? secondBust.status})`
                         : "—"}
                     </dd>
                     <small>
@@ -664,7 +671,7 @@ export default function SundressRedraftLab() {
                     <dt>Waist ease</dt>
                     <dd data-metric="second-waist">
                       {secondWaist?.ease_mm != null
-                        ? `${signed(secondWaist.ease_mm)} mm (${secondWaist.status})`
+                        ? `${signed(secondWaist.ease_mm)} mm (${EASE_WORDS[secondWaist.status] ?? secondWaist.status})`
                         : "—"}
                     </dd>
                     <small>
@@ -674,15 +681,15 @@ export default function SundressRedraftLab() {
                 </dl>
                 <p className="sr-export-meta" data-metric="export-fp">
                   {isStale
-                    ? "Downloads locked until the updated request finishes checking."
-                    : `Seams passed ${result?.second.passedSeams}/${result?.second.totalSeams} · ${result?.second.checks} · PDF #${urls.secondPdf?.fp ?? "—"}`}
+                    ? "The downloads come back once the dress is redrafted."
+                    : `${result?.second.passedSeams} of ${result?.second.totalSeams} seams match · ${result?.second.checks} · PDF #${urls.secondPdf?.fp ?? "—"}`}
                 </p>
                 {isStale ? (
                   <p className="sr-dl-locked" data-download-locked="true">
-                    Stale result — click <strong>Request checked second cut</strong> to generate fresh exports.
+                    Press <strong>Redraft the dress</strong> to get the second cut for this wearer.
                   </p>
                 ) : result?.refusal !== null ? (
-                  <p className="sr-dl-locked" data-download-locked="true">Second cut withheld. Review the failed checks above.</p>
+                  <p className="sr-dl-locked" data-download-locked="true">This second cut did not pass its checks, so there is nothing to download. The reason is above.</p>
                 ) : (
                   <div className="sr-dl-row">
                     {urls.secondPdf && (
@@ -714,7 +721,7 @@ export default function SundressRedraftLab() {
                     )}
                     {urls.secondZip && <>
                       <a className="sr-dl-sec" href={urls.secondZip.url} download={urls.secondZip.name} data-download="second-zip">
-                        Round ZIP with synthetic inputs ↓
+                        Everything in one ZIP ↓
                       </a>
                       <a className="sr-dl-sec" href={urls.secondZip.open} target="_blank" rel="noopener">
                         Open in pattern workbench ↗
@@ -735,7 +742,7 @@ export default function SundressRedraftLab() {
               <section className="sr-table-card" aria-label="Per-panel geometry movement">
                 <h2>How much each panel moved</h2>
                 <p className="sr-sub">
-                  Exact drafted mm coordinates before and after native <code>ftx.alter_pattern</code>. Max vertex shift:{" "}
+                  Before and after the redraft. The furthest any point moved:{" "}
                   <strong data-metric="max-panel-shift">{result.maxPanelShiftMm.toFixed(2)} mm</strong>.
                 </p>
                 <div className="sr-table-scroll">
@@ -745,8 +752,8 @@ export default function SundressRedraftLab() {
                         <th>Panel</th>
                         <th>Bust width</th>
                         <th>Waist width</th>
-                        <th>Max shift</th>
-                        <th>Area Δ</th>
+                        <th>Furthest move</th>
+                        <th>Area change</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -775,9 +782,9 @@ export default function SundressRedraftLab() {
               </section>
 
               <section className="sr-table-card" aria-label="Recalculated seam length comparison">
-                <h2>Recalculated seam lengths ({result.second.passedSeams}/{result.second.totalSeams} PASS)</h2>
+                <h2>Every seam, checked again ({result.second.passedSeams} of {result.second.totalSeams} match)</h2>
                 <p className="sr-sub">
-                  Every seam pair is re-walked by native flat validation. Skirt gather ratio stays locked at{" "}
+                  Both sides of every seam, before and after. The skirt still gathers by{" "}
                   <code>{result.gatherRatio.toFixed(2)}×</code>.
                 </p>
                 <div className="sr-table-scroll">
@@ -819,10 +826,9 @@ export default function SundressRedraftLab() {
           {/* Native history and what the check covers */}
           <section className="sr-note-card" aria-label="Alteration provenance and checks">
             <div>
-              <h2>Native alteration trail</h2>
+              <h2>What was checked</h2>
               <p>
-                Flat validation confirms the ease against the synthetic wearer’s bust and waist tapes, checks every seam
-                pair, and verifies the printable A4 and SVG exports.
+                The room at the bust and waist, both sides of every seam, and the A4 and SVG files you download.
               </p>
               <p className="sr-back">
                 <a href="/wardrobe/sundress/">← Return to The garden sundress</a>
@@ -831,7 +837,7 @@ export default function SundressRedraftLab() {
             {result && (
               <details className="sr-history">
                 <summary>
-                  Native <code>alter_pattern</code> history ({result.appliedOpsCount} operations)
+                  Every change made ({result.appliedOpsCount})
                 </summary>
                 {result.history.length > 0 ? (
                   <ol>
@@ -840,7 +846,7 @@ export default function SundressRedraftLab() {
                     ))}
                   </ol>
                 ) : (
-                  <p>No alterations applied — fixed pattern already satisfies the requested bust and waist ease.</p>
+                  <p>No changes: the first cut already has the room you asked for.</p>
                 )}
               </details>
             )}

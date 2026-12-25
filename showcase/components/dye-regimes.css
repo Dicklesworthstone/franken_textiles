@@ -257,6 +257,7 @@
   background: #e4ecd9;
 }
 .dr-scope {
+  align-self: start;
   padding: 18px 20px;
   background: var(--paper-2);
   border: 1px solid var(--rule-paper);

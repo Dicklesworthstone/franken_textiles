@@ -95,11 +95,11 @@ interface CorpusManifest {
 
 const GARMENT_INFO: Record<GarmentId, { label: string; note: string }> = {
   bolero: {
-    label: "Zouave bolero (5 panels, 69 frames)",
+    label: "Zouave bolero",
     note: "2,012 vertices across back, two fronts, and two sleeves with 10 sewn seams.",
   },
   trousers: {
-    label: "Toddler trousers (7 panels, 49 frames)",
+    label: "Toddler trousers",
     note: "3,843 vertices across legs, waistband, and cuffs with 17 sewn seams.",
   },
 };
@@ -870,24 +870,23 @@ export default function GeometryVideoLab() {
     <div className="gv-page">
       <SiteHeader />
       <main id="main" className="wrap gv-wrap">
-        <Crumbs trail={[["Home", "/"], ["Studies", "/sections/studies/"], ["Geometry Video 2D-DCT"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["Drape gallery", "/sections/studies/"], ["Cloth as video"]]} />
 
         <header className="gv-heading">
           <div>
-            <p className="eyebrow">Pattern-Aligned Cloth Compression · GPU Playback &amp; Spectral Diagnostics</p>
+            <p className="kicker">A drape, packed like a film</p>
             <h1>Cloth is a <em>2D video</em>.</h1>
           </div>
           <p>
-            Each sewing panel occupies a tile in an image. Change the compression settings to see
-            which folds survive, then compare the decoded cloth with the original recording.
+            Moving cloth is a lot of data. Store each pattern piece as a small picture and a whole drape packs down like
+              a video. Choose how hard to squeeze it and see which folds survive.
           </p>
         </header>
 
-        <aside className="gv-honesty" aria-label="Four Claims boundary">
-          <strong>Display &amp; diagnostics transport only · Not a measurement or fit authority</strong>
+        <aside className="gv-honesty" aria-label="What a compressed drape is for">
+          <strong>For watching, not for measuring</strong>
           <span>
-            Decoded Geometry Video streams drive fast web/GPU playback and spectral ringing diagnostics only.
-            Flat-pattern dimensions, seam allowances, and IPC contact audits always remain on exact FP64 outputs.
+            A compressed drape is for playback. Pattern sizes, seam checks and fit always use the full recording.
           </span>
         </aside>
 
@@ -940,8 +939,8 @@ export default function GeometryVideoLab() {
         <section className="gv-stage-grid" aria-label="Synchronized Geometry Video viewports">
           <article className="gv-card">
             <div className="gv-card-head">
-              <strong>{useWebGpu ? "WebGPU 3W×H Shader Cloth" : "3D Decoded Cloth"}</strong>
-              <span>{useWebGpu ? "WGSL textureLoad · 4-Nbr Normals" : fabric ? "Woven finish" : showHeatmap ? "mm Error Heatmap" : "Decoded mesh"}</span>
+              <strong>{useWebGpu ? "The cloth, on your graphics card" : "The cloth, unpacked"}</strong>
+              <span>{useWebGpu ? "WebGPU" : fabric ? "Woven finish" : showHeatmap ? "Error in mm" : "Plain"}</span>
             </div>
             {!exhibit ? <div className="gv-viewport-3d" /> : useWebGpu ? (
               <WebGpuLumaViewport
@@ -967,8 +966,8 @@ export default function GeometryVideoLab() {
 
           <article className="gv-card">
             <div className="gv-card-head">
-              <strong>{lumaPackedView ? "3W×H Luma Video (4:2:0-Safe)" : "RGB Geometry Video Atlas"}</strong>
-              <span>{lumaPackedView ? `${atlasSide * 3}×${atlasSide} Y-Only` : `${atlasSide}×${atlasSide} (R,G,B)=(X,Y,Z)`}</span>
+              <strong>{lumaPackedView ? "The pieces, as a grey picture" : "The pieces, as a picture"}</strong>
+              <span>{lumaPackedView ? `${atlasSide * 3}×${atlasSide} pixels` : `${atlasSide}×${atlasSide} pixels`}</span>
             </div>
             <div className="gv-canvas-wrap">
               {decoded && <canvas
@@ -979,15 +978,15 @@ export default function GeometryVideoLab() {
             </div>
             <div className="gv-card-foot">
               {lumaPackedView
-                ? "Packing X, Y, Z side-by-side into grayscale luma lets 10-bit AV1/HEVC hardware decoders (NVDEC / WebCodecs) preserve full resolution on all 3 axes."
-                : "Each flat sewing panel occupies a separate tile. Pixels just outside its outline extend that panel’s surface to prevent color bleeding between pieces."}
+                ? "Across, back-to-front and up-and-down sit side by side in grey, so an ordinary video chip keeps all three sharp."
+                : "Each pattern piece has its own tile, and its colours say where every point of the cloth is in space."}
             </div>
           </article>
 
           <article className="gv-card">
             <div className="gv-card-head">
-              <strong>Per-Panel 2D-DCT Spectrum</strong>
-              <span>{decoded ? `${(decoded.zeroCoeffFraction * 100).toFixed(1)}% Zeroed` : loadError ? "Unavailable" : "Loading…"}</span>
+              <strong>The detail in each piece</strong>
+              <span>{decoded ? `${(decoded.zeroCoeffFraction * 100).toFixed(1)}% left out` : loadError ? "Unavailable" : "Loading…"}</span>
             </div>
             <div className="gv-canvas-wrap">
               {decoded && <canvas
@@ -997,17 +996,17 @@ export default function GeometryVideoLab() {
               />}
             </div>
             <div className="gv-card-foot">
-              This spectrum shows the position channels used for compression. Even a tilted flat panel produces strong coefficients here. The wrinkle diagnostics below remove the panel’s placement.
+              Broad shapes sit in the bright corner of each tile and fine folds further out. The dark part is what compression leaves out.
             </div>
           </article>
         </section>
 
         <section className="gv-controls" aria-label="Codec controls and live measurements">
           <div className="gv-panel">
-            <h2>Live Codec, Shader &amp; Trap Controls</h2>
+            <h2>Compression settings</h2>
 
             <div className="gv-slider-row">
-              <label htmlFor="gv-cutoff">DCT freq cutoff</label>
+              <label htmlFor="gv-cutoff">Detail kept</label>
               <input
                 id="gv-cutoff"
                 type="range"
@@ -1035,7 +1034,7 @@ export default function GeometryVideoLab() {
             </div>
 
             <div className="gv-group" role="group" aria-label="Atlas size" style={{ marginBottom: 10 }}>
-              <span className="gv-label">Atlas size</span>
+              <span className="gv-label">Picture size</span>
               {[64, 96, 128].map(side => (
                 <button key={side} type="button" className="gv-btn" aria-pressed={atlasSide === side} onClick={() => setAtlasSide(side)}>
                   {side}×{side}
@@ -1044,7 +1043,7 @@ export default function GeometryVideoLab() {
             </div>
 
             <div className="gv-group" style={{ marginBottom: 10 }}>
-              <span className="gv-label">Bit depth (Trap #1)</span>
+              <span className="gv-label">Bit depth</span>
               {([8, 10, 12, 16] as const).map(b => (
                 <button
                   key={b}
@@ -1072,7 +1071,7 @@ export default function GeometryVideoLab() {
                   setUseWebGpu(v => !v);
                 }}
               >
-                {webGpuUnsupported ? "WebGPU unavailable" : "WebGPU 3W×H shader"}
+                {webGpuUnsupported ? "WebGPU unavailable" : "Draw on the graphics card"}
               </button>
               <button type="button" className="gv-btn" aria-pressed={fabric} onClick={() => {
                 setUseWebGpu(false);
@@ -1083,13 +1082,13 @@ export default function GeometryVideoLab() {
                 Fabric finish
               </button>
               <button type="button" className="gv-btn" aria-pressed={showHeatmap} onClick={() => { setUseWebGpu(false); setShowHeatmap(v => !v); }}>
-                3D error heatmap
+                Show the error
               </button>
               <button type="button" className="gv-btn" aria-pressed={showGhost} onClick={() => { setUseWebGpu(false); setShowGhost(v => !v); }}>
-                Reference wireframe
+                Show the original
               </button>
               <button type="button" className="gv-btn" aria-pressed={lumaPackedView} onClick={() => setLumaPackedView(v => !v)}>
-                3W×H Luma view
+                Grey picture
               </button>
             </div>
 
@@ -1097,7 +1096,7 @@ export default function GeometryVideoLab() {
               <label className="gv-check">
                 <input type="checkbox" checked={harmonicGutter} onChange={e => setHarmonicGutter(e.target.checked)} />
                 <span>
-                  <strong>Harmonic gutter fill</strong>
+                  <strong>Fill the gaps between pieces</strong>
                   <small>Extending the cloth surface outside each panel can reduce ringing at curved armholes.</small>
                 </span>
               </label>
@@ -1105,7 +1104,7 @@ export default function GeometryVideoLab() {
               <label className="gv-check">
                 <input type="checkbox" checked={weldSeams} onChange={e => setWeldSeams(e.target.checked)} />
                 <span>
-                  <strong>Canonical seam welding</strong>
+                  <strong>Keep the seams closed</strong>
                   <small>Join seam pairs once their recorded positions are within 1 mm of each other.</small>
                 </span>
               </label>
@@ -1113,15 +1112,15 @@ export default function GeometryVideoLab() {
               <label className="gv-check">
                 <input type="checkbox" checked={simulate420} onChange={e => setSimulate420(e.target.checked)} />
                 <span>
-                  <strong>Trap #2: YUV 4:2:0 blur</strong>
-                  <small>2×2 chroma subsampling blurs X/Z axes and distorts folded cloth layers.</small>
+                  <strong>Store it as ordinary colour video</strong>
+                <small>Ordinary video (YUV 4:2:0) halves the colour detail, which blurs two directions in space.</small>
                 </span>
               </label>
 
               <label className="gv-check">
                 <input type="checkbox" checked={injectRinging} onChange={e => setInjectRinging(e.target.checked)} />
                 <span>
-                  <strong>Inject synthetic ringing</strong>
+                  <strong>Add a ripple on purpose</strong>
                   <small>Adds ±16 mm to the current frame only. The previous frame, seam matching, error reference and full-sequence runs use the original recording.</small>
                 </span>
               </label>
@@ -1129,49 +1128,49 @@ export default function GeometryVideoLab() {
           </div>
 
           <div className="gv-panel">
-            <h2>Live Frame &amp; Full-Sequence Telemetry</h2>
+            <h2>How close is it to the original?</h2>
 
             <div className="gv-metrics">
               <div className="gv-metric">
-                <span>Frame RMS Error</span>
+                <span>Typical error (RMS)</span>
                 <strong className={decoded && decoded.rmsMm < 2.5 ? "is-ok" : "is-warn"}>
                   {decoded ? `${decoded.rmsMm.toFixed(2)} mm` : "—"}
                 </strong>
               </div>
               <div className="gv-metric">
-                <span>Frame P95 / Max</span>
+                <span>95% of points / worst</span>
                 <strong>{decoded ? `${decoded.p95Mm.toFixed(1)} / ${decoded.maxMm.toFixed(1)} mm` : "—"}</strong>
               </div>
               <div className="gv-metric">
-                <span>Max Seam Crack</span>
+                <span>Widest seam gap</span>
                 <strong className={decoded && decoded.maxSeamCrackMm === 0 ? "is-ok" : "is-warn"}>
                   {decoded ? `${decoded.maxSeamCrackMm.toFixed(4)} mm` : "—"}
                 </strong>
               </div>
               <div className="gv-metric">
-                <span>Active DCT Modes</span>
+                <span>Detail values kept</span>
                 <strong>{decoded ? `${decoded.nonzeroCoeffs} / ${decoded.totalCoeffs}` : "—"}</strong>
               </div>
               <div className="gv-metric">
-                <span>Active Seam Pairs</span>
+                <span>Seam points joined</span>
                 <strong>{decoded ? `${decoded.activeSeamPairs}` : "—"}</strong>
               </div>
               <div className="gv-metric">
-                <span>Raw / published .ftxgv</span>
+                <span>Size, raw / packed</span>
                 <strong>{exhibit ? `${(exhibit.rawBytes / 1024).toFixed(0)} / ${asset ? (asset.ftxgvBytes / 1024).toFixed(1) : "—"} KiB` : "—"}</strong>
               </div>
             </div>
 
             <div className="gv-bench-box">
               <div className="gv-bench-head">
-                <strong>Standalone .ftxgv v2 Round-Trip (All {exhibit?.frames.length ?? "—"} Frames + Embedded Flat UVs)</strong>
+                <strong>Pack and unpack the whole recording ({exhibit?.frames.length ?? "—"} frames)</strong>
                 <button
                   type="button"
                   className="gv-btn is-accent"
                   disabled={!exhibit || benchRunning}
                   onClick={runLiveSequenceBenchmark}
                 >
-                  {benchRunning ? "Encoding + Decoding…" : "Run full-sequence round-trip"}
+                  {benchRunning ? "Packing and unpacking…" : "Try it here"}
                 </button>
               </div>
               {benchError ? <div role="alert">{benchError}</div> : benchResult ? (
@@ -1185,7 +1184,7 @@ export default function GeometryVideoLab() {
                 </div>
               ) : (
                 <div>
-                  Click to encode every frame + quantized flat UVs into a self-contained <code>.ftxgv</code> v2 archive, compress with RFC 1950 ZLIB (<code>CompressionStream(&quot;deflate&quot;)</code>), decode standalone without frame 0, and measure exact mm residuals.
+                  Packs every frame into one small <code>.ftxgv</code> file in your browser, unpacks it again and measures how far each point moved.
                 </div>
               )}
             </div>
@@ -1205,7 +1204,7 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --gv-size ${atlasSide}x${atlasSide
               <h2 style={{ margin: 0 }}>Wrinkles and ringing</h2>
               {wrinkles && (
                 <span className={`gv-badge ${wrinkles.anyRingingOrJitterFlag ? "is-alert" : "is-ok"}`}>
-                  {wrinkles.anyRingingOrJitterFlag ? "Ringing / HF Jitter Flagged" : "No high-frequency flag"}
+                  {wrinkles.anyRingingOrJitterFlag ? "Possible ripples from compression" : "No ripples from compression"}
                 </span>
               )}
             </div>
@@ -1306,34 +1305,34 @@ ftx viewer rounds/001/sim --diagnose-wrinkles --gv-size ${atlasSide}x${atlasSide
           </div>
         </section>
 
-        <section className="gv-traps" aria-label="Four production traps solved">
+        <section className="gv-traps" aria-label="What goes wrong, and what this does about it">
           <article className="gv-trap">
-            <span>Trap #1 · Precision</span>
-            <h3>10/12-bit vs 8-bit steps</h3>
+            <span>Precision</span>
+            <h3>Finer steps than a film</h3>
             <p>
-              Across a one-metre span, one texel value step is 3.92 mm at 8 bits and 0.24 mm at 12 bits.
-              Check the heatmap for the combined error from sampling, filtering and quantization.
+              Over one metre, ordinary 8-bit video moves in steps of 3.92 mm. At 12 bits a step is 0.24 mm. Turn on
+              &ldquo;Show the error&rdquo; to see what is left.
             </p>
           </article>
           <article className="gv-trap">
-            <span>Trap #2 · Chroma Blur</span>
-            <h3>4:4:4 or 3W×H Luma</h3>
+            <span>Colour</span>
+            <h3>Grey instead of colour</h3>
             <p>
-              Standard YUV 4:2:0 video downsamples two chroma channels 2×2, blurring 3D axes across folds. Packing X, Y, Z into a grayscale 3W×H luma strip defeats 4:2:0 cleanly on any decoder.
+              Ordinary video keeps brightness sharp and halves the colour detail (YUV 4:2:0). Three grey pictures side by side keep all three directions sharp.
             </p>
           </article>
           <article className="gv-trap">
-            <span>Trap #3 · Multi-Panel Seams</span>
-            <h3>Per-Panel DCT + Welding</h3>
+            <span>Seams</span>
+            <h3>Piece by piece, then joined</h3>
             <p>
-              Global DCT across separate panels suffers 500 mm inter-panel cliffs and hairline shoulder cracks. Pattern-aligned per-panel DCT + union-find seam welding holds cracks at exact 0.0000 mm.
+              Squeezing all the pieces as one picture smears each into the next and opens hairline cracks at the shoulders. Squeezing each piece alone, then joining matching seam points, keeps the seams closed.
             </p>
           </article>
           <article className="gv-trap">
-            <span>Trap #4 · Bandwidth</span>
-            <h3>Zero Normal Stream</h3>
+            <span>Shading</span>
+            <h3>No second video</h3>
             <p>
-              Never compress a second normal video. Surface normals are derived directly from decoded vertex neighbors via WGSL 4-neighbor finite differences at zero extra bandwidth.
+              Light and shade need the direction each bit of cloth faces. That is worked out from its neighbours as it is drawn, so nothing extra is downloaded.
             </p>
           </article>
         </section>

@@ -488,7 +488,7 @@ export default function TileFloorLab({ draft }: { draft?: DraftTiles }) {
                     ? `${pdf.totalPages} pages · ${pdf.printedTileCount} printed tiles (${pdf.cols}×${pdf.rows} A4 grid)`
                     : error
                       ? "Assembly preview unavailable"
-                      : "Reading exported A4 PDF streams…"}
+                      : "Reading the PDF…"}
                 </span>
                 <label className="tf-assemble-bar">
                   {assembled >= 0.98 ? "Taped flush" : assembled <= 0.02 ? "Loose sheets" : "Tape sheets"}
@@ -518,7 +518,7 @@ export default function TileFloorLab({ draft }: { draft?: DraftTiles }) {
                   />
                 ) : (
                   <p className="tf-status" role="status">
-                    {error || "Decoding exported A4 PDF pages and master SVG…"}
+                    {error || "Reading the pages…"}
                   </p>
                 )}
               </div>
@@ -542,12 +542,12 @@ export default function TileFloorLab({ draft }: { draft?: DraftTiles }) {
                   <small>{pdf ? `A4 ${pdf.pageWidthMm}×${pdf.pageHeightMm} mm · ${pdf.insetLeftMm} mm insets` : "MediaBox"}</small>
                 </div>
                 <div>
-                  <dt>Bleed overlap</dt>
+                  <dt>Overlap</dt>
                   <dd>{pdf ? `${pdf.overlapMm} mm` : "—"}</dd>
                   <small>Past right &amp; bottom trim lines</small>
                 </div>
                 <div>
-                  <dt>Scale verification</dt>
+                  <dt>Test square</dt>
                   <dd>{pdf ? `${pdf.scaleBarMm} mm = 100 mm` : "—"}</dd>
                   <small>{master ? `Master ${master.widthMm.toFixed(1)} × ${master.heightMm.toFixed(1)} mm` : "1:1 scale"}</small>
                 </div>
@@ -675,12 +675,12 @@ export default function TileFloorLab({ draft }: { draft?: DraftTiles }) {
         <div className="wrap tf-wrap">
           <div className="tf-heading">
             <div>
-              <p className="kicker">Home printing · Real exported A4 PDFs</p>
+              <p className="kicker">Home printing</p>
               <h1>Assemble an A4 <em>pattern.</em></h1>
             </div>
             <p>
-              Every number on this floor — page count, grid rows and columns, 10 mm insets, 5 mm bleed overlap,
-              omitted blank sheets, and join diamond codes — is decoded live from the actual downloadable A4 PDF.
+              Choose a pattern and slide its sheets together, the way you would tape them on the floor. Everything you
+              see is read from the PDF you will print.
             </p>
           </div>
           {desk}

@@ -179,9 +179,9 @@ test("the drafting studio keeps the exact layout and A4 PDF when changing cuttin
       assert.deepEqual(await pdfDigest(page.getByRole("link", { name: "Full-size pattern PDF" })), expectedPdf);
 
       await page.getByRole("button", { name: /Cut from remnant/ }).click();
-      const replay = remnant.getByRole("link", { name: "Download Job 2 request" });
+      const replay = remnant.getByRole("link", { name: "Download the second garment’s cut (JSON)" });
       await replay.waitFor({ timeout: 20000 });
-      assert.match(await remnant.innerText(), new RegExp(`Job 1 uses your draft.*Fez.*${height} cm`));
+      assert.match(await remnant.innerText(), new RegExp(`The first garment is your draft.*Fez.*${height} cm`));
       assert.equal(await remnant.locator(".remnant-occupied").count(), 2);
       assert.equal(await remnant.locator(".remnant-new").count(), 2);
       assert.deepEqual(await pdfDigest(remnant.getByRole("link", { name: "Your draft", exact: true })), expectedPdf);
@@ -199,11 +199,11 @@ test("the drafting studio keeps the exact layout and A4 PDF when changing cuttin
     await drafting.getByRole("button", { name: "Plan this cut" }).click();
     await page.getByRole("button", { name: /Cut from remnant/ }).click();
     await remnant.locator(".cut-progress").filter({ hasText: /no checked finite-stock placement/ }).waitFor();
-    assert.equal(await remnant.getByRole("link", { name: "Download Job 2 request" }).count(), 0);
+    assert.equal(await remnant.getByRole("link", { name: "Download the second garment’s cut (JSON)" }).count(), 0);
     assert.deepEqual(await pdfDigest(remnant.getByRole("link", { name: "Your draft", exact: true })), trouserPdf);
 
     await remnant.getByRole("combobox", { name: "Sheet length" }).selectOption("muslin-sheet-03");
-    const trousersReplay = remnant.getByRole("link", { name: "Download Job 2 request" });
+    const trousersReplay = remnant.getByRole("link", { name: "Download the second garment’s cut (JSON)" });
     await trousersReplay.waitFor({ timeout: 20000 });
     const stock = await trousersReplay.evaluate(async a => (await (await fetch(a.href)).json()).stocks[0]);
     assert.equal(stock.id, "muslin-sheet-03");
@@ -236,7 +236,7 @@ test("CutLab remnant mode renders real occupied polygons, handles refusal, and f
     assert.equal(await page.locator(".remnant-new").count(), 2);
     const bodyText = await page.locator(".remnant-lab").innerText();
     assert.match(bodyText, /muslin-sheet-01/);
-    assert.match(bodyText, /occupied_basis/);
+    assert.match(bodyText, /Layout fingerprint/);
 
     const requestFrom = async suffix => {
       const link = page.locator(`a[download$="${suffix}"]`);
@@ -257,7 +257,7 @@ test("CutLab remnant mode renders real occupied polygons, handles refusal, and f
     }
 
     // Switch to refusal scenario: Job 2 must show 0 new pieces and an explicit refusal alert.
-    await page.getByRole("button", { name: "Bolero → 2nd Bolero (refusal)" }).click();
+    await page.getByRole("button", { name: "Bolero → 2nd Bolero (does not fit)" }).click();
     await page.locator(".remnant-refusal").waitFor({ timeout: 25000 });
     assert.equal(await page.locator(".remnant-occupied").count(), 5);
     assert.equal(await page.locator(".remnant-new").count(), 0);
