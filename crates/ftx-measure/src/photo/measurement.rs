@@ -202,16 +202,23 @@ pub fn measure_photo(
 ) -> Result<Value, Refusal> {
     checked_options(options)?;
     let c = scale.calibration.as_ref().ok_or_else(|| {
-        Refusal::new(
-            RefusalCode::Unscaled,
-            scale.report["warnings"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
+        let warnings = scale.report["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("; ");
+        let lost = warnings.starts_with("BOARD_NOT_FOUND");
+        let refusal = Refusal::new(RefusalCode::Unscaled, warnings);
+        if lost {
+            refusal.repair(
+                "use the original photo at its full size, in focus, with the whole sheet flat and in view: a blurred \
+                 or shrunken copy loses the sheet once a pixel covers more than about 1 mm of it",
+            )
+        } else {
+            refusal
+        }
     })?;
     let entries = points
         .as_object()

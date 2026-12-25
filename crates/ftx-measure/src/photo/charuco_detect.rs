@@ -3,7 +3,7 @@
 //! Operates on full-resolution, EXIF-oriented BGR pixels and a `fabric-calib-sheet/1` sidecar.
 //! No external process, Python runtime or OpenCV installation is required.
 
-use ftx_core::{Refusal, RefusalCode, det};
+use ftx_core::{Refusal, RefusalCode, Vec2, det};
 use serde_json::{Value, json};
 
 use crate::camera::Intrinsics;
@@ -15,6 +15,8 @@ use super::geometry::{Point, convex_clockwise, distort_point, fit, undistort_poi
 /// sheet whose diagonal is under a quarter of the short side, as in a full-body photo). Finer searches
 /// run only until two markers seed the board homography, which then recovers the rest at full size.
 const SEARCH_SIDES: [usize; 3] = [1000, 2000, 4000];
+/// The corners a usable scale needs (spec 02 A.10). With fewer, a small photo is searched again at double size.
+const USABLE_CORNERS: usize = 12;
 
 fn refuse(msg: impl Into<String>) -> Refusal {
     Refusal::new(
@@ -226,6 +228,37 @@ impl GrayImage {
             sx,
             sy,
         )
+    }
+
+    /// Twice as wide and high, by cubic convolution. Pixel `(x, y)` here covers `(2x + 0.5, 2y + 0.5)` there.
+    fn doubled(&self) -> Self {
+        // The kernel with slope -3/4 (OpenCV's) at the four pixels around a point a quarter pixel past the second.
+        const K: [f64; 4] = [-0.105_468_75, 0.878_906_25, 0.261_718_75, -0.035_156_25];
+        let near = |i: usize, n: usize| -> [(usize, f64); 4] {
+            let (at, back) = ((i / 2) as isize, i.is_multiple_of(2));
+            [0_isize, 1, 2, 3].map(|k| {
+                let step = if back { 1 - k } else { k - 1 };
+                ((at + step).clamp(0, n as isize - 1) as usize, K[k as usize])
+            })
+        };
+        let (w, h) = (2 * self.w, 2 * self.h);
+        let columns: Vec<_> = (0..w).map(|x| near(x, self.w)).collect();
+        let mut wide = Vec::with_capacity(w * self.h);
+        for row in self.data.chunks_exact(self.w) {
+            wide.extend(
+                columns
+                    .iter()
+                    .map(|c| c.iter().map(|&(x, k)| k * row[x]).sum::<f64>()),
+            );
+        }
+        let mut data = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let rows = near(y, self.h);
+            data.extend(
+                (0..w).map(|x| rows.iter().map(|&(r, k)| k * wide[r * w + x]).sum::<f64>()),
+            );
+        }
+        Self { w, h, data }
     }
 
     fn adaptive_dark(&self, radius: usize, offset: f64) -> Vec<u8> {
@@ -757,13 +790,75 @@ pub fn detect_charuco(
         k.validate()?;
     }
     let gray = GrayImage::from_bgr(bgr, w, h);
-    let board_markers = marker_board_coords(&spec);
+    let (mut marker_ids, mut detections) = find_corners(&gray, &spec, intrinsics.as_ref())?;
+    // In a shrunken photo the markers' edges are too short to refine. Doubled, they are not.
+    if detections.len() < USABLE_CORNERS && 4 * w * h <= super::MAX_PHOTO_PIXELS {
+        let lens = intrinsics.map(|k| Intrinsics {
+            focal_px: k.focal_px * 2.0,
+            principal_px: k.principal_px * 2.0 + Vec2::new(0.5, 0.5),
+            ..k
+        });
+        let (ids, found) = find_corners(&gray.doubled(), &spec, lens.as_ref())?;
+        if found.len() > detections.len() {
+            marker_ids = ids;
+            detections = found
+                .into_iter()
+                .map(|(id, p)| (id, p.map(|c| (c - 0.5) * 0.5)))
+                .collect();
+        }
+    }
+
+    let corners: Vec<Value> = detections
+        .into_iter()
+        .map(|(id, p)| json!({"id": id, "point_px": p}))
+        .collect();
+    let reference = json!({
+        "schema": "ftx-photo-reference/1",
+        "reference": "charuco",
+        "image_size_px": [w, h],
+        "paper": spec.paper,
+        "board": {
+            "squares_x": spec.sx,
+            "squares_y": spec.sy,
+            "square_mm": spec.square_mm,
+            "origin_mm": spec.origin_mm,
+        },
+        "corners": corners,
+        "markers_detected": marker_ids.len(),
+    });
+    Ok(json!({
+        "schema": "ftx-charuco-detection/1",
+        "reference": reference,
+        "detector": {
+            "backend": "rust_charuco",
+            "dictionary": spec.dictionary,
+            "legacy_pattern": spec.legacy,
+            "marker_ids": marker_ids,
+            "min_marker_perimeter_rate": 0.01,
+            "min_markers_per_corner": 2,
+            "refine_markers": true,
+            "chessboard_refinement": "adaptive_cornerSubPix",
+            "uses_lens_intrinsics": intrinsics.is_some(),
+            "threads": 1,
+            "coordinate_frame": "stored_full_resolution_pixels",
+        }
+    }))
+}
+
+/// The markers' ids and the chessboard corners (id, pixel) found in one image.
+fn find_corners(
+    gray: &GrayImage,
+    spec: &BoardSpec,
+    intrinsics: Option<&Intrinsics>,
+) -> Result<(Vec<usize>, Vec<(usize, Point)>), Refusal> {
+    let (w, h) = (gray.w, gray.h);
+    let board_markers = marker_board_coords(spec);
     let max_id = board_markers.len();
 
     let mut by_id: Vec<Option<DetectedMarker>> = vec![None; spec.codes.len()];
     for side in SEARCH_SIDES {
-        for quad in find_candidate_quads(&gray, side) {
-            let Some(m) = decode_marker_quad(&gray, quad, &spec) else {
+        for quad in find_candidate_quads(gray, side) {
+            let Some(m) = decode_marker_quad(gray, quad, spec) else {
                 continue;
             };
             if m.id >= max_id {
@@ -812,7 +907,7 @@ pub fn detect_charuco(
             let (_, _, b_quad) = board_markers[id];
             for k in 0..4 {
                 board_pts.push(b_quad[k]);
-                img_pts.push(undistort_point(m.corners[k], intrinsics.as_ref())?);
+                img_pts.push(undistort_point(m.corners[k], intrinsics)?);
             }
         }
         if let Ok(h_board_to_px) = fit(&board_pts, &img_pts) {
@@ -824,7 +919,7 @@ pub fn detect_charuco(
                 let mut ok = true;
                 for k in 0..4 {
                     if let Ok(u) = h_board_to_px.map(b_quad[k])
-                        && let Ok(p) = distort_point(u, intrinsics.as_ref())
+                        && let Ok(p) = distort_point(u, intrinsics)
                         && p[0] >= 4.0
                         && p[0] <= (w - 5) as f64
                         && p[1] >= 4.0
@@ -839,8 +934,8 @@ pub fn detect_charuco(
                 if !ok {
                     continue;
                 }
-                let candidate = refine_marker_quad(&gray, proj).unwrap_or(proj);
-                if let Some(m) = decode_marker_quad(&gray, candidate, &spec)
+                let candidate = refine_marker_quad(gray, proj).unwrap_or(proj);
+                if let Some(m) = decode_marker_quad(gray, candidate, spec)
                     && m.id == id
                 {
                     by_id[id] = Some(m);
@@ -878,7 +973,7 @@ pub fn detect_charuco(
                         let m = by_id[id].as_ref().unwrap();
                         for k in 0..4 {
                             local_board.push(b_quad[k]);
-                            local_img.push(undistort_point(m.corners[k], intrinsics.as_ref())?);
+                            local_img.push(undistort_point(m.corners[k], intrinsics)?);
                         }
                     }
                 }
@@ -892,7 +987,7 @@ pub fn detect_charuco(
                 let Ok(u0) = h_local.map(target_mm) else {
                     continue;
                 };
-                let Ok(p0) = distort_point(u0, intrinsics.as_ref()) else {
+                let Ok(p0) = distort_point(u0, intrinsics) else {
                     continue;
                 };
                 if p0[0] < 3.0 || p0[0] > (w - 4) as f64 || p0[1] < 3.0 || p0[1] > (h - 4) as f64 {
@@ -917,7 +1012,7 @@ pub fn detect_charuco(
                         quad_ok = false;
                         break;
                     };
-                    let Ok(qp) = distort_point(qu, intrinsics.as_ref()) else {
+                    let Ok(qp) = distort_point(qu, intrinsics) else {
                         quad_ok = false;
                         break;
                     };
@@ -950,7 +1045,7 @@ pub fn detect_charuco(
                     .map(|v| det::hypot(v[0] - p0[0], v[1] - p0[1]))
                     .fold(f64::INFINITY, f64::min);
                 let win = (min_dist * 0.5).floor().clamp(1.0, 5.0) as isize;
-                let refined = corner_sub_pix(&gray, p0, win);
+                let refined = corner_sub_pix(gray, p0, win);
                 if refined[0] >= 0.0
                     && refined[0] <= (w - 1) as f64
                     && refined[1] >= 0.0
@@ -961,42 +1056,7 @@ pub fn detect_charuco(
             }
         }
     }
-
-    let corners: Vec<Value> = detections
-        .into_iter()
-        .map(|(id, p)| json!({"id": id, "point_px": p}))
-        .collect();
-    let reference = json!({
-        "schema": "ftx-photo-reference/1",
-        "reference": "charuco",
-        "image_size_px": [w, h],
-        "paper": spec.paper,
-        "board": {
-            "squares_x": spec.sx,
-            "squares_y": spec.sy,
-            "square_mm": spec.square_mm,
-            "origin_mm": spec.origin_mm,
-        },
-        "corners": corners,
-        "markers_detected": marker_ids.len(),
-    });
-    Ok(json!({
-        "schema": "ftx-charuco-detection/1",
-        "reference": reference,
-        "detector": {
-            "backend": "rust_charuco",
-            "dictionary": spec.dictionary,
-            "legacy_pattern": spec.legacy,
-            "marker_ids": marker_ids,
-            "min_marker_perimeter_rate": 0.01,
-            "min_markers_per_corner": 2,
-            "refine_markers": true,
-            "chessboard_refinement": "adaptive_cornerSubPix",
-            "uses_lens_intrinsics": intrinsics.is_some(),
-            "threads": 1,
-            "coordinate_frame": "stored_full_resolution_pixels",
-        }
-    }))
+    Ok((marker_ids, detections))
 }
 
 #[cfg(test)]

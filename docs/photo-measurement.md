@@ -365,6 +365,17 @@ misidentified or more than 3 px off. A small sheet matters: in a full-body photo
 be 25 pixels wide, and the native search goes finer until it finds two of them. These are
 synthetic images, not a claim about real photographs.
 
+Use the photo at its full size and in focus. On 267 synthetic photos of the default sheet, 1,600 to 2,000 px on the
+long side, the native detector scaled 206:
+
+| Blur (Gaussian σ) | A pixel covers up to 0.8 mm of the sheet | 0.8 to 1.2 mm | 1.2 to 1.8 mm | More |
+|---|---|---|---|---|
+| 1 px or less | 56 of 56 | 67 of 67 | 46 of 54 | 6 of 14 |
+| 1.6 px | 23 of 23 | 8 of 28 | 0 of 14 | 0 of 11 |
+
+It read 35 of the 206 only on a second look at double size, which it takes when it finds fewer than 12 corners. A
+photo 4,032 px high that takes in 1.5 m is at 0.4 mm per pixel; shrunk to 1,200 px it is at 1.25.
+
 ## Plain Letter or A4 paper
 
 Use coordinates in the full-resolution, EXIF-oriented image: x right, y down. Mark the four

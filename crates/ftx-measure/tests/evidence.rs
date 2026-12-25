@@ -302,6 +302,60 @@ fn definition_offsets_exclusions_and_prior_only() {
 }
 
 #[test]
+fn values_on_a_rounding_tie_and_chart_limits_round_as_the_reference_does() {
+    // invented readings; expected values from the reference's `fuse` (measurements.py at 88e03965)
+    let rec = |name: &str, value: f64, sigma: f64, source: &str, method: &str, id: Option<&str>| {
+        make_record(name, value, sigma, source, method, id, "").unwrap()
+    };
+    let tape = "MEASURED_TAPE";
+    let file = |records: Vec<Value>| json!({"schema": "fabric-measurements/1", "wearer": {"label": "x"}, "records": records});
+    let rise = file(vec![rec(
+        "body_rise",
+        197.05,
+        23.8,
+        tape,
+        "tape",
+        Some("SKILL:body-rise-standing"),
+    )]);
+    assert_eq!(
+        fuse(&rise, false).unwrap()["fused"]["body_rise"]["value_mm"],
+        212.0
+    );
+    let shoulder = file(vec![
+        rec("shoulder_length", 80.0, 9.6, tape, "photo", None),
+        rec(
+            "shoulder_length",
+            81.6,
+            9.6,
+            tape,
+            "photo",
+            Some("OTTOBRE:shoulder-length"),
+        ),
+        rec(
+            "shoulder_length",
+            79.9,
+            9.6,
+            tape,
+            "",
+            Some("OTTOBRE:shoulder-length"),
+        ),
+    ]);
+    let fused = &fuse(&shoulder, false).unwrap()["fused"]["shoulder_length"];
+    assert_eq!(
+        (&fused["value_mm"], &fused["sigma_mm"]),
+        (&json!(80.4), &json!(6.8))
+    );
+    // a chart prior written in the file carries no limits of its own: they are computed, then stored to 0.1 mm
+    let own_prior = file(vec![
+        rec("chest", 551.0, 5.0, tape, "tape", None),
+        rec("chest", 540.0, 12.34, "CHART_PRIOR", "chart", None),
+    ]);
+    let fused = &fuse(&own_prior, true).unwrap()["fused"]["chest"];
+    assert_eq!(fused["value_mm"], 549.4);
+    assert_eq!(fused["p1_p99_mm"], json!([511.3, 568.7]));
+}
+
+#[test]
 fn ties_extreme_uncertainty_and_invalid_prior() {
     let f = fuse_one(
         "chest",

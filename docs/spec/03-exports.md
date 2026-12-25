@@ -863,6 +863,9 @@ Per instance (every instance, text_size 6):
 2. Outline = union of the cut polygon (buffered +1e−4, mitre) with one external triangle per notch
    `[base + 2·tangent, base + 3·outward, base − 2·tangent]` (4 mm wide, 3 mm deep, `outward = −inward`), then buffered
    −1e−4 (mitre); keep the largest part; orient CCW; clean (§4.4). A rotary blade cannot cut 1 mm slits.
+   ftx unions the unbuffered cut with the triangle on a root sunk 0.25 mm into the piece (`+ 0.25·inward` below both
+   base corners): on a curved cut line the triangle's base otherwise leaves a hairline wedge that the outline runs
+   into and back out of (parity exception "Notch triangle on a curved cut line").
 3. Margin 1 mm; `w, h` = outline bbox + 2; points flipped to y down: `(x − minx + 1, maxy − y + 1)`.
 4. File `<S>_cutter/{safe_name(iid with "."→"_", 40)}_{safe_name(size)}.svg`:
 

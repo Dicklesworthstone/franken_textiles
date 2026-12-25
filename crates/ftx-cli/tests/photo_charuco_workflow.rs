@@ -921,13 +921,23 @@ fn pure_rust_charuco_detector_covers_generated_warped_brown_distorted_and_refuse
 fn pure_rust_charuco_detector_finds_a_sheet_small_in_a_large_frame() {
     // A full-body photo leaves the sheet small: its markers are about 25 px wide in this 3000 x 2250
     // frame, under the 1000-pixel search's 10-pixel floor, so only the finer search finds them.
+    small_sheet(0.13, (3000, 2250), (1400, 900));
+}
+
+#[test]
+fn pure_rust_charuco_detector_finds_a_sheet_in_a_shrunken_photo() {
+    // As sent by a messaging app: about 1.4 mm a pixel, so a marker's edge is 11 px, too short to refine
+    // until the photo is doubled.
+    small_sheet(0.06, (1600, 1200), (700, 500));
+}
+
+/// A photo of the Letter sheet, square to the camera, at `scale` of its 300 DPI and with its corner at `(ox, oy)`.
+fn small_sheet(scale: f64, frame: (usize, usize), (ox, oy): (usize, usize)) {
     let dir = setup();
     sheet(&dir, "letter");
     let source =
         load_png(&std::fs::read(dir.join("sheet/calib-sheet-letter.png")).unwrap()).unwrap();
-    let scale = 0.13;
-    let (ox, oy) = (1400, 900);
-    let mut image = Gray::filled(3000, 2250, 80);
+    let mut image = Gray::filled(frame.0, frame.1, 80);
     let (fw, fh) = (
         (source.w as f64 * scale) as usize,
         (source.h as f64 * scale) as usize,

@@ -1552,14 +1552,8 @@ pub fn export_projector(ctx: &Ctx) -> Result<Vec<PdfFile>, Refusal> {
         })?;
         let mut g = ctx.geom(Source::Instance(inst), 17.0)?;
         g.labels.retain(|lb| lb.kind != "internal");
+        let kept = g.name_and_cut();
         if let Some(first) = g.labels.first_mut() {
-            let mut kept = Vec::new();
-            if let Some(l0) = first.lines.first() {
-                kept.push(l0.clone());
-            }
-            if let Some(l2) = first.lines.get(2) {
-                kept.push(l2.clone());
-            }
             first.lines = kept;
         }
         geoms.push(g);

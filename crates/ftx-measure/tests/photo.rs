@@ -370,14 +370,14 @@ fn inadequate_charuco_consensus_is_not_a_usable_scale() {
             .unwrap()
             .starts_with("BOARD_NOT_FOUND")
     );
-    assert!(
-        measure_photo(
-            &scale,
-            &json!({"length":[[100,900],[900,900]]}),
-            &PhotoOptions::default()
-        )
-        .is_err()
-    );
+    let refusal = measure_photo(
+        &scale,
+        &json!({"length":[[100,900],[900,900]]}),
+        &PhotoOptions::default(),
+    )
+    .unwrap_err();
+    // A shrunken photo is the common cause, so the refusal says what to do.
+    assert!(refusal.repairs[0].contains("full size"), "{refusal}");
     let mut reference = charuco_reference(false);
     for (i, c) in reference["corners"]
         .as_array_mut()

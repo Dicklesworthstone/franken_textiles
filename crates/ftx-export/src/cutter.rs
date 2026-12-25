@@ -15,6 +15,10 @@ use crate::union::union_exterior;
 
 const MAT_W: f64 = 11.5 * 25.4;
 const MAT_LONG: f64 = 23.5 * 25.4;
+/// How far (mm) a notch triangle's root is sunk into the piece. A curved cut line leaves the triangle's flat 4 mm
+/// base at the notch; the root fills the hairline wedge between them (radius 8 mm and up), which the outline would
+/// otherwise run into and back out of.
+const NOTCH_ROOT_MM: f64 = 0.25;
 
 /// A cutter file: its path below the output directory and its text.
 #[derive(Clone, Debug)]
@@ -44,10 +48,13 @@ pub fn cutter_ring(g: &Geom) -> Result<Vec<Vec2>, Refusal> {
     let mut polys = vec![g.cut.clone()];
     for n in &g.notches {
         let out = Vec2::new(-n.inward.x, -n.inward.y);
+        let (right, left) = (n.base + n.tangent * 2.0, n.base - n.tangent * 2.0);
         polys.push(vec![
-            n.base + n.tangent * 2.0,
+            right,
             n.base + out * 3.0,
-            n.base - n.tangent * 2.0,
+            left,
+            left + n.inward * NOTCH_ROOT_MM,
+            right + n.inward * NOTCH_ROOT_MM,
         ]);
     }
     let ring = clean_ring(&union_exterior(&polys).ok_or_else(|| {
@@ -270,6 +277,60 @@ mod tests {
         g.notches.clear();
         let err = cutter_ring(&g).unwrap_err();
         assert_eq!(err.code, RefusalCode::DegenerateGeometry);
+    }
+
+    #[test]
+    fn a_notch_on_an_almost_straight_cut_line_keeps_the_outline() {
+        // Near the inflection of a sleeve cap the cut line leaves the notch triangle's base by less than a
+        // micrometre before it curves away, and the union lost the whole outline in that wedge.
+        let raw = r#"{
+          "schema":"fabric-pattern/1","style":"WEDGE","units":"mm",
+          "meta":{"size_label":"2T","sa_mm":10},
+          "pieces":[{
+            "id":"p1",
+            "vertices":{"a":[0,0],"b":[100,0],"c":[100,80],"d":[0,80]},
+            "edges":[
+              {"id":"e0","from":"a","to":"b"},
+              {"id":"e1","from":"b","to":"c"},
+              {"id":"e2","from":"c","to":"d"},
+              {"id":"e3","from":"d","to":"a"}
+            ],
+            "notches":[{"id":"n1","edge":"e0","s":0.5}],
+            "cut":{"qty":1}
+          }]
+        }"#;
+        let pattern = Pattern::new(serde_json::from_str(raw).unwrap());
+        let ctx = Ctx::new(&pattern, ExportOptions::default()).unwrap();
+        let mut g = ctx.geom(crate::Source::Piece(0), 6.0).unwrap();
+        assert_eq!(g.notches[0].base, Vec2::new(50.0, -10.0));
+        g.cut = [
+            (-10.0, -5.0),
+            (40.0, -9.9),
+            (48.8, -10.0 + 4e-7),
+            (49.5, -10.0),
+            (50.5, -10.0),
+            (51.2, -10.0 + 4e-7),
+            (60.0, -9.9),
+            (110.0, -5.0),
+            (110.0, 90.0),
+            (-10.0, 90.0),
+        ]
+        .map(|(x, y)| Vec2::new(x, y))
+        .to_vec();
+        let ring = cutter_ring(&g).unwrap();
+        // the piece and one 4 x 3 mm triangle, with no slit traced along the triangle's base
+        let area = |r: &[Vec2]| ftx_core::polyline::signed_area(r);
+        assert!(
+            (area(&ring) - area(&g.cut) - 6.0).abs() < 0.05,
+            "{}",
+            area(&ring)
+        );
+        assert!(ring.contains(&Vec2::new(50.0, -13.0)), "{ring:?}");
+        assert!(
+            ring.iter()
+                .all(|p| (p.x - 50.0).abs() < 1e-9 || (p.x - 50.0).abs() > 2.0 - 1e-9),
+            "{ring:?}"
+        );
     }
 
     #[test]

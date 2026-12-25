@@ -819,6 +819,26 @@ mod tests {
     }
 
     #[test]
+    fn a_traced_mark_without_points_does_not_gain_an_empty_list() {
+        let mark = json!({"kind": "parallel_line", "offset": 4.0, "confidence": 0.5});
+        let mut draft = serde_json::to_value(square_doc()).unwrap();
+        draft["pieces"][0]["trace_marks"] = json!([mark]);
+        let ordered = ftx_core::pyjson::PyJson::parse(&draft.to_string()).unwrap();
+        let draft: PatternDoc = serde_json::from_value(draft).unwrap();
+        let names = Names::from_value(&json!({"pieces": {"p1": {"drawn_side": "L"}}}));
+        let (named, doc) = crate::annotate_py(&ordered, &draft, &names).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&named.dumps(None)).unwrap();
+        assert_eq!(written["pieces"][0]["trace_marks"], json!([mark]));
+
+        let edge = format!("p1/{}", doc.pieces[0].edges[0].id);
+        let (fitted, _, _) = crate::fit_scale_py(&named, &doc, &[(edge, 200.0)]).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&fitted.dumps(None)).unwrap();
+        let mark = &written["pieces"][0]["trace_marks"][0];
+        assert_eq!(mark["offset"], json!(8.0));
+        assert!(mark.get("pts").is_none(), "{mark}");
+    }
+
+    #[test]
     fn annotation_does_not_drop_malformed_constraint_lists() {
         for names in [
             json!([]),

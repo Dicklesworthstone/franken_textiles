@@ -1178,7 +1178,8 @@ does not check (spec 03 Q4), so its block can overlap the grainline; `main_label
 A block that would have to be set below 3 mm (narrow panes, straps, belts with a making-up note) gets other line
 breaks: the name over the remaining facts as one text, "; " between them, wrapped at whichever width allows the
 largest size. The reference keeps one line per fact and prints at 2 mm, over the cut line. Its 188 labels are all
-3.55 mm or more, so none of them changes.
+3.55 mm or more, so none of them changes. The projector sheet and the ASTM notes print the name and the cut text
+alone, taken from the facts, not from the label's third line.
 
 Against `tests/fixtures/oracle/export/geoms.json` (every piece as drafted and every instance of the outline
 fixtures but SA 15, at text sizes 6 and 10; 376 geometries): 38,422 numbers within 1e-9 mm (worst 1.4e-14),
@@ -1234,7 +1235,8 @@ the ordinary photo/round regression is in `ftx-wasm/tests/page.rs`. Against
 and trousers): every HPGL command and pen equal and every polyline identical but the main label's strokes (ftx's
 anchor, the same strokes) and union cut lines (within 0.05 mm); cutter titles and reports equal, outlines within
 0.05 mm as regions (where a notch triangle's base runs along a curved cut line GEOS, which grows the cut by 1e-4 mm
-first, keeps the micrometre sliver between them as a hole); the manifest's `pieces`, `hpgl` and `cutter` entries
+first, keeps the hairline wedge between them as a slit or a hole; here the triangle stands on a root sunk 0.25 mm into
+the piece, which fills it); the manifest's `pieces`, `hpgl` and `cutter` entries
 equal (cut perimeters within 0.05 mm).
 
 **DXF** (`dxf.rs`, §7.7–7.8). Written here, not from a template. ASTM / AAMA (R12): header (`$ACADVER AC1009`,

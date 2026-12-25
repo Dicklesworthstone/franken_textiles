@@ -147,6 +147,16 @@ pub struct Geom {
 }
 
 impl Geom {
+    /// The main label's name, in the line breaks it was set in, and its cut text, for the targets that print no
+    /// other fact. In a label set in other line breaks the cut text sits inside a longer line, not on the third.
+    pub(crate) fn name_and_cut(&self) -> Vec<(String, f64, bool)> {
+        let lines = self.labels.first().map_or(&[][..], |l| &l.lines[..]);
+        let small = lines.iter().find(|l| !l.2).map_or(0.65, |l| l.1);
+        let mut out: Vec<_> = lines.iter().filter(|l| l.2).cloned().collect();
+        out.push((cut_text(self.meta.fold_mode, self.meta.qty), small, false));
+        out
+    }
+
     /// The geometry under `P ↦ A·P + b` (directions as `unit(A·d)`; texts, sizes and kinds unchanged).
     #[must_use]
     pub fn transform(&self, m: &Affine) -> Self {
@@ -1646,6 +1656,24 @@ mod tests {
                 g.labels[0].lines.iter().any(|l| l.0.contains(cut)),
                 "{:?}",
                 g.labels[0]
+            );
+        }
+
+        // The projector sheet and the ASTM notes print the name and the cut text alone, however the label wraps.
+        let short = [
+            ("Pane".to_string(), 1.0, true),
+            ("Cut 2 (mirror pair)".to_string(), 0.65, false),
+        ];
+        assert_eq!(wide.name_and_cut(), short);
+        assert_eq!(narrow.name_and_cut(), short);
+        for width in [300, 40] {
+            let pattern = piece(width);
+            let ctx = Ctx::new(&pattern, ExportOptions::default()).unwrap();
+            let pieces = ctx.piece_reference().unwrap();
+            let (_, dxf, _) = crate::dxf::export_dxf_astm(&ctx, &pieces, true).unwrap();
+            assert!(
+                dxf.lines().any(|l| l == "Cut 2 (mirror pair)"),
+                "width {width}"
             );
         }
     }

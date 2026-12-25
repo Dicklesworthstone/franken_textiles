@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use ftx_core::{Refusal, RefusalCode, Vec2, det, py};
 
 use crate::ctx::{Ctx, primary_instance};
-use crate::geom::{CAP, Geom, Source, grain_marks, label_texts};
+use crate::geom::{CAP, Geom, Source, cut_text, grain_marks, label_texts};
 use crate::layout::shelf_layout;
 use crate::pyjson::PyJson;
 use crate::text::{Anchor, ascii_text, fnum, safe_name, stroke_text};
@@ -420,13 +420,10 @@ pub fn export_dxf_astm(
             );
         }
         if astm {
-            let mut notes = vec![ascii_text(&g.name)];
-            notes.extend(
-                g.labels
-                    .first()
-                    .and_then(|l| l.lines.get(2))
-                    .map(|(t, _, _)| ascii_text(t)),
-            );
+            let mut notes = vec![
+                ascii_text(&g.name),
+                ascii_text(&cut_text(g.meta.fold_mode, g.meta.qty)),
+            ];
             for d in &g.decor {
                 notes.push(format!(
                     "{} {} mm centre line (layer 8)",

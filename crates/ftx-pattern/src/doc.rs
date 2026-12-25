@@ -254,8 +254,8 @@ pub struct Mark {
     /// `draw`, `cut`, `soutache`, `embroidery`, …
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// Points (mm).
-    #[serde(default)]
+    /// Points (mm). Empty for a mark that is not drawn from points (a traced `parallel_line` has an offset).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pts: Vec<Vec2>,
     /// Other keys (`label`, `closed`, `width_mm`, …), preserved.
     #[serde(flatten)]

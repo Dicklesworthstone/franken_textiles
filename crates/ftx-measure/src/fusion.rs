@@ -161,7 +161,7 @@ fn collapse(
         let mut obs = group[0].clone();
         if group.len() > 1 {
             obs.n = group.len();
-            let mean = group.iter().map(|o| o.value / obs.n as f64).sum::<f64>();
+            let mean = group.iter().map(|o| o.value).sum::<f64>() / obs.n as f64;
             let spread = (group.iter().map(|o| (o.value - mean).powi(2)).sum::<f64>()
                 / (obs.n - 1) as f64)
                 .sqrt();
@@ -191,20 +191,30 @@ fn weighted(observations: &[Observation]) -> Result<(f64, f64, Vec<f64>), Refusa
         .iter()
         .map(|o| o.sigma)
         .fold(f64::INFINITY, f64::min);
-    let mut weights: Vec<f64> = observations
+    let scaled: Vec<f64> = observations
         .iter()
         .map(|o| (scale / o.sigma).powi(2))
         .collect();
+    let sigma = scale / scaled.iter().sum::<f64>().sqrt();
+    // The value in the reference's order of operations (A.6.3 step 8), w = 1/σ² and Σ(w·x)/Σw: it is stored to
+    // 0.1 mm, and on a tie the last bit decides which way it rounds.
+    let plain: Vec<f64> = observations
+        .iter()
+        .map(|o| 1.0 / (o.sigma * o.sigma))
+        .collect();
+    let ordinary = plain.iter().all(|w| (1e-100..=1e100).contains(w))
+        && observations.iter().all(|o| o.value.abs() <= 1e100);
+    let mut weights = if ordinary { plain } else { scaled };
     let total: f64 = weights.iter().sum();
-    for w in &mut weights {
-        *w /= total;
-    }
     let value = observations
         .iter()
         .zip(&weights)
-        .map(|(o, w)| o.value * w)
-        .sum::<f64>();
-    let sigma = scale / total.sqrt();
+        .map(|(o, w)| w * o.value)
+        .sum::<f64>()
+        / total;
+    for w in &mut weights {
+        *w /= total;
+    }
     Refusal::finite("fused value", value)?;
     Refusal::finite("fused sigma", sigma)?;
     if sigma == 0.0 {
@@ -247,7 +257,7 @@ fn entry(
     out[format!("value_{u}")] = json!(rounded_value(name, value, digits));
     out[format!("sigma_{u}")] = json!(rounded_sigma(sigma, digits));
     if let Some(bounds) = bounds {
-        out[format!("p1_p99_{u}")] = json!(bounds);
+        out[format!("p1_p99_{u}")] = json!(bounds.map(|b| py::round(b, digits)));
     }
     out
 }
