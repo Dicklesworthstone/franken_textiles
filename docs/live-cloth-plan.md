@@ -1615,3 +1615,13 @@ speed" is cloth time over wall time; "new frames" are cloth frames drawn a secon
 - **Not claimed.** Headless, on a shared machine (load average 7 to 14, once 37 just after the first series, and falling
   from 100 five minutes before the last one; its two builds alternated). No phone,
   no other desktop GPU, no display latency, and nothing about dragging by hand.
+
+#### Safari's engine (2026-12-24, M4 Pro, the system WebKit of macOS 26.2, off-screen web view)
+
+- `/live/` on the public site: ready in 3.7 s, 59.5 refreshes a second, no script errors. Without WebGPU the page shows its
+  fallback message.
+- One frame of work took as long as in Chrome on the same Mac, within 4%: bolero 10.3 ms against 9.9, trousers 12.2 against
+  12.1, sundress 9.1 against 8.8, dolman 9.0 against 8.9.
+- The two browsers' cloth differs by at most 0.07 mm RMS after one frame, and by 2.9, 10.6, 0.6 and 1.1 mm after 240 frames
+  (same order), as folds drift apart between any two runs that are not bit-identical.
+- **Not claimed.** Safari itself was not driven, only its engine. No iPhone or iPad was measured.
