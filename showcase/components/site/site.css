@@ -369,6 +369,17 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-shelf small{display:block;margin-top:5px;font-size:14.5px;line-height:1.5;color:var(--ink-soft)}
 .ft-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(16px,1.8vw,24px)}
 .ft-stack .ft-code{box-shadow:none}
+/* Get started: what each command wrote, under the command. */
+.ft-figure.ft-result{margin:12px 0 clamp(10px,1.4vw,18px)}
+.ft-figure.ft-result>img{border:1px solid #e3ddcf;background:#fff}
+.ft-result figcaption code{font:500 .9em var(--mono)}
+.ft-sheets{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:clamp(5px,.7vw,10px)}
+.ft-figure .ft-sheets img{border:1px solid #d9d2c2;border-radius:2px;background:#fff}
+.ft-sewing>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(6px,.8vw,12px)}
+.ft-commands h3{margin:0 0 10px;font-size:clamp(24px,2vw,30px)}
+.ft-commands dd code{white-space:nowrap}
+.ft-commands>div+div{margin-top:clamp(12px,1.6vw,24px)}
+@media(max-width:640px){.ft-sheets{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .ft-step-label{display:flex;align-items:baseline;gap:12px;margin:0 0 10px;font-size:15px;line-height:1.5;color:#35434a}
 .ft-step-label b{font:500 11px/1.5 var(--mono);letter-spacing:.16em;color:var(--rust)}
 @media(max-width:900px){
