@@ -645,7 +645,7 @@ const CHAPTERS: [string, string][] = [
   ["kn-swatch", "A swatch for every machine"],
   ["kn-pullover", "A whole pullover, seams checked"],
   ["kn-dye", "Dye a yarn into a picture"],
-  ["kn-3d", "In 3D, and draped on the 92 cm child"],
+  ["kn-3d", "In 3D, and hung on a form"],
   ["kn-claims", "Ready for your machine"],
 ];
 
@@ -786,10 +786,9 @@ export default function KnittingRoom() {
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-3d">
-          <div className="kn-chapter-head"><span>07</span><h2 id="kn-3d">In 3D, and draped on the 92 cm child</h2>
-            <p>Every stitch graph becomes a 3D stitch-centre mesh built from its loops: change any shape in chapter 02
-              and orbit it live here. Below, the coupled knit solver drapes knitted panels on the 92 cm Anny child, every
-              frame an accepted solver state.</p></div>
+          <div className="kn-chapter-head"><span>07</span><h2 id="kn-3d">In 3D, and hung on a form</h2>
+            <p>The piece from chapter 02, stitch by stitch: change its shape there and turn it round here. Below, two knitted
+              panels are pinned at the top and left to hang.</p></div>
           <div className="kn-3d-stack">
             <Loaded<[KnitSurfaceData]>
               data={[surfaceBaked]}

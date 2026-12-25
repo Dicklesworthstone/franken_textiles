@@ -549,6 +549,9 @@ test("each gallery garment has a downloadable full-size sewing PDF", async () =>
       }
     }
     await page.goto(new URL("/sections/films/",site).href);
+    // The room opens on the garden sundress.
+    assert.ok(await page.locator('.screening a[href="/sundress/pattern-A4.pdf"]').isVisible());
+    await page.getByRole("button",{name:/cuffs clear of the hand/}).click();
     assert.ok(await page.locator('.screening a[href="/fittings/bolero-full-hand-A4.pdf"]').isVisible());
     await page.getByRole("button",{name:/Lightly eased sundress/}).click();
     assert.ok(await page.locator('.screening a[href="/exhibits/sundress/light-A4.pdf"]').isVisible());

@@ -318,12 +318,12 @@ export default function DyeRegimesLab() {
     <>
       <SiteHeader />
       <main id="main" className="dr-page">
-        <Crumbs trail={[["Exhibition", "/"], ["Materials", "/sections/materials/"], ["Dyeing regimes"]]} />
+        <Crumbs trail={[["Exhibition", "/"], ["Materials", "/sections/materials/"], ["Dyeing methods"]]} />
         <div className="wrap dr-wrap">
           <div className="dr-heading">
             <div>
               <p className="kicker">Yarn dyed in one run</p>
-              <h1>Why flatbed photo-knitting <em>tears.</em></h1>
+              <h1>Dye the picture <em>into the yarn.</em></h1>
             </div>
             <p>
               Dye one long yarn so that its colours fall into a picture as it is knitted. On a{" "}

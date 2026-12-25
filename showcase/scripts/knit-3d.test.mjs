@@ -23,7 +23,7 @@ after(async () => {
   await browser?.close();
 });
 
-test("Chapter 07 renders baked 3D surface, live Shape Studio surfaces/refusals, and 92 cm child solver drapes", async () => {
+test("Chapter 07 renders baked 3D surface, live Shape Studio surfaces/refusals, and the panels hung on a form", async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", err => errors.push(`pageerror: ${err.message}`));
@@ -69,28 +69,27 @@ test("Chapter 07 renders baked 3D surface, live Shape Studio surfaces/refusals, 
       { timeout: 30_000 },
     );
     const loadMs1 = Number(await drapeBlock.getAttribute("data-drape-load-ms"));
-    const flags1 = await drapeBlock.getAttribute("data-drape-flags");
+    // It opens on the panel that came to rest, with nothing to warn about.
+    assert.equal(await drapeBlock.getAttribute("data-drape-case"), "striped-heart");
+    assert.equal(await drapeBlock.getAttribute("data-drape-flags"), "");
     const drapeText1 = await drapeBlock.innerText();
     assert.ok(Number.isFinite(loadMs1) && loadMs1 >= 0, `expected finite browser upload time, got ${loadMs1}`);
-    assert.ok(flags1 !== null, "drape gating flags attribute must be present");
-    assert.match(drapeText1, /synthetic-coupled-knit \(estimate\)/, "material id and estimate evidence must render");
-    console.log(`child drape [sweater-front]: upload=${loadMs1}ms, flags=${flags1 || "none"}`);
-    if (screenshots) await drapeBlock.screenshot({ path: join(screenshots, "knit-3d-drape-sweater-front.png") });
+    assert.match(drapeText1, /an estimate, not a measured yarn/, "the yarn must be named an estimate");
+    if (screenshots) await drapeBlock.screenshot({ path: join(screenshots, "knit-3d-drape-striped-heart.png") });
 
-    // Switch to the second solver drape (Striped heart panel) and scrub frame slider.
-    await drapeBlock.getByRole("button", { name: "Striped heart panel" }).click();
+    // The sweater front was still moving at its last step, and the page says so.
+    await drapeBlock.getByRole("button", { name: "Sweater front panel" }).click();
     await page.waitForFunction(
       () => {
         const el = document.querySelector(".kn-3d-drape");
-        return el?.getAttribute("data-drape-case") === "striped-heart" && el.getAttribute("data-drape-load-ms") !== null;
+        return el?.getAttribute("data-drape-case") === "sweater-front" && el.getAttribute("data-drape-load-ms") !== null;
       },
       { timeout: 20_000 },
     );
     await page.waitForTimeout(250);
-    const loadMs2 = Number(await drapeBlock.getAttribute("data-drape-load-ms"));
-    const flags2 = await drapeBlock.getAttribute("data-drape-flags");
-    console.log(`child drape [striped-heart]: upload=${loadMs2}ms, flags=${flags2 || "none"}`);
-    if (screenshots) await drapeBlock.screenshot({ path: join(screenshots, "knit-3d-drape-striped-heart.png") });
+    assert.equal(await drapeBlock.getAttribute("data-drape-flags"), "knit_hysteresis_drift");
+    assert.match(await drapeBlock.innerText(), /not yet: moving 18 mm\/s at the last step/);
+    if (screenshots) await drapeBlock.screenshot({ path: join(screenshots, "knit-3d-drape-sweater-front.png") });
 
     // 3. Live Shape Studio -> live 3D stitch-centre surface via ftx.knit_surface_json.
     const studioEl = page.locator(".ks-studio");

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { FORM_INSET, endPlate, neckline } from "../atelier3d/dressForm";
 import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atelier3d/studio";
 import { fullControls } from "../atelier3d/viewControls";
 import { toThree } from "../doll/form";
@@ -143,6 +144,8 @@ const DRAPE_VIEWS = {
   Back: { yaw: Math.PI, lift: 0.08 },
 } as const;
 type DrapeView = keyof typeof DRAPE_VIEWS;
+/** What a warning of the knit solver means to a knitter. */
+const FLAG_WORDS: Record<string, string> = { knit_hysteresis_drift: "some loops keep more than 2% of their stretch" };
 const DRAPE_VIEW_NAMES = Object.keys(DRAPE_VIEWS) as DrapeView[];
 
 function KnitMeshCanvas({
@@ -151,28 +154,23 @@ function KnitMeshCanvas({
   showWireframe,
   showBoundary,
   label,
-  onRenderMs,
 }: {
   surface: KnitSurfaceData;
   view: PieceView;
   showWireframe: boolean;
   showBoundary: boolean;
   label: string;
-  onRenderMs?: (ms: number) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
   const controlsRef = useRef<{ turn(v: PieceView): void; setOverlays(wire: boolean, bound: boolean): void } | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
-  const onRenderMsRef = useRef(onRenderMs);
-  onRenderMsRef.current = onRenderMs;
 
   useEffect(() => {
     const container = host.current;
     if (!container) return;
     setWebglFailed(false);
-    const t0 = performance.now();
     let renderer: T.WebGLRenderer;
     try {
       renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
@@ -329,7 +327,6 @@ function KnitMeshCanvas({
 
     resize(false);
     turn(viewRef.current);
-    onRenderMsRef.current?.(Math.round((performance.now() - t0) * 10) / 10);
 
     controlsRef.current = {
       turn,
@@ -390,7 +387,6 @@ export function KnitPiece3D({
   const [view, setView] = useState<PieceView>("Three-quarter");
   const [showWireframe, setShowWireframe] = useState(false);
   const [showBoundary, setShowBoundary] = useState(true);
-  const [renderMs, setRenderMs] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<{
     patternJson: string;
     surface?: KnitSurfaceData;
@@ -482,7 +478,6 @@ export function KnitPiece3D({
             showWireframe={showWireframe}
             showBoundary={showBoundary}
             label={`${name} in 3D: ${fmt(surface.vertex_count)} stitch centres, ${fmt(surface.triangle_count)} triangles, ${surface.boundary_loop_count} open boundary ${surface.boundary_loop_count === 1 ? "loop" : "loops"}`}
-            onRenderMs={setRenderMs}
           />
         ) : (
           <p className="kn-3d-pending" role="status">
@@ -496,46 +491,28 @@ export function KnitPiece3D({
       </div>
 
       <aside className="kn-3d-facts">
-        <h3>{name} — stitch-centre mesh</h3>
+        <h3>{name}, in 3D</h3>
         {surface ? (
           <>
             <dl>
               <div>
-                <dt>Vertices (source stitches)</dt>
+                <dt>Stitches</dt>
                 <dd>{fmt(surface.vertex_count)}</dd>
               </div>
               <div>
-                <dt>Manifold triangles</dt>
-                <dd>{fmt(surface.triangle_count)}</dd>
-              </div>
-              <div>
-                <dt>Open boundary loops</dt>
-                <dd>{fmt(surface.boundary_loop_count)}</dd>
-              </div>
-              <div>
-                <dt>Intrinsic fabric area</dt>
+                <dt>Area of fabric</dt>
                 <dd>{fmt(surface.area_m2 * 1e4, 1)} cm²</dd>
               </div>
               <div>
-                <dt>Blocked gauge cell</dt>
+                <dt>One stitch</dt>
                 <dd>
                   {fmt(surface.wale_pitch_m * 1000, 2)} × {fmt(surface.course_height_m * 1000, 2)} mm
                 </dd>
               </div>
-              <div>
-                <dt>Browser timing</dt>
-                <dd>
-                  {activeLive?.ms !== undefined
-                    ? `meshed in ${fmt(activeLive.ms)} ms`
-                    : "precomputed surface"}
-                  {renderMs !== null ? ` · rendered in ${fmt(renderMs, 1)} ms` : ""}
-                </dd>
-              </div>
             </dl>
             <p className="kn-3d-note">
-              Every vertex is one loop centre from <code>ftx-drape::knit::mesh_knit_doc</code>, coloured by stitch type
-              and yarn. Open necklines, thumb/prong tops and divided-hem crotches stay true free boundaries (red line);
-              no triangle ever spans a gap. This is the piece at rest at its blocked gauge; the drape follows below.
+              One point for every loop, coloured by its stitch and yarn. Necklines and other openings stay open (the red
+              line). The piece lies at its washed and blocked size.
             </p>
           </>
         ) : (
@@ -550,7 +527,8 @@ export function KnitPiece3D({
 
 /** Interactive 3D replay of native `ftx-drape::knit::drape_knit_doc` solver results on the 92 cm reference child. */
 export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifest }) {
-  const [caseId, setCaseId] = useState(manifest.cases[0]?.id ?? "");
+  // Opens on a panel that came to rest; one still moving at its last step is a button away.
+  const [caseId, setCaseId] = useState((manifest.cases.find(c => c.settled) ?? manifest.cases[0])?.id ?? "");
   const active = manifest.cases.find(c => c.id === caseId) ?? manifest.cases[0];
   const [view, setView] = useState<DrapeView>("Three-quarter");
   const [frame, setFrame] = useState(active ? active.frame_count - 1 : 0);
@@ -610,7 +588,7 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
     const canvas = renderer.domElement;
     canvas.tabIndex = 0;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", `${active.label} draped on the 92 cm child body by the solver`);
+    canvas.setAttribute("aria-label", `${active.label} hung on a child-sized tailor's form`);
     container.appendChild(canvas);
 
     const scene = new T.Scene();
@@ -709,7 +687,27 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
         bodyGeom.setIndex(new T.BufferAttribute(bodyTris, 1));
         bodyGeom.computeVertexNormals();
         bodyGeom.computeBoundingBox();
-        const bodyMat = formMaterial("#bfb09a", { inset: 0.002 });
+        // The solver used the whole body. Only a jacket form is shown: a capped neck, and a plate, pole and base
+        // from the hip down.
+        const whole = bodyGeom.boundingBox!.clone();
+        const axis = (whole.min.x + whole.max.x) / 2, tall = whole.max.y - whole.min.y;
+        const hipY = whole.min.y + 0.43 * tall;
+        const neckY = neckline(bodyGeom, whole.min.y, whole.max.y, axis);
+        const neck = endPlate(bodyGeom, neckY, 0.013, axis);
+        const hip = endPlate(bodyGeom, hipY, -0.018, axis, 0.13);
+        const pole = new T.CylinderGeometry(0.013, 0.013, hip.centre.y - whole.min.y, 24);
+        pole.translate(hip.centre.x, (hip.centre.y + whole.min.y) / 2, hip.centre.z);
+        const base = new T.CylinderGeometry(0.105, 0.115, 0.014, 56);
+        base.translate(hip.centre.x, whole.min.y + 0.007, hip.centre.z);
+        const walnut = new T.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.9, side: T.DoubleSide });
+        for (const geometry of [neck.geometry, hip.geometry, pole, base]) {
+          const part = new T.Mesh(geometry, walnut);
+          part.castShadow = part.receiveShadow = true;
+          scene.add(part);
+          disposables.push(geometry);
+        }
+        disposables.push(walnut);
+        const bodyMat = formMaterial("#bfb09a", { inset: FORM_INSET });
         const bodyMesh = new T.Mesh(bodyGeom, bodyMat);
         bodyMesh.castShadow = true;
         bodyMesh.receiveShadow = true;
@@ -766,17 +764,21 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
         scene.add(clothMesh);
         disposables.push(clothGeom, clothMat);
 
-        const bodyBox = bodyGeom.boundingBox ?? new T.Box3();
+        // Light the whole stand; frame the cloth on it, from the neck cap to just below the hip plate. Zooming out
+        // brings in the base.
+        const bodyBox = whole.clone();
+        bodyBox.max.y = neckY + 0.02;
         const floor = shadowFloor(bodyBox.min.y - 0.001, 0.24);
         bodyBox.getCenter(centre);
-        // Frame torso + garment cleanly while keeping the whole 92 cm child legible.
         const size = bodyBox.getSize(new T.Vector3());
-        half = Math.max(size.y * 0.54, 0.32);
         floor.mesh.position.x = centre.x;
         floor.mesh.position.z = centre.z;
         scene.add(floor.mesh);
         disposables.push(floor);
         light.frame(centre, size.length() * 0.5);
+        const low = hipY - 0.06;
+        centre.y = (low + bodyBox.max.y) / 2;
+        half = (bodyBox.max.y - low) * 0.56;
 
         let shownFrame = -1;
         const show = (f: number, paint = true) => {
@@ -891,57 +893,32 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
       </div>
 
       <aside className="kn-3d-facts">
-        <h3>{active.label} on the {manifest.wearer}</h3>
-        <p className="kn-3d-summary">{active.summary}</p>
+        <h3>{active.label}</h3>
+        <p className="kn-3d-summary">{active.id === "sweater-front"
+          ? "A scoop-neck sweater front in chunky yarn, pinned at its two shoulder corners on a form made to a child 92 cm tall."
+          : "The studio’s heart in two-colour stripes, pinned at its two upper lobes on a form made to a child 92 cm tall."}</p>
         <dl>
           <div>
-            <dt>Drape gating flags</dt>
+            <dt>Came to rest</dt>
+            <dd data-flagged={!active.settled || undefined}>
+              {active.settled ? "yes" : `not yet: moving ${fmt(active.max_speed_m_s * 1000)} mm/s at the last step`}
+            </dd>
+          </div>
+          <div>
+            <dt>The simulation’s warnings</dt>
             <dd data-flagged={active.gating.length > 0 || undefined}>
-              {active.gating.length ? active.gating.join(", ").replaceAll("_", " ") : "none"}
+              {active.gating.length ? active.gating.map(flag => FLAG_WORDS[flag] ?? flag.replaceAll("_", " ")).join("; ") : "none"}
             </dd>
           </div>
           <div>
-            <dt>Settled · final speed</dt>
-            <dd>
-              {active.settled ? "yes" : "no"} · {fmt(active.max_speed_m_s * 1000, 2)} mm/s
-            </dd>
+            <dt>Stitches</dt>
+            <dd>{fmt(active.vertices)}</dd>
           </div>
           <div>
-            <dt>Solver steps</dt>
-            <dd>
-              {active.sew_steps_run} prep + {active.drape_steps_run} gravity ({active.unconverged_steps} unconverged ·{" "}
-              {fmt(active.newton_iterations)} Newton iters)
-            </dd>
-          </div>
-          <div>
-            <dt>Stitch mesh</dt>
-            <dd>
-              {fmt(active.vertices)} stitches · {fmt(active.triangles)} triangles · {active.boundary_loops} open{" "}
-              {active.boundary_loops === 1 ? "boundary" : "boundaries"}
-            </dd>
-          </div>
-          <div>
-            <dt>Material basis</dt>
-            <dd>
-              {active.material_id} ({active.material_evidence})
-            </dd>
-          </div>
-          <div>
-            <dt>Timing</dt>
-            <dd>
-              solved off-page in {fmt(active.native_wall_seconds, 1)} s
-              {loadMs !== null ? ` · browser upload ${fmt(loadMs, 1)} ms` : ""}
-            </dd>
-          </div>
-          <div>
-            <dt>Receipt SHA-256</dt>
-            <dd className="ks-mono">{active.receipt_sha256.slice(0, 16)}…</dd>
+            <dt>Yarn</dt>
+            <dd>an estimate, not a measured yarn</dd>
           </div>
         </dl>
-        <p className="kn-3d-note">
-          Every frame is an accepted state from <code>ftx-drape::knit::drape_knit_doc</code> on the Anny 0.6.1 92 cm
-          child ({manifest.arm_abduction_deg}° arms, {active.material_scope}), replayed here at full mesh resolution.
-        </p>
       </aside>
     </div>
   );

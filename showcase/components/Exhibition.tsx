@@ -334,20 +334,20 @@ export default function Exhibition({section}: {section?: string}) {
           <a className="thermal-callout" href="/experiments/dye-regimes/">
             <CalloutStill name="dye-regimes"/>
             <div>
-              <span className="mono">Continuous yarn dyeing</span>
-              <h3>Why flatbed photo-knitting tears</h3>
-              <p>See why a picture knitted from pre-dyed yarn shears on a flatbed, and which of five dyeing regimes keeps it sharp.</p>
+              <span className="mono">Colour along the yarn</span>
+              <h3>Dyeing methods</h3>
+              <p>Dye one long yarn so that a picture appears as it is knitted, and see which of five ways keeps it sharp.</p>
             </div>
-            <span className="thermal-callout-cta">Compare regimes <Arrow diagonal/></span>
+            <span className="thermal-callout-cta">Compare the methods <Arrow diagonal/></span>
           </a>
           <a className="thermal-callout" href="/experiments/multiscale-knit/">
             <CalloutStill name="multiscale-knit"/>
             <div>
-              <span className="mono">Stockinette loops · Rung 2 shell · Pullover draft</span>
-              <h3>Multiscale yarn-to-garment bridge</h3>
-              <p>Follow knitting across three scales: a stockinette loop, the stretch limits of the fabric it makes, and a raglan pullover drafted for a toddler.</p>
+              <span className="mono">Loop · fabric · garment</span>
+              <h3>From loop to pullover</h3>
+              <p>Start with one knitted loop, see how far it lets the fabric stretch, and end with a raglan pullover drafted for a toddler.</p>
             </div>
-            <span className="thermal-callout-cta">Inspect the scales <Arrow diagonal/></span>
+            <span className="thermal-callout-cta">Follow the yarn <Arrow diagonal/></span>
           </a>
         </div>
       </div></section>}
@@ -394,7 +394,7 @@ export default function Exhibition({section}: {section?: string}) {
       </div></section>}
       {show("tracing") && <TraceReveal heading={Heading}/>}
       {show("films") && <section id="films" className="films"><div className="wrap film-grid">
-        <div className="screening" ref={projection}><p className="kicker">Films · 4K 60 fps</p><Heading className="section-title"><a href="/sections/films/">Screening room<span>.</span></a></Heading>
+        <div className="screening" ref={projection}><p className="kicker">Films</p><Heading className="section-title"><a href="/sections/films/">Screening room<span>.</span></a></Heading>
           <p className="screening-lead">Every film on the site: garments going from cut pieces to sewn, cloth under test, and the workshop tools at work.</p>
           <InlineFilm key={screening.id} id={screening.id} title={screening.title} controls requested={filmChosen}/>
           <div className="screening-caption"><strong>{screening.title}</strong><a href={filmFile(screening.id)} download>Download MP4 ↓</a></div>

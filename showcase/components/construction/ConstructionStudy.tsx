@@ -12,7 +12,7 @@ const studies = {
   flare: {name:"Flared skirt", cut:"Six gores · 68 cm form", text:"Each gore widens from the waist to the hem. Joined edge to edge, the six pieces give the hem 168 cm of sweep.",pdf:"/atelier/flare.pdf", href:"/studies/skirt/?cut=flare&waist=680#skirt-atelier"},
   blue: {name:"Blue Hussar dolman", cut:"1761 · jacket shell", text:"The paired fronts carry the cord from the cutting table onto the chest. The back, side pieces and two-part sleeves close around the form.",pdf:"/patterns/hussar-blue.pdf", href:"/wardrobe/hussar/#native-dolman"},
   yellow: {name:"Yellow Hussar dolman", cut:"1765 · jacket shell", text:"Pale cord follows the same jacket front into the sewn shape. This color study uses the Blue dolman’s recorded drape. The Yellow uniform has its own full pattern.",pdf:"/patterns/hussar-yellow.pdf", href:"/wardrobe/hussar/#native-dolman"},
-  "bolero-full-hand": {name:"355 mm Zouave bolero", cut:"355 mm sleeve · 201.7 mm cuff", text:"A cropped jacket whose sleeve was shortened until the cuff cleared the hand in all 49 recorded frames of the simulation. The replay shows it on the fitted form.", pdf:"/fittings/bolero-full-hand-A4.pdf", href:"/fittings/bolero-full-hand-replay"},
+  "bolero-full-hand": {name:"Bolero, cuffs clear of the hand", cut:"Five pieces · 355 mm sleeve", text:"A cropped jacket whose sleeve was shortened until the cuff cleared the hand in all 49 recorded frames of the simulation. The replay shows it on the fitted form.", pdf:"/fittings/bolero-full-hand-A4.pdf", href:"/fittings/bolero-full-hand-replay"},
   bolero: {name:"Zouave bolero", cut:"Five pieces · 52 cm chest", text:"Two fronts meet the back at the shoulders. Each sleeve rolls into a tube before its cap joins the armhole.",pdf:"/patterns/bolero.pdf", href:"/sections/studies/#drape-room"},
   trousers: {name:"Gathered trousers", cut:"Seven pieces · standing form", text:"The legs close along their inseams. Shorter cuffs and an elastic waistband gather the fullness at both ends.",pdf:"/patterns/trousers.pdf", href:"/studies/trousers/#trouser-fit"},
   ensemble: {name:"Bolero and trousers", cut:"Twelve pieces · coupled drape", text:"Follow both cuts into one outfit. The final sewing and gravity steps include contact between the jacket and trousers.",pdf:"/patterns/bolero.pdf", href:"/sections/studies/?outfit=joint#drape-room"},
@@ -20,7 +20,7 @@ const studies = {
 } as const;
 export type Garment = keyof typeof studies;
 const all:readonly Garment[] = ["flare","column","sundress","eased","blue","yellow","bolero","trousers","ensemble","fez"];
-const homepage:readonly Garment[] = ["bolero-full-hand", "sundress", "eased", "flare", "column", "bolero", "trousers", "ensemble", "blue", "yellow", "fez"];
+const homepage:readonly Garment[] = ["sundress", "eased", "flare", "column", "bolero", "bolero-full-hand", "trousers", "ensemble", "blue", "yellow", "fez"];
 export const constructionFilms=homepage.map(id=>({id:"construction-"+id,title:studies[id].name+" · from cut to cloth",detail:studies[id].cut}));
 // The home page opens on five of them, each named in a word or two on its button.
 const leading = {sundress:"Sundress", blue:"Hussar jacket", flare:"Flared skirt", ensemble:"Bolero & trousers", "bolero-full-hand":"Zouave bolero"} as const;

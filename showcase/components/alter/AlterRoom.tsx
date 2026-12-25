@@ -288,7 +288,6 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
 const CHAPTERS: [string, string][] = [
   ["al-alter", "Change one thing, see what it breaks"],
   ["al-checks", "What the checks read"],
-  ["al-parity", "The same answers as the tool it replaces"],
   ["al-claims", "Ready to sew"],
 ];
 
@@ -315,27 +314,12 @@ export default function AlterRoom() {
           : data === null ? <div className="al-placeholder" aria-busy="true" />
           : <Workroom data={data} state={state} />}
 
-        <section className="al-chapter" aria-labelledby="al-parity">
-          <div className="al-chapter-head"><span>03</span><h2 id="al-parity">The same answers as the tool it replaces</h2>
-            <p>These operations began in Python, in the pattern-making skill this project rebuilds. The Rust port matches that original
-              case by case, on fixtures captured from it.</p></div>
-          <dl className="al-proof">
-            <div><dt>21</dt><dd>alteration cases: the drafted bolero and trousers at 80, 92 and 116 cm, a deliberately broken bolero, and
-              the error paths</dd></div>
-            <div><dt>27,437</dt><dd>numbers in their results, every one identical to the original&rsquo;s to the last bit, with the same
-              history sentences and the same error messages</dd></div>
-            <div><dt>Byte for byte</dt><dd>the altered pattern file the command line writes, against the original tool&rsquo;s, for all
-              17 documents compared</dd></div>
-            <div><dt>48</dt><dd>validation reports, seam walks and points of measure included, identical to the original&rsquo;s, on nine
-              drafted garments</dd></div>
-          </dl>
-        </section>
-
         <section className="al-chapter al-claims" aria-labelledby="al-claims">
-          <div className="al-chapter-head"><span>04</span><h2 id="al-claims">Ready to sew</h2></div>
+          <div className="al-chapter-head"><span>03</span><h2 id="al-claims">Ready to sew</h2></div>
           <div className="al-claims-grid">
             <div><h3>Seams that sew</h3><p>A matched seam sews together, and an ease in its band is the allowance pattern-makers use.</p></div>
-            <div><h3>A reference wearer</h3><p>The bolero is drafted from public size-chart values for a child 92 cm tall.</p></div>
+            <div><h3>Tested to the last digit</h3><p>In 21 recorded test cases the engine gives the same numbers as the pattern tool it grew
+              from.</p></div>
             <div><h3>Your pattern stays safe</h3><p>An alteration the engine cannot carry out is explained in its own words, and the
               pattern stays exactly as it was.</p></div>
             <div><h3>Your own pattern</h3><p>The drafting workbench offers the same operations on any pattern it drafts or opens,

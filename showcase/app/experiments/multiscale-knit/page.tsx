@@ -3,9 +3,9 @@ import MultiscaleKnitLab from "../../../components/MultiscaleKnitLab";
 import { siteName } from "../../../components/site/links";
 
 export const metadata: Metadata = {
-  title: `Multiscale yarn-to-garment bridge · ${siteName}`,
+  title: `From loop to pullover · ${siteName}`,
   description:
-    "Follow knitting across three scales: a 4-stitch stockinette loop, the homogenized fabric's jamming hull, and a raglan pullover drafted for a synthetic 92 cm toddler.",
+    "Start with one knitted loop, see how far it lets the fabric stretch, and end with a raglan pullover drafted for a toddler 92 cm tall.",
   alternates: { canonical: "/experiments/multiscale-knit/" },
 };
 

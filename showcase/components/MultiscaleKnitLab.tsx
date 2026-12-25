@@ -240,7 +240,7 @@ function ConstitutiveSvg({
       .map((p) => `${px(p.strain_wale).toFixed(1)},${py(p.tension_loading_n_m).toFixed(1)}`)
       .join(" ");
     return (
-      <svg className="mk-curve-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Rung 2 homogenized knit membrane jamming curve">
+      <svg className="mk-curve-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="How the pull on the fabric rises as it stretches, lengthways and widthways, until the loops lock">
         <line x1={padL} y1={padT + ph} x2={W - padR} y2={padT + ph} stroke="#737d7e" strokeWidth={1.2} />
         <line x1={padL} y1={padT} x2={padL} y2={padT + ph} stroke="#737d7e" strokeWidth={1.2} />
         <line x1={px(0.45)} y1={padT} x2={px(0.45)} y2={padT + ph} stroke="#a24628" strokeDasharray="4 3" />
@@ -355,7 +355,7 @@ export default function MultiscaleKnitLab() {
               </section>
 
               {/* Scale 2: Rung 2 Homogenized Card & C011 Honesty */}
-              <section className="mk-card is-paper" aria-label="Scale 2: Rung 2 homogenized shell card">
+              <section className="mk-card is-paper" aria-label="The fabric: how far it stretches">
                 <div className="mk-card-head">
                   <strong>2. The fabric they make</strong>
                     <span>{doc.scale2_shell?.rve_card?.evidence ?? "Estimate"}, from a model</span>
@@ -449,7 +449,7 @@ export default function MultiscaleKnitLab() {
               </p>
               <div className="mk-links">
                 <a href={workbench("knit")}>Open the Knitting &amp; Dyeing workbench →</a>
-                <a href="/experiments/dye-regimes/">Why flatbed photo-knitting tears →</a>
+                <a href="/experiments/dye-regimes/">Dyeing methods: a picture in one yarn →</a>
               </div>
             </aside>
           </div>
