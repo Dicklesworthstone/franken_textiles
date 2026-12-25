@@ -6596,30 +6596,36 @@ mod grain_tests {
         relaxed.solver.x = over;
         assert!(reversed_outfit_layer(&relaxed, &layered).is_none());
 
-        // Between two walls closer than the lift's own gap, a lift alone meets the body. That refusal leaves the
-        // later repairs their turn, and they still put the panels in order while the outer one has the relaxation's
-        // clearance between the inner one and the wall.
-        let walls = |near: f64, far: f64| {
-            [
-                Vec3::new(-0.1, -near, 0.4),
-                Vec3::new(0.1, -near, 0.4),
-                Vec3::new(0., -near, 0.6),
-                Vec3::new(-0.1, -far, 0.4),
-                Vec3::new(0., -far, 0.6),
-                Vec3::new(0.1, -far, 0.4),
-            ]
-        };
-        let sides = [[0, 1, 2], [3, 4, 5]];
+        // Between two solids closer than the lift's own gap, every lift ends inside the outer one: the start comes back
+        // out of order, with each repair listed. They are closed, as a body is: past an open sheet a panel is clear.
+        let mut solids = Vec::new();
+        let mut sides = Vec::new();
+        for (far, near) in [(-0.092, 0.05), (-0.4, -0.1125)] {
+            let at = solids.len();
+            solids.extend((0..8).map(|k| {
+                Vec3::new(
+                    if k & 1 == 0 { -0.5 } else { 0.5 },
+                    if k & 2 == 0 { far } else { near },
+                    if k & 4 == 0 { 0. } else { 1. },
+                )
+            }));
+            for q in [
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 4, 6, 2],
+                [1, 3, 7, 5],
+            ] {
+                sides.push([at + q[0], at + q[1], at + q[2]]);
+                sides.push([at + q[0], at + q[2], at + q[3]]);
+            }
+        }
         let mut wide = opts;
         wide.self_contact = wide
             .self_contact
             .map(|p| ContactParams { dhat: 0.013, ..p });
-        let between = build(&layered, &walls(0.092, 0.1155), &sides, wide).unwrap();
-        assert!(between.start_layer_separation.is_some());
-        assert!(reversed_outfit_layer(&between, &layered).is_none());
-
-        // With less room than that, the start comes back out of order and each repair is listed.
-        let refused = build(&layered, &walls(0.0955, 0.1125), &sides, wide).unwrap();
+        let refused = build(&layered, &solids, &sides, wide).unwrap();
         assert!(refused.start_layer_separation.is_none());
         assert!(reversed_outfit_layer(&refused, &layered).is_some());
         assert!(
