@@ -256,6 +256,7 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden; /* in Safari a long chosen option otherwise widens the whole page on a phone */
   background: #fff;
   color: #1d2b30;
   border: 1px solid #bfb9a8;

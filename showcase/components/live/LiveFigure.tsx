@@ -326,7 +326,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         publish();
         return;
       }
-      status.adapter = [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(" ") || "WebGPU";
+      // Safari gives "apple" for both
+      status.adapter = [...new Set([adapter.info?.vendor, adapter.info?.architecture])].filter(Boolean).join(" ") || "WebGPU";
       Object.assign(status, { phase: "loading" });
       publish();
       if (!BASE) throw Error("Unknown live garment.");
