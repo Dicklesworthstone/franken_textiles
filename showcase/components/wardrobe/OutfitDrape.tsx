@@ -231,7 +231,8 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       <div role="group" aria-label="View">{Object.keys(presets).map(v =>
         <button key={v} type="button" aria-pressed={view.preset === v} onClick={() => setFraming({ preset: v })}>{v}</button>)}</div>
     </div>
-    {dressed && <p className="ow-rise">Portrait adjusts the stance and proportions of the form and clothing for display. Recorded pose and playback show the original simulation used in the drape report.
+    {dressed && <p className="ow-rise">Press Play to watch the flat pieces sew together and settle on the chart form; modelled accessories appear in the final frame.
+      {" "}Portrait adjusts the stance and proportions of the form and clothing for display. Recorded pose and playback show the original simulation used in the drape report.
       {outfit.id === "prussian-tunic" && !lapped && " Choose Lapped cut to see a separate simulation with overlapping fronts."}</p>}
     {lapped && <p className="ow-rise">This study uses a separate cut with {wearer === "child-5y" ? "eight" : "seven"} fastenings through overlapping fronts.
       {" "}Choose Whole outfit for the cut on the printable sheets.

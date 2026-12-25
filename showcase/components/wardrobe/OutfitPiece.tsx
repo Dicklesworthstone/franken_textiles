@@ -66,16 +66,17 @@ export default function OutfitPiece({ id }: { id: string }) {
     <Crumbs trail={[["Exhibition", "/"], ["Wardrobe", "/sections/wardrobe/"], [outfit.title]]} />
     <div className="wrap">
       <header className="ow-heading">
-        <p className="ow-kicker">Children’s costume · {outfitAges(outfit)}</p>
-        <h1>{outfit.title}</h1>
-        <p className="ow-lead">{outfit.lead}</p>
-        <p className="ow-detail">{outfit.detail} · full-size patterns{outfit.ages.length > 1 ? " in two sizes" : ""}</p>
+        <div>
+          <p className="ow-kicker">Children’s costume · {outfitAges(outfit)}</p>
+          <h1>{outfit.title}</h1>
+        </div>
+        <div>
+          <p className="ow-lead">{outfit.lead}</p>
+          <p className="ow-detail">{outfit.detail} · full-size patterns{outfit.ages.length > 1 ? " in two sizes" : ""}</p>
+        </div>
       </header>
 
-      {(drapes.length > 0 || Object.keys(ensembles).length > 0) && <section className="ow-chapter" aria-labelledby="ow-sewn">
-        <div className="ow-chapter-head"><span>{num()}</span><h2 id="ow-sewn">From flat pattern to sewn costume</h2>
-          <p>Turn the finished costume, choose Detail for a closer look, or press Play to watch the pieces sew together
-            and settle on the chart form. Modelled accessories appear in the final frame.</p></div>
+      {(drapes.length > 0 || Object.keys(ensembles).length > 0) && <section aria-label="The sewn costume">
         <OutfitDrape outfit={outfit} drapes={drapes} ensembles={ensembles} />
       </section>}
 

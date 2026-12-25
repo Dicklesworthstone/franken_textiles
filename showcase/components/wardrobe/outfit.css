@@ -1,10 +1,11 @@
 /* A children's costume outfit page (OutfitPiece): the site's paper and type, as the altering page. */
 .ow-page{background:var(--paper);color:var(--ink);padding-bottom:clamp(48px,6vw,96px)}
-.ow-heading{padding:clamp(12px,2vw,28px) 0 clamp(18px,2.4vw,30px);max-width:60rem}
-.ow-kicker{margin:0 0 12px;font:500 11px/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--rust)}
-.ow-heading h1{font:400 clamp(44px,5.4vw,84px)/.95 var(--serif);letter-spacing:-.035em;margin:0}
-.ow-lead{font-size:clamp(16px,1.25vw,19px);line-height:1.6;max-width:46rem;margin:18px 0 0;color:#3f4b50}
-.ow-detail{margin:12px 0 0;font:500 12px/1.4 var(--mono);color:#6b6457}
+/* Title on the left, description on the right, so the whole figure fits on the first screen below them. */
+.ow-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px clamp(24px,4vw,64px);align-items:end;padding:clamp(10px,1.2vw,18px) 0 clamp(14px,1.5vw,22px)}
+.ow-kicker{margin:0 0 10px;font:500 11px/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--rust)}
+.ow-heading h1{font:400 clamp(44px,5vw,76px)/.95 var(--serif);letter-spacing:-.035em;margin:0}
+.ow-lead{font-size:clamp(15px,1.15vw,17px);line-height:1.5;margin:0;color:#3f4b50}
+.ow-detail{margin:8px 0 0;font:500 12px/1.4 var(--mono);color:#6b6457}
 
 .ow-chapter{margin-top:clamp(40px,5vw,76px)}
 .ow-chapter-head{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:16px;max-width:60rem;margin-bottom:clamp(16px,2vw,26px)}
@@ -13,10 +14,10 @@
 .ow-chapter-head p{margin:10px 0 0;font-size:16px;line-height:1.6;color:#3f4b50;max-width:48rem}
 
 .ow-drape .mk-stage>.ow-drape-tag{grid-row:3;justify-self:start;margin:5px 12px 10px;font:500 12px var(--mono);color:var(--mk-ink)}
-.ow-page{--outfit-height:clamp(460px,74svh,820px)}
+.ow-page{--outfit-height:clamp(460px,calc(100svh - 300px),860px)}
 .ow-page .ow-drape .mk{--mk-height:var(--outfit-height)}
 .ow-drape-wait{height:calc(var(--outfit-height) + 46px);background:radial-gradient(ellipse at 45% 30%,#5e6a61 0%,#3f4b43 50%,#27332d 100%)}
-@media(max-width:760px){.ow-page{--outfit-height:clamp(390px,min(138vw,70svh),620px)}}
+@media(max-width:760px){.ow-heading{grid-template-columns:minmax(0,1fr)}.ow-detail{display:none}.ow-page{--outfit-height:clamp(390px,min(138vw,70svh),620px)}}
 .ow-drape-controls{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:14px}
 .ow-drape-controls [role=group]{display:inline-flex;border:1px solid #cfc6b4;border-radius:999px;overflow:hidden}
 .ow-drape-controls button{font:500 13px var(--sans);padding:8px 14px;min-height:36px;border:0;background:#fffdf8;color:var(--ink);cursor:pointer}
