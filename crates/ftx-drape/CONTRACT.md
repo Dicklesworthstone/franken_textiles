@@ -1165,8 +1165,12 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   cloth-contact and displayed-body checks. The report records `start_layer_repair` (welded-vertex moves
   summed over the passes, the largest displacement in mm), any leg separation and checkpoint under their own
   receipts, and the advisory "outfit garments separated into their declared layers in the starting
-  placement". When every attempt is refused, the start's refusal says so among its repairs. Without
-  `layered` nothing changes: overlapping garment starts refuse rather than invent an order.
+  placement". When those are all refused, each outer garment is relaxed again over the garments inside it
+  (`relaxed_over_inner_layers`, `ftx-nqwd`): lifted outside them, then relaxed for one push-out interval while
+  their cloth stays where it is, twelve times, from the innermost outer garment out. It is tried on the relaxed
+  start and each leg-separation candidate, then on every earlier checkpoint, under the same checks and receipts.
+  When every attempt is refused, the start's refusal says so among its repairs. Without `layered` nothing
+  changes: overlapping garment starts refuse rather than invent an order.
 - A layered outfit's start must also be in its declared order (`reversed_outfit_layer`, `ftx-w8q2`):
   relaxing can pull a close jacket through the fuller trousers it is worn over without leaving a crossing,
   and contact would then hold it there. Each torso vertex of an outer garment level with an inner garment's
