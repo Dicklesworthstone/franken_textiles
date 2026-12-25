@@ -49,7 +49,8 @@
 # The posing room and the Pattern Workbench run the solver on several threads
 # (public/labs/studio-engine-threads.mjs, workbench/worker.js). Threads need shared memory, which a
 # browser grants only to a cross-origin isolated page, and every worker script the page starts must
-# carry the same embedder policy. Everything here is same-origin (see the content policy above), so
+# carry the same embedder policy. In Safari so must every module that worker imports, or it never starts.
+# Everything here is same-origin (see the content policy above), so
 # require-corp blocks nothing. Without isolation the page uses one thread. The workbenches hand work to
 # each other through window.opener, which survives only between pages with the same policies, so all of
 # /workbench/ has them. State each header once per path: two matching rules join into an invalid value.
@@ -57,6 +58,10 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
 /labs/pose-worker.mjs
+  Cross-Origin-Embedder-Policy: require-corp
+/labs/studio-engine-threads.mjs
+  Cross-Origin-Embedder-Policy: require-corp
+/labs/studio-engine.mjs
   Cross-Origin-Embedder-Policy: require-corp
 /workbench/*
   Cross-Origin-Opener-Policy: same-origin

@@ -142,7 +142,10 @@ done
 check "workbench worker embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/workbench/worker.js")"
 check "posing room opener policy" "same-origin" "$(header cross-origin-opener-policy "$site/studies/pose/")"
 check "posing room embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/studies/pose/")"
-check "posing worker embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/labs/pose-worker.mjs")"
+# Safari refuses the posing worker unless the modules it imports carry the policy too.
+for module in pose-worker studio-engine-threads studio-engine; do
+  check "$module embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/labs/$module.mjs")"
+done
 check "threaded engine embedder policy" "require-corp" "$(header cross-origin-embedder-policy "$site/workbench/pkg-threads/ftx_wasm.js")"
 check "threaded wasm content type" "application/wasm" "$(header content-type "$site/workbench/pkg-threads/ftx_wasm_bg.wasm")"
 

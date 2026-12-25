@@ -436,13 +436,15 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
 
 test('the workbench worker runs the threaded engine on an isolated page and one thread wherever it cannot start', async () => {
   const revision = '?v=2026-12-08.1', stamp = 'ftx-wasm-interface/2026-12-08.1';
-  const run = async ({ isolated = true, cores = 8, missing = false, compiles = true, threadStamp = stamp, pool = async () => {} }) => {
+  const chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+  const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15';
+  const run = async ({ isolated = true, cores = 8, browser = chrome, missing = false, compiles = true, threadStamp = stamp, pool = async () => {} }) => {
     const sent = [], loaded = [], pools = [], scripts = [];
     class Pool { constructor(script, options) { assert.equal(options.type, 'module'); this.script = script; } }
     const context = vm.createContext({ JSON, Date, TextDecoder, Uint8Array, WebAssembly, Error, Promise, clearTimeout: () => {},
       setTimeout: (late, ms, ...args) => { assert.equal(ms, 15000); setImmediate(late, ...args); },
       Blob, URL: { createObjectURL: blob => blob }, crypto: { randomUUID: () => 'one-page' },
-      navigator: { hardwareConcurrency: cores }, self: { crossOriginIsolated: isolated, Worker: Pool }, onmessage: null, postMessage: m => sent.push(m) });
+      navigator: { hardwareConcurrency: cores, userAgent: browser }, self: { crossOriginIsolated: isolated, Worker: Pool }, onmessage: null, postMessage: m => sent.push(m) });
     const engine = async (name, values) => {
       const module = new vm.SyntheticModule(Object.keys(values), function () {
         for (const [k, v] of Object.entries(values)) this.setExport(k, v);
@@ -486,7 +488,8 @@ test('the workbench worker runs the threaded engine on an isolated page and one 
   }
   for (const [name, options, pools] of [
     ['a plain local server', { isolated: false }, []], ['two cores', { cores: 2 }, []], ['no threaded engine', { missing: true }, []],
-    ['a browser without WebAssembly SIMD', { compiles: false }, []],
+    ['a browser without WebAssembly SIMD', { compiles: false }, []], ['Safari', { browser: safari }, []],
+    ['Chrome on an iPhone', { browser: safari.replace('Version/26.2', 'CriOS/143.0.0.0') }, []],
     ['a stale threaded engine', { threadStamp: 'ftx-wasm-interface/stale' }, []],
     ['a refused pool', { pool: async () => { throw Error('no shared memory'); } }, [6]],
     ['a pool worker that never answers', { pool: () => new Promise(() => {}) }, [6]],

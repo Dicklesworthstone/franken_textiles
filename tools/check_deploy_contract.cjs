@@ -153,7 +153,7 @@ function startMockSite(opts = {}) {
       res.writeHead(200, { "Content-Type": "application/javascript", "Cross-Origin-Embedder-Policy": "require-corp" });
       return res.end(jsBody);
     }
-    if (url === "/labs/pose-worker.mjs") {
+    if (/^\/labs\/(pose-worker|studio-engine(-threads)?)\.mjs$/.test(url)) {
       res.writeHead(200, {
         "Content-Type": "application/javascript",
         "Cross-Origin-Embedder-Policy": "require-corp",

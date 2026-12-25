@@ -1898,9 +1898,11 @@ test("pose engine fingerprints follow actual initialization bytes and threaded f
     assert.deepEqual(initialized.at(-1), failCompressed ? raw : compressed);
   }
   const single = await posingLoader("studio-engine");
-  for (const poolFails of [false, true]) {
+  const safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15";
+  for (const [poolFails, userAgent] of [[false, safari.replace("Version/26.2", "Chrome/143.0.0.0")], [true, ""], [true, safari]]) {
+    const pools = [];
     const loader = await posingLoader("studio-engine-threads", {
-      self: { crossOriginIsolated: true }, navigator: { hardwareConcurrency: 8 },
+      self: { crossOriginIsolated: true }, navigator: { hardwareConcurrency: 8, userAgent },
       fingerprintBytes: single.fingerprintBytes, singleSha256: () => "b".repeat(64),
       getSingleThreaded: async ({ identify }) => { assert.equal(identify, true); return {}; },
       fetch: async () => new Response(gzipSync(compressed)),
@@ -1909,9 +1911,10 @@ test("pose engine fingerprints follow actual initialization bytes and threaded f
         assert.throws(() => memory.grow(16384 - 1024 + 1), /maximum/i, "the posing room stays within 1 GiB");
         await source.arrayBuffer();
       },
-        initThreadPool: async () => { if (poolFails) throw Error("pool unavailable"); } },
+        initThreadPool: async count => { pools.push(count); if (poolFails) throw Error("pool unavailable"); } },
     });
     await loader.getStudioEngine({ identify: true });
+    assert.deepEqual(pools, userAgent === safari ? [] : [6], "a pool can block Safari's worker for good, so none starts there");
     assert.equal(loader.studioEngineSha256(), poolFails ? "b".repeat(64) : sha(compressed));
   }
   let attempts = 0;
@@ -1930,6 +1933,23 @@ test("pose engine fingerprints follow actual initialization bytes and threaded f
   assert.deepEqual(await recovering.getStudioEngine({ identify: true }), { recovered: true });
   assert.equal(attempts, 2);
   assert.equal(recovering.studioEngineSha256(), "c".repeat(64));
+});
+
+test("every module the isolated posing worker loads carries its embedder policy, or Safari never starts it", async () => {
+  const site = new URL("../public/", import.meta.url), headers = await readFile(new URL("_headers", site), "utf8");
+  const covered = [...headers.matchAll(/^(\/\S+)\n(?: {2}.*\n)*? {2}Cross-Origin-Embedder-Policy: require-corp$/gm)].map(([, path]) => path);
+  const has = path => covered.some(rule => rule.endsWith("*") ? path.startsWith(rule.slice(0, -1)) : rule === path);
+  assert.ok(has("/studies/pose/"));
+  const loaded = new Set(["/labs/pose-worker.mjs"]);
+  for (const path of loaded) { // a Set's loop reaches what is added during it
+    assert.ok(has(path), `${path} needs the embedder policy in public/_headers`);
+    if (!path.startsWith("/labs/")) continue; // the engine builds are generated, and all of /workbench/ has the policy
+    const source = await readFile(new URL("." + path, site), "utf8");
+    for (const [, name] of source.matchAll(/^(?:import|export) .*from "(.+)";$/gm)) loaded.add(new URL(name, "https://example.test" + path).pathname);
+    for (const [, name] of source.matchAll(/await import\("(.+)"\)/g)) loaded.add(new URL(name, "https://example.test" + path).pathname);
+  }
+  assert.deepEqual([...loaded].sort(), ["/labs/pose-worker.mjs", "/labs/studio-engine-threads.mjs", "/labs/studio-engine.mjs",
+    "/workbench/pkg-threads/ftx_wasm.js", "/workbench/pkg/ftx_wasm.js"]);
 });
 
 test("pose refusal cache is bounded and a terminated worker cannot reply into a replacement pose", async () => {

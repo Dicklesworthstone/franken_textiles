@@ -411,8 +411,12 @@ function checkStamp(engine) {
 // never answers, so the pool has 15 s to start: drafting waits for this too. A solver thread that stops later
 // leaves the solve, and this worker with it, waiting for ever, so each thread reports to the page itself, on
 // the broadcast channel `alarm`.
+// Safari's engine (WebKit) gets one thread. In macOS 26.2 the pool started in none of 8 page loads, and in 4 of
+// them it blocked this worker for good, so the timer below never ran and the page stayed at "Loading".
 async function threadedEngine(pkg, revision) {
-  const threads = self.crossOriginIsolated ? Math.min(6, (navigator.hardwareConcurrency || 4) - 1) : 0;
+  if (!self.crossOriginIsolated) return null;
+  if (/AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)/.test(navigator.userAgent)) return null;
+  const threads = Math.min(6, (navigator.hardwareConcurrency || 4) - 1);
   if (threads < 2) return null;
   const Plain = self.Worker, alarm = "ftx-solver-" + crypto.randomUUID();
   let timer;

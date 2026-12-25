@@ -20,8 +20,10 @@ async function compressed() {
   return new Response(packed.body.pipeThrough(new DecompressionStream("gzip")), { headers: { "Content-Type": "application/wasm" } });
 }
 
-// One core stays with the page; past six the solve gets no faster (measured on an 8-core machine).
-const poolSize = () => Math.min(6, (navigator.hardwareConcurrency || 4) - 1);
+// One core stays with the page; past six the solve gets no faster (measured on an 8-core machine). Safari's
+// engine (WebKit) gets none: in macOS 26.2 the pool never starts and can block the worker for good (web/worker.js).
+const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)/.test(navigator.userAgent);
+const poolSize = () => webkit ? 0 : Math.min(6, (navigator.hardwareConcurrency || 4) - 1);
 
 // The engine may grow to 4 GiB for an adult's garment in the workbench. The posing room's bolero needs far
 // less, and a phone may refuse to reserve that much address space, so this page asks for 1 GiB at most.
@@ -29,7 +31,7 @@ const sharedMemory = () => new WebAssembly.Memory({ initial: 1024, maximum: 1638
 
 async function load(identify) {
   const count = poolSize();
-  if (count < 2) throw Error("too few cores for a solver pool");
+  if (count < 2) throw Error("no solver pool here");
   const wasm = await import("../workbench/pkg-threads/ftx_wasm.js");
   let source = await compressed();
   let digest = null;
