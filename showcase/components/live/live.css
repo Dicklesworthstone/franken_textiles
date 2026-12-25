@@ -23,7 +23,9 @@
 .live-fallback p{margin:0 0 6px;font-size:14px;line-height:1.5}
 .live-fallback a{font-weight:650;text-decoration:underline;text-underline-offset:3px}
 .live-dress-still{position:absolute;inset:0;background:#eceade url(/media/home/sundress.webp) center 15% / auto 80% no-repeat}
-.live-dress-still~.live-fallback{bottom:14px;margin-inline:auto}
+.live-still{position:absolute;inset:58px 14px auto;width:calc(100% - 28px);height:calc(100% - 170px);object-fit:contain;object-position:center bottom} /* a jacket's stand runs behind the message */
+.live-still[src*=trousers]{height:calc(100% - 232px)} /* the feet stand above it */
+.live-still~.live-fallback,.live-dress-still~.live-fallback{bottom:14px;margin-inline:auto}
 .live-figure:is([data-phase=failed],[data-phase=unsupported]) .live-stage{visibility:hidden}
 .live-state{z-index:1}
 .live-help{position:absolute;left:0;right:0;bottom:12px;margin:0;text-align:center;font:500 11.5px/1.3 var(--mono);letter-spacing:.04em;color:#6b6457;pointer-events:none}

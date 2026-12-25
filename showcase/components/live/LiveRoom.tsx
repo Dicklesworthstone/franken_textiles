@@ -123,7 +123,8 @@ export default function LiveRoom() {
             <figcaption className="live-state">
               <span className="live-dot" aria-hidden="true" /><span role="status" aria-live="polite">{stateLine(status, garmentWord)}</span>
             </figcaption>
-            {unavailable && garment === "sundress" && <div className="live-dress-still" aria-hidden="true" />}
+            {unavailable && (garment === "sundress" ? <div className="live-dress-still" aria-hidden="true" /> :
+              <img className="live-still" src={`/media/live/still-${garment}.webp`} alt={`${g.name} on ${g.form}: a picture of the live figure at rest.`} />)}
             {unavailable && <div className="live-fallback">
               <p>{status.message}</p>
               {garment === "sundress" ? <p>Turn the full figure and compare fabrics and skirt cuts in WebGL.{" "}
