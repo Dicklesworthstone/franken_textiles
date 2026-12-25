@@ -48,6 +48,9 @@ sections cannot replace that torso surface; a missing axis-containing section yi
 The direct and height-bucketed back-point functions take the full (x, y) torso axis, in mesh units.
 An independent slanted-prism control checks both the back points and the resulting straight spine path
 under detached/nested sections, translation and triangle order; this qualifies section geometry only.
+On a very broad body the section across the lowered arm can run into the trunk. An upper arm whose loop also
+goes round the torso's axis is left out of the readings after a fit (`ftx-n4et`); during the fit it stays, so
+that a wearer who taped the arm is still fitted, and their residual shows it.
 The remaining tape definitions are
 neck base (the section across the neck axis where the neck turns into the shoulders: where the outline,
 seen from the front, first spreads 45° on its way down from the `head` bone, looked for on sections a tenth

@@ -684,8 +684,9 @@ pub fn tape_readings(
 /// Independently available tape readings (mm, in [`TAPE_FIELDS`] order).
 ///
 /// A missing section or landmark withdraws only the readings that depend on it. Nonfinite and
-/// nonpositive values are unavailable, never zero or an inferred replacement. These are model
-/// predictions; partial geometry does not establish measurement readiness or anatomical accuracy.
+/// nonpositive values are unavailable, never zero or an inferred replacement. So is an upper arm whose
+/// section runs into the trunk. These are model predictions; partial geometry does not establish
+/// measurement readiness or anatomical accuracy.
 #[must_use]
 pub fn partial_tape_readings(
     faces: &[[usize; 3]],
@@ -693,7 +694,22 @@ pub fn partial_tape_readings(
     posed: &PosedBody,
     frames: &BodyFrames,
 ) -> [Option<f64>; N_TAPE] {
-    selected_tape_readings(faces, rest_height_m, posed, frames, &[true; N_TAPE])
+    let mut readings = selected_tape_readings(faces, rest_height_m, posed, frames, &[true; N_TAPE]);
+    if readings[10].is_some() {
+        let mm: Vec<Vec3> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
+        let f = &frames.arm_r;
+        let arm = in_frame(&mm, f.origin, f.lat, f.front, f.up);
+        let arm = Slicer::new(&arm, faces, SLAB_MM);
+        if crate::tape::arm_section_holds_torso(&arm, frames, upper_arm_h(frames)) {
+            readings[10] = None;
+        }
+    }
+    readings
+}
+
+/// Where the upper arm is taped: this far up the right arm's axis (mm).
+fn upper_arm_h(frames: &BodyFrames) -> f64 {
+    frames.tip_h - 0.275 * frames.arm_length
 }
 
 // Fitting repeatedly needs only its authored targets. Keep their exact tape definitions here,
@@ -807,12 +823,12 @@ pub(crate) fn selected_tape_readings(
         let arm = frame(&frames.arm_r);
         let arms = Slicer::new(&arm, faces, SLAB_MM);
         let ga = |h: f64| arms.girth_near(h, [0.0, 0.0]);
-        let tip = frames.tip_h;
+        // The fit keeps an upper arm that runs into the trunk, so that it can draw the arm back out.
         if selected[10] {
-            readings[10] = ga(tip - 0.275 * frames.arm_length);
+            readings[10] = ga(upper_arm_h(frames));
         }
         if selected[11] {
-            readings[11] = ga(tip - frames.arm_length);
+            readings[11] = ga(frames.tip_h - frames.arm_length);
         }
     }
     if wants(&[15, 17, 18]) {
@@ -1061,14 +1077,18 @@ pub fn fit_tape(
     let requested = std::array::from_fn(|k| rows.iter().any(|row| row.field == k));
     // Keep model/pose/frame admission on every evaluation, but compute only the tape functionals
     // entering the objective. Unrequested diagnostics are evaluated once at the final parameters.
-    let read = |th: &[f64; N_FREE],
-                cup: f64,
-                selected: &[bool; N_TAPE]|
-     -> Result<[Option<f64>; N_TAPE + 1], Refusal> {
+    let body = |th: &[f64; N_FREE], cup: f64| -> Result<_, Refusal> {
         let rest = model.rest(&params_of(th, cup))?;
         let anthro = model.anthropometry(&rest);
         let posed = model.pose(&rest, &pose_deltas(model, &rest, pose, 1.0)?)?;
         let frames = BodyFrames::new(model, &posed)?;
+        Ok((anthro, posed, frames))
+    };
+    let read = |th: &[f64; N_FREE],
+                cup: f64,
+                selected: &[bool; N_TAPE]|
+     -> Result<[Option<f64>; N_TAPE + 1], Refusal> {
+        let (anthro, posed, frames) = body(th, cup)?;
         let t = selected_tape_readings(&faces, anthro.height, &posed, &frames, selected);
         Ok(std::array::from_fn(|k| {
             if k < N_TAPE { t[k] } else { Some(anthro.mass) }
@@ -1112,7 +1132,11 @@ pub fn fit_tape(
         ..
     } = solution;
     if requested.iter().any(|requested| !requested) {
-        readings = read(&free, cup, &[true; N_TAPE])?;
+        let (anthro, posed, frames) = body(&free, cup)?;
+        let all = partial_tape_readings(&faces, anthro.height, &posed, &frames);
+        for k in (0..N_TAPE).filter(|&k| !requested[k]) {
+            readings[k] = all[k];
+        }
     }
     let residuals = rows
         .iter()
@@ -2374,7 +2398,13 @@ mod tests {
         frames.tip_h = 190.0;
         frames.neck.origin.z = 150.0;
         frames.torso_points = posed.vertices.iter().map(|v| *v * 1000.0).collect();
-        let all = partial_tape_readings(&faces, 0.2, &posed, &frames);
+        // This fixture's arm is the trunk itself, so the readings after a fit leave its girth out.
+        let all = selected_tape_readings(&faces, 0.2, &posed, &frames, &[true; N_TAPE]);
+        assert!(all[10].is_some());
+        assert_eq!(
+            partial_tape_readings(&faces, 0.2, &posed, &frames)[10],
+            None
+        );
         let mut selections: Vec<_> = (0..N_TAPE)
             .map(|i| std::array::from_fn(|j| i == j))
             .collect();

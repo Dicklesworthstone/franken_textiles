@@ -702,9 +702,23 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "back_neck_to_waist",
         (0.25 * body_stature_mm).max(160.0),
     );
-    let body_arm_len_mm = reading_or(readings, "arm_length", 200.0);
-    let body_upper_arm_mm = reading_or(readings, "upper_arm", 220.0);
-    let body_wrist_mm = reading_or(readings, "wrist", 150.0);
+    // The plain sleeve sizes are for a draft with no body. A body that lacks a reading, such as the upper arm of
+    // a very broad wearer, asks for that size: a stand-in would knit somebody else's sleeve.
+    let sleeve_mm = |option: &str, reading: &str, ease: f64, plain: f64| -> Result<f64, Refusal> {
+        if prepared_body.is_none() || args.options.contains_key(option) {
+            return opt_f64(args, option, plain);
+        }
+        let value = reading_or(readings, reading, f64::NAN);
+        if value.is_nan() {
+            return Err(bad_input(format!(
+                "the fitted body has no '{reading}' reading for the pullover's sleeve"
+            ))
+            .repair(format!(
+                "tape it and give the finished size with --{option}"
+            )));
+        }
+        Ok(value + ease)
+    };
 
     let mut doc = match style {
         "panel" => {
@@ -856,33 +870,14 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 draft_branched_raglan_pullover(
                     &BranchedPulloverSpec {
                         torso,
-                        sleeve_cuff_girth_mm: opt_f64(
-                            args,
-                            "sleeve-cuff-mm",
-                            if readings.is_some() {
-                                body_wrist_mm + 12.0
-                            } else {
-                                150.0
-                            },
-                        )?,
-                        sleeve_upper_arm_girth_mm: opt_f64(
-                            args,
+                        sleeve_cuff_girth_mm: sleeve_mm("sleeve-cuff-mm", "wrist", 12.0, 150.0)?,
+                        sleeve_upper_arm_girth_mm: sleeve_mm(
                             "upper-arm-mm",
-                            if readings.is_some() {
-                                body_upper_arm_mm + 16.0
-                            } else {
-                                220.0
-                            },
+                            "upper_arm",
+                            16.0,
+                            220.0,
                         )?,
-                        sleeve_length_mm: opt_f64(
-                            args,
-                            "sleeve-length-mm",
-                            if readings.is_some() {
-                                body_arm_len_mm
-                            } else {
-                                200.0
-                            },
-                        )?,
+                        sleeve_length_mm: sleeve_mm("sleeve-length-mm", "arm_length", 0.0, 200.0)?,
                         cuff_rib_courses: opt_u32(args, "cuff-rib", 0)?,
                         left_sleeve_carrier: profile
                             .carrier_ids

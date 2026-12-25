@@ -942,9 +942,12 @@ mod tests {
             "tape":{"chest":90,"hand_pass":20.5}}}"#;
         let refusal = run(short, TODAY, "2026-10-13T12:00").unwrap_err();
         assert!(
-            refusal.starts_with("missing measurements 'head', "),
+            refusal.starts_with("missing measurements 'shoulder_slope_deg', "),
             "{refusal}"
         );
+        // The adult chart fills what the survey measured, and says nothing about the waist's height.
+        assert!(!refusal.contains("'head'"), "{refusal}");
+        assert!(refusal.contains("'waist_height'"), "{refusal}");
         assert!(refusal.ends_with("must still be measured."), "{refusal}");
     }
 

@@ -127,6 +127,77 @@ fn whole_file_fusion_recomputes_and_preserves_evidence_without_priors() {
 }
 
 #[test]
+fn a_taped_inseam_is_the_crotch_height_the_body_fit_reads() {
+    let chart = fuse(&data(vec![]), true).unwrap()["fused"]["crotch_height"].clone();
+    assert_eq!(chart["flags"], json!(["PRIOR_ONLY"]));
+    let taped = record("inseam", 330.0, 20.0, "MEASURED_TAPE");
+    let f = fuse(&data(vec![taped.clone()]), true).unwrap();
+    let crotch = &f["fused"]["crotch_height"];
+    assert_eq!(crotch["value_mm"], f["fused"]["inseam"]["value_mm"]);
+    assert_eq!(crotch["sigma_mm"], f["fused"]["inseam"]["sigma_mm"]);
+    assert_eq!(crotch["primary_provenance"], "MEASURED_TAPE");
+    assert!(crotch["value_mm"].as_f64().unwrap() < chart["value_mm"].as_f64().unwrap() - 20.0);
+    assert!(crotch.to_string().contains("from the inseam"));
+    // Without a chart it is the tape itself; the file keeps its one record.
+    let f = fuse(&data(vec![taped.clone()]), false).unwrap();
+    assert_eq!(fused_value(&f, "crotch_height"), Some((330.0, 20.0)));
+    assert_eq!(f["records"].as_array().unwrap().len(), 1);
+
+    // A crotch height that was read itself stands alone, and a chart's inseam is no evidence.
+    let own = record("crotch_height", 350.0, 10.0, "PHOTO_ESTIMATED");
+    let alone = fuse(&data(vec![own.clone()]), true).unwrap();
+    let both = fuse(&data(vec![own, taped.clone()]), true).unwrap();
+    assert_eq!(
+        both["fused"]["crotch_height"],
+        alone["fused"]["crotch_height"]
+    );
+    let f = fuse(
+        &data(vec![record("inseam", 330.0, 20.0, "CHART_PRIOR")]),
+        true,
+    )
+    .unwrap();
+    assert_eq!(f["fused"]["crotch_height"], chart);
+    // One taped by another definition stays out of both.
+    let mut other = taped;
+    other["definition_id"] = json!("other-level");
+    let f = fuse(&data(vec![other]), true).unwrap();
+    assert_eq!(f["fused"]["crotch_height"], chart);
+}
+
+#[test]
+fn a_taped_outseam_is_the_waist_height_the_trousers_are_drafted_from() {
+    let height = |records: Vec<Value>, priors: bool| {
+        fuse(&data(records), priors).unwrap()["fused"]["waist_height"].clone()
+    };
+    let mm = |entry: &Value| entry["value_mm"].as_f64().unwrap();
+    let chart = height(vec![], true);
+    let tape = |mm: f64| record("outseam", mm, 5.0, "MEASURED_TAPE");
+    // The two tapes that used to give one pair of trousers; the chart pulls each by a few millimetres.
+    let (short, long) = (
+        height(vec![tape(500.0)], true),
+        height(vec![tape(580.0)], true),
+    );
+    assert_eq!(short["primary_provenance"], "MEASURED_TAPE");
+    assert!(short.to_string().contains("from the outseam"));
+    assert!(mm(&short) > 490.0 && mm(&short) < 500.0, "{short}");
+    assert!(mm(&long) > 560.0 && mm(&long) < 570.0, "{long}");
+    // Without a chart it is the tape less the reference's 1 cm, and 1 cm less certain.
+    let alone = height(vec![tape(500.0)], false);
+    assert_eq!(
+        (mm(&alone), alone["sigma_mm"].as_f64().unwrap()),
+        (490.0, 11.2)
+    );
+    // A waist height that was read itself stands alone, and a chart's outseam is no evidence.
+    let own = record("waist_height", 520.0, 10.0, "PHOTO_ESTIMATED");
+    assert_eq!(
+        height(vec![own.clone(), tape(500.0)], true),
+        height(vec![own], true)
+    );
+    let guess = record("outseam", 500.0, 5.0, "CHART_PRIOR");
+    assert_eq!(height(vec![guess], true), chart);
+}
+
+#[test]
 fn normalization_exclusion_unknown_names_and_outside_chart() {
     let mut waist = record("waist", 500.0, 15.0, "MEASURED_TAPE");
     waist["definition_id"] = json!("CPSC77:66-navel");

@@ -715,11 +715,28 @@ pub fn girth_near(
     near_of(&section_loops(vertices, triangles, z), around)
 }
 
+/// Whether the loop [`girth_near`] reads round the wearer's right arm, `h` up the arm's axis, also goes
+/// round the torso's axis. On a very broad body the section across a lowered arm can run into the trunk;
+/// its girth is then arm and trunk together, and no tape goes there. `arm` is the body in the arm's frame.
+pub(crate) fn arm_section_holds_torso(arm: &Slicer, frames: &BodyFrames, h: f64) -> bool {
+    let (torso, f) = (frames.torso.origin, &frames.arm_r);
+    let (dx, dy) = (torso.x - f.origin.x, torso.y - f.origin.y);
+    // Where the vertical torso axis meets the section's plane. An upright plane has no such point.
+    let axis = Vec3::new(dx, dy, (h - dx * f.up.x - dy * f.up.y) / f.up.z);
+    let axis = [axis.dot(f.lat), axis.dot(f.front)];
+    axis.iter().all(|x| x.is_finite())
+        && nearest_loop(&arm.loops(h), [0.0, 0.0]).is_some_and(|l| contains(l, axis))
+}
+
 fn near_of(loops: &[Vec<[f64; 2]>], around: [f64; 2]) -> Option<f64> {
+    nearest_loop(loops, around).map(|l| hull_perimeter(l))
+}
+
+fn nearest_loop(loops: &[Vec<[f64; 2]>], around: [f64; 2]) -> Option<&Vec<[f64; 2]>> {
     if !around.iter().all(|x| x.is_finite()) {
         return None;
     }
-    let chosen = outermost_around(loops, around).or_else(|| {
+    outermost_around(loops, around).or_else(|| {
         let dist = |l: &Vec<[f64; 2]>| {
             (0..l.len())
                 .map(|i| {
@@ -763,8 +780,7 @@ fn near_of(loops: &[Vec<[f64; 2]>], around: [f64; 2]) -> Option<f64> {
                 .fold(f64::INFINITY, f64::min)
         };
         loops.iter().min_by(|a, b| dist(a).total_cmp(&dist(b)))
-    })?;
-    Some(hull_perimeter(chosen))
+    })
 }
 
 #[cfg(test)]
@@ -849,6 +865,53 @@ mod tests {
         assert!((girth_near(&v, &t, 0.5, [1.4, 0.5]).unwrap() - 4.0).abs() < 1e-12);
         assert!((girth_near(&v, &t, 0.5, [2.8, 1.0]).unwrap() - 8.0).abs() < 1e-12);
         assert!((girth_near(&v, &t, 0.5, [4.0, 1.0]).unwrap() - 8.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_upper_arm_read_round_the_trunk_as_well_is_withdrawn_after_the_fit() {
+        // A lowered arm, 100 mm square across its own axis, 35 degrees out from a square trunk.
+        let (sin, cos) = 35.0_f64.to_radians().sin_cos();
+        let mut frames = waist_frames();
+        frames.arm_r.up = Vec3::new(sin, 0.0, cos);
+        frames.arm_r.lat = Vec3::new(cos, 0.0, -sin);
+        (frames.tip_h, frames.arm_length) = (100.0, 400.0);
+        let square = |half: f64| [[-half, -half], [half, -half], [half, half], [-half, half]];
+        for (trunk, joined) in [(150.0, false), (400.0, true)] {
+            let (mut vertices, mut faces) = prism(&square(50.0));
+            let f = &mut frames.arm_r;
+            f.origin = Vec3::new(-300.0, 0.0, 0.0);
+            for p in &mut vertices {
+                *p = f.origin + f.lat * p.x + f.front * p.y + f.up * (600.0 * p.z - 400.0);
+            }
+            // The wide trunk swallows the arm: the outermost loop round the arm's axis is the trunk's.
+            let (mut body, triangles) = prism(&square(trunk));
+            for p in &mut body {
+                p.z = 2000.0 * p.z - 1000.0;
+            }
+            let offset = vertices.len();
+            vertices.extend(body);
+            faces.extend(triangles.iter().map(|f| f.map(|i| i + offset)));
+            let posed = crate::model::PosedBody {
+                vertices: vertices.iter().map(|p| *p / 1000.0).collect(),
+                bone_poses: Vec::new(),
+                transforms: Vec::new(),
+            };
+            let all = [true; crate::fit::N_TAPE];
+            let fitting =
+                crate::fit::selected_tape_readings(&faces, 2.0, &posed, &frames, &all)[10];
+            // Across the arm the trunk's section is its width by its depth over the plane's slope.
+            let want = if joined {
+                2.0 * (800.0 + 800.0 / cos)
+            } else {
+                400.0
+            };
+            assert!(
+                (fitting.unwrap() - want).abs() < 1e-6,
+                "{fitting:?}, {want}"
+            );
+            let after = crate::fit::partial_tape_readings(&faces, 2.0, &posed, &frames)[10];
+            assert_eq!(after, if joined { None } else { fitting });
+        }
     }
 
     #[test]

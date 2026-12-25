@@ -481,6 +481,50 @@ b ∈ [1e−9, P/π], 200 iterations, `ramanujan(a, mid) < P` → raise lo; retu
 
 Reference values: see section D.2 (920 mm / 30 mo, every prior with bounds and method) and D.6 (other statures).
 
+#### A.4.5 Native adult chart: `size_chart(stature_mm, wearer)` (`ftx-o600`)
+
+The reference has no sizes above 128 cm, so an adult's untaped rows came from the body model's average, which is off
+in one direction (women's arms 46 mm short on average). `size_chart` is `priors_for` unless `wearer.age_months` ≥ 216
+and the stature is outside 800–1280 mm; then it is the adult chart below. No reference fixture has a wearer of 18 or
+over.
+
+Source: ANSUR II, the US Army Anthropometric Survey of 2010–2012, public data, 1986 women and 4082 men aged 17–58.
+They are soldiers, not the general population. Each row is an ordinary least-squares fit per sex over everybody
+surveyed: `value = a + b·H + c·W` (mm; H stature in metres, W weight in kg) with residual SD s, or `value = a' + b'·H`
+with s' when no weight is known. W is `wearer.weight_kg`, else `wearer.bmi`·H². Only coefficients are kept here.
+
+| name | women a, b, c | s | a', b' | s' | men a, b, c | s | a', b' | s' |
+|---|---|---|---|---|---|---|---|---|
+| `chest` | 990.3, -329.2, 7.269 | 42.6 | 402.4, 334.4 | 79.9 | 1036.4, -290.9, 6.235 | 32.3 | 504.5, 315.5 | 84.7 |
+| `hip` | 846.9, -178.4, 6.861 | 29.5 | 291.9, 447.8 | 70.3 | 808.4, -140.1, 5.346 | 26.3 | 352.3, 379.9 | 72.1 |
+| `neck_base` | 269.9, 8.9, 1.28 | 13.4 | 166.4, 125.7 | 17.9 | 377.8, -39.4, 1.472 | 16.3 | 252.2, 103.8 | 24.7 |
+| `across_back` | 132.0, 128.3, 0.361 | 14.7 | 102.8, 161.2 | 15.1 | 204.6, 91.7, 0.586 | 14.5 | 154.6, 148.6 | 16.2 |
+| `shoulder_length` | 36.6, 58.4, 0.054 | 9.4 | 32.3, 63.3 | 9.4 | 39.6, 62.7, 0.0 | 9.6 | 39.6, 62.8 | 9.6 |
+| `arm_length` | -33.6, 346.3, 0.197 | 17.8 | -49.5, 364.2 | 17.9 | -42.6, 362.8, -0.017 | 18.4 | -41.1, 361.1 | 18.4 |
+| `wrist` | 80.9, 27.9, 0.419 | 5.3 | 46.9, 66.2 | 6.6 | 97.5, 25.2, 0.398 | 6.0 | 63.5, 64.0 | 7.8 |
+| `crotch_height`, `inseam` | -205.3, 619.9, -0.324 | 23.4 | -179.1, 590.4 | 23.6 | -209.6, 620.0, -0.39 | 23.4 | -176.3, 582.1 | 23.9 |
+| `knee_height` | -101.0, 334.7, 0.073 | 14.0 | -106.9, 341.4 | 14.0 | -113.0, 343.0, -0.011 | 15.5 | -112.1, 341.9 | 15.5 |
+| `thigh` | 584.0, -194.2, 5.142 | 22.8 | 168.1, 275.2 | 53.0 | 594.7, -183.6, 4.125 | 22.6 | 242.8, 217.7 | 56.5 |
+| `calf` | 305.9, -51.4, 2.23 | 17.0 | 125.4, 152.2 | 26.8 | 351.0, -68.4, 1.888 | 16.1 | 189.9, 115.2 | 28.6 |
+| `ankle` | 139.9, 14.1, 0.782 | 11.8 | 76.7, 85.4 | 13.8 | 153.1, 7.9, 0.729 | 10.1 | 90.9, 78.8 | 13.6 |
+| `foot_pass` | 111.0, 94.6, 0.667 | 9.8 | 57.1, 155.5 | 11.6 | 121.7, 96.6, 0.609 | 10.2 | 69.8, 155.8 | 12.7 |
+| `head` | 446.9, 49.4, 0.498 | 17.8 | 406.7, 94.8 | 18.4 | 475.9, 31.9, 0.497 | 13.7 | 433.5, 80.2 | 15.1 |
+| `chest_width` | 206.4, -12.9, 1.238 | 13.1 | 106.2, 100.2 | 17.4 | 206.2, 3.6, 0.9 | 12.9 | 129.4, 91.1 | 17.2 |
+| `chest_depth` | 277.8, -116.3, 2.347 | 15.2 | 88.0, 97.9 | 26.6 | 258.1, -89.4, 1.785 | 12.4 | 105.8, 84.3 | 25.6 |
+| `hip_width` | 262.4, -31.6, 2.108 | 14.9 | 91.9, 160.8 | 24.6 | 232.6, -6.5, 1.456 | 12.8 | 108.3, 135.2 | 22.3 |
+| `hip_depth` | 263.6, -111.3, 2.222 | 11.5 | 83.9, 91.5 | 23.6 | 259.0, -98.1, 1.86 | 11.1 | 100.4, 82.8 | 25.8 |
+
+- No sex given: the mean of both, σ² = the mean of the two variances plus the variance between the two values.
+- `across_back` is the survey's bony breadth, so + 10 mm and 8 mm more spread, the catalogue's rule for that definition.
+- `knee_height` is the survey's middle of the kneecap, not the crease behind it: 10 mm more spread (UNCERTAIN).
+- The survey tapes the waist at the navel, not at the ribbon, so the waist and every length that ends there have no row.
+  Nor do `upper_arm` (the survey flexes the arm), `hand_pass` (no thumb), `knee`, `body_rise`, `shoulder_slope_deg`, or
+  `armscye_depth`, which the catalogue measures from the shoulder point and the drafting from C7.
+- Refused outside the surveyed statures (women 1409–1829 mm, men 1491–1993 mm) or, with a weight, the surveyed BMI
+  (women 16.3–40.8, men 15.3–43.5). Over 58 years every row is noted UNCERTAIN.
+- Records are `CHART_PRIOR` like the children's: they aim the body fit, bound a taped value (`VERIFY_OUT_OF_BOUNDS`
+  drops the chart and keeps the tape), and never satisfy the readiness gate.
+
 ### A.5 Girth from a width and a depth
 
 `girth_from_section(width, depth, level = "waist", σ_w = 0, σ_d = 0, k = null, k_sigma = null, k_ratio = 1,
@@ -571,12 +615,19 @@ true when the prior came from the chart rather than a user record]}`.
 
 1. Validate; problems raise `invalid measurement file: <messages joined by "; ">`.
 2. Normalize every record; excluded ones are collected per name (notes), normalized names remembered; the rest grouped
-   by canonical name.
+   by canonical name. **Native exception (`ftx-ztpt`):** when `crotch_height` has no record of its own beyond
+   `CHART_PRIOR` or `MODEL_FIT`, the accepted `inseam` records other than those two also count as `crotch_height`, with
+   the note `from the inseam, the same distance`. Both names are ISO 8559-1 5.1.15 (A.2.1). The reference asks for the
+   inseam (A.2.2), and its fit and drafting read `crotch_height`, so there the size chart overrules a taped inseam.
+   **Native exception (`ftx-9129`):** on the same condition, the accepted `outseam` records also count as
+   `waist_height`: value − 10 mm, σ → hypot(σ, 10), note `from the outseam: -10 mm, σ+10 (the tape follows the hip)`.
+   The offset is the reference chart's own (`waist_height` = outseam − 1 cm, A.4.4), which it calls UNCERTAIN; the extra σ
+   is ours. In the reference a trouser leg's length comes from the chart's waist height whatever outseam was taped.
 3. Stature used to condition priors, first that applies: fused non-prior stature records (`fused stature records`);
    the first `CHART_PRIOR` stature record (`stature CHART_PRIOR record`); `wearer.stature_mm` (`wearer.stature_mm`);
    CDC P50 at `wearer.age_months`/sex (`CDC P50 for age (stature not measured)`); none (`none`).
-4. Priors = priors_for(stature, wearer.age_months, wearer.sex). If it raises, the message becomes the fusion note; no
-   stature → note `no stature or age: no chart priors or sanity bounds`.
+4. Priors = priors_for(stature, wearer.age_months, wearer.sex), or the native adult chart (A.4.5). If it raises, the
+   message becomes the fusion note; no stature → note `no stature or age: no chart priors or sanity bounds`.
 5. Names fused: catalogue names (catalogue order) that have records, or that have a prior when use_priors; then
    non-catalogue names with records, sorted.
 6. Per name: evidence = non-`CHART_PRIOR` observations; user priors = `CHART_PRIOR` records. The prior is the
@@ -937,7 +988,7 @@ not ready or photo not usable; argument errors use the parser's own exit (2).
 | subcommand | arguments (defaults) | behaviour |
 |---|---|---|
 | `catalogue` | `--garment` (kind or alias), `--out` | all definitions keyed by name `{unit, kind, definition_id, iso_clause, definition, how, tape_sigma, target_sigma, view, notes, equivalent_ids, normalization_hooks: {id: [offset, extra, reason]}}`, or for a garment `{garment, must, should, basis, targets_override}` |
-| `prior` | `--stature-mm` (required), `--age-months`, `--sex`, `--out` | priors_for output |
+| `prior` | `--stature-mm` (required), `--age-months`, `--sex`, `--out`; native `--weight-kg`, `--bmi` for an adult | priors_for output, or the adult chart (A.4.5) |
 | `init` | `--out` (req), `--label` (req, a nickname), `--age-months`, `--sex`, `--stature` (with unit), `--taken-on` (default today), `--nappies` | new file; with stature also a `MEASURED_TAPE` stature record (σ = tape σ 10, method `wall + book (init)`) and `wearer.stature_mm` |
 | `add FILE` | `--name` (req), `--value` (repeatable, with unit), `--sigma` (with unit), `--provenance` (default MEASURED_TAPE), `--method`, `--definition-id`, `--notes`, `--out` (default: update FILE) | one record per value; σ = `--sigma`, else catalogue tape σ for MEASURED_TAPE, else provenance default for mm units, else error `give --sigma for <name> (<provenance> has no default)` |
 | `validate FILE` | | `{file, valid, errors}`; exit 1 when invalid |

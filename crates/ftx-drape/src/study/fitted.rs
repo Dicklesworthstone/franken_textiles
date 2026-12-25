@@ -363,8 +363,16 @@ impl ftx_pattern::draft::DraftBody for FlatFitBody {
             BodyMeasure::value(self, name)
         }
         .map_err(|_| {
-            invalid(format!(
+            let refusal = invalid(format!(
                 "selected body has no drafting measurement '{name}'"
+            ));
+            if name == "body_rise" {
+                return refusal; // two landmarks of the body; a taped rise does not replace them
+            }
+            refusal.repair(format!(
+                "tape the wearer's {} and add it, then draft again: \
+                 ftx measure add FILE --name {name} --value 12.3cm --sigma 5mm",
+                name.replace('_', " ")
             ))
         })?;
         if !value.is_finite() || value <= 0.0 {

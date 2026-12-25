@@ -130,7 +130,7 @@ fn fusion_and_schema_checks_match() {
     let fx = fixture("measure", "fusion");
     let mut failures = Vec::new();
     let mut differing = 0;
-    let mut deviations = 0;
+    let (mut deviations, mut from_outseam) = (0, 0);
     let cases = fx["cases"].as_array().unwrap();
     for case in cases {
         let id = case["id"].as_str().unwrap();
@@ -147,6 +147,20 @@ fn fusion_and_schema_checks_match() {
                 {
                     deviations += 1;
                 }
+                // the parity exception `ftx-9129`: a taped outseam is evidence for the waist height, where the
+                // reference has its chart's value or none
+                if let Some(f) = g["fused"].as_object_mut()
+                    && f.get("waist_height")
+                        .is_some_and(|w| w.to_string().contains("from the outseam"))
+                {
+                    let reference = want["value"]["fused"].get("waist_height");
+                    assert!(reference.is_none_or(|w| w["primary_provenance"] == "CHART_PRIOR"));
+                    from_outseam += 1;
+                    match reference {
+                        Some(w) => f.insert("waist_height".into(), w.clone()),
+                        None => f.remove("waist_height"),
+                    };
+                }
                 g
             }),
             "validate" => Ok(json!(validate(&i["data"]))),
@@ -160,6 +174,8 @@ fn fusion_and_schema_checks_match() {
     println!(
         "  {deviations} fused documents where ftx keeps the wearer block's stature (parity exception)"
     );
+    // the one synthetic tape with an outseam, with priors and without
+    assert_eq!(from_outseam, 2);
     assert!(failures.is_empty());
 }
 

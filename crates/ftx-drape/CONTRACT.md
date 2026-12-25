@@ -1209,12 +1209,11 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
 - Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
   leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
   cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's
-  axis, which passes the ankle 16–23 mm in front of its middle. At the default cut (`blouse_drop` 40) 15 of 16 invented
-  children settle with no gating flags, 3 of them by pushing apart layers that start too close (above); before, none
-  of 8 did. The other one is refused at the start.
+  axis, which passes the ankle 16–23 mm in front of its middle. At the default cut (`blouse_drop` 40) all 16 invented
+  children settle with no gating flags (on `811ec4ff`; before, none of 8 did).
 - Drafted trousers with ankle cuffs and any blousing, refused at the start, are told first to draft with
-  `blouse_drop` -15 (`blouse_less`). That settled the child just named and the 4 others it was tried on. This is
-  advice, not a repair: the pattern is never changed.
+  `blouse_drop` -15 (`blouse_less`). That settled the 5 children it was tried on. This is advice, not a repair: the
+  pattern is never changed.
 - A start refused because cloth crosses says why undoing its local folds did not help (`start_fold_refused`).
 - Offset ramp: when an edge of the start passes closer to the body than the cloth offset ξ, contact
   starts at half the smallest distance. `run_phase` tries up to eight increments bounded by 0.25 mm,

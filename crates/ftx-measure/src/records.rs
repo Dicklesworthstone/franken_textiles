@@ -148,6 +148,49 @@ pub fn make_record(
     Ok(record)
 }
 
+/// How far the body model's predictions miss measured adults: (name, women, men), root mean square in mm.
+///
+/// 100 women and 100 men drawn from the public ANSUR II survey (US Army, 2010 to 2012), each fitted from
+/// stature, weight, chest, waist and hip and again from stature and weight alone; the larger miss counts, and
+/// chest, waist and hip are from the second fit (2026-12-25, `ftx-napu`). Rows the adult chart lacks also count
+/// the fits with a chart made without these people, with and without a weight; where it has a row, its own
+/// spread is stated and these numbers serve only an adult it does not cover. The survey tapes the waist at the
+/// navel, and has no upper arm or across back by the catalogue's definition: those two compare with 0.93 of
+/// the flexed biceps girth and 1.07 of the breadth between the shoulder points. No other population was tried.
+const ADULT_MISS_MM: [(&str, f64, f64); 19] = [
+    ("chest", 78.0, 50.0),
+    ("waist", 75.0, 69.0),
+    ("hip", 72.0, 79.0),
+    ("waist_height", 21.0, 25.0),
+    ("crotch_height", 55.0, 32.0),
+    ("thigh", 34.0, 33.0),
+    ("calf", 22.0, 43.0),
+    ("ankle", 22.0, 32.0),
+    ("upper_arm", 33.0, 36.0),
+    ("wrist", 21.0, 16.0),
+    ("arm_length", 51.0, 33.0),
+    ("knee_height", 34.0, 47.0),
+    ("back_neck_to_waist", 28.0, 26.0),
+    ("neck_base", 22.0, 29.0),
+    ("head", 35.0, 20.0),
+    ("shoulder_length", 22.0, 19.0),
+    ("across_back", 48.0, 38.0),
+    ("total_crotch_length", 75.0, 67.0),
+    ("outseam", 22.0, 25.0),
+];
+
+/// [`ADULT_MISS_MM`] for this wearer, the larger of the two when the sex is not given.
+fn adult_miss(wearer: &Value, name: &str) -> Option<f64> {
+    if wearer["age_months"].as_f64()? < crate::priors::ADULT_MONTHS {
+        return None;
+    }
+    let (_, women, men) = ADULT_MISS_MM.iter().find(|row| row.0 == name)?;
+    crate::priors::keys(wearer["sex"].as_str())
+        .iter()
+        .map(|key| if *key == "F" { *women } else { *men })
+        .reduce(f64::max)
+}
+
 /// Anny predictions for untargeted dimensions and dimensions targeted only by a chart during
 /// record fusion. Explicit fused-only targets remain supplied targets. The caller passes the
 /// current measurement file used to fit, the available tape readings in mm and the fitted names.
@@ -160,9 +203,7 @@ pub fn model_fit_records<'a>(
     let stature = wearer["stature_mm"]
         .as_f64()
         .or_else(|| measurements["fused"]["stature"]["value_mm"].as_f64());
-    let priors = stature.and_then(|h| {
-        crate::priors_for(h, wearer["age_months"].as_f64(), wearer["sex"].as_str()).ok()
-    });
+    let priors = stature.and_then(|h| crate::size_chart(h, wearer).ok());
     let targets: Vec<_> = target_names.collect();
     // Fusion groups repeats by provenance and method, including records from older CLI versions.
     let method = format!(
@@ -190,10 +231,16 @@ pub fn model_fit_records<'a>(
                     sigma,
                     "σ = the population spread at this stature and age (chart prior)",
                 ),
-                None => (
-                    12.0,
-                    "σ = the catalogue's MODEL_FIT default (no chart prior here)",
-                ),
+                None => match adult_miss(wearer, name) {
+                    Some(sigma) => (
+                        sigma,
+                        "σ = how far such predictions missed 100 women and 100 men (ANSUR II survey)",
+                    ),
+                    None => (
+                        12.0,
+                        "σ = the catalogue's MODEL_FIT default (no chart prior here); not a measured error",
+                    ),
+                },
             };
             let mut record = make_record(
                 name,
@@ -301,6 +348,40 @@ pub fn validate(data: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_predicted_adult_dimension_carries_its_measured_error() {
+        let sigma = |age: f64, sex: Value, stature: f64, name: &str| {
+            let file = json!({"wearer": {"age_months": age, "sex": sex, "stature_mm": stature}});
+            let records =
+                model_fit_records(&file, [(name, Some(400.0))].into_iter(), [].into_iter());
+            assert_eq!(records[0]["provenance"], "MODEL_FIT");
+            records[0]["sigma_mm"].as_f64().unwrap()
+        };
+        assert_eq!(sigma(400.0, json!("F"), 1650.0, "waist"), 75.0);
+        assert_eq!(sigma(400.0, json!("male"), 1780.0, "waist"), 69.0);
+        // Without a sex, the larger miss.
+        assert_eq!(sigma(400.0, Value::Null, 1700.0, "outseam"), 25.0);
+        // Where the adult chart has a row, its spread; taller than anybody surveyed, the measured miss.
+        assert_eq!(sigma(400.0, json!("F"), 1650.0, "arm_length"), 17.9);
+        assert_eq!(sigma(400.0, json!("F"), 1900.0, "arm_length"), 51.0);
+        // The survey has no knee girth, and nobody under 18 was checked.
+        assert_eq!(sigma(400.0, json!("F"), 1650.0, "knee"), 12.0);
+        assert_eq!(sigma(215.0, json!("F"), 1650.0, "chest"), 12.0);
+        // A child on the size chart keeps the chart's spread.
+        let chart =
+            crate::priors_for(1000.0, Some(48.0), None).unwrap()["chest"]["sigma_mm"].clone();
+        assert_eq!(json!(sigma(48.0, Value::Null, 1000.0, "chest")), chart);
+        // Every row names a dimension of the catalogue, once.
+        for (i, row) in ADULT_MISS_MM.iter().enumerate() {
+            assert!(
+                definition(row.0).is_some_and(|d| d["unit"] == "mm"),
+                "{}",
+                row.0
+            );
+            assert!(ADULT_MISS_MM[..i].iter().all(|other| other.0 != row.0));
+        }
+    }
 
     #[test]
     fn validate_rejects_negative_age_months_and_allows_newborn_zero() {

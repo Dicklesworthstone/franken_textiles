@@ -577,8 +577,9 @@ basis; the documents (`pattern.json`, `fit_spec.json`, `measurements.json`, `val
 to the page's worker as JSON text and bytes. The numerical crates never see browser types.
 
 `form_fields` answers from 50 to 220 cm. Inside the size charts (80–128 cm) its rows are the reference's.
-Outside them every row's `chart` is null, because no chart fills an empty box there, and the readings the
-draft itself lacks follow the garment's checks. A draft refused for missing readings adds that a fitted body
+Outside them every row's `chart` is null, and the readings the draft itself lacks follow the garment's checks.
+An adult's empty boxes are filled when the round is made, from the adult chart (`ftx_measure::size_chart`), which
+needs the age and is better with the sex and weight; the form does not show those values. A draft refused for missing readings adds that a fitted body
 (`run_on_selected_body`) can predict them. Those values are `MODEL_FIT`, never measurements, and the hand or
 foot passage is never predicted.
 

@@ -632,8 +632,11 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   advisories and exact self-intersection audits, the phenotype and every local change in use). Exit 0; an unknown pose is refused. Both reports carry
   `model_fit`: available readings with no target or only a chart-derived target from record fusion.
   The latter also record `fit_target_provenance: CHART_PRIOR`. Explicit fused-only targets stay supplied.
-  Each is a `fabric-measurements/1` record with provenance `MODEL_FIT` and the population spread as σ (the chart prior's at the wearer's
-  stature and age, else the catalogue's 12 mm), so it can be added to the file as a model value, never
+  Each is a `fabric-measurements/1` record with provenance `MODEL_FIT` and a σ: for a child the size chart covers, the
+  chart's population spread; from 18 years, the adult chart's spread where it has a row (spec 02 A.4.5), else how far
+  such predictions missed 200 adults of the public ANSUR II survey (21 to 75 mm for a wearer the chart covers,
+  `ftx-napu`; the larger of the two sexes when none is given); else the catalogue's 12 mm default, which
+  nothing was measured for (babies, teenagers, the knee girth). So it can be added to the file as a model value, never
   as a measurement (`tests/body_model_fit.rs`, which needs the model). Unrequested missing sections
   do not block fitting: `readings_mm` and `model_fit` omit them, and `tape_evaluation` reports partial
   coverage with its exact unavailable fields. A missing requested reading still refuses by name.
@@ -879,6 +882,10 @@ The result retains the selected source run and separately reports modeled stitch
 yarn consumption; undeclared leaders, inter-stitch travel and tail allocation are
 not inferred. Gauge-based lengths remain estimates, and no physical dyeing or
 hardware authorization follows from successful software planning.
+
+`ftx knit draft --style pullover` on a fitted body refuses (`invalid_document`) when that body has no wrist, upper-arm
+or arm-length reading and the matching option (`--sleeve-cuff-mm`, `--upper-arm-mm`, `--sleeve-length-mm`) is not given.
+Its plain sleeve sizes are for a draft with no body (`ftx-n4et`).
 
 ## Connected panel increases
 

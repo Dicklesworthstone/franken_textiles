@@ -347,18 +347,16 @@ fn accepted_shape_supplies_model_girths_without_refitting_or_promoting_tape_read
     std::fs::write(dir.join("model.ftxbody"), &bytes).unwrap();
     let evidence = text(&measurements());
     std::fs::write(dir.join("measurements.json"), &evidence).unwrap();
+    let pullover_text = text(&input());
+    // The accepted shape widens the prism's head, an exact 16-gon of about 640 and 671 mm.
     let mut design = input();
-    // This synthetic prism has a roughly 595 mm chest, 623 mm neck, 694 mm upper arm and
-    // 655 mm wrist at the first accepted shape. Author a representable numerical design;
-    // source reuse is separate from infant garment construction and its stricter float caps.
-    design["design"]["chest_ease_mm"] = json!(100.0);
-    design["design"]["neck_ease_mm"] = json!(0.0);
-    design["design"]["upper_arm_ease_mm"] = json!(0.0);
-    design["design"]["wrist_ease_mm"] = json!(0.0);
-    design["design"]["yoke_depth_mm"] = json!(160.0);
-    design["design"]["sleeve_length_below_arm_mm"] = json!(160.0);
+    design["garment"] = json!("beanie");
+    design["design"] = json!({
+        "name":"synthetic-accepted-beanie","wearer_age_class":"adult",
+        "head_ease_mm":-21.0,"body_height_mm":101.0,"crown_depth_mm":160.0,
+        "brim_rib_courses":8,"cam_setting":13.0,"yarn_id":"synthetic-yarn","carrier_id":"1"
+    });
     let design_text = text(&design);
-    std::fs::write(dir.join("design.json"), &design_text).unwrap();
     let fused = ftx_measure::fuse(&measurements(), false).unwrap();
     let mut previous = None;
     for (i, change) in [0.25, 0.75].into_iter().enumerate() {
@@ -382,6 +380,47 @@ fn accepted_shape_supplies_model_girths_without_refitting_or_promoting_tape_read
             &[],
         )
         .unwrap();
+        // The prism's arms are its trunk, so its "upper arm" is arm and trunk together (`ftx-n4et`). A pullover
+        // from this body is refused by name, never sized from the tape or from a default.
+        assert!(body.value("upper_arm").is_err());
+        std::fs::write(dir.join("design.json"), &pullover_text).unwrap();
+        let refused = run(&dir, "joined-arm", true, 3);
+        let request = json!({"input_json":pullover_text,"measurements_json":evidence,
+            "body_fit_json":source,"created":CREATED});
+        let portable = ftx_wasm::knit_body::knit_body_json(&request.to_string(), &bytes);
+        let message = portable.unwrap_err().message;
+        assert!(message.contains("'upper_arm'"), "{message}");
+        assert_eq!(refused["refusal"]["message"], message);
+        let refused = invoke(
+            &dir,
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "pullover",
+                "--machine",
+                "hand-knit",
+                "--age-class",
+                "adult",
+                "--measurements",
+                "measurements.json",
+                "--body-fit",
+                "fit.json",
+                "--model",
+                "model.ftxbody",
+                "--out",
+                "joined-arm",
+            ],
+            3,
+        );
+        let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert!(
+            refused["refusal"].to_string().contains("--upper-arm-mm"),
+            "{refused}"
+        );
+        assert!(!dir.join("joined-arm").exists());
+
+        std::fs::write(dir.join("design.json"), &design_text).unwrap();
         let output = format!("accepted-{i}");
         let native = run(&dir, &output, true, 0);
         let request = json!({"input_json":design_text,"measurements_json":evidence,
@@ -391,17 +430,10 @@ fn accepted_shape_supplies_model_girths_without_refitting_or_promoting_tape_read
         )
         .unwrap();
         check_artifacts(&dir.join(&output), &native, &portable);
-        for (dimension, measurement) in [
-            ("chest_girth_mm", "chest"),
-            ("neck_girth_mm", "neck_base"),
-            ("sleeve_upper_arm_girth_mm", "upper_arm"),
-            ("sleeve_cuff_girth_mm", "wrist"),
-        ] {
-            let value = &portable["drafting"]["dimensions"][dimension];
-            assert_eq!(value["basis"], "MODEL_FIT");
-            assert_eq!(value["body_value_mm"], body.value(measurement).unwrap());
-            assert!(value.get("sigma_mm").is_none());
-        }
+        let value = &portable["drafting"]["dimensions"]["head_girth_mm"];
+        assert_eq!(value["basis"], "MODEL_FIT");
+        assert_eq!(value["body_value_mm"], body.value("head").unwrap());
+        assert!(value.get("sigma_mm").is_none());
         assert_eq!(portable["body_source"]["body_refitted"], false);
         assert_eq!(
             portable["body_source"]["body_fit_sha256"],
@@ -419,13 +451,9 @@ fn accepted_shape_supplies_model_girths_without_refitting_or_promoting_tape_read
             source
         );
         if let Some(before) = previous {
-            assert_ne!(
-                portable["drafting"]["dimensions"]["neck_girth_mm"]["body_value_mm"],
-                before
-            );
+            assert_ne!(value["body_value_mm"], before);
         }
-        previous =
-            Some(portable["drafting"]["dimensions"]["neck_girth_mm"]["body_value_mm"].clone());
+        previous = Some(value["body_value_mm"].clone());
     }
     let mut child_source: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("fit.json")).unwrap()).unwrap();

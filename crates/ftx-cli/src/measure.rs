@@ -16,7 +16,7 @@ use super::{Args, bad_input, known_options, read_json, required};
 use ftx_core::Refusal;
 use ftx_measure::{
     NAMES, ReadinessOptions, canonical_name, catalogue, date_day, definition, fuse,
-    garment_catalogue, make_record, parse_value, priors_for, readiness, reference_wearer, unit,
+    garment_catalogue, make_record, parse_value, readiness, reference_wearer, size_chart, unit,
     validate,
 };
 use serde_json::{Value, json};
@@ -230,14 +230,31 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             known_options(
                 args,
                 "measure prior/reference",
-                &["stature-mm", "age-months", "sex", "label", "out"],
+                if command == "prior" {
+                    &[
+                        "stature-mm",
+                        "age-months",
+                        "sex",
+                        "weight-kg",
+                        "bmi",
+                        "label",
+                        "out",
+                    ]
+                } else {
+                    &["stature-mm", "age-months", "sex", "label", "out"]
+                },
             )?;
             no_files(args, command)?;
             let stature = numeric(args, "stature-mm")?
                 .ok_or_else(|| bad_input("--stature-mm is required"))?;
             let age = numeric(args, "age-months")?;
             if command == "prior" {
-                priors_for(stature, age, option(args, "sex"))?
+                // The weight counts only on the adult chart.
+                size_chart(
+                    stature,
+                    &json!({"age_months": age, "sex": option(args, "sex"),
+                        "weight_kg": numeric(args, "weight-kg")?, "bmi": numeric(args, "bmi")?}),
+                )?
             } else {
                 reference_wearer(stature, age, option(args, "sex"), option(args, "label"))?
             }

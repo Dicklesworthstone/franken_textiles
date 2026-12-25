@@ -51,39 +51,34 @@ is out for Linux, macOS and Windows, built from `8bc79950`, the commit of the pu
 published Linux x86-64 and Apple silicon builds each draft, check, export and drape the 920 mm reference bolero and
 trousers with no gating flags. The Windows ARM64 archive has not been run.
 
-**What the drape covers.** Children reliably; most babies and some adults since `v0.1.2`. `v0.1.1` refused babies and
-many adults. On December 22 the drafted bolero and trousers were draped on these invented people at the default
-spacing, from a full tape and from nine ordinary readings (chart sizes for 80 to 128 cm):
+**What the drape covers.** Children reliably, babies on `main`, and most adults on `main`. The table counts drapes that
+settle on invented people, each with every reading of a full tape varied on its own and the pattern drafted from that
+tape. The last row is 32 adults with the body proportions of people in a public survey, in patterns drafted from their
+fitted bodies. The `main` column ran on `811ec4ff` at the default 12 mm spacing:
 
-| Wearer | Bolero | Trousers |
-|---|---|---|
-| Babies, 62 and 74 cm | settles | settles |
-| Children, 80 to 128 cm | settles, same frames as `v0.1.1` | settles, same frames as `v0.1.1` |
-| Child, 140 cm | settles | settles with a firmer elastic |
-| Woman, 165 cm, and man, 178 cm | settles | settles with a firmer elastic |
-| Fuller woman, 162 cm | settles from nine readings; **refused** from a full tape (`ftx-jn89`) | settles with a firmer elastic |
+| Wearers | Garment | `v0.1.2` | `main` |
+|---|---|---|---|
+| 30 children, 82 to 126 cm | bolero, trousers | 60 of 60 | 60 of 60 |
+| 12 babies, 56 to 80 cm | bolero, trousers | 18 of 24 | 24 of 24 |
+| 16 children, 85 to 124 cm, ankle-length | trousers | 0 of the 8 tried | 16 of 16 |
+| 14 children, random styles | bolero, trousers | not tried | 27 of 28 |
+| 6 children, bolero over trousers | outfit | not tried | 6 of 6 |
+| 8 adults, 162 to 186 cm | bolero | 2 of 8, 18 mm mesh | 4 of 8 |
+| 32 adults, survey proportions | bolero | not tried | 29 of 32 |
 
-**A wider trial, on December 24, found where `v0.1.2` still refuses.** These people are invented too, with every reading
-of a full tape varied on its own:
-
-| Wearers | Bolero | Trousers |
-|---|---|---|
-| 30 children, 82 to 126 cm | 30 settle | 30 settle |
-| 12 babies, 56 to 80 cm | 9 settle, 3 refused | 9 settle, 3 refused |
-| 8 adults, 162 to 186 cm, 18 mm mesh, firmer elastic | 2 settle, 1 has a gating flag, 5 refused | 6 settle, 1 has a gating flag, 1 refused |
-
-- **Broad babies** were refused because the arm presses into the chest and the repair for that stalled. On `main` it
-  clears, and all 12 babies settle in both garments at the default arm angle (`ftx-r8cd`, `ftx-jn89`).
-- **Adult boleros are not reliable yet** (`ftx-jn89`). At the default 12 mm, 5 of the 8 settle with no gating flags and 3
-  are refused: they start with a sleeve crossing itself at the hand or the back at the underarm, or stall in the first
-  sewing step. The two pairs of trousers that failed at 18 mm settle at 12. (Five of these boleros ran on `v0.1.2`; the
-  other drapes at 12 mm ran on `main`.)
-- **Ankle-length trousers settle on most children on `main`, and on none in a release** (`ftx-y2sp`). `v0.1.2` and
-  earlier refused the default cut with `cuff_level` set to `ankle` on all 8 children tried. On `main` 15 of 16 settle
-  with no gating flags. The other one is refused before the first sewing step, and settles when drafted without
-  blousing (`"blouse_drop": -15`). The trials above use the default calf cuff.
-- **The bolero over the trousers**, draped together, settles on 5 of 6 children (`ftx-46r8` is the sixth). A drape of
-  several garments needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to copy.
+- **Some adult boleros are slow, and a few are refused** (`ftx-jn89`). Of the 7 adults that did not settle, 6 were
+  still running when the trial cut them off after 4 hours on a busy machine, so how they end is not known. One is
+  refused at the default arm angle and settles with the arms raised (`--arm-deg 45`), which the refusal suggests.
+- **A fuller woman of 162 cm**, outside the table, is refused at the default angle. At 45 degrees her bolero settles
+  when it is drafted from her tape, and is refused when it is drafted from her fitted body.
+- **Two broad babies**, also outside the table and picked because an earlier build refused them, come to rest too close
+  to the skin at the default angle, and settle at 45 degrees. The message says so.
+- **The one style that failed** is a pair of trousers whose elastic is cut to 99% of the waist. It slides down 30 mm and
+  is flagged.
+- **Adult trousers** need the firmer elastic (`--elastic-ea 45`). With it all 8 adults settled on December 24, six
+  at an 18 mm mesh and the other two at 12 mm. They have not been rerun since.
+- **A drape of several garments** needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to
+  copy.
 - **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
 
 "Settles" means the cloth came to rest with no gating flags. It says nothing about fit. The firmer elastic is
@@ -91,8 +86,9 @@ of a full tape varied on its own:
 for a small child, and most of the larger trousers slid down on it. Above 130 cm the command and the page both say
 so before the drape starts.
 
-The browser page takes these tapes too. Outside 80 to 128 cm no size chart fills an empty box, so measure every row,
-or load the body model under "Use a fitted body" and let it predict the rest (`ftx draft --model` does the same).
+The browser page takes these tapes too. Outside 80 to 128 cm no children's size chart fills an empty box, so measure
+every row, or load the body model under "Use a fitted body" and let it predict the rest (`ftx draft --model` does the
+same).
 Predicted readings are estimates, and the hand or foot passage must be measured.
 
 On a site that isolates the page (`showcase/public/_headers`) the browser drape runs on up to six threads, with the
@@ -109,15 +105,43 @@ In six pairs of drapes, on this woman, the man and the 140 cm child, no hem move
 default, though one advisory about a distorted seam showed only at 12. Keep the default for a small child (an 80 cm
 child's trousers fail at 18) and for the fuller woman's bolero, which comes to rest only there.
 
-The refused bolero is a limit of the body model: it could not match her taped neck and shoulders, which it missed by
-36 and 33 mm. A bolero cut to those readings starts with its sleeves crossing the body at the wrists and its own back
-at the armpits. The refusal names the readings to check.
+**Every release so far predicts women's necks too wide** (`ftx-or5d`, fixed on `main`). The model's tape ran over the
+shoulder instead of round the neck. The check was 100 women and 100 men drawn from the public
+[ANSUR II survey](https://www.openlab.psu.edu/ansur2/), fitted from stature, weight, chest, waist and hip alone. The
+women's predicted neck base was 140 mm too wide and their shoulder 65 mm too short on average. **If you cut from a neck
+or shoulder that `ftx draft --model` or the page predicted, draft again.** On `main`, with the chart below, both
+women's averages are within 4 mm; for one woman the neck still misses by 13 mm typically and 34 mm at worst.
+
+**An adult's untaped rows are rough guesses, and on `main` better ones** (`ftx-o600`, `ftx-napu`). No size chart covered
+adults, so the body model filled in its own average. From 18 years `main` starts from that survey instead: sizes for
+the stature, weight and sex, never for the waist or a length that ends there. The typical (rms) miss on the same 200
+people, with a chart made without them:
+
+| Not taped | Women, before | Women, `main` | Men, before | Men, `main` |
+|---|---|---|---|---|
+| Arm length | 51 mm | 18 mm | 33 mm | 19 mm |
+| Crotch height | 55 mm | 30 mm | 31 mm | 29 mm |
+| Across the back | 45 mm | 21 mm | 21 mm | 18 mm |
+| Neck base | 22 mm | 13 mm | 29 mm | 17 mm |
+| Hip, from stature and weight alone | 72 mm | 28 mm | 79 mm | 30 mm |
+| Waist, from stature and weight alone | 65 mm | **75 mm** | 69 mm | 48 mm |
+
+The survey measured soldiers of 17 to 58. It tapes the waist at the navel and these patterns use the natural waist, so
+part of the waist's miss is the difference between the two, and nothing here says how much. Every release states
+±12 mm for all of these; `main` states the spread it measured, and the readiness check still asks for a tape. Tape what
+the garment depends on, the waist first.
+
+**A taped inseam and outseam hardly counted** (`ftx-ztpt`, `ftx-9129`, fixed on `main`). The check asked for both, but
+the draft used the size chart's crotch and waist heights: with the other sizes from the chart, a 33 cm and a 41 cm
+inseam gave the same trousers, and so did a 50 cm and a 58 cm outseam drafted without a body model. In a release, enter
+the inseam a second time as `crotch_height`, and the outseam less 1 cm as `waist_height`.
 
 The [December 21 reality check](docs/reality-check-2026-10-20.md#2026-12-21-project-reality-check)
 separates the release, this checkout and the public workbenches. On an M4 Pro Mac mini the `v0.1.1` binary drapes
 the 920 mm reference bolero in 7.2 s and trousers in 27.2 s (medians of twenty runs), inside the plan's 60 s
-native budget; `v0.1.2` writes the same frames there. On chart values alone the fitted body's chest is 22.7 mm
-under its target. With seven tape readings it is 2.0 mm under, so measure before you cut. No sewn garment has been
+native budget; `v0.1.2` writes the same frames there, and `main` drapes a slightly different body (`ftx-or5d`,
+above). On chart values alone that body's chest is 19.3 mm under its target on `main`, 22.7 mm in `v0.1.2`. With
+seven tape readings it is 2.1 mm under, so measure before you cut. No sewn garment has been
 compared with a prediction yet, and no catalogued cloth has a complete set of measured mechanics. If you sew, the
 [two-bolero sewing test](docs/bolero-sewing-test.md) is ready to run and would be the first.
 
@@ -141,7 +165,7 @@ bands, fold-up animation, metrics and flags), `ftx-export` (every deliverable an
 | Is the reference behaviour specified? | **Yes**: four behaviour specifications extracted from the Python reference by running it, one for the Anny forward model, and one for the material/thermal platform ([`docs/spec/`](docs/spec/)), with fixture cases. The Anny spec was checked by re-implementing the model in NumPy from the text alone (agrees to 2e-15 m) |
 | Is there a Cargo workspace with code? | **Yes**: all ten crates (`ftx-core`, `ftx-body`, `ftx-pattern`, `ftx-measure`, `ftx-drape`, `ftx-export` with every deliverable and all 51 acceptance checks, `ftx-trace` with PNG/JPEG/WebP raster trace, adaptive threshold, annotate, scale-fit, round-0 audit and native review images, `ftx-cli`, `ftx-wasm` and `ftx-conformance`) are implemented and tested |
 | Can I run it? | **Yes.** See the [command examples](#command-surface) for drafting, rounds, exports, tracing, materials, knitting and dyeing. `ftx drape PATTERN --measurements M --fit F --out DIR` fits the Anny model, drapes the garment and writes the flags and a self-contained 3D fold-up page. `ftx body` writes the fitted body alone. For local browser use run `tools/build_web.sh` and serve `web/` with its five workbenches and calibration references. |
-| Does the body model work? | **Yes, in Rust**: the Anny forward model matches the pinned Python package on 16 reference bodies (newborn to adult, extremes, local changes, two poses) to 1e-14 m, about 0.3–0.4 ms per body against 7 ms upstream. The drape poses (A-pose 35°/50°, arms up, seated, squat, with a ramp from rest and an optional nappy calibrated to a taped `seat_over_nappy` when present) match to 1e-15 m. The skin is checked for closed, outward-wound contact geometry. Fitting uses age, sex, stature, weight or BMI, and whichever of the **21** supported tape targets are supplied: stature; chest, waist, hip, thigh, knee, calf, ankle, upper-arm, wrist, neck-base and head girths; waist, crotch and knee heights; arm, back-neck-to-waist and shoulder lengths; across back; total crotch length; outseam. Targets are read the way a tape reads them (convex hulls of body sections, limbs across their own axes), by Levenberg–Marquardt in about two seconds, with priors that let Anny's scanned shape space explain the body before its hand-made blend shapes adjust it. Synthetic model-derived targets are recovered within 1.5 mm (`ftx-body/tests/fit_tape.rs`, requiring the converted model). Unmeasured values remain `MODEL_FIT`; synthetic recovery does not establish accuracy on a real person. A body fitted to stature alone was 62–75 mm too small round the chest, waist and hip of the 92 cm reference toddler |
+| Does the body model work? | **Yes, in Rust**: the Anny forward model matches the pinned Python package on 16 reference bodies (newborn to adult, extremes, local changes, two poses) to 1e-14 m, about 0.3–0.4 ms per body against 7 ms upstream. The drape poses (A-pose 35°/50°, arms up, seated, squat, with a ramp from rest and an optional nappy calibrated to a taped `seat_over_nappy` when present) match to 1e-15 m. The skin is checked for closed, outward-wound contact geometry. Fitting uses age, sex, stature, weight or BMI, and whichever of the **21** supported tape targets are supplied: stature; chest, waist, hip, thigh, knee, calf, ankle, upper-arm, wrist, neck-base and head girths; waist, crotch and knee heights; arm, back-neck-to-waist and shoulder lengths; across back; total crotch length; outseam. Targets are read the way a tape reads them (convex hulls of body sections, limbs across their own axes), by Levenberg–Marquardt, with priors that let Anny's scanned shape space explain the body before its hand-made blend shapes adjust it. On an 8-core Linux machine (December 25, one run each) a fit took 6 s for a toddler with seven readings and 25 s for a baby with a full tape, whose first attempt left a length more than 20 mm off and was followed by a second. Synthetic model-derived targets are recovered within 1.5 mm (`ftx-body/tests/fit_tape.rs`, requiring the converted model). Unmeasured values remain `MODEL_FIT`; synthetic recovery does not establish accuracy on a real person. A body fitted to stature alone was 62–75 mm too small round the chest, waist and hip of the 92 cm reference toddler |
 | Does the drape solver exist? | **Yes, and it drapes a drafted garment on a realistic body**: orthotropic membrane, hinge bending and Newton on a sparse LDLᵀ pass their known-answer tests (anisotropy; a Peirce cantilever within 1.5 % of the exact elastica). Barrier contact on the thickness-offset gap with Coulomb friction passes its own: a ring on a cylinder holds below 2πμT and slides above it, a ring on a cone slides iff tan α > μ, and tight and loose tubes settle at the predicted strain and clearance. Results are bit-identical native and in wasm. The garment mesh and start state match the reference (all 42,003 triangles; pre-sew and relaxation to 1e-12 m), and the drafted bolero and trousers sew and drape on an Anny toddler fitted to the wearer's tape (14 and 40 CPU seconds on a laptop with cloth self-contact; pictures below) with no fit flag. In the browser they take about 21 and 60 seconds and come out bit-identical. Compression is as stiff as tension except in gather zones, as in the reference. An elastic casing is simulated as one: on the trousers an elastic of 0.85, 0.95 or 1.0 × the waist grips the toddler (its friction carries the garment) and one of 1.2 × does not, and the report says so. The metrics and flags match the reference's to the bit on recorded drapes, and the fold-up animation plays in a self-contained page. Cloth self-contact holds layers at Blender's 2 mm |
 | Has anything been benchmarked? | **A bounded browser release workload**: 20 retained runs each, after three warmups, on an Apple M5 Ultra give bolero p50/p95 **16.66/17.43 s** and trousers **45.96/46.80 s**, with 2 mm self-contact and every Newton step converged. These are warm fold-click-to-result latencies on a shared desktop, not a general speed comparison. **Native, on an Apple M4 Pro Mac mini** (published `v0.1.1`, three warmups and twenty retained runs, whole-process wall time, December 22): bolero p50/p95 **7.22/7.48 s** (6.98–7.76), trousers **27.23/30.88 s** (26.63–31.81). **In Chrome on the same Mac mini** (the `v0.1.1` serial engine, same counts, fold click to result): bolero **12.12/13.83 s** (11.40–13.84), trousers **47.62/52.83 s** (45.25–53.22), against a 300 s budget, on a machine other work was also using. That is a desktop, so an M4 laptop is still untimed. Alternated with it there, `v0.1.2` wrote byte-identical drapes with instruction counts within 2 %. Inputs, artifact hashes, spread and limits are in the [reality check](docs/reality-check-2026-10-20.md). Other historical timings above remain single observations; the plan's unmeasured numbers remain targets |
 
@@ -194,16 +218,14 @@ warp and weft instead, which stands for folds finer than the mesh without resolv
 cloth model with an authored factor; reports made with it carry `compression_factor`, and softer values solve
 more slowly.
 
-A drape divides a time step that stalls, and repeats one that would cross the body in up to 16 shorter
-steps, by itself: start without options. `drape --time-subdivision` or `round --sim --time-subdivision`
-sets your own limits for stalled steps instead, without loosening the convergence tolerance, and gives up
-the repeat of a crossing step; a tall man's trousers settle without it and are refused with it. Optional
-`--subdivision-max-halvings 8` and `--subdivision-max-trials 4096` bound the retries; the trial
-allowance is shared by sewing, draping and extra settling within each run. A failed nominal interval
-restores the complete solver state. Output frames and nominal duration stay unchanged, while
-`numerical.time_subdivision` records the actual accepted partitions, work and sampled diagnostics.
-This is convergence recovery, not a time-discretization error estimate: smaller steps can change the
-trajectory. Configured portable folds and material/scenario options accept the same optional
+A drape divides a time step that stalls or whose straight path would cut the body, by itself: start without
+options. `drape --time-subdivision` or `round --sim --time-subdivision` sets your own limits for that
+instead, without loosening the convergence tolerance. Optional `--subdivision-max-halvings 8` and
+`--subdivision-max-trials 4096` bound the retries; the trial allowance is shared by sewing, draping and extra
+settling within each run. A failed nominal interval restores the complete solver state. Output frames and
+nominal duration stay unchanged, while `numerical.time_subdivision` records the actual accepted partitions,
+work and sampled diagnostics. This is convergence recovery, not a time-discretization error estimate:
+smaller steps can change the trajectory. Configured portable folds and material/scenario options accept the same optional
 `time_subdivision` policy; studies reserve its full trial allowance before evaluating an alternative.
 The browser fold forms expose the policy as **Split stalled time steps**; checked garment transfers
 between the pattern and material workbenches retain the selected limits.

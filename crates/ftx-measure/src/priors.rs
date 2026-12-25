@@ -13,6 +13,9 @@ const C75: &str =
 const WHO: &str = "WHO Child Growth Standards head-circumference-for-age medians, SD≈1.4 cm (03 §1.4d, VERIFIED); CDC 2000 cross-check";
 const SECTION: &str = "derived: CPSC 1977 section shape (girth vs breadth) via k·Ramanujan inversion, scaled to the Ottobre girth (03 §2.5, §3.3)";
 const JUDGEMENT: &str = "engineering judgement: no free source in 03";
+const ANSUR: &str = "ANSUR II, US Army Anthropometric Survey 2010–2012, public data, 1986 women and 4082 men; least squares per sex (spec 02 A.4.5)";
+/// The youngest wearer the adult chart takes, 18 years; its survey measured people of 17 to 58.
+pub(crate) const ADULT_MONTHS: f64 = 216.0;
 const AGES: [f64; 7] = [24.5, 30.5, 36.5, 48.5, 60.5, 66.5, 72.5];
 
 fn tables() -> &'static Value {
@@ -28,7 +31,7 @@ fn interp(x: f64, xs: &[f64], ys: &[f64]) -> f64 {
     ys[i] + (x - xs[i]) / (xs[i + 1] - xs[i]) * (ys[i + 1] - ys[i])
 }
 
-fn keys(sex: Option<&str>) -> &'static [&'static str] {
+pub(crate) fn keys(sex: Option<&str>) -> &'static [&'static str] {
     match sex
         .and_then(|s| s.chars().next())
         .map(|c| c.to_ascii_uppercase())
@@ -457,6 +460,106 @@ pub fn priors_for(
     Ok(Value::Object(p.out))
 }
 
+/// The size chart for this wearer: the native adult chart (A.4.5) from 18 years, else the reference's
+/// [`priors_for`]. Every result remains `CHART_PRIOR`.
+pub fn size_chart(stature_mm: f64, wearer: &Value) -> Result<Value, Refusal> {
+    let (age, sex) = (wearer["age_months"].as_f64(), wearer["sex"].as_str());
+    match age {
+        Some(age) if age >= ADULT_MONTHS && !CHART_STATURE_MM.contains(&stature_mm) => {
+            let positive = |v: &Value| v.as_f64().filter(|x| x.is_finite() && *x > 0.0);
+            let weight = positive(&wearer["weight_kg"])
+                .or_else(|| positive(&wearer["bmi"]).map(|b| b * (stature_mm / 1000.0).powi(2)));
+            adult_priors(stature_mm, age, sex, weight)
+        }
+        _ => priors_for(stature_mm, age, sex),
+    }
+}
+
+/// Least squares on stature and weight per sex, each row with the spread the fit left over. Rows the survey
+/// measured by another definition, such as the waist and the lengths that end there, are absent.
+fn adult_priors(
+    stature_mm: f64,
+    age: f64,
+    sex: Option<&str>,
+    weight_kg: Option<f64>,
+) -> Result<Value, Refusal> {
+    let table = &tables()["ansur2"];
+    let number = |v: &Value| v.as_f64().expect("ANSUR II number");
+    let metres = stature_mm / 1000.0;
+    for key in keys(sex) {
+        let r: Vec<f64> = (0..4).map(|i| number(&table["range"][key][i])).collect();
+        let bmi = weight_kg.map(|kg| kg / (metres * metres));
+        if !(r[0]..=r[1]).contains(&stature_mm)
+            || bmi.is_some_and(|bmi| !(r[2]..=r[3]).contains(&bmi))
+        {
+            return Err(invalid(format!(
+                "the adult size chart covers {} of {:.0} to {:.0} cm with a BMI of {} to {}; measure everything else",
+                if *key == "F" { "women" } else { "men" },
+                r[0] / 10.0,
+                r[1] / 10.0,
+                r[2],
+                r[3]
+            )));
+        }
+    }
+    let mut notes = vec!["soldiers of 17 to 58, not the general population"];
+    if keys(sex).len() == 2 {
+        notes.push("no sex given: women and men averaged");
+    }
+    if age > 58.0 * 12.0 {
+        notes.push("older than anybody surveyed (UNCERTAIN)");
+    }
+    let mut p = Priors {
+        out: Map::new(),
+        base: notes.join("; "),
+    };
+    let method = match weight_kg {
+        Some(kg) => format!("ANSUR II fit at stature {stature_mm:.0} mm and weight {kg:.1} kg"),
+        None => format!("ANSUR II fit at stature {stature_mm:.0} mm, no weight given"),
+    };
+    for (name, row) in table["rows"].as_object().expect("ANSUR II rows") {
+        let each: Vec<(f64, f64)> = keys(sex)
+            .iter()
+            .map(|key| {
+                let at = |i: usize| number(&row[key][i]);
+                match weight_kg {
+                    Some(kg) => (at(0) + at(1) * metres + at(2) * kg, at(3)),
+                    None => (at(4) + at(5) * metres, at(6)),
+                }
+            })
+            .collect();
+        let n = each.len() as f64;
+        let mean = each.iter().map(|e| e.0).sum::<f64>() / n;
+        let variance = each
+            .iter()
+            .map(|(value, spread)| spread.powi(2) + (value - mean).powi(2))
+            .sum::<f64>()
+            / n;
+        let (offset, extra, note) = match name.as_str() {
+            "across_back" => (
+                10.0,
+                8.0,
+                "UNCERTAIN: surface across back vs bony breadth offset is judgement",
+            ),
+            "knee_height" => (
+                0.0,
+                10.0,
+                "UNCERTAIN: the middle of the kneecap, not the crease behind it",
+            ),
+            _ => (0.0, 0.0, ""),
+        };
+        let sigma = det::hypot(variance.sqrt(), extra);
+        let names: &[&str] = match name.as_str() {
+            "crotch_height" => &["crotch_height", "inseam"],
+            other => &[other],
+        };
+        for name in names {
+            p.add(name, mean + offset, sigma, &method, ANSUR, &[note])?;
+        }
+    }
+    Ok(Value::Object(p.out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,5 +573,79 @@ mod tests {
         assert!(age_from_stature(-500.0).is_err());
         assert!(priors_for(920.0, Some(-12.0), None).is_err());
         assert!(priors_for(920.0, Some(0.0), None).is_ok());
+    }
+
+    #[test]
+    fn an_adult_gets_the_survey_rows_and_a_child_the_reference_chart() {
+        let chart = |stature: f64, age: f64, sex: Value, kg: Value| {
+            size_chart(
+                stature,
+                &json!({"age_months": age, "sex": sex, "weight_kg": kg}),
+            )
+        };
+        let mm = |p: &Value, name: &str| {
+            (
+                p[name]["value_mm"].as_f64().unwrap(),
+                p[name]["sigma_mm"].as_f64().unwrap(),
+            )
+        };
+        // By hand from A.4.5: 990.3 - 329.2*1.65 + 7.269*62, and so on.
+        let woman = chart(1650.0, 400.0, json!("F"), json!(62.0)).unwrap();
+        assert_eq!(mm(&woman, "chest"), (897.8, 42.6));
+        assert_eq!(mm(&woman, "arm_length"), (550.0, 17.8));
+        assert_eq!(mm(&woman, "across_back"), (376.1, 16.7));
+        assert_eq!(
+            woman["inseam"]["value_mm"],
+            woman["crotch_height"]["value_mm"]
+        );
+        for (name, record) in woman.as_object().unwrap() {
+            assert_eq!(record["provenance"], "CHART_PRIOR", "{name}");
+            assert_eq!(record["name"], json!(name));
+        }
+        // The survey tapes these at the navel, or not at all by our definition.
+        for name in [
+            "waist",
+            "waist_height",
+            "outseam",
+            "upper_arm",
+            "hand_pass",
+            "armscye_depth",
+        ] {
+            assert!(woman[name].is_null(), "{name}");
+        }
+        // A BMI stands in for the weight; without either the spread is wider.
+        let bmi = json!({"age_months": 400.0, "sex": "F", "bmi": 62.0 / (1.65 * 1.65)});
+        assert_eq!(
+            mm(&size_chart(1650.0, &bmi).unwrap(), "chest"),
+            (897.8, 42.6)
+        );
+        let unweighed = chart(1650.0, 400.0, json!("F"), Value::Null).unwrap();
+        assert_eq!(mm(&unweighed, "chest"), (954.2, 79.9));
+        // No sex: between the two, with a spread that covers their difference.
+        let man = chart(1650.0, 400.0, json!("M"), json!(62.0)).unwrap();
+        let either = chart(1650.0, 400.0, Value::Null, json!(62.0)).unwrap();
+        let (f, m, e) = (
+            mm(&woman, "neck_base"),
+            mm(&man, "neck_base"),
+            mm(&either, "neck_base"),
+        );
+        assert!((e.0 - (f.0 + m.0) / 2.0).abs() < 0.11);
+        assert!(e.1 > f.1.max(m.1));
+        // Nobody of this size was surveyed.
+        for (stature, sex, kg) in [
+            (1900.0, "F", 70.0),
+            (1650.0, "F", 130.0),
+            (1450.0, "M", 60.0),
+        ] {
+            assert!(chart(stature, 400.0, json!(sex), json!(kg)).is_err());
+        }
+        // Younger or shorter people keep the reference's chart and its refusal.
+        for (stature, age) in [(1650.0, 215.0), (920.0, 30.0), (1200.0, 400.0)] {
+            let reference = priors_for(stature, Some(age), Some("F"));
+            match chart(stature, age, json!("F"), json!(62.0)) {
+                Ok(p) => assert_eq!(p, reference.unwrap()),
+                Err(e) => assert_eq!(e.message, reference.unwrap_err().message),
+            }
+        }
     }
 }

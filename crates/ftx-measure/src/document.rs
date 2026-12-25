@@ -2,7 +2,7 @@
 
 use crate::{
     NAMES, age_from_stature, canonical_name, cdc_stature, definition, fuse_one, invalid,
-    make_record, normalize_record, priors_for, unit, validate,
+    make_record, normalize_record, priors_for, size_chart, unit, validate,
 };
 use ftx_core::{Refusal, py};
 use serde_json::{Map, Value, json};
@@ -37,6 +37,53 @@ pub fn fuse(data: &Value, use_priors: bool) -> Result<Value, Refusal> {
         }
         grouped.entry(name).or_default().push(r);
     }
+    // The gate asks for the `inseam` and the `outseam`; the body fit and the drafting read `crotch_height` and
+    // `waist_height`. The reference never connects them, so its size chart overrules both tapes (native
+    // exceptions, `ftx-ztpt` and `ftx-9129`). The first pair is one ISO 8559-1 distance (5.1.15). The second
+    // differs by the chart's own 1 cm (`priors_for`), which the reference calls uncertain, hence the extra σ (mm).
+    let guess = |r: &Value| r["provenance"] == "CHART_PRIOR" || r["provenance"] == "MODEL_FIT";
+    for (height, tape, step, why) in [
+        (
+            "crotch_height",
+            "inseam",
+            None,
+            "from the inseam, the same distance",
+        ),
+        (
+            "waist_height",
+            "outseam",
+            Some((-10.0, 10.0)),
+            "from the outseam: -10 mm, σ+10 (the tape follows the hip)",
+        ),
+    ] {
+        let own = grouped.get(height).is_some_and(|rs| !rs.iter().all(guess));
+        let Some(records) = grouped.get(tape).filter(|_| !own) else {
+            continue;
+        };
+        let taped: Vec<Value> = records
+            .iter()
+            .filter(|r| !guess(r))
+            .map(|r| {
+                let mut r = r.clone();
+                r["name"] = json!(height);
+                if let Some((offset, extra)) = step
+                    && let (Some(value), Some(sigma)) =
+                        (r["value_mm"].as_f64(), r["sigma_mm"].as_f64())
+                {
+                    r["value_mm"] = json!(value + offset);
+                    r["sigma_mm"] = json!(ftx_core::det::hypot(sigma, extra));
+                }
+                let note = r["note"]
+                    .as_str()
+                    .map_or(String::new(), |n| format!("; {n}"));
+                r["note"] = json!(format!("{why}{note}"));
+                r
+            })
+            .collect();
+        if !taped.is_empty() {
+            grouped.entry(height.into()).or_default().extend(taped);
+        }
+    }
     let wearer = &data["wearer"];
     let age = wearer["age_months"].as_f64();
     let sex = wearer["sex"].as_str();
@@ -64,7 +111,7 @@ pub fn fuse(data: &Value, use_priors: bool) -> Result<Value, Refusal> {
         (None, "none")
     };
     let (priors, notes) = match stature {
-        Some(h) => match priors_for(h, age, sex) {
+        Some(h) => match size_chart(h, wearer) {
             Ok(p) => (p, Vec::<String>::new()),
             Err(e) => (json!({}), vec![e.message]),
         },

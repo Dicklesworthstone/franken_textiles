@@ -721,7 +721,8 @@ async function directAlterations(browser, origin) {
       await one.close();
     }
     await tapeDraft.close();
-    // An adult is off the size chart: every reading is asked for, none is guessed, and the refusal says what to do.
+    // An adult is off the children's chart: every reading is asked for, no box shows a chart value, and the refusal
+    // names what the adult survey does not cover and says what to do.
     const adults=await browser.newContext({userAgent});
     const adult=await adults.newPage();adult.on("pageerror", e => errors.push(String(e)));
     await adult.goto(origin+"/?blank=1");await adult.waitForFunction(()=>!document.getElementById("go").disabled);
@@ -736,7 +737,7 @@ async function directAlterations(browser, origin) {
     }
     await adult.fill('#tapeRows input[data-name="chest"]',"90");await adult.click("#go");
     await adult.locator("#errorBox:not(.hidden)").waitFor();
-    assert.match(await adult.textContent("#errorText"),/^missing measurements 'head', .*Use a fitted body/s);
+    assert.match(await adult.textContent("#errorText"),/^missing measurements 'shoulder_slope_deg', .*Use a fitted body/s);
     assert.ok(!await adult.isVisible("#draftFromBody"));await adult.click("#toFittedBody");
     assert.ok(await adult.isVisible("#draftFromBody"));
     // The default elastic slid on two of three taller test bodies, so tall trousers say so before a drape of many minutes.

@@ -37,8 +37,11 @@ provenance defaults apply (garment-derived, model-fit, scan-measured). Angles ne
 them, unless an explicit `--out` requests it. `--no-priors` disables automatic prior influence,
 not chart sanity bounds or user-supplied prior records. Sources disagreeing above z=3 request
 remeasurement instead of silently averaging. Incompatible definitions are reported and excluded.
-Built-in chart priors cover **800–1280 mm stature**. Measurements outside that range are retained,
-but there are no built-in chart bounds for them.
+Built-in chart priors cover **800–1280 mm stature**, and adults: from 18 years, when the file gives the age,
+rough sizes from a public US Army survey fill the untaped rows that survey measured the same way (not the
+waist, nor the lengths that end there). Give the weight (`init --weight-kg` or `--bmi`) and the sex: without the
+weight the girths are about twice as uncertain. `prior --stature-mm 1650 --age-months 400 --sex F --weight-kg 62`
+prints them. Measurements outside both ranges are retained, but there are no built-in chart bounds for them.
 
 `ready --garment KIND` supports bodice, set_in_sleeve, trousers, full_trousers_gathered, hat_fez,
 and their catalogue aliases. Options: `--passes-hip`, `--closed-cuff`, `--nappies` or

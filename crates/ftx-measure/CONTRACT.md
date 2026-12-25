@@ -9,8 +9,13 @@ above z=3 requires remeasurement; a chart cannot override out-of-bounds evidence
 
 The library exposes the 35-item catalogue, record validation/unit parsing, normalization,
 public-data priors, single-measurement and whole-document fusion, the explicitly fictional
-reference wearer, and garment-specific readiness. Built-in priors cover 800–1280 mm stature.
-Outside that interval, whole-file fusion retains measured evidence and supplied priors and
+reference wearer, and garment-specific readiness. Built-in priors cover 800–1280 mm stature, and
+wearers of 18 years or more through `size_chart` (`ftx-o600`, spec 02 A.4.5): per-sex fits on stature
+and weight over the public ANSUR II survey, soldiers of 17 to 58, for 19 of the 35 names. They are
+`CHART_PRIOR` records and never satisfy the gate. A taped `inseam` also serves `crotch_height` when
+that has no evidence of its own (`ftx-ztpt`, A.6.4), and a taped `outseam` serves `waist_height` less
+the chart's 10 mm, with 10 mm more σ (`ftx-9129`).
+Outside both, whole-file fusion retains measured evidence and supplied priors and
 reports the absent chart bounds. Disabling automatic priors does not disable sanity bounds
 or discard supplied evidence. A numeric wearer.stature_mm is retained as evidence even
 without an age/automatic stature prior. Original records are not changed, and a stored fused
