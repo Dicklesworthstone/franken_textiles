@@ -518,6 +518,60 @@ fn a_full_tape_far_from_the_average_build_is_not_left_stuck() {
     }
 }
 
+/// The last fit is kept (`ftx-vv3k`): the same request is answered from memory, and another tape, wearer, pose or
+/// model never is. The reading is the chest, which moves with the arms.
+#[test]
+#[ignore = "needs the converted Anny model"]
+fn a_repeated_fit_is_remembered_and_a_different_one_is_not_mistaken_for_it() {
+    let (model, pose) = (model(), Pose::drape());
+    let wearer = Wearer {
+        years: 2.5,
+        gender: 1.0,
+        stature_mm: 920.0,
+        weight_kg: None,
+    };
+    let chest = |value_mm: f64| {
+        vec![TapeTarget {
+            name: "chest".into(),
+            value_mm,
+            sigma_mm: None,
+        }]
+    };
+    let timed = |model: &AnnyModel, wearer: &Wearer, targets: &[TapeTarget], pose: &Pose| {
+        let start = std::time::Instant::now();
+        let fit = fit_tape(model, wearer, targets, pose).unwrap();
+        (fit.params, start.elapsed().as_secs_f64())
+    };
+    let (first, slow) = timed(&model, &wearer, &chest(530.0), &pose);
+    // A model loaded again from the same file is the same model.
+    let again = AnnyModel::load(&default_model_path().unwrap(), false).unwrap();
+    let (second, quick) = timed(&again, &wearer, &chest(530.0), &pose);
+    assert_eq!(first, second);
+    assert!(quick < 0.5 * slow, "{quick} s after {slow} s");
+
+    let mut data = model.data().clone();
+    for v in &mut data.template_vertices {
+        v.x *= 1.01;
+    }
+    let wider = AnnyModel::from_data(data).unwrap();
+    let heavy = Wearer {
+        weight_kg: Some(15.0),
+        ..wearer
+    };
+    for (what, (other, _)) in [
+        ("tape", timed(&model, &wearer, &chest(550.0), &pose)),
+        ("wearer", timed(&model, &heavy, &chest(530.0), &pose)),
+        (
+            "pose",
+            timed(&model, &wearer, &chest(530.0), &Pose::a_pose(45.0)),
+        ),
+        ("model", timed(&wider, &wearer, &chest(530.0), &pose)),
+    ] {
+        assert_ne!(first, other, "another {what}");
+    }
+    assert_eq!(first, timed(&model, &wearer, &chest(530.0), &pose).0);
+}
+
 /// Fitting from little (plan §9.4): stature and weight only. Synthetic children and an adult of known
 /// stature and mass are reached within 2 mm and 1 %, and a heavier wearer of the same stature gets a
 /// heavier body (larger girths), not just a heavier number.

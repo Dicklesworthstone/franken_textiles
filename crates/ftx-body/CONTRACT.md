@@ -455,7 +455,11 @@ compares joint axes, angles and local rotation vectors (worst 6.0e-15), posed ve
 checksums, and the skin shell's counts, vertex order, volume and area (5.7e-14 relative).
 These tests are `#[ignore]`d without the converted model; run them with `--include-ignored`.
 
-**Determinism class.** Fixed-order f64 arithmetic with `ftx-core::det` trig: bit-identical across targets.
+**Determinism class.** Fixed-order f64 arithmetic with `ftx-core::det` trig: bit-identical across targets. With the
+`parallel` feature (`ftx-vv3k`; the published binaries and the threaded browser engine) `fit_tape` evaluates the
+bodies of one iteration on rayon's pool and reads them in the serial order: the same bits, and the same refusal, on
+any number of threads. The calling thread keeps its last fit in memory and answers the same request (model contents,
+wearer, targets, pose) from it: a round drafted on the body, checked and draped fits once.
 The stored bone-roll matrices are the package's float32 values (not exactly orthonormal); the rigid
 inverse uses their transpose, as the package does.
 

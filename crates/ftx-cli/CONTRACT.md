@@ -159,7 +159,7 @@ by `ftx qualify` and `ftx place`; splays both hips symmetrically outward from th
 reports when zero), `--skinning lbs|dqs`, and `--max-settle-steps 0..256`. Defaults retain the standing
 pose, full leg fraction, zero hip abduction, upstream Anny linear blend skinning (`lbs`, omitted from
 default JSON), and the 12-step sewing and 36-step gravity schedule. A drape that names neither `--drape` nor
-`--max-settle-steps` may add up to 150 gravity steps, only while its cloth still moves, so one that is at rest
+`--max-settle-steps` may add up to 256 gravity steps, only while its cloth still moves, so one that is at rest
 on schedule has the same frames as before. `--max-settle-steps 0` keeps the fixed schedule. Cloth with a
 material history, fixed-budget solvers and `--two-start-sew` keep it too, because speed alone cannot show them
 at rest or would compare unequal runs.

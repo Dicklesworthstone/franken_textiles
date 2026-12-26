@@ -138,6 +138,7 @@ name = "ftx-body"
 version = "0.1.2"
 dependencies = [
  "ftx-core",
+ "rayon",
  "serde",
  "serde_json",
 ]

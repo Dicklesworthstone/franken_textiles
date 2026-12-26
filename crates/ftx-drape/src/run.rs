@@ -350,9 +350,10 @@ impl Default for DrapeOptions {
 }
 
 impl DrapeOptions {
-    /// Gravity steps a drape on the ordinary schedule may add while its cloth still moves. An adult's sleeves
-    /// can creep for some 70 steps after the schedule ends; a garment already at rest takes none.
-    pub const SETTLE_AS_NEEDED_STEPS: usize = 150;
+    /// Gravity steps a drape on the ordinary schedule may add while its cloth still moves: as many as
+    /// [`Self::max_settle_steps`] allows. A garment already at rest takes none. Two of some hundred trial boleros
+    /// were still creeping after 150 and came to rest after 193 and 252 (`ftx-jn89`).
+    pub const SETTLE_AS_NEEDED_STEPS: usize = 256;
 
     /// The settling allowance when the caller named neither a drape length nor a limit. Zero for cloth with a
     /// material history ([`crate::material::MaterialInputs::keeps_history`]) or a fixed-budget solver, whose
@@ -448,7 +449,7 @@ impl DrapeOptions {
                 "the elastic stiffness EA must be 0 (no elastic) or positive",
             ));
         }
-        if self.max_settle_steps > 256 {
+        if self.max_settle_steps > Self::SETTLE_AS_NEEDED_STEPS {
             return Err(Refusal::new(
                 RefusalCode::OutOfRange,
                 "the optional settling tail is limited to 256 additional gravity steps",

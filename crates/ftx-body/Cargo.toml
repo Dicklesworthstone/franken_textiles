@@ -12,6 +12,12 @@ homepage.workspace = true
 ftx-core = { path = "../ftx-core" }
 serde.workspace = true
 serde_json.workspace = true
+rayon = { workspace = true, optional = true }
+
+[features]
+# The tape fit's independent body evaluations on rayon's pool (src/fit.rs). Off by default; switched on by
+# ftx-drape's `parallel`. Results are bit-identical with and without it.
+parallel = ["dep:rayon"]
 
 [lints]
 workspace = true

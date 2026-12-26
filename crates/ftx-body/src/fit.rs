@@ -31,6 +31,8 @@
 //! A torso girth is [`crate::tape::girth`] around the torso axis; a limb girth is taken perpendicular to
 //! the right leg's or arm's axis (its part frame), around it.
 
+use std::cell::RefCell;
+
 use ftx_core::{Refusal, RefusalCode, Vec3, linalg::lstsq};
 use serde_json::Value;
 
@@ -1062,7 +1064,36 @@ impl TapeFit {
 /// finite and positive, a supplied sigma that is not finite and positive, or a model without the [`FREE`] local
 /// changes (or the belly's, when its depth is a target); invalid age/stature inputs and refusals of the model;
 /// [`RefusalCode::DegenerateGeometry`] when the start body lacks a requested reading.
+///
+/// The calling thread keeps its last answer in memory: drafting, the flat check and the drape each ask for the same
+/// body, and an adult's full tape can take minutes to fit on one thread (`ftx-vv3k`).
 pub fn fit_tape(
+    model: &AnnyModel,
+    wearer: &Wearer,
+    targets: &[TapeTarget],
+    pose: &Pose,
+) -> Result<TapeFit, Refusal> {
+    let request = (model.data().fingerprint(), *wearer, targets.to_vec(), *pose);
+    let remembered = LAST_FIT.with_borrow(|last| {
+        last.as_ref()
+            .filter(|(same, _)| *same == request)
+            .map(|(_, fit)| fit.clone())
+    });
+    if let Some(fit) = remembered {
+        return Ok(fit);
+    }
+    let fit = fit_tape_anew(model, wearer, targets, pose)?;
+    LAST_FIT.set(Some((request, fit.clone())));
+    Ok(fit)
+}
+
+/// What a tape fit depends on: the model's fingerprint, the wearer, the targets and the pose.
+type FitRequest = (u64, Wearer, Vec<TapeTarget>, Pose);
+thread_local! {
+    static LAST_FIT: RefCell<Option<(FitRequest, TapeFit)>> = const { RefCell::new(None) };
+}
+
+fn fit_tape_anew(
     model: &AnnyModel,
     wearer: &Wearer,
     targets: &[TapeTarget],
@@ -1394,7 +1425,7 @@ fn optimize_tape(
     rows: &[TapeRow],
     initial_height: f64,
     local_sigma: f64,
-    read: impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_READ], Refusal>,
+    read: impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_READ], Refusal> + Sync,
 ) -> Result<TapeSolution, Refusal> {
     let start = average_start(initial_height);
     let direct = descend_tape(rows, start, local_sigma, 1.0, &read)?;
@@ -1416,7 +1447,7 @@ fn loosened_descent<const N: usize>(
     rows: &[TapeRow],
     start: [f64; N],
     local_sigma: f64,
-    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_READ], Refusal>,
+    read: &(impl Fn(&[f64; N]) -> Result<[Option<f64>; N_READ], Refusal> + Sync),
 ) -> Option<TapeSolution<N>> {
     let (mut free, mut iterations) = (start, 0);
     let mut last = None;
@@ -1432,6 +1463,18 @@ fn loosened_descent<const N: usize>(
     })
 }
 
+/// `[f(0), …, f(n − 1)]` in index order, on rayon's pool with the `parallel` feature. The caller reads them in that
+/// order, so a fit gives the same bits on any number of threads.
+fn map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync + Send) -> Vec<T> {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        (0..n).into_par_iter().with_max_len(1).map(f).collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    (0..n).map(f).collect()
+}
+
 // The same bounded LM solve serves actual model readings and independent analytic controls. Keep
 // target scales in both residual and Jacobian rows; scaling only one changes the fitted optimum.
 fn descend_tape<const N: usize>(
@@ -1439,7 +1482,7 @@ fn descend_tape<const N: usize>(
     start: [f64; N],
     local_sigma: f64,
     loosen: f64,
-    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_READ], Refusal>,
+    read: &(impl Fn(&[f64; N]) -> Result<[Option<f64>; N_READ], Refusal> + Sync),
 ) -> Result<TapeSolution<N>, Refusal> {
     let pheno = is_phenotype;
     let prior = |j: usize| if pheno(j) { 0.5 } else { 0.0 };
@@ -1500,14 +1543,20 @@ fn descend_tape<const N: usize>(
         let mut jac = vec![[0.0; N]; rows.len()];
         let mut probe = None;
         let mut probe_cost = c;
+        // Parameter j's two probes are items 2j (up) and 2j + 1 (down).
+        let mut probes = map(2 * N, |k| {
+            let mut at = th;
+            at[k / 2] += if k % 2 == 0 { FD_STEP } else { -FD_STEP };
+            let at = clamp(at);
+            (at, read(&at))
+        })
+        .into_iter();
         for j in 0..N {
-            let (mut up, mut dn) = (th, th);
-            up[j] += FD_STEP;
-            dn[j] -= FD_STEP;
-            let (up, dn) = (clamp(up), clamp(dn));
+            let mut next = || probes.next().expect("two probes per parameter");
+            let ((up, ru), (dn, rd)) = (next(), next());
             // A probe missing a requested section falls back to a one-sided difference. Optional
             // diagnostics never invalidate a probe; both failing leaves this column at zero.
-            let (ru, rd) = (read(&up)?, read(&dn)?);
+            let (ru, rd) = (ru?, rd?);
             // The central derivative can vanish at an authored shape split even when either
             // side lowers the full objective. Retain the best already-evaluated feasible probe
             // in fixed parameter/positive/negative order; do not change the ordinary LM step.
@@ -2242,6 +2291,51 @@ mod tests {
             );
             assert!((fit.readings[2].unwrap() - target).abs() < 3.0);
             assert!(fit.free.iter().all(|value| value.is_finite()));
+        }
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn a_tape_fit_gives_the_same_bits_and_the_same_refusal_on_any_number_of_threads() {
+        let wearer = Wearer {
+            years: 2.5,
+            gender: 0.5,
+            stature_mm: 920.0,
+            weight_kg: None,
+        };
+        let waist = TapeTarget {
+            name: "waist".into(),
+            value_mm: 540.0,
+            sigma_mm: None,
+        };
+        let rows = tape_rows(&wearer, &[waist]).unwrap();
+        let solve = |threads: usize, broken: bool| {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                optimize_tape(&rows, 0.5, PRIOR_SIGMA_LOCAL, |th| {
+                    // Every probe but the unmoved start refuses, each by the parameter it moved.
+                    let start = average_start::<N_FREE>(0.5);
+                    let moved = (0..N_FREE).find(|&j| th[j] != start[j]);
+                    if let (true, Some(j)) = (broken, moved) {
+                        return Err(Refusal::new(RefusalCode::OutOfRange, format!("probe {j}")));
+                    }
+                    let mut readings = [None; N_READ];
+                    readings[0] = Some(900.0 + 40.0 * th[0]);
+                    readings[2] =
+                        Some(500.0 + th.iter().map(|v| 30.0 * (1.0 + v).ln()).sum::<f64>());
+                    Ok(readings)
+                })
+            })
+        };
+        let (one, four) = (solve(1, false).unwrap(), solve(4, false).unwrap());
+        assert_eq!(one.free.map(f64::to_bits), four.free.map(f64::to_bits));
+        assert_eq!(one.cost.to_bits(), four.cost.to_bits());
+        assert_eq!(one.iterations, four.iterations);
+        for threads in [1, 4] {
+            assert_eq!(solve(threads, true).err().unwrap().message, "probe 0");
         }
     }
 

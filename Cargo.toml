@@ -58,8 +58,9 @@ miniz_oxide = { version = "=0.8.9" }
 # wasm-bindgen CLI (0.2.128), which must match it exactly; pulls wasm-bindgen-macro/-shared/-backend and
 # once_cell. Native builds do not compile it.
 wasm-bindgen = { version = "=0.2.128" }
-# Optional data parallelism for the drape solver, ftx-drape's `parallel` feature only (never a mandatory
-# pool; approved by the maintainer 2026-11-24). 1.12.0 with default features; pulls rayon-core 1.13.0,
+# Optional data parallelism behind the `parallel` feature only (never a mandatory pool). The maintainer approved
+# it for the drape solver on 2026-11-24; since 2026-12-25 ftx-drape's feature also switches on ftx-body's, for the
+# tape fit's independent evaluations (`ftx-vv3k`). 1.12.0 with default features; pulls rayon-core 1.13.0,
 # crossbeam-deque, crossbeam-epoch, crossbeam-utils and either, and on wasm32 also wasm_sync (with js-sys,
 # web-sys, futures-util/-core/-task, pin-project-lite, slab). Used: IntoParallelIterator::into_par_iter
 # on index ranges and Vecs, ParallelIterator::map/enumerate/collect into Vec (item order kept),

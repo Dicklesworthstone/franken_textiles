@@ -28,7 +28,8 @@ serde_json.workspace = true
 ftx-wasm = { path = "../ftx-wasm" }
 
 [features]
-# Opt-in bit-identical parallel element evaluation, Hessian gather, and sparse LDLT in `ftx-drape`.
+# Opt-in bit-identical parallel element evaluation, Hessian gather, and sparse LDLT in `ftx-drape`, and body
+# evaluations in `ftx-body`'s tape fit.
 # Off by default so ordinary builds carry no thread pool.
 parallel = ["ftx-drape/parallel"]
 # Opt-in FrankenTorch (`ft-kernel-cpu`) runtime-dispatched AVX2+FMA GEMM backend for NeDO inference.

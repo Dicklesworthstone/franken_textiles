@@ -46,7 +46,8 @@ impl<'a> Slicer<'a> {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
                 (a.min(v.z), b.max(v.z))
             });
-        let slab = |z: f64| ((z - z0) / width).floor() as usize;
+        // Never negative here, so the conversion's truncation is the floor (and needs no call on baseline x86-64).
+        let slab = |z: f64| ((z - z0) / width) as usize;
         let direct = || Self {
             vertices,
             triangles,
@@ -67,29 +68,21 @@ impl<'a> Slicer<'a> {
         } else {
             0
         };
+        // A slab never falls as height rises, so a triangle reaches from its corners' lowest slab to their highest.
+        let slabs: Vec<usize> = vertices
+            .iter()
+            .map(|p| if p.z.is_finite() { slab(p.z) } else { n })
+            .collect();
         // the slabs each triangle reaches; counted, then filled in triangle order (one allocation each)
         let mut spans: Vec<(usize, usize)> = Vec::with_capacity(triangles.len());
         for t in triangles {
-            let mut lo = f64::INFINITY;
-            let mut hi = f64::NEG_INFINITY;
-            for &v in t {
-                let Some(p) = vertices.get(v) else {
-                    return direct();
-                };
-                if !p.z.is_finite() {
-                    return direct();
-                }
-                lo = lo.min(p.z);
-                hi = hi.max(p.z);
-            }
-            if lo < z0 || hi > z1 {
+            let [a, b, c] = t.map(|v| slabs.get(v).copied().unwrap_or(n));
+            let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+            // a corner that is missing or not finite
+            if hi >= n {
                 return direct();
             }
-            let (slo, shi) = (slab(lo), slab(hi));
-            if slo > shi || shi >= n {
-                return direct();
-            }
-            spans.push((slo, shi));
+            spans.push((lo, hi));
         }
         let memberships = spans.iter().try_fold(0usize, |total, &(lo, hi)| {
             hi.checked_sub(lo)?.checked_add(1)?.checked_add(total)

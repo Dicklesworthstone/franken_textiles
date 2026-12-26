@@ -294,6 +294,70 @@ impl AnnyData {
         Self::from_bytes(&bytes, verify)
     }
 
+    /// A 64-bit hash of the whole model, to tell one from another within a process. Not a checksum: use the file's
+    /// SHA-256 to say which model a result came from.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        fn add(h: &mut u64, words: impl ExactSizeIterator<Item = u64>) {
+            for word in std::iter::once(words.len() as u64).chain(words) {
+                *h = (h.rotate_left(5) ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            }
+        }
+        // Every field is named, so that a new one cannot be left out.
+        let Self {
+            header,
+            template_vertices,
+            faces,
+            blendshape_row_ptr,
+            blendshape_vertex,
+            blendshape_delta,
+            phenotype_mask,
+            template_bone_heads,
+            template_bone_tails,
+            bone_heads_blendshapes,
+            bone_tails_blendshapes,
+            bone_rolls,
+            vertex_bone_indices,
+            vertex_bone_weights,
+            base_mesh_vertex_indices,
+        } = self;
+        let mut h = 0;
+        add(&mut h, format!("{header:?}").bytes().map(u64::from));
+        for points in [
+            template_vertices,
+            blendshape_delta,
+            template_bone_heads,
+            template_bone_tails,
+            bone_heads_blendshapes,
+            bone_tails_blendshapes,
+        ] {
+            for axis in [|p: &Vec3| p.x, |p: &Vec3| p.y, |p: &Vec3| p.z] {
+                add(&mut h, points.iter().map(|p| axis(p).to_bits()));
+            }
+        }
+        for indices in [
+            blendshape_row_ptr,
+            blendshape_vertex,
+            vertex_bone_indices,
+            base_mesh_vertex_indices,
+        ] {
+            add(&mut h, indices.iter().map(|&i| u64::from(i)));
+        }
+        for corner in 0..3 {
+            add(&mut h, faces.iter().map(|f| u64::from(f[corner])));
+        }
+        for row in 0..3 {
+            for column in 0..3 {
+                add(
+                    &mut h,
+                    bone_rolls.iter().map(|m| m.rows[row][column].to_bits()),
+                );
+            }
+        }
+        add(&mut h, phenotype_mask.iter().map(|&b| u64::from(b)));
+        add(&mut h, vertex_bone_weights.iter().map(|w| w.to_bits()));
+        h
+    }
+
     /// Parses a `.ftxbody` image already in memory.
     ///
     /// # Errors

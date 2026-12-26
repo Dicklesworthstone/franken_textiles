@@ -22,8 +22,9 @@ ft-kernel-cpu = { workspace = true, optional = true }
 
 [features]
 # Element, energy and contact-pair evaluation on rayon's pool (src/par.rs). Off by default: library
-# users get no thread pool unless they ask. Results are bit-identical with and without it.
-parallel = ["dep:rayon"]
+# users get no thread pool unless they ask. Results are bit-identical with and without it. The body fit's
+# evaluations (`ftx-body/parallel`) go with it.
+parallel = ["dep:rayon", "ftx-body/parallel"]
 # Opt-in FrankenTorch (`ft-kernel-cpu`) AVX2+FMA GEMM backend for NeDO neural inference behind
 # `src/nedo/ft_facade.rs`. Off by default so default and `wasm32` builds carry zero extra
 # dependencies and stay bit-identical to the pure-safe kernel.

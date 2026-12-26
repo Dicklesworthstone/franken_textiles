@@ -250,11 +250,19 @@ impl BodyFrames {
                 "posed body vertices overflow millimetre coordinates",
             ));
         }
-        let region: Vec<Region> = (0..mm.len())
-            .map(|v| {
-                let row = &data.vertex_bone_weights[v * k..(v + 1) * k];
+        // The bone that moves each vertex most; the first of equals.
+        let main_bone: Vec<usize> = data
+            .vertex_bone_weights
+            .chunks_exact(k)
+            .zip(data.vertex_bone_indices.chunks_exact(k))
+            .map(|(row, bones)| {
                 let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
-                let b = data.vertex_bone_indices[v * k + best] as usize;
+                bones[best] as usize
+            })
+            .collect();
+        let region: Vec<Region> = main_bone
+            .iter()
+            .map(|&b| {
                 chains
                     .iter()
                     .find(|(c, _)| c[b])
@@ -316,11 +324,7 @@ impl BodyFrames {
         arm.origin = shoulder;
         let upper = [bone("upperarm01.R")?, bone("upperarm02.R")?];
         let mut radii: Vec<f64> = (0..mm.len())
-            .filter(|&v| {
-                let row = &data.vertex_bone_weights[v * k..(v + 1) * k];
-                let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
-                upper.contains(&(data.vertex_bone_indices[v * k + best] as usize))
-            })
+            .filter(|&v| upper.contains(&main_bone[v]))
             .map(|v| axial(mm[v], arm.origin, arm.up).0)
             .collect();
         if radii.is_empty() {
@@ -333,10 +337,7 @@ impl BodyFrames {
         // shoulder joint's).
         let armpit_z = (0..mm.len())
             .filter(|&v| {
-                let row = &data.vertex_bone_weights[v * k..(v + 1) * k];
-                let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
-                upper.contains(&(data.vertex_bone_indices[v * k + best] as usize))
-                    && mm[v].x.abs() < shoulder.x.abs() + upper_arm_radius
+                upper.contains(&main_bone[v]) && mm[v].x.abs() < shoulder.x.abs() + upper_arm_radius
             })
             .map(|v| mm[v].z)
             .fold(f64::INFINITY, f64::min);
@@ -354,11 +355,7 @@ impl BodyFrames {
         arm_l.origin = shoulder_l;
         let upper_l = [bone("upperarm01.L")?, bone("upperarm02.L")?];
         let mut radii_l: Vec<f64> = (0..mm.len())
-            .filter(|&v| {
-                let row = &data.vertex_bone_weights[v * k..(v + 1) * k];
-                let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
-                upper_l.contains(&(data.vertex_bone_indices[v * k + best] as usize))
-            })
+            .filter(|&v| upper_l.contains(&main_bone[v]))
             .map(|v| axial(mm[v], arm_l.origin, arm_l.up).0)
             .collect();
         if radii_l.is_empty() {
@@ -404,11 +401,7 @@ impl BodyFrames {
         };
         let head_chain = descendants(parents, head_index);
         let head_crown_h = (0..mm.len())
-            .filter(|&v| {
-                let row = &data.vertex_bone_weights[v * k..(v + 1) * k];
-                let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
-                head_chain[data.vertex_bone_indices[v * k + best] as usize]
-            })
+            .filter(|&v| head_chain[main_bone[v]])
             .map(|v| (mm[v] - head_bone).dot(head_frame.up))
             .reduce(f64::max)
             .filter(|height| height.is_finite() && *height > 0.0);

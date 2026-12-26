@@ -2502,7 +2502,7 @@ async function offlineViewer(browser, file) {
         const defaults = JSON.parse(await bytes("a[download='fold-settings.json']"));
         check(defaults.self_contact_mm === 2 && defaults.two_start === false && defaults.arm_abduction_deg === 35
           && defaults.legs === "standing" && defaults.leg_fraction === 1 && !("max_settle_steps" in defaults)
-          && report.numerical.settling?.max_steps === 150 && report.numerical.settling.steps === 0,
+          && report.numerical.settling?.max_steps === 256 && report.numerical.settling.steps === 0,
           `${program} default fold includes its settings and needs no extra settling`);
         const summary = await page.textContent("#foldSummary");
         check(report.numerical.settled === true && summary.includes(`settled (${report.numerical.consecutive_quiet_steps} quiet steps`)

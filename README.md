@@ -102,6 +102,12 @@ runs) against 12.1 to 12.3 s on one (five), and its trousers 30.4 to 31.7 s agai
 warmups each and with other work on the machine. These are `v0.1.2`'s engines. Safari, and a page served by a plain
 local server, use one thread.
 
+**Fitting a body to a full tape takes less time on `main`** (`ftx-vv3k`). It used one thread, and a round with a
+drape fitted the same body twice. It now uses all threads and fits once. On one 8-core Linux machine the fit of a slow
+man went from 107 to 108 s down to 31 to 32 s, of a 74 cm baby from 51 to 19 s, and of two women from 46 and 29 s to 12
+to 13 and 7 s (three runs each, eight threads, against `9f986650`). On one thread the gain is about an eighth. All 62
+invented people's bodies came out the same to the last byte.
+
 **A coarser mesh is faster for an adult, and refuses more.** `--spacing-mm 18`, or the page's "Use 18 mm" button,
 brought the same bolero down to 42 s and the trousers to 138 s on six threads. If it refuses, try the default 12 mm.
 In six pairs of drapes, on this woman, the man and the 140 cm child, no hem moved by more than 4.3 mm from the

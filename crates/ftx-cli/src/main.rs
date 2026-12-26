@@ -3918,7 +3918,7 @@ mod tests {
             let args = parse(&args.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap();
             settle_steps(&args, &drape_options(&args).unwrap(), keeps_history)
         };
-        assert_eq!(allowed(&["round"], false), 150);
+        assert_eq!(allowed(&["round"], false), 256);
         assert_eq!(
             allowed(&["round", "--newton-strategy", "nedo-fixed"], false),
             0
