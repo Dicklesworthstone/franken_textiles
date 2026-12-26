@@ -364,7 +364,7 @@ fn qualification_identity_tracks_the_actual_body_and_hidden_material_properties(
 }
 
 #[test]
-fn bounded_settling_replays_the_exact_source_bound_gravity_trajectory() {
+fn bounded_settling_leaves_the_schedule_alone_and_slows_friction_creep_only_in_the_tail() {
     let surface = body();
     let body = DrapeBody {
         frames: &Form,
@@ -383,7 +383,7 @@ fn bounded_settling_replays_the_exact_source_bound_gravity_trajectory() {
         ..DrapeOptions::default()
     };
     let limited = drape(&pattern, &json!({}), &body, &options, |_| {}).unwrap();
-    // This loose band is still falling: agreement with another trajectory must not qualify it.
+    // This loose band is still falling, so the tail must not qualify it.
     assert_eq!(limited.report["numerical"]["settled"], false);
     assert_eq!(limited.report["numerical"]["settling"]["steps"], 4);
     assert_eq!(
@@ -405,30 +405,38 @@ fn bounded_settling_replays_the_exact_source_bound_gravity_trajectory() {
         &json!({}),
         &body,
         &DrapeOptions {
-            drape_steps: 7,
             max_settle_steps: 0,
             ..options
         },
         |_| {},
     )
     .unwrap();
-    assert_eq!(limited.scene.solver.x, fixed.scene.solver.x);
-    assert_eq!(limited.scene.solver.v, fixed.scene.solver.v);
+    let schedule = fixed.fold.frames.len();
+    assert_eq!(limited.fold.frames.len(), schedule + 4);
+    assert_eq!(limited.fold.frames[..schedule], fixed.fold.frames[..]);
+    assert_eq!(limited.fold.drape, 7);
+    assert_eq!(limited.report["frames"]["drape"], 7);
+    assert_eq!(limited.drape.samples.len(), 7);
+    assert_eq!(limited.report["material"], fixed.report["material"]);
     assert_eq!(
         limited.scene.solver.model.mass,
         fixed.scene.solver.model.mass
     );
-    assert_eq!(limited.fold.frames, fixed.fold.frames);
-    assert_eq!(limited.fold.drape, 7);
-    assert_eq!(limited.report["frames"]["drape"], 7);
-    assert_eq!(limited.drape.samples.len(), 7);
-    let mut report = limited.report;
-    report["numerical"]
-        .as_object_mut()
-        .unwrap()
-        .remove("settling");
-    // Includes exact material identity, thermal source geometry, contact samples and diagnostics.
-    assert_eq!(report, fixed.report);
+    // The tail says what it changed, and hands the scene on with the schedule's own values (`ftx-jn89`).
+    let settling = &limited.report["numerical"]["settling"];
+    assert_eq!(settling["friction_smoothing_speed_m_s"], 1e-3 / 8.);
+    assert_eq!(
+        settling["newton_correction_speed_tolerance_m_s"],
+        1e-3 / 64.
+    );
+    let solver = &limited.scene.solver;
+    assert_eq!(solver.tol, options.tol);
+    let contact = solver.contact.as_ref().unwrap();
+    assert_eq!(contact.params.eps_v, options.contact.eps_v);
+    assert_eq!(
+        contact.self_contact_params().map(|p| p.eps_v),
+        options.self_contact.map(|p| p.eps_v)
+    );
 }
 
 #[test]
@@ -475,14 +483,9 @@ fn bounded_settling_stops_as_soon_as_the_report_calls_the_garment_settled() {
     );
     // The report's own drift rule agrees (`ftx-ttyd`), and one step earlier it or the quiet window did not.
     assert_eq!(run.report["settled"], true);
-    let fixed_options = DrapeOptions {
-        drape_steps: run.drape.steps,
-        max_settle_steps: 0,
-        ..options
-    };
     let earlier = DrapeOptions {
-        drape_steps: run.drape.steps - 1,
-        ..fixed_options
+        max_settle_steps: run.drape.steps - 1,
+        ..options
     };
     let earlier = drape(&pattern, &json!({}), &body, &earlier, |_| {}).unwrap();
     assert!(
@@ -490,10 +493,19 @@ fn bounded_settling_stops_as_soon_as_the_report_calls_the_garment_settled() {
         "{}",
         earlier.report["numerical"]
     );
+    assert_eq!(
+        earlier.fold.frames[..],
+        run.fold.frames[..earlier.fold.frames.len()]
+    );
+    // A schedule that ends at rest gets no tail, and so no change of friction.
+    let fixed_options = DrapeOptions {
+        drape_steps: 64,
+        max_settle_steps: 0,
+        ..options
+    };
     let fixed = drape(&pattern, &json!({}), &body, &fixed_options, |_| {}).unwrap();
-    assert_eq!(fixed.fold.frames, run.fold.frames);
-    assert_eq!(fixed.scene.solver.x, run.scene.solver.x);
-    assert_eq!(fixed.scene.solver.v, run.scene.solver.v);
+    assert_eq!(fixed.report["settled"], true);
+    assert_eq!(fixed.report["numerical"]["settled"], true);
     let already_quiet = drape(
         &pattern,
         &json!({}),
@@ -505,7 +517,9 @@ fn bounded_settling_stops_as_soon_as_the_report_calls_the_garment_settled() {
         |_| {},
     )
     .unwrap();
-    assert_eq!(already_quiet.report["numerical"]["settling"]["steps"], 0);
+    let settling = &already_quiet.report["numerical"]["settling"];
+    assert_eq!(settling["steps"], 0);
+    assert!(settling["friction_smoothing_speed_m_s"].is_null());
     assert_eq!(already_quiet.fold.frames, fixed.fold.frames);
 }
 
@@ -600,8 +614,8 @@ fn bounded_settling_finishes_the_body_offset_even_when_the_garment_is_quiet() {
     }
 }
 
-#[test]
-fn independent_static_equilibrium_preserves_the_dynamic_garment_and_continuation() {
+/// The body, wider towards the floor, so a band that slides down it is held.
+fn cone() -> Body {
     let mut surface = body();
     for (i, point) in surface.vertices.iter_mut().enumerate() {
         let (radius, z) = if i < 16 { (0.06, -0.2) } else { (0.02, 0.12) };
@@ -609,6 +623,55 @@ fn independent_static_equilibrium_preserves_the_dynamic_garment_and_continuation
         point.y *= radius / 0.03;
         point.z = z;
     }
+    surface
+}
+
+/// A solver too coarse to see any move leaves the band where it starts, so the body offset stops where it meets
+/// the cloth. The tail has to notice, and solve finely enough for the cloth to make room (`ftx-jn89`).
+#[test]
+fn bounded_settling_frees_a_body_offset_that_waits_for_unmoved_cloth() {
+    let surface = cone();
+    let body = DrapeBody {
+        frames: &Form,
+        collision: (&surface.vertices, &surface.triangles),
+        display: (&surface.vertices, &surface.triangles),
+        arm_deg: 35.,
+        arm_pose: None,
+    };
+    let pattern = band(json!({}));
+    let run = |thickness, drape_steps, max_settle_steps| {
+        let options = DrapeOptions {
+            spacing: 24.,
+            sew_steps: 0,
+            drape_steps,
+            tol: 10.,
+            max_settle_steps,
+            contact: ftx_drape::ContactParams {
+                thickness,
+                ..DrapeOptions::default().contact
+            },
+            ..DrapeOptions::default()
+        };
+        drape(&pattern, &json!({}), &body, &options, |_| {}).unwrap()
+    };
+    let met = run(0.02, 100, 0);
+    let target = met.drape.thickness + 5e-4;
+    let stuck = run(target, 100, 0);
+    assert_eq!(stuck.drape.max_speed, 0.);
+    assert!(stuck.drape.thickness < target);
+    let freed = run(target, 100, 64);
+    assert_eq!(freed.drape.thickness, target);
+    assert!(
+        !freed
+            .gating()
+            .iter()
+            .any(|flag| flag == "body thickness ramp did not reach its target")
+    );
+}
+
+#[test]
+fn independent_static_equilibrium_preserves_the_dynamic_garment_and_continuation() {
+    let surface = cone();
     let body = DrapeBody {
         frames: &Form,
         collision: (&surface.vertices, &surface.triangles),

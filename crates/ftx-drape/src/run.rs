@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::animation::{
-    FOLD_FRAMES, FoldUp, SEAM_COLORS, ViewerExtras, ZIP_FRAMES, board_layout, fold_frames,
-    viewer_html, viewer_payload, zip_frames,
+    FOLD_FRAMES, FoldUp, ReplayContact, SEAM_COLORS, ViewerExtras, ZIP_FRAMES, board_layout,
+    fold_frames, viewer_html, viewer_payload, zip_frames,
 };
 use crate::cloth::NewtonStrategy;
 use crate::contact::{AdaptiveBarrierPolicy, Contact, ContactParams, StickSlipFriction};
@@ -46,6 +46,10 @@ pub const NEDO_FIXED_BUDGET_NO_CLAIM: &str = "Fixed-iteration NeDO steps certify
 
 const SETTLE_SPEED_M_S: f64 = 1e-3;
 const SETTLE_QUIET_STEPS: usize = 3;
+/// Cloth still moving in the settling tail has its friction smoothing speed divided by this. Cloth that friction
+/// holds creeps at up to that speed, and a corner hanging from it swings several times faster: at the schedule's
+/// speed some boleros kept moving for hundreds of steps (`ftx-jn89`). A power of two, so undoing it is exact.
+const SETTLE_CREEP_DIVISOR: f64 = 8.0;
 /// Minimum clearance (mm) above the ankle joint centre (`head("foot.R/L")`) for the bottom of an
 /// ankle-anchored leg piece's wrap start (`ftx-nts7`), placing the cuff on the narrow lower shin
 /// just above the malleoli so it clears the displayed foot instep before gravity slides it down.
@@ -1164,7 +1168,7 @@ impl RefinedPlacement<'_> {
         let display = self
             .opts
             .self_contact
-            .map(|_| crate::animation::ReplayContact::new(self.body.display.0, self.body.display.1))
+            .map(|_| ReplayContact::for_drape(self.body.display, self.body.collision))
             .transpose()?;
         let mut run = drape_from_start(
             pattern,
@@ -1413,7 +1417,7 @@ fn start_scene(
     }
     let mut display_contact = opts
         .self_contact
-        .map(|_| crate::animation::ReplayContact::new(body.display.0, body.display.1))
+        .map(|_| ReplayContact::for_drape(body.display, body.collision))
         .transpose()?;
     let cleared_frames = AnkleClearedFrames::for_mesh(pattern, &mesh, body.frames);
     if cleared_frames.max_lift() > 0.0 {
@@ -1775,18 +1779,34 @@ fn drape_from_start(
         phases.push(rep);
     }
     let (sew, mut drape) = (phases[0].clone(), phases[1].clone());
+    let mut schedule_tol = None;
+    let mut last_offset = None;
     if opts.max_settle_steps > 0 {
         for _ in 0..opts.max_settle_steps {
-            if consecutive_quiet_steps(&drape) >= SETTLE_QUIET_STEPS
-                && scene
-                    .solver
-                    .contact
-                    .as_ref()
-                    .is_none_or(|c| c.params.thickness >= scene.target_thickness)
+            let quiet = consecutive_quiet_steps(&drape) >= SETTLE_QUIET_STEPS;
+            let offset = scene.solver.contact.as_ref().map(|c| c.params.thickness);
+            let offset_done = offset.is_none_or(|t| t >= scene.target_thickness);
+            if quiet
+                && offset_done
                 // The report compares means up to 30 frames apart, so it still sees movement that has just ended.
                 && crate::metrics::drift_settled(&frames[first_sewn..])
             {
                 break;
+            }
+            // The body offset grows only when the cloth eases off the skin, and at the schedule's tolerance cloth
+            // pressed on it can stay unmoved for good (`ftx-jn89`): then neither would ever change.
+            let offset_stuck = !offset_done && offset == last_offset;
+            last_offset = offset;
+            if schedule_tol.is_none()
+                && (!quiet || offset_stuck)
+                && let Some(contact) = &mut scene.solver.contact
+            {
+                contact.scale_smoothing(1.0 / SETTLE_CREEP_DIVISOR);
+                // Newton accepts a step unmoved when it expects to move less than its tolerance. Near the smoothing
+                // speed that would hold cloth which friction should let go (`ftx-ghzk`), so it goes well below.
+                let tol = contact.params.eps_v / SETTLE_CREEP_DIVISOR;
+                schedule_tol = Some(scene.solver.tol);
+                scene.solver.tol = scene.solver.tol.min(tol);
             }
             let step = advance(
                 &mut scene,
@@ -1926,6 +1946,13 @@ fn drape_from_start(
     }
     // Bind reactions to the complete material receipt, including retained per-piece ownership.
     add_contact_report(&mut report, &scene, &sew, &drape, initial_contact.as_ref());
+    // Whoever goes on from this scene, such as a posing session, gets the schedule's own friction and tolerance.
+    if let Some(tol) = schedule_tol {
+        scene.solver.tol = tol;
+        if let Some(contact) = &mut scene.solver.contact {
+            contact.scale_smoothing(SETTLE_CREEP_DIVISOR);
+        }
+    }
     if let Some(attached) = scene.solver.model.attached_mass_report()? {
         // Preserve the existing simulated-cloth metric. Actual solver/elastic gravity and inertia
         // use the augmented mass vector; thermal surfaces retain only characterized sheet mass.
@@ -2408,6 +2435,14 @@ fn add_numerical_report(
             "stop_reason":if complete { "quiet_window" } else { "step_limit" },
             "cap_exhausted":!complete && steps == opts.max_settle_steps,
         });
+        if let Some(solver) = scene.map(|s| &s.solver)
+            && let Some(contact) = &solver.contact
+            && contact.params.eps_v < opts.contact.eps_v
+        {
+            let settling = &mut report["numerical"]["settling"];
+            settling["friction_smoothing_speed_m_s"] = json!(contact.params.eps_v);
+            settling["newton_correction_speed_tolerance_m_s"] = json!(solver.tol);
+        }
     }
     if settled == Some(false) {
         // The fastest point over the steps that had to be quiet, not only the last step's: a step

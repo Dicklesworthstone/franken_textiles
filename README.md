@@ -51,10 +51,12 @@ is out for Linux, macOS and Windows, built from `8bc79950`, the commit of the pu
 published Linux x86-64 and Apple silicon builds each draft, check, export and drape the 920 mm reference bolero and
 trousers with no gating flags. The Windows ARM64 archive has not been run.
 
-**What the drape covers.** Children reliably, babies on `main`, and most adults on `main`. The table counts drapes that
-settle on invented people, each with every reading of a full tape varied on its own and the pattern drafted from that
-tape. The last row is 32 adults with the body proportions of people in a public survey, in patterns drafted from their
-fitted bodies. The `main` column ran on `811ec4ff` at the default 12 mm spacing:
+**What the drape covers.** Children reliably, and on `main` also babies and most adults, if an adult's pattern is
+drafted from the fitted body (`ftx draft --model`). The table counts drapes that settle on invented people, each with
+every reading of a full tape varied on its own. Children's and babies' patterns are drafted from the tape
+alone. The 32 survey adults have the body proportions of people in a public survey. The `main` column is at the default
+12 mm spacing. Its children's and babies' rows ran on this version; adults' drapes that no later change could affect
+were not run again:
 
 | Wearers | Garment | `v0.1.2` | `main` |
 |---|---|---|---|
@@ -63,23 +65,24 @@ fitted bodies. The `main` column ran on `811ec4ff` at the default 12 mm spacing:
 | 16 children, 85 to 124 cm, ankle-length | trousers | 0 of the 8 tried | 16 of 16 |
 | 14 children, random styles | bolero, trousers | not tried | 27 of 28 |
 | 6 children, bolero over trousers | outfit | not tried | 6 of 6 |
-| 8 adults, 162 to 186 cm | bolero | 2 of 8, 18 mm mesh | 4 of 8 |
-| 32 adults, survey proportions | bolero | not tried | 29 of 32 |
+| 8 adults, 162 to 186 cm, drafted from the tape alone | bolero | 2 of 8, 18 mm mesh | 6 of 8 |
+| the same 8, drafted from the fitted body | bolero | not tried | 8 of 8 |
+| 32 adults, survey proportions, fitted body | bolero | not tried | 32 of 32 |
+| the same 32, fitted body, `--elastic-ea 45` | trousers | not tried | 31 of 32 |
 
-- **Some adult boleros are slow, and a few are refused** (`ftx-jn89`). Of the 7 adults that did not settle, 6 were
-  still running when the trial cut them off after 4 hours on a busy machine, so how they end is not known. One is
-  refused at the default arm angle and settles with the arms raised (`--arm-deg 45`), which the refusal suggests.
-- **A fuller woman of 162 cm**, outside the table. Drafted from her fitted body, her bolero now settles at the default
-  angle; before the armholes were corrected (`ftx-3u75`) it was refused, even at 45 degrees. Drafted from her tape it is
-  refused at the default angle and settles at 45.
+- **Draft an adult's bolero from the fitted body.** From the tape alone 2 of 8 are refused at the default arm angle, and
+  so is a fuller woman of 162 cm who is outside the table. All three settle with the arms raised (`--arm-deg 45`), which
+  the refusal suggests. Drafted from their fitted bodies, all three settle at the default angle.
 - **Two broad babies**, also outside the table and picked because an earlier build refused them, come to rest too close
   to the skin at the default angle, and settle at 45 degrees. The message says so.
 - **The one style that failed** is a pair of trousers whose elastic is cut to 99% of the waist. It slides down 30 mm and
   is flagged.
-- **Adult trousers** need the firmer elastic (`--elastic-ea 45`). With it all 8 adults settled on December 24, six
-  at an 18 mm mesh and the other two at 12 mm. They have not been rerun since. One broad man from the survey is refused
-  with straight legs, because his thighs touch, and settles with each leg 6 degrees out (`--hip-abduction-deg 6`), which
-  the refusal now suggests. At 10 degrees he is refused again.
+- **Adult trousers** need the firmer elastic (`--elastic-ea 45`), and whether they start can hang on a few millimetres.
+  The one of the 32 that failed is a broad man's: his thighs touch, so his are refused with straight legs. They settle
+  with each leg 6 degrees out (`--hip-abduction-deg 6`), which the refusal suggests, and are refused again at 10 degrees.
+  The 8 invented adults have no trousers row yet. Most of an earlier set of their patterns settled, but a measured belly
+  depth now counts, which moved their fitted bodies by a few millimetres and changed the patterns. Of today's patterns
+  one is already refused because the legs cross, and the others are still being tried (`ftx-jn89`).
 - **A drape of several garments** needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to
   copy.
 - **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
@@ -417,7 +420,11 @@ the Blender sim could not answer:
 - **Is it tight?** Check simulated clearance and hoop strain against the fitted collider. Compare
   the collider's girth with the target before drawing conclusions about the wearer.
 - **Is it settled?** Every Newton step must converge, and gravity draping requires three consecutive
-  accepted endpoints at at most 1 mm/s. The legacy drift metric is reported separately. Optional paired
+  accepted endpoints at at most 1 mm/s. The legacy drift metric is reported separately. "Settled" therefore means
+  slower than 1 mm/s, not proven balance: with the default tolerance, cloth that has stopped can bear up to about twice
+  the pull friction allows (`ftx-ghzk`). In four pairs of trouser drapes, a ten times tighter solve
+  (`--newton-tol-m-s 1e-4`) left a woman's hems within 0.2 mm and lowered two children's by 3 to 8 mm. One of the
+  children's pairs, on the soft default elastic, was then flagged for a waistband that slid down. Optional paired
   sewing schedules expose sensitivity to sewing duration; perturbed-placement robustness remains unqualified.
 
 Every metric and flag of the reference (seam closure, ring strain, contact, slip, hem balance, ride-up, band

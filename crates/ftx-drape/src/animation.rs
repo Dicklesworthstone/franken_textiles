@@ -667,6 +667,8 @@ pub struct ReplayContact {
     boxes: Vec<(Vec3, Vec3)>,
     index: crate::bvh::QueryBvh,
     candidates: Vec<usize>,
+    /// Per face: the drape's own contact surface has it too. Empty when there is no drape.
+    guarded: Vec<bool>,
 }
 
 pub(crate) struct DisplayPiercing {
@@ -692,7 +694,37 @@ impl ReplayContact {
             boxes,
             index,
             candidates: Vec::new(),
+            guarded: Vec::new(),
         })
+    }
+
+    /// As [`Self::new`], for a drape whose cloth collides with the surface `collision`. Continuous collision
+    /// detection on every Newton step takes each point round that surface and never through it. So where the
+    /// straight line from a step's start to its end cuts a face both surfaces have, corner for corner, the
+    /// cloth went round and only the line did not: [`Self::vertex_piercing`] passes over those faces.
+    /// [`Self::check`] still tests every solved pose against all of them.
+    pub(crate) fn for_drape(
+        display: (&[Vec3], &[[usize; 3]]),
+        collision: (&[Vec3], &[[usize; 3]]),
+    ) -> Result<Self, Refusal> {
+        let key = |triangle: [Vec3; 3]| {
+            let mut corners = triangle.map(|p| [p.x, p.y, p.z].map(f64::to_bits));
+            corners.sort_unstable();
+            corners
+        };
+        let points = display_points(collision.0)?;
+        let contact = collision
+            .1
+            .iter()
+            .map(|face| display_triangle(&points, *face).map(key))
+            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+        let mut replay = Self::new(display.0, display.1)?;
+        replay.guarded = replay
+            .triangles
+            .iter()
+            .map(|&triangle| contact.contains(&key(triangle)))
+            .collect();
+        Ok(replay)
     }
 
     /// The displayed skin may extend beyond a trimmed collider at a cuff. Only correct
@@ -732,7 +764,8 @@ impl ReplayContact {
     }
 
     /// A cloth vertex crossing the open interior of a static body face along the accepted
-    /// step's chord. A coplanar slide, boundary touch or zero-length path is admissible.
+    /// step's chord, unless the drape's own contact guards that face ([`Self::for_drape`]).
+    /// A coplanar slide, boundary touch or zero-length path is admissible.
     /// Source face order determines which witness is retained. Shared vertices are tested once.
     pub(crate) fn vertex_piercing(
         &mut self,
@@ -780,7 +813,8 @@ impl ReplayContact {
                     })?;
                 for &body_face in &self.candidates {
                     let triangle = self.triangles[body_face];
-                    if !crate::bvh::overlaps(bounds, self.boxes[body_face])
+                    if self.guarded.get(body_face) == Some(&true)
+                        || !crate::bvh::overlaps(bounds, self.boxes[body_face])
                         || segment_triangle(p, q, triangle) != Some(IntersectionKind::Crossing)
                     {
                         continue;
@@ -1102,6 +1136,45 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
+        }
+    }
+
+    /// The solver's contact has the lower face, so only the upper one, a finger it leaves out, is swept. A
+    /// solved pose that crosses either is refused.
+    #[test]
+    fn a_face_the_contact_surface_shares_is_left_out_of_the_line_sweep_only() {
+        let square = |z| {
+            [
+                Vec3::new(0., 0., z),
+                Vec3::new(1., 0., z),
+                Vec3::new(0., 1., z),
+            ]
+        };
+        let skin = [square(0.), square(1.)].concat();
+        let faces = [[0, 1, 2], [3, 4, 5]];
+        // The same corners under other numbers, and a face that shares only two of the finger's.
+        let mut trimmed = [square(0.), square(1.)].concat();
+        trimmed[5].z = 0.5;
+        let mut contact =
+            ReplayContact::for_drape((&skin, &faces), (&trimmed, &[[1, 2, 0], [3, 4, 5]])).unwrap();
+        let cloth = |z| {
+            [
+                Vec3::new(0.25, 0.25, z),
+                Vec3::new(2., 0., z + 9.),
+                Vec3::new(0., 2., z + 9.),
+            ]
+        };
+        let mut sweep = |z0, z1| {
+            contact
+                .vertex_piercing(&cloth(z0), &cloth(z1), &[[0, 1, 2]], &mut 8)
+                .unwrap()
+                .map(|hit| hit.body_face)
+        };
+        assert_eq!(sweep(-0.5, 0.5), None);
+        assert_eq!(sweep(0.5, 1.5), Some(1));
+        assert_eq!(sweep(-0.5, 1.5), Some(1));
+        for z in [-0.5, 0.5] {
+            assert!(contact.check(&cloth(z), &[[0, 1, 2]], 1).is_err());
         }
     }
 

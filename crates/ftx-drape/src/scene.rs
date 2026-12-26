@@ -4297,10 +4297,10 @@ impl<'a> PhaseAudit<'a> {
     }
 }
 
-/// How far an ordinary drape divides a step whose solve stalls: to 64ths, in at most 32 attempts. One
-/// adult bolero needs 16ths once, at its first sewing step.
+/// How far an ordinary drape divides a step whose solve stalls: to 256ths, in at most 32 attempts. One adult
+/// bolero needs 128ths in its first sewing step, for 15 attempts in all (`ftx-jn89`).
 const STALLED_STEP: SubdivisionOptions = SubdivisionOptions {
-    max_halvings: 6,
+    max_halvings: 8,
     max_trials: 32,
 };
 
@@ -4939,6 +4939,28 @@ mod grain_tests {
         untouched.solver.max_newton = 1;
         assert_eq!(state, format!("{:?}", untouched.solver));
         assert_eq!(frames, 0);
+    }
+
+    /// One adult bolero's first sewing step passes only from a 128th on, and is easier after that. The repair
+    /// gets there within its attempts.
+    #[test]
+    fn the_step_repair_reaches_a_128th_within_its_attempts() {
+        let mut solver = subdivision_scene().solver;
+        let h = 0.002;
+        let mut begun = false;
+        let (partition, _) = solver
+            .step_subdivided_with(h, STALLED_STEP, true, |_, end_s| {
+                begun |= end_s <= h / 128.0;
+                Ok(if begun {
+                    Ok(())
+                } else {
+                    Err(Refusal::new(RefusalCode::NotConverged, "too long"))
+                })
+            })
+            .unwrap();
+        let depths: Vec<_> = partition.accepted.iter().map(|part| part.depth).collect();
+        assert_eq!(depths, [7, 7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(partition.trials, 15);
     }
 
     #[test]

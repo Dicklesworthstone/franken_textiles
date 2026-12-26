@@ -792,7 +792,11 @@ G2.
 - **Self-contact cost**: factorization rose 3–6× in a pessimistic test; PCG with incomplete factorization as a
   fallback inner solver, coarser spacing, symbolic reuse.
 - **Friction creep floor**: a held band still creeps at about the friction smoothing velocity; "holds" is
-  slip below a threshold over a fixed simulated time, calibrated by the ring-on-cylinder test.
+  slip below a threshold over a fixed simulated time, calibrated by the ring-on-cylinder test. In the settling tail
+  the smoothing velocity is an eighth of the schedule's (`ftx-jn89`).
+- **Friction that holds too much**: the ring test solves far more tightly than a drape. At a drape's own Newton
+  tolerance, equal to the smoothing velocity, cloth at rest can bear up to about twice the pull friction allows. With a
+  ten times tighter solve one waistband ended 6 mm lower, and one on soft elastic was flagged as sliding (`ftx-ghzk`).
 - **Local minima** remain; the two-start spread and the muslin stay.
 - **Anny for children**: calibrated for height-for-age; how well its shape space covers individual toddlers'
   bellies, seats and nappies is unproven; local changes and photo terms are the remedy, residuals the report.

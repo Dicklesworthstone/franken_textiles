@@ -1656,6 +1656,15 @@ impl Contact {
         self.self_params
     }
 
+    /// Multiplies the friction smoothing speed by `factor`, on the body and between layers. Cloth that friction holds
+    /// creeps at up to that speed. How hard friction can resist (`mu`) does not change.
+    pub(crate) fn scale_smoothing(&mut self, factor: f64) {
+        self.params.eps_v *= factor;
+        if let Some(own) = &mut self.self_params {
+            own.eps_v *= factor;
+        }
+    }
+
     /// The active adaptive barrier policy, if enabled.
     #[must_use]
     pub fn adaptive_barrier(&self) -> Option<AdaptiveBarrierPolicy> {

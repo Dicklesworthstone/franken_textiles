@@ -9,11 +9,17 @@ candidate checks are shared by all substeps of one nominal interval. The refusal
 source cloth vertex, incident cloth face and body face, and retains a pose interpolated at the
 volume-ratio crossing time. Existing endpoint checks still cover cloth faces and self-crossings.
 A clean vertex sweep does not certify moving cloth edges, face interiors or swept cloth self-contact.
+The sweep is for what the body has and the solver's contact surface leaves out: outer fingers, feet and
+folds pressed apart. A body face that surface has too, corner for corner, is passed over
+(`ReplayContact::for_drape`): collision detection on every Newton step already keeps each point's own path
+outside it. Three adults' trousers were refused in the first sewing step because a cuff slid 50 to 90 mm
+round the calf and its straight line cut the calf (`ftx-jn89`). So a viewer that draws straight lines between
+frames can show such a corner cut. Solved poses are still checked against every face.
 When the solved end is clear and only the straight line to it pierces the body, the interval is repeated
 from its start in 2, 4, 8, then 16 equal parts, each converged and audited the same way and 1 µm past its
 end, so cloth that lands on the skin cannot leave from the far side. The first division that is clear
 throughout replaces the step and `numerical.shortened_steps` reports it. An interval whose solve stalls
-(`NotConverged`) is bisected instead, to 64ths at most and in at most 32 attempts, with every part converged
+(`NotConverged`) is bisected instead, to 256ths at most and in at most 32 attempts, with every part converged
 and audited; `stalled_intervals` counts these. Bisection also divides a part whose end is clear and whose
 line is not, and it takes over when no equal division works (`ftx-jn89`): a step can both stall and pass
 close round the body. If a part still fails, the original refusal stands. Runs with `time_subdivision` keep
@@ -785,7 +791,18 @@ requested body offset are both complete and the report's own drift rule calls th
 (`metrics::drift_settled`, `ftx-ttyd`), or at its cap. That rule compares means up to 30 frames apart, so
 it still sees movement that has just ended: stopping at the third quiet step reported two surveyed
 adults' boleros "not settled" with most of the tail unused. Already-quiet runs add no steps only when
-their body offset is complete and the drift rule agrees. Material relaxation and permanent membrane/bending histories refuse
+their body offset is complete and the drift rule agrees.
+If the cloth still moves when the tail begins, or starts to move in it, the tail runs with an eighth of the
+friction smoothing speed, on the body and between layers, and with a Newton tolerance of at most an eighth
+of that (`ftx-jn89`). It does the same when the body offset is unfinished and a tail step left it unchanged:
+the offset waits for the cloth to ease off the skin, and at the schedule's tolerance the cloth can wait,
+unmoved, for the offset. `numerical.settling` names both numbers; `mu` is unchanged. Cloth that friction
+holds creeps at up to the smoothing speed, which is also the speed that counts as rest, and a corner hanging
+from it swings several times faster, so some boleros crept for hundreds of steps. So a tail of n steps is not
+the same motion as a schedule n steps longer. The returned scene has the schedule's own friction and
+tolerance again. The schedule itself still runs with both at 1 mm/s, and there cloth at rest can bear up to
+about twice the pull that friction allows (`ftx-ghzk`): Newton accepts a step unmoved when it expects to move
+less than its tolerance. Material relaxation and permanent membrane/bending histories refuse
 automatic stopping before sewing, using the same admission as `Solver::settle`; a speed threshold
 cannot choose their constitutive duration or loading path. The accepted tail remains part of the
 gravity phase in diagnostics, contact samples, animation, thermal source geometry and casing windows.
