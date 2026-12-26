@@ -314,11 +314,19 @@ impl crate::scene::PartFrames for FittedBody {
     }
 }
 
+/// How far a pattern's armscye level lies below the armpit, as a share of the stature. Drafting measures the armscye
+/// to a level under the arm, not to the top of its fold. The reference's level, 0.13 × stature below the neck, is
+/// 0 to 3 % of the stature below the armpit of Anny's average builds of 5 months to 50 years (mean 1.9 %), and a
+/// published men's chart's scye depth is 2.1 % below it on the bodies of 13 surveyed men (`ftx-3u75`; spec 02 §C.1).
+const ARMSCYE_BELOW_ARMPIT: f64 = 0.02;
+
 /// Flat-pattern measurement authority from one selected model shape in its source measurement pose.
 /// Values are model predictions in millimetres, not acquired wearer measurements. Missing tape
 /// sections stay unavailable; no dress-form formula or supplied tape replaces the selected shape.
 pub struct FlatFitBody {
     frames: BodyFrames,
+    /// Height of the armscye level above the floor (mm), [`ARMSCYE_BELOW_ARMPIT`] statures below the armpit.
+    armscye_h: Option<f64>,
     values: BTreeMap<String, f64>,
     identity: Value,
 }
@@ -384,8 +392,12 @@ impl ftx_pattern::draft::DraftBody for FlatFitBody {
     }
 
     fn landmark_h(&self, part: &str, name: &str) -> Result<f64, Refusal> {
-        BodyMeasure::landmark_h(self, part, name)
-            .map_err(|_| invalid(format!("selected body has no landmark '{part}/{name}'")))
+        let height = if (part, name) == ("torso", "armscye") {
+            self.armscye_h
+        } else {
+            BodyMeasure::landmark_h(self, part, name).ok()
+        };
+        height.ok_or_else(|| invalid(format!("selected body has no landmark '{part}/{name}'")))
     }
 
     fn frame_origin(&self, part: &str) -> Result<Vec3, Refusal> {
@@ -632,7 +644,10 @@ impl FittedBody {
             identity["occupied_shape_sha256"] =
                 json!(hash(&(model_sha256, parameters(&occupied.params)))?);
         }
+        let mm: Vec<Vec3> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
         Ok(FlatFitBody {
+            armscye_h: ftx_body::tape::armpit_height(&mm, &faces, &frames)
+                .map(|armpit| armpit - ARMSCYE_BELOW_ARMPIT * stature_mm),
             frames,
             values,
             identity,

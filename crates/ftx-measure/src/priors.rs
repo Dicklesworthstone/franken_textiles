@@ -546,6 +546,11 @@ fn adult_priors(
                 10.0,
                 "UNCERTAIN: the middle of the kneecap, not the crease behind it",
             ),
+            "armscye_depth" => (
+                0.035 * stature_mm,
+                15.0,
+                "UNCERTAIN: the front armpit crease, plus 3.5 % of the stature down to the armhole's base",
+            ),
             _ => (0.0, 0.0, ""),
         };
         let sigma = det::hypot(variance.sqrt(), extra);
@@ -594,6 +599,8 @@ mod tests {
         assert_eq!(mm(&woman, "chest"), (897.8, 42.6));
         assert_eq!(mm(&woman, "arm_length"), (550.0, 17.8));
         assert_eq!(mm(&woman, "across_back"), (376.1, 16.7));
+        // 57.5 + 51.9*1.65 + 0.216*62 down to the armpit crease, then 0.035*1650.
+        assert_eq!(mm(&woman, "armscye_depth"), (214.3, 20.2));
         assert_eq!(
             woman["inseam"]["value_mm"],
             woman["crotch_height"]["value_mm"]
@@ -603,14 +610,7 @@ mod tests {
             assert_eq!(record["name"], json!(name));
         }
         // The survey tapes these at the navel, or not at all by our definition.
-        for name in [
-            "waist",
-            "waist_height",
-            "outseam",
-            "upper_arm",
-            "hand_pass",
-            "armscye_depth",
-        ] {
+        for name in ["waist", "waist_height", "outseam", "upper_arm", "hand_pass"] {
             assert!(woman[name].is_null(), "{name}");
         }
         // A BMI stands in for the weight; without either the spread is wider.

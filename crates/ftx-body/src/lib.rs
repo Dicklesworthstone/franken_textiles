@@ -40,8 +40,8 @@ pub use drape::{
     posed_skin_with_skinning, skin_mesh, torso_rotations, trimmed_skin,
 };
 pub use fit::{
-    FREE, MAX_NAPPY_SIZE, N_PHENOTYPE, N_TAPE, NappyOccupancy, TAPE_FIELDS, TapeFit, TapeResidual,
-    TapeTarget, Wearer, calibrate_nappy, fit_sigma, fit_stature, fit_tape, is_girth,
+    BELLY_DEPTH, FREE, MAX_NAPPY_SIZE, N_PHENOTYPE, N_TAPE, NappyOccupancy, TAPE_FIELDS, TapeFit,
+    TapeResidual, TapeTarget, Wearer, calibrate_nappy, fit_sigma, fit_stature, fit_tape, is_girth,
     nappy_occupancy, partial_tape_readings, seat_girth, tape_readings, tape_targets,
 };
 pub use hand_hull::{HandClearanceDiagnostics, HandSideDiagnostics, hand_section_diagnostics};

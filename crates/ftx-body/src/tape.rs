@@ -652,6 +652,62 @@ pub fn outseam(torso: &Slicer, frames: &BodyFrames) -> Option<f64> {
     Some(path_length(&arc) + (hull[widest][1] - frames.floor_z))
 }
 
+/// Front-to-back depth of the trunk at the most prominent point of the belly (mm), as a side view shows it: from
+/// the foremost trunk vertex between the seat's lowest level (20 % of the way up from the crotch) and the waist, to
+/// the hindmost point of the trunk's section on that level. A vertex rather than a sampled level, so that the depth
+/// changes smoothly with the body.
+#[must_use]
+pub fn belly_depth(torso: &Slicer, frames: &BodyFrames) -> Option<f64> {
+    let waist = frames.floor_z + frames.landmarks.get("waist")?;
+    let crotch = frames.floor_z + frames.landmarks.get("crotch")?;
+    let levels = crotch + 0.2 * (waist - crotch)..=waist;
+    let front = frames
+        .torso_points
+        .iter()
+        .filter(|p| levels.contains(&p.z))
+        .min_by(|a, b| a.y.total_cmp(&b.y))?;
+    let axis = [frames.torso.origin.x, frames.torso.origin.y];
+    let back = outermost_around(&torso.loops(front.z), axis)?
+        .iter()
+        .map(|p| p[1])
+        .reduce(f64::max)?;
+    Some(back - front.y)
+}
+
+/// Height of the right armpit above the floor (mm), on a body whose arm is held out with the wrist below it: the top
+/// of the lowest way over the skin from the wrist to the floor. Below that height a horizontal section cuts the arm
+/// and the trunk apart; above it they are one. `None` where the skin does not join them.
+///
+/// The frames' `chest` landmark is not this: it is the lowest skin of the upper arm near the trunk's side, which on
+/// an arm held 35° out lies on the arm's underside, 42 to 121 mm lower on the bodies compared (`ftx-3u75`).
+#[must_use]
+pub fn armpit_height(mm: &[Vec3], faces: &[[usize; 3]], frames: &BodyFrames) -> Option<f64> {
+    fn root(parent: &mut [usize], mut v: usize) -> usize {
+        while parent[v] != v {
+            parent[v] = parent[parent[v]];
+            v = parent[v];
+        }
+        v
+    }
+    let wrist = frames.arm_r.origin + frames.arm_r.up * frames.landmark_h("arm_R", "wrist")?;
+    let from_wrist = |v: &usize| (mm[*v] - wrist).norm();
+    let hand = (0..mm.len()).min_by(|a, b| from_wrist(a).total_cmp(&from_wrist(b)))?;
+    let foot = (0..mm.len()).min_by(|&a, &b| mm[a].z.total_cmp(&mm[b].z))?;
+    // Join the skin from the floor up, edge by edge, until the wrist and the foot are in one piece.
+    let top = |e: &[usize; 2]| mm[e[0]].z.max(mm[e[1]].z);
+    let mut edges: Vec<[usize; 2]> = faces
+        .iter()
+        .flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]])
+        .collect();
+    edges.sort_by(|p, q| top(p).total_cmp(&top(q)));
+    let mut parent: Vec<usize> = (0..mm.len()).collect();
+    edges.iter().find_map(|e| {
+        let [a, b] = e.map(|v| root(&mut parent, v));
+        parent[a] = b;
+        (root(&mut parent, hand) == root(&mut parent, foot)).then(|| top(e) - frames.floor_z)
+    })
+}
+
 /// The vertices in a frame's coordinates: (·lat, ·front, ·up) relative to `origin`, so a section
 /// perpendicular to the frame's `up` axis is a horizontal [`section_loops`] cut.
 #[must_use]
@@ -1260,6 +1316,70 @@ mod tests {
                     t.reverse();
                 }
             }
+        }
+    }
+
+    #[test]
+    fn belly_depth_is_read_level_with_the_foremost_point_of_the_belly() {
+        // Crotch at 50, waist at 100. The trunk's back leans 10 mm per 100 mm of height, and its belly's foremost
+        // point (y = -90) is at 80: there the back is at 30 + 3, so the depth is 123.
+        for shift in [Vec3::ZERO, Vec3::new(200.0, 300.0, 125.0)] {
+            let mut frames = waist_frames();
+            frames.torso.origin = shift;
+            frames.floor_z = shift.z;
+            let side = [
+                [-30.0, 50.0],
+                [30.0, 50.0],
+                [40.0, 150.0],
+                [-30.0, 150.0],
+                [-90.0, 80.0],
+            ];
+            let (v, t) = prism(&side);
+            let at = |p: Vec3| Vec3::new(80.0 * p.z - 40.0, p.x, p.y) + shift;
+            let mut v: Vec<Vec3> = v.into_iter().map(at).collect();
+            frames.torso_points = v.clone();
+            let depth = belly_depth(&Slicer::new(&v, &t, 5.0), &frames).unwrap();
+            assert!((depth - 123.0).abs() < 1e-9, "{depth}");
+            // A point further forward but below the seat, or above the waist, is not the belly.
+            for z in [59.0, 101.0] {
+                frames.torso_points.push(Vec3::new(0.0, -200.0, z) + shift);
+            }
+            assert_eq!(belly_depth(&Slicer::new(&v, &t, 5.0), &frames), Some(depth));
+            v.iter_mut().for_each(|p| p.x += 1000.0);
+            assert_eq!(belly_depth(&Slicer::new(&v, &t, 5.0), &frames), None);
+        }
+    }
+
+    #[test]
+    fn the_armpit_is_the_top_of_the_gap_between_arm_and_trunk() {
+        // Seen from the front: the trunk stands on x = 0 to 40, and the arm slopes from the shoulder at 100 down to a
+        // hand at 25 to 30. They part at 70 in front and, 20 mm further back, at 75. The way over the shoulder is higher.
+        let outline = [
+            [0.0, 0.0],
+            [40.0, 0.0],
+            [40.0, 100.0],
+            [-10.0, 100.0],
+            [-70.0, 30.0],
+            [-60.0, 25.0],
+            [0.0, 70.0],
+        ];
+        for shift in [Vec3::ZERO, Vec3::new(200.0, 300.0, 125.0)] {
+            let (v, t) = prism(&outline);
+            let v: Vec<Vec3> = v
+                .into_iter()
+                .map(|p| Vec3::new(p.x, 20.0 * p.z, p.y + 5.0 * p.z) + shift)
+                .collect();
+            // The skin is the outline's band; the prism's two flat ends would bridge the gap.
+            let skin: Vec<[usize; 3]> = t
+                .into_iter()
+                .filter(|f| f.iter().all(|&i| i < 2 * outline.len()))
+                .collect();
+            let mut frames = waist_frames();
+            frames.floor_z = shift.z;
+            frames.arm_r.origin = Vec3::new(-65.0, 0.0, 28.0) + shift;
+            let height = armpit_height(&v, &skin, &frames).unwrap();
+            assert!((height - 70.0).abs() < 1e-9, "{height}");
+            assert_eq!(armpit_height(&v, &[], &frames), None);
         }
     }
 

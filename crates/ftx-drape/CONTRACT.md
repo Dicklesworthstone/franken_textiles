@@ -781,13 +781,16 @@ Accepted phase reports retain the achieved offset, separately from the requested
 The fixed phase schedule remains unchanged unless `max_settle_steps` explicitly requests up to
 256 additional gravity steps. The tail continues the same sewn solver, source material, inertia,
 contact state and fixed time step; it stops when the existing three-endpoint quiet window and the
-requested body offset are both complete, or at its cap. Already-quiet runs add no steps only when
-their body offset is complete. Material relaxation and permanent membrane/bending histories refuse
+requested body offset are both complete and the report's own drift rule calls the garment settled
+(`metrics::drift_settled`, `ftx-ttyd`), or at its cap. That rule compares means up to 30 frames apart, so
+it still sees movement that has just ended: stopping at the third quiet step reported two surveyed
+adults' boleros "not settled" with most of the tail unused. Already-quiet runs add no steps only when
+their body offset is complete and the drift rule agrees. Material relaxation and permanent membrane/bending histories refuse
 automatic stopping before sewing, using the same admission as `Solver::settle`; a speed threshold
 cannot choose their constitutive duration or loading path. The accepted tail remains part of the
 gravity phase in diagnostics, contact samples, animation, thermal source geometry and casing windows.
 `numerical.settling` retains the requested cap, accepted extra steps, extra/total gravity durations,
-`quiet_window` or `step_limit` stop reason and cap exhaustion. Exhaustion retains each unmet gate:
+`quiet_window` (all three conditions met) or `step_limit` stop reason and cap exhaustion. Exhaustion retains each unmet gate:
 speed-only numerical settledness and body-offset completion remain separate report decisions.
 Scenario work reserves the full tail before starting, within the existing 256-step total limit;
 two-start comparisons apply the same cap independently and retain both actual schedules. Zero omits
@@ -1206,6 +1209,10 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   is never changed on its own. A sleeved garment that comes to rest with less than the cloth's full offset from
   the skin (the gating flag `body thickness ramp did not reach its target`) gets the same advice as an advisory
   flag (`pinched_under_arm`): both babies it was seen on came clear at 45°.
+- A start refused because pieces of opposite legs cross says first to stand the legs apart (`spread_legs`,
+  `ftx-jn89`). Between thighs that touch there is no room for two layers of cloth: no start repair helped one broad
+  man's trousers with straight legs, and at `--hip-abduction-deg 6` the same repairs gave a start that settled. At
+  10 the start was admitted and the first sewing step did not converge. Advice only, from one person.
 - Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
   leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
   cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's

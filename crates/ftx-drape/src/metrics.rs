@@ -96,6 +96,34 @@ fn fraction(flags: impl Iterator<Item = bool>) -> f64 {
     mean(&v)
 }
 
+/// Largest share of drifting vertices of a settled garment.
+const SETTLED_DRIFT_FRACTION: f64 = 0.02;
+
+/// The window length `w` in frames, and each vertex's drift (metres per frame) between the mean of the last `w`
+/// frames and the mean of the `w` before the previous `w`. Needs [`MIN_FRAMES`] frames.
+fn window_drift(seq: &[Vec<Vec3>]) -> (usize, Vec<f64>) {
+    let n = seq.len();
+    let w = (n / 6).clamp(2, 10);
+    let late = frame_mean(&seq[n - w..]);
+    let early = frame_mean(&seq[n - 3 * w..n - 2 * w]);
+    let drift = late
+        .iter()
+        .zip(&early)
+        .map(|(a, b)| norm(*a - *b) / (2 * w) as f64)
+        .collect();
+    (w, drift)
+}
+
+/// Share of the vertices that drift more than 0.1 mm per frame, to three decimals.
+fn drift_fraction(drift: &[f64]) -> f64 {
+    round(fraction(drift.iter().map(|&d| d > 0.0001)), 3)
+}
+
+/// The report's `settled` for these frames; `false` while there are too few to judge.
+pub(crate) fn drift_settled(seq: &[Vec<Vec3>]) -> bool {
+    seq.len() >= MIN_FRAMES && drift_fraction(&window_drift(seq).1) <= SETTLED_DRIFT_FRACTION
+}
+
 /// The report (`sim_report.json`'s metric fields, flags, gating and tightness gating).
 ///
 /// # Panics
@@ -531,21 +559,14 @@ pub fn metrics(mesh: &GarmentMesh, input: &MetricsInput) -> Value {
 
     // Settledness: drift of window means, not speed.
     let n = seq.len();
-    let w = (n / 6).clamp(2, 10);
-    let late = frame_mean(&seq[n - w..]);
-    let early = frame_mean(&seq[n - 3 * w..n - 2 * w]);
-    let drift: Vec<f64> = late
-        .iter()
-        .zip(&early)
-        .map(|(a, b)| norm(*a - *b) / (2 * w) as f64)
-        .collect();
+    let (w, drift) = window_drift(seq);
     let steps: Vec<f64> = seq[n - w..]
         .windows(2)
         .flat_map(|f| f[1].iter().zip(&f[0]).map(|(a, b)| norm(*a - *b)))
         .collect();
     let jitter = median(&steps);
-    let drift_frac = round(fraction(drift.iter().map(|&d| d > 0.0001)), 3);
-    let settled = drift_frac <= 0.02;
+    let drift_frac = drift_fraction(&drift);
+    let settled = drift_frac <= SETTLED_DRIFT_FRACTION;
     let by_piece: Vec<(String, f64)> = mesh
         .instances
         .iter()

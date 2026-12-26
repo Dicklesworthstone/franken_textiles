@@ -680,9 +680,11 @@ fn body_json(w: &Wearer, fit: &TapeFit, measurements: &Value) -> serde_json::Map
                 // What the target rests on (tape, photo, chart); null when the file does not say.
                 "target_provenance": measurements["fused"][&r.name]["primary_provenance"],
             })))),
-            // The cup is listed only when the fit moved it off the package's average.
+            // The cup is listed only when the fit moved it off the package's average, and the belly's shape
+            // only when a measured belly depth moved it.
             "free": named(&mut FREE.iter().zip(fit.free)
                 .chain((fit.params.cupsize != 0.5).then_some((&"cupsize", fit.params.cupsize)))
+                .chain((fit.belly != 0.0).then_some((&"stomach-pregnant-incr", fit.belly)))
                 .map(|(n, v)| ((*n).to_string(), json!((v * 1e4).round() / 1e4)))),
             "weight_kg": fit.mass_comparison(w, measurements).map(|mut row| {
                 row["body_kg"] = json!(kg(fit.mass_kg));
@@ -3491,6 +3493,7 @@ mod tests {
                 effective_sigma_mm: 17.0,
             }],
             free: [0.0; FREE.len()],
+            belly: 0.0,
             iterations: 3,
         };
         let body = Value::Object(body_json(

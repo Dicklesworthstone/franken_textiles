@@ -430,6 +430,8 @@ that comes back within twice its inset of itself (the curve would then need the 
 The native `draft_on_body(program, &dyn DraftBody, style)` entry point uses the same three programs
 with a selected dimension and geometry authority. `DraftBody` supplies named dimensions, part-frame
 landmarks, frame origins and actual section radii in millimetres; `form::Meas` adapts the analytic body.
+The bolero needs two chest levels from it: `torso/armscye`, which sets the underarm, and `torso/chest`, where
+the chest ease is measured. They are one level on the analytic body only (`ftx-3u75`).
 Missing model geometry is not replaced with analytic widths or supplied targets. The selected-body
 entry point refuses non-finite dimensions, landmarks and frames, and nonpositive dimensions or
 section radii. The legacy `draft` wrappers retain their analytic behavior and eager landmark refusal

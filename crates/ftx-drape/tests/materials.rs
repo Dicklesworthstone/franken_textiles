@@ -432,7 +432,7 @@ fn bounded_settling_replays_the_exact_source_bound_gravity_trajectory() {
 }
 
 #[test]
-fn bounded_settling_stops_at_the_first_quiet_window_on_a_supporting_cone() {
+fn bounded_settling_stops_as_soon_as_the_report_calls_the_garment_settled() {
     let mut surface = body();
     for (i, point) in surface.vertices.iter_mut().enumerate() {
         let (radius, z) = if i < 16 { (0.06, -0.2) } else { (0.02, 0.12) };
@@ -473,14 +473,23 @@ fn bounded_settling_stops_at_the_first_quiet_window_on_a_supporting_cone() {
             .iter()
             .all(|sample| { sample.solve.converged && sample.max_speed_m_s <= 1e-3 })
     );
-    if run.drape.steps > 3 {
-        assert!(run.drape.samples[run.drape.steps - 4].max_speed_m_s > 1e-3);
-    }
+    // The report's own drift rule agrees (`ftx-ttyd`), and one step earlier it or the quiet window did not.
+    assert_eq!(run.report["settled"], true);
     let fixed_options = DrapeOptions {
         drape_steps: run.drape.steps,
         max_settle_steps: 0,
         ..options
     };
+    let earlier = DrapeOptions {
+        drape_steps: run.drape.steps - 1,
+        ..fixed_options
+    };
+    let earlier = drape(&pattern, &json!({}), &body, &earlier, |_| {}).unwrap();
+    assert!(
+        earlier.report["settled"] == false || earlier.report["numerical"]["settled"] == false,
+        "{}",
+        earlier.report["numerical"]
+    );
     let fixed = drape(&pattern, &json!({}), &body, &fixed_options, |_| {}).unwrap();
     assert_eq!(fixed.fold.frames, run.fold.frames);
     assert_eq!(fixed.scene.solver.x, run.scene.solver.x);

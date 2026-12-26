@@ -173,7 +173,7 @@ Notes on the table: `waist`'s ISO clause string is literally `5.3.10 (level diff
 | `chest_width` | Front photo P1; torso edge to torso edge just under the arms. |
 | `waist_width` | Front photo P1; edge to edge along the ribbon. |
 | `hip_width` | Front photo P1; edge to edge at the fullest seat level. |
-| `armscye_depth` | Rarely measured: drafted from chest and stature (03 §1.2). |
+| `armscye_depth` | Best left to the size chart. By hand: from the C7 bump straight down the back to the level of the armhole's base, on an adult some 6 cm below the crease at the front of the armpit. (Native text, `ftx-99qx`; the reference: `Rarely measured: drafted from chest and stature (03 §1.2).`) |
 | `waist_height` | Ruler vertical at the side, ribbon to floor. |
 | `crotch_height` | Same as inseam but vertical; usually read from the front photo. |
 | `knee_height` | Ruler vertical behind the knee to the floor. |
@@ -206,14 +206,14 @@ Notes on the table: `waist`'s ISO clause string is literally `5.3.10 (level diff
 | `ankle` | Minimum girth just above the ankle bones. | Cuff level for ankle-gathered trousers. |
 | `foot_pass` | Diagonal girth round the back of the heel and over the instep: the loop a closed cuff must pass over. | Pass-over inequality for gathered cuffs (06 Q4). No free prior in 03 (UNCERTAIN). |
 | `head` | Maximum head girth above the brow ridges and over the back bump (occiput), 1–2 cm above the ears: the hat band line. | Lowest-error tape item (03 §2.3). A fez has no stretch: ±0.5 cm ≈ half a hat size (03 §6). |
-| `belly_depth` | Side view P2: horizontal front-to-back body depth at the most prominent point of the belly. | 06 Q3 addition: drives front-hem lift. Prior derived from the section model (UNCERTAIN). |
+| `belly_depth` | Side view P2: horizontal front-to-back body depth at the most prominent point of the belly. | 06 Q3 addition: drives front-hem lift. Prior derived from the section model (UNCERTAIN). The reference asks for it and uses it nowhere; here a measured one shapes the fitted body's belly (`ftx-lx5m`, `crates/ftx-body/CONTRACT.md`) and the size chart's guess does not. |
 | `chest_depth` | Side view P2: horizontal front-to-back depth at chest level (under the arms). | Input to girth-from-section. |
 | `waist_depth` | Side view P2: horizontal front-to-back depth at the waist ribbon. | Input to girth-from-section. |
 | `hip_depth` | Side view P2: horizontal depth at hip level (greatest buttock projection). | Input to girth-from-section. |
 | `chest_width` | Front view P1: horizontal silhouette width of the torso at chest level, arms out (A-pose). | Input to girth-from-section. |
 | `waist_width` | Front view P1: silhouette width at the waist ribbon. | Input to girth-from-section. |
 | `hip_width` | Front view P1: silhouette width at hip level. | Input to girth-from-section. |
-| `armscye_depth` | Vertical from the top of the shoulder at the shoulder point down to armpit (chest) level. | No free prior in 03; placeholder 0.13 × stature (UNCERTAIN). |
+| `armscye_depth` | Vertical from the C7 bump down to the level of the armhole's base. (Native text, `ftx-99qx`: the only use, the `chest` level of §B.2, counts it from C7. The reference: `Vertical from the top of the shoulder at the shoulder point down to armpit (chest) level.`) | No free prior in 03; placeholder 0.13 × stature (UNCERTAIN). |
 | `waist_height` | Vertical distance from the waist ribbon to the floor at the side. | — |
 | `crotch_height` | Vertical distance from the crotch (highest point between the thighs) to the floor. | ≈ inseam (03 §1.1). |
 | `knee_height` | Vertical distance from the back-of-knee crease to the floor. | No free prior in 03; placeholder 0.62 × crotch height (UNCERTAIN). |
@@ -509,6 +509,7 @@ with s' when no weight is known. W is `wearer.weight_kg`, else `wearer.bmi`·H²
 | `ankle` | 139.9, 14.1, 0.782 | 11.8 | 76.7, 85.4 | 13.8 | 153.1, 7.9, 0.729 | 10.1 | 90.9, 78.8 | 13.6 |
 | `foot_pass` | 111.0, 94.6, 0.667 | 9.8 | 57.1, 155.5 | 11.6 | 121.7, 96.6, 0.609 | 10.2 | 69.8, 155.8 | 12.7 |
 | `head` | 446.9, 49.4, 0.498 | 17.8 | 406.7, 94.8 | 18.4 | 475.9, 31.9, 0.497 | 13.7 | 433.5, 80.2 | 15.1 |
+| `armscye_depth` | 57.5, 51.9, 0.216 | 13.6 | 40.0, 71.6 | 13.7 | 99.9, 33.4, 0.347 | 13.1 | 70.3, 67.1 | 13.8 |
 | `chest_width` | 206.4, -12.9, 1.238 | 13.1 | 106.2, 100.2 | 17.4 | 206.2, 3.6, 0.9 | 12.9 | 129.4, 91.1 | 17.2 |
 | `chest_depth` | 277.8, -116.3, 2.347 | 15.2 | 88.0, 97.9 | 26.6 | 258.1, -89.4, 1.785 | 12.4 | 105.8, 84.3 | 25.6 |
 | `hip_width` | 262.4, -31.6, 2.108 | 14.9 | 91.9, 160.8 | 24.6 | 232.6, -6.5, 1.456 | 12.8 | 108.3, 135.2 | 22.3 |
@@ -517,9 +518,12 @@ with s' when no weight is known. W is `wearer.weight_kg`, else `wearer.bmi`·H²
 - No sex given: the mean of both, σ² = the mean of the two variances plus the variance between the two values.
 - `across_back` is the survey's bony breadth, so + 10 mm and 8 mm more spread, the catalogue's rule for that definition.
 - `knee_height` is the survey's middle of the kneecap, not the crease behind it: 10 mm more spread (UNCERTAIN).
+- `armscye_depth` (`ftx-99qx`) is the survey's height of C7 less that of the front armpit crease. The drafting's level
+  is lower: + 0.035 · stature, and 15 mm more spread (UNCERTAIN). So it lies 2 mm on average below the reference's
+  `0.13 × stature` for the surveyed women, and 6 mm (SD 10) above the men's chart of §C.1 for the 3,376 men with a chest
+  of 920–1160 mm. For broader men it is 28 mm above that chart's line. No women's chart was compared.
 - The survey tapes the waist at the navel, not at the ribbon, so the waist and every length that ends there have no row.
-  Nor do `upper_arm` (the survey flexes the arm), `hand_pass` (no thumb), `knee`, `body_rise`, `shoulder_slope_deg`, or
-  `armscye_depth`, which the catalogue measures from the shoulder point and the drafting from C7.
+  Nor do `upper_arm` (the survey flexes the arm), `hand_pass` (no thumb), `knee`, `body_rise` or `shoulder_slope_deg`.
 - Refused outside the surveyed statures (women 1409–1829 mm, men 1491–1993 mm) or, with a weight, the surveyed BMI
   (women 16.3–40.8, men 15.3–43.5). Over 58 years every row is noted UNCERTAIN.
 - Records are `CHART_PRIOR` like the children's: they aim the body fit, bound a taped value (`VERIFY_OUT_OF_BOUNDS`
@@ -1309,8 +1313,16 @@ checks its usual band. Preserve the solved back, the front gap and the cutaway.
 
 Derived quantities (L = landmarks):
 - `q = (chest + chest_ease)/4`; back width `wb = q + 5`; front width `wf = q − 5`.
-- `y_ua = (L.chest − L.waist) − armhole_drop`; `hem = hem_y`; `y_cbn = back_neck_to_waist`; `y_snp = y_cbn +
-  back_neck_rise`.
+- `y_ua = (L.chest − L.waist) − armhole_drop`; `hem = hem_y`; `y_cbn = back_neck_to_waist`;
+  `y_snp = y_cbn + back_neck_rise`.
+- On a fitted body `y_ua` uses `armpit − 0.02 × stature` for `L.chest` (`ftx-3u75`). The armpit is where the arm's skin
+  meets the trunk's. The body's `chest` landmark is not an armscye level: it lies on the underside of the held-out
+  arm, 42–121 mm below the armpit. The 2 % has two sources. Anny's average builds of 5 months to 50 years have their
+  armpit 0–3 % of the stature (mean 1.9 %) above the reference's `0.13 × stature`. A published men's chart
+  (<https://www.fashioncapital.co.uk/tools/metric-sizing/>: scye depth 23, 24.6, 26.2 and 27.8 cm at a chest of 92,
+  100, 108 and 116 cm) is 2.1 % below the armpit of bodies fitted to 13 surveyed men of those chests. On them this
+  level misses the chart by 1 mm on average and 16 mm at worst; `L.chest` missed it by 31 and 48. No women's or
+  children's chart was compared.
 - `neck_target = neck_base + neckline_ease`; `y_ab = L.across_back − L.waist`; `ab_target = across_back +
   across_back_ease`; `bsl = shoulder_length + back_shoulder_ease`.
 

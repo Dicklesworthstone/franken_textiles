@@ -125,6 +125,21 @@ where no breast shape acts, and a full bust could then come only from weight, wh
 shortens the shoulders and arms. `TapeFit.free` keeps its 23 entries; `ftx` lists `cupsize` in `fit.free` only
 when it moved. A direct solve without such a miss is returned as it was, bit for bit. Both thresholds are
 fitting policies, not anatomy.
+
+**Armpit (`ftx-3u75`).** `tape::armpit_height` is the top of the gap between the right arm and the trunk: the highest
+point of the lowest way over the skin from the wrist to the floor, on an arm held out with the wrist below it. The
+frames' `chest` landmark is lower (42–121 mm on the 40 bodies compared at 35°) and keeps its uses: the tape's chest
+level, qualification bands and placement. Drafts on a fitted body take the armscye level from the armpit.
+
+**Measured belly depth (`ftx-lx5m`).** `belly_depth` is not one of the 21 readings. `tape_targets` passes it on only
+when its fused value states a provenance other than `CHART_PRIOR` or `MODEL_FIT`, so the size chart's guess never
+moves a body. `tape::belly_depth` reads it as a side view shows it: from the foremost trunk vertex between 20 % of the
+way up from the crotch and the waist to the hindmost point of the trunk's section on that level. `fit_tape` first fits
+the body without it, exactly as if it were not given, then runs one more solve from that answer with
+`stomach-pregnant-incr` free as well (the same prior as the other local changes; σ at least 5 mm). `TapeFit.belly`
+holds how far it moved and `ftx` lists it in `fit.free` only then. The shape mostly adds: on an average 2.5-year-old
++1 deepens the belly by some 85 mm and −1 flattens it by 12, so a belly much flatter than the average build's stays
+a residual.
 Previously recorded G1b results (`tests/fit_tape.rs`, before the bounded-step correction):
 all 21 measurements drawn from the model itself (1.5, 2.5,
 4 and 30 years, local changes up to ±0.3) are recovered within 1.5 mm (the gate asks 3 mm girths, 2 mm

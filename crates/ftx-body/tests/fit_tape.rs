@@ -300,6 +300,155 @@ fn the_reference_toddler_is_fitted() {
     }
 }
 
+/// The armpit is where a horizontal section stops cutting the arm and the trunk apart, well above the `chest`
+/// landmark, on slim and broad bodies of every age.
+#[test]
+#[ignore = "needs the converted Anny model"]
+fn the_armpit_is_where_arm_and_trunk_part() {
+    let model = model();
+    let faces: Vec<[usize; 3]> = model
+        .data()
+        .faces
+        .iter()
+        .map(|f| f.map(|i| i as usize))
+        .collect();
+    // (years, gender, stature, [chest, waist, hip]), all invented
+    for (years, gender, stature_mm, girths) in [
+        (0.4, 0.5, 620.0, [405.0, 400.0, 400.0]),
+        (2.5, 0.5, 920.0, [540.0, 530.0, 580.0]),
+        (10.0, 1.0, 1400.0, [690.0, 610.0, 760.0]),
+        (30.0, 1.0, 1650.0, [920.0, 780.0, 1000.0]),
+        (30.0, 1.0, 1600.0, [1120.0, 980.0, 1160.0]),
+        (30.0, 0.0, 1780.0, [1040.0, 960.0, 1040.0]),
+    ] {
+        let wearer = Wearer {
+            years,
+            gender,
+            stature_mm,
+            weight_kg: None,
+        };
+        let tape: Vec<TapeTarget> = ["chest", "waist", "hip"]
+            .iter()
+            .zip(girths)
+            .map(|(n, v)| TapeTarget {
+                name: (*n).into(),
+                value_mm: v,
+                sigma_mm: None,
+            })
+            .collect();
+        let fit = fit_tape(&model, &wearer, &tape, &Pose::drape()).unwrap();
+        let rest = model.rest(&fit.params).unwrap();
+        let deltas = pose_deltas(&model, &rest, &Pose::drape(), 1.0).unwrap();
+        let posed = model.pose(&rest, &deltas).unwrap();
+        let frames = BodyFrames::new(&model, &posed).unwrap();
+        let mm: Vec<_> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
+        let armpit = ftx_body::tape::armpit_height(&mm, &faces, &frames).unwrap();
+        // How far the section round the trunk's middle reaches towards the right arm.
+        let reach = |h: f64| {
+            ftx_body::tape::section_loops(&mm, &faces, frames.floor_z + h)
+                .iter()
+                .map(|l| {
+                    l.iter().fold((0.0_f64, 0.0_f64), |(lo, hi), p| {
+                        (lo.min(p[0]), hi.max(p[0]))
+                    })
+                })
+                .filter(|(lo, hi)| *lo < -20.0 && *hi > 20.0)
+                .map(|(lo, _)| -lo)
+                .fold(0.0, f64::max)
+        };
+        let (below, above) = (reach(armpit - 1.0), reach(armpit + 1.0));
+        let chest = frames.landmark_h("torso", "chest").unwrap();
+        println!(
+            "{years} y, chest {}: armpit {armpit:.0}, {:.0} above the chest landmark; section reaches {below:.0} below it, {above:.0} above",
+            girths[0],
+            armpit - chest
+        );
+        assert!(above > below + 20.0, "{below} {above}");
+        assert!(armpit > chest + 20.0, "{armpit} {chest}");
+    }
+}
+
+/// A measured belly depth moves the belly to it and little else, and a fit without one does not use the shape.
+#[test]
+#[ignore = "needs the converted Anny model"]
+fn a_measured_belly_depth_shapes_the_belly() {
+    let model = model();
+    let faces: Vec<[usize; 3]> = model
+        .data()
+        .faces
+        .iter()
+        .map(|f| f.map(|i| i as usize))
+        .collect();
+    // (name, years, gender, stature, [chest, waist, hip]), all invented
+    let people = [
+        ("toddler", 2.5, 0.5, 920.0, [540.0, 530.0, 580.0]),
+        ("child", 6.0, 0.0, 1160.0, [600.0, 550.0, 630.0]),
+        ("woman", 30.0, 1.0, 1650.0, [920.0, 780.0, 1000.0]),
+        ("man", 30.0, 0.0, 1780.0, [1040.0, 960.0, 1040.0]),
+    ];
+    for (name, years, gender, stature_mm, girths) in people {
+        let wearer = Wearer {
+            years,
+            gender,
+            stature_mm,
+            weight_kg: None,
+        };
+        let tape: Vec<TapeTarget> = ["chest", "waist", "hip"]
+            .iter()
+            .zip(girths)
+            .map(|(n, v)| TapeTarget {
+                name: (*n).into(),
+                value_mm: v,
+                sigma_mm: None,
+            })
+            .collect();
+        let depth_of = |params: &ftx_body::BodyParams| {
+            let rest = model.rest(params).unwrap();
+            let deltas = pose_deltas(&model, &rest, &Pose::drape(), 1.0).unwrap();
+            let posed = model.pose(&rest, &deltas).unwrap();
+            let frames = BodyFrames::new(&model, &posed).unwrap();
+            let mm: Vec<_> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
+            ftx_body::tape::belly_depth(&ftx_body::tape::Slicer::new(&mm, &faces, 5.0), &frames)
+                .unwrap()
+        };
+        let plain = fit_tape(&model, &wearer, &tape, &Pose::drape()).unwrap();
+        assert_eq!(plain.belly, 0.0);
+        let before = depth_of(&plain.params);
+        for step in [10.0, 25.0, 40.0] {
+            let mut with = tape.clone();
+            with.push(TapeTarget {
+                name: ftx_body::BELLY_DEPTH.into(),
+                value_mm: before + step,
+                sigma_mm: Some(10.0),
+            });
+            let fit = fit_tape(&model, &wearer, &with, &Pose::drape()).unwrap();
+            let misses: Vec<String> = fit
+                .residuals
+                .iter()
+                .map(|r| format!("{} {:+.1}", r.name, r.body_mm - r.target_mm))
+                .collect();
+            println!(
+                "{name} {before:.1} + {step}: belly {:+.3}, {} iterations after {}; {}",
+                fit.belly,
+                fit.iterations - plain.iterations,
+                plain.iterations,
+                misses.join(", ")
+            );
+            let belly = fit.residuals.last().unwrap();
+            assert_eq!(belly.name, ftx_body::BELLY_DEPTH);
+            assert!((belly.body_mm - depth_of(&fit.params)).abs() < 1e-9);
+            assert!((belly.body_mm - belly.target_mm).abs() < 10.0, "{belly:?}");
+            for (r, was) in fit.residuals.iter().zip(&plain.residuals) {
+                assert_eq!(r.name, was.name);
+                assert!(
+                    (r.body_mm - was.body_mm).abs() < 3.0,
+                    "{name}: {r:?}, {was:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Builds far from the average the solve starts from, invented and mutually plausible. With an average cup
 /// the fuller woman's bust could only come from weight: her arm ended 71 mm short and her neck base 82 mm
 /// large. The other two never needed the cup, so theirs must not move.

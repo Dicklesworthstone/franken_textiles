@@ -26,6 +26,7 @@
 //! | `wrist` | arm girth at the wrist |
 //! | `arm_length` | shoulder point to wrist along the straight arm ([`BodyFrames::arm_length`]) |
 //! | `back_neck_to_waist` | C7 down the back's median line to the waist level, along the surface |
+//! | [`BELLY_DEPTH`] | front to back, level with the foremost point of the belly ([`crate::tape::belly_depth`]); read only when it is a target |
 //!
 //! A torso girth is [`crate::tape::girth`] around the torso axis; a limb girth is taken perpendicular to
 //! the right leg's or arm's axis (its part frame), around it.
@@ -133,7 +134,9 @@ impl Wearer {
 
 /// The tape targets of a measurement file: each [`TAPE_FIELDS`] name with a fused value, whatever its
 /// provenance (the drape tests a pattern against the measurements it was drafted to, as the reference's
-/// dress form does), and its reported uncertainty. The stature from `wearer.stature_mm` takes precedence
+/// dress form does), and its reported uncertainty. A [`BELLY_DEPTH`] is a target only when it was measured:
+/// its provenance must be stated and be neither the size chart nor a fitted body. The stature from
+/// `wearer.stature_mm` takes precedence
 /// when given; it is separate evidence and never inherits a fused stature's uncertainty.
 /// Missing uncertainty retains the fitter's documented per-functional tolerance.
 ///
@@ -143,7 +146,13 @@ impl Wearer {
 /// explicit null or malformed sigma is not absence.
 pub fn tape_targets(meas: &Value) -> Result<Vec<TapeTarget>, Refusal> {
     let mut out = Vec::new();
-    for name in TAPE_FIELDS {
+    let belly_measured = meas["fused"][BELLY_DEPTH]["primary_provenance"]
+        .as_str()
+        .is_some_and(|p| p != "CHART_PRIOR" && p != "MODEL_FIT");
+    for name in TAPE_FIELDS
+        .into_iter()
+        .chain(belly_measured.then_some(BELLY_DEPTH))
+    {
         let override_value = if name == "stature" {
             match meas["wearer"].get("stature_mm") {
                 None | Some(Value::Null) => None,
@@ -308,6 +317,26 @@ pub const TAPE_FIELDS: [&str; 21] = [
 /// Number of tape readings.
 pub const N_TAPE: usize = TAPE_FIELDS.len();
 
+/// The belly depth's measurement name. Not one of [`TAPE_FIELDS`]: the average build's belly is a guess, so the
+/// depth is read and fitted only when it is a target of [`fit_tape`].
+pub const BELLY_DEPTH: &str = "belly_depth";
+/// Anny's local change that rounds the belly: on an average 2.5-year-old, 1 adds some 85 mm of depth and −1
+/// takes off 12.
+const BELLY_SHAPE: &str = "stomach-pregnant-incr";
+/// The solver's readings: [`TAPE_FIELDS`], then the mass (kg), then the belly depth (mm).
+const N_READ: usize = N_TAPE + 2;
+const MASS: usize = N_TAPE;
+const BELLY: usize = N_TAPE + 1;
+
+/// What reading `field` of the solver is called in a message.
+fn reading_name(field: usize) -> &'static str {
+    match field {
+        MASS => "weight",
+        BELLY => BELLY_DEPTH,
+        _ => TAPE_FIELDS[field],
+    }
+}
+
 /// Whether a [`TAPE_FIELDS`] measurement is a girth (else a length or height).
 #[must_use]
 pub fn is_girth(name: &str) -> bool {
@@ -343,14 +372,15 @@ pub const FIT_SIGMA_LENGTH_MM: f64 = 2.0;
 /// on a body rests on an approximation of where a measurer puts the tape (the shoulder point taken
 /// above the shoulder joint, a tape
 /// hanging from the hip, a snug tape through the crotch as a hull) pull more gently: 5 mm, and 8 mm for the
-/// outseam (the catalogue's tape σ for them is 10–15 mm). Pulled to 2 mm they distort the body where the
+/// outseam (the catalogue's tape σ for them is 10–15 mm). So does the belly depth, read from a side photo at the
+/// point somebody judged the most prominent. Pulled to 2 mm they distort the body where the
 /// definition, not the body, is uncertain (the 92 cm chart's outseam and shoulder length cannot both be met
 /// with its crotch height). A target's larger declared measurement sigma supersedes this floor. This
 /// numerical fitting policy is not a calibrated model-error distribution or a posterior confidence.
 #[must_use]
 pub fn fit_sigma(name: &str) -> f64 {
     match name {
-        "shoulder_length" | "across_back" | "total_crotch_length" => 5.0,
+        "shoulder_length" | "across_back" | "total_crotch_length" | BELLY_DEPTH => 5.0,
         "outseam" => 8.0,
         _ if is_girth(name) => FIT_SIGMA_GIRTH_MM,
         _ => FIT_SIGMA_LENGTH_MM,
@@ -390,6 +420,8 @@ const N_FREE: usize = FREE.len();
 pub const N_PHENOTYPE: usize = 4;
 /// [`FREE`], then the cup size, which only [`fit_tape`]'s second attempt on a grown woman moves.
 const N_WITH_CUP: usize = N_FREE + 1;
+/// [`FREE`], the cup size, then [`BELLY_SHAPE`], which only a measured belly depth moves.
+const N_WITH_BELLY: usize = N_FREE + 2;
 /// From this age (years) a woman's chest reading may be a bust rather than her build. A fitting policy.
 const CUP_FROM_YEARS: f64 = 12.0;
 
@@ -862,7 +894,8 @@ pub(crate) fn selected_tape_readings(
     readings.map(|value| value.filter(|v| v.is_finite() && *v > 0.0))
 }
 
-/// One measurement to fit: a name of [`TAPE_FIELDS`], value and optional source uncertainty (mm).
+/// One measurement to fit: a name of [`TAPE_FIELDS`] or [`BELLY_DEPTH`], value and optional source
+/// uncertainty (mm).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TapeTarget {
     /// The measurement.
@@ -903,9 +936,10 @@ fn tape_rows(wearer: &Wearer, targets: &[TapeTarget]) -> Result<Vec<TapeRow>, Re
         let field = TAPE_FIELDS
             .iter()
             .position(|f| *f == t.name)
+            .or_else(|| (t.name == BELLY_DEPTH).then_some(BELLY))
             .ok_or_else(|| {
                 bad(format!(
-                    "no tape reading for {}: the fit reads {}",
+                    "no tape reading for {}: the fit reads {}, {BELLY_DEPTH}",
                     t.name,
                     TAPE_FIELDS.join(", ")
                 ))
@@ -949,7 +983,7 @@ fn tape_rows(wearer: &Wearer, targets: &[TapeTarget]) -> Result<Vec<TapeRow>, Re
             return Err(bad(format!("weight {kg} kg must be finite and positive")));
         }
         rows.push(TapeRow {
-            field: N_TAPE,
+            field: MASS,
             target: kg,
             sigma: mass_fit_scale_kg(kg),
             source_sigma: None,
@@ -973,6 +1007,8 @@ pub struct TapeFit {
     /// The free parameters' values ([`FREE`] order). A grown woman's fit may also have moved
     /// `params.cupsize`.
     pub free: [f64; N_FREE],
+    /// How far a measured [`BELLY_DEPTH`] moved Anny's `stomach-pregnant-incr`; 0 without one.
+    pub belly: f64,
     /// Levenberg–Marquardt iterations taken.
     pub iterations: usize,
 }
@@ -1018,11 +1054,13 @@ impl TapeFit {
 /// full bounded fit can still use proportions and local lengths. Original targets and residuals
 /// remain unchanged, including any discrepancy the complete model cannot resolve.
 /// Only requested readings constrain admission; unavailable unrequested diagnostics remain absent.
+/// A [`BELLY_DEPTH`] target joins last: the body is first fitted without it, exactly as if it were not given,
+/// and one more solve starts from that answer with the belly's own shape free as well.
 ///
 /// # Errors
-/// [`RefusalCode::InvalidDocument`] for a target that is not a [`TAPE_FIELDS`] name or not finite and
-/// positive, a supplied sigma that is not finite and positive, or a model without the [`FREE`] local
-/// changes; invalid age/stature inputs and refusals of the model;
+/// [`RefusalCode::InvalidDocument`] for a target that is not a [`TAPE_FIELDS`] name or [`BELLY_DEPTH`] or not
+/// finite and positive, a supplied sigma that is not finite and positive, or a model without the [`FREE`] local
+/// changes (or the belly's, when its depth is a target); invalid age/stature inputs and refusals of the model;
 /// [`RefusalCode::DegenerateGeometry`] when the start body lacks a requested reading.
 pub fn fit_tape(
     model: &AnnyModel,
@@ -1031,15 +1069,21 @@ pub fn fit_tape(
     pose: &Pose,
 ) -> Result<TapeFit, Refusal> {
     let bad = |m: String| Refusal::new(RefusalCode::InvalidDocument, m);
-    let rows = tape_rows(wearer, targets)?;
+    let (belly_rows, mut rows): (Vec<_>, Vec<_>) = tape_rows(wearer, targets)?
+        .into_iter()
+        .partition(|r| r.field == BELLY);
+    let shape = |n: &str| {
+        model
+            .local_change_index(n)
+            .ok_or_else(|| bad(format!("the body model has no local change {n}")))
+    };
     let lc: Vec<usize> = FREE[N_PHENOTYPE..]
         .iter()
-        .map(|n| {
-            model
-                .local_change_index(n)
-                .ok_or_else(|| bad(format!("the body model has no local change {n}")))
-        })
+        .map(|n| shape(n))
         .collect::<Result<_, _>>()?;
+    let belly_shape = (!belly_rows.is_empty())
+        .then(|| shape(BELLY_SHAPE))
+        .transpose()?;
     let stature = rows
         .iter()
         .find(|r| r.field == 0)
@@ -1060,7 +1104,7 @@ pub fn fit_tape(
         .map(|f| f.map(|i| i as usize))
         .collect();
     let base = start.phenotype;
-    let params_of = |th: &[f64; N_FREE], cup: f64| {
+    let params_of = |th: &[f64; N_FREE], cup: f64, belly: f64| {
         let mut p = model.params(Phenotype {
             height: th[0],
             weight: th[1],
@@ -1071,14 +1115,17 @@ pub fn fit_tape(
         for (j, &i) in lc.iter().enumerate() {
             p.local_changes[i] = th[N_PHENOTYPE + j];
         }
+        if let Some(i) = belly_shape {
+            p.local_changes[i] = belly;
+        }
         p.cupsize = cup;
         p
     };
     let requested = std::array::from_fn(|k| rows.iter().any(|row| row.field == k));
     // Keep model/pose/frame admission on every evaluation, but compute only the tape functionals
     // entering the objective. Unrequested diagnostics are evaluated once at the final parameters.
-    let body = |th: &[f64; N_FREE], cup: f64| -> Result<_, Refusal> {
-        let rest = model.rest(&params_of(th, cup))?;
+    let body = |th: &[f64; N_FREE], cup: f64, belly: f64| -> Result<_, Refusal> {
+        let rest = model.rest(&params_of(th, cup, belly))?;
         let anthro = model.anthropometry(&rest);
         let posed = model.pose(&rest, &pose_deltas(model, &rest, pose, 1.0)?)?;
         let frames = BodyFrames::new(model, &posed)?;
@@ -1086,17 +1133,24 @@ pub fn fit_tape(
     };
     let read = |th: &[f64; N_FREE],
                 cup: f64,
+                belly: Option<f64>,
                 selected: &[bool; N_TAPE]|
-     -> Result<[Option<f64>; N_TAPE + 1], Refusal> {
-        let (anthro, posed, frames) = body(th, cup)?;
+     -> Result<[Option<f64>; N_READ], Refusal> {
+        let (anthro, posed, frames) = body(th, cup, belly.unwrap_or(0.0))?;
         let t = selected_tape_readings(&faces, anthro.height, &posed, &frames, selected);
-        Ok(std::array::from_fn(|k| {
-            if k < N_TAPE { t[k] } else { Some(anthro.mass) }
+        let depth = belly.and_then(|_| {
+            let mm: Vec<Vec3> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
+            crate::tape::belly_depth(&Slicer::new(&mm, &faces, SLAB_MM), &frames)
+        });
+        Ok(std::array::from_fn(|k| match k {
+            MASS => Some(anthro.mass),
+            BELLY => depth,
+            _ => t[k],
         }))
     };
     let average_cup = model.data().header.phenotype.fixed_value;
-    let plain = |th: &[f64; N_FREE]| read(th, average_cup, &requested);
-    let (solution, cup) = if wearer.gender > 0.5 && wearer.years >= CUP_FROM_YEARS {
+    let plain = |th: &[f64; N_FREE]| read(th, average_cup, None, &requested);
+    let (mut solution, cup) = if wearer.gender > 0.5 && wearer.years >= CUP_FROM_YEARS {
         // With an average cup only more weight makes a full bust, and weight also thickens the neck and
         // shortens the shoulders and arms. So where a grown woman's readings are still far off, the
         // second attempt may move the cup too.
@@ -1104,13 +1158,13 @@ pub fn fit_tape(
         let with_cup = is_stuck(&rows, &direct).then(|| {
             let start: [f64; N_WITH_CUP] = average_start(base.height);
             loosened_descent(&rows, start, local_sigma, &|th: &[f64; N_WITH_CUP]| {
-                read(&without_cup(th), th[N_FREE], &requested)
+                read(&free_part(th), th[N_FREE], None, &requested)
             })
         });
         match with_cup.flatten() {
             Some(s) if s.cost < direct.cost => (
                 TapeSolution {
-                    free: without_cup(&s.free),
+                    free: free_part(&s.free),
                     readings: s.readings,
                     iterations: direct.iterations + s.iterations,
                     cost: s.cost,
@@ -1125,6 +1179,28 @@ pub fn fit_tape(
             average_cup,
         )
     };
+    let mut belly = 0.0;
+    if !belly_rows.is_empty() {
+        // The cup keeps its place in the vector and stays as found: `read` ignores the entry.
+        rows.extend(belly_rows);
+        let mut start = [0.0; N_WITH_BELLY];
+        start[..N_FREE].copy_from_slice(&solution.free);
+        start[N_FREE] = cup;
+        let s = descend_tape(
+            &rows,
+            start,
+            local_sigma,
+            1.0,
+            &|th: &[f64; N_WITH_BELLY]| read(&free_part(th), cup, Some(th[N_FREE + 1]), &requested),
+        )?;
+        belly = s.free[N_FREE + 1];
+        solution = TapeSolution {
+            free: free_part(&s.free),
+            readings: s.readings,
+            iterations: solution.iterations + s.iterations,
+            cost: s.cost,
+        };
+    }
     let TapeSolution {
         free,
         mut readings,
@@ -1132,7 +1208,7 @@ pub fn fit_tape(
         ..
     } = solution;
     if requested.iter().any(|requested| !requested) {
-        let (anthro, posed, frames) = body(&free, cup)?;
+        let (anthro, posed, frames) = body(&free, cup, belly)?;
         let all = partial_tape_readings(&faces, anthro.height, &posed, &frames);
         for k in (0..N_TAPE).filter(|&k| !requested[k]) {
             readings[k] = all[k];
@@ -1140,9 +1216,9 @@ pub fn fit_tape(
     }
     let residuals = rows
         .iter()
-        .filter(|r| r.field < N_TAPE)
+        .filter(|r| r.field != MASS)
         .map(|r| TapeResidual {
-            name: TAPE_FIELDS[r.field].to_string(),
+            name: reading_name(r.field).to_string(),
             target_mm: r.target,
             body_mm: readings[r.field].expect("requested readings are admitted"),
             sigma_mm: r.source_sigma,
@@ -1150,18 +1226,19 @@ pub fn fit_tape(
         })
         .collect();
     Ok(TapeFit {
-        params: params_of(&free, cup),
+        params: params_of(&free, cup, belly),
         readings: std::array::from_fn(|k| readings[k]),
-        mass_kg: readings[N_TAPE].expect("mass is always evaluated"),
+        mass_kg: readings[MASS].expect("mass is always evaluated"),
         residuals,
         free,
+        belly,
         iterations,
     })
 }
 
 struct TapeSolution<const N: usize = N_FREE> {
     free: [f64; N],
-    readings: [Option<f64>; N_TAPE + 1],
+    readings: [Option<f64>; N_READ],
     iterations: usize,
     /// The minimized objective: squared scaled residuals plus the priors.
     cost: f64,
@@ -1286,8 +1363,8 @@ const STUCK_SIGMAS: f64 = 10.0;
 /// How far the residual scales are loosened, stage by stage, when it did.
 const LOOSENED: [f64; 3] = [16.0, 4.0, 1.0];
 
-/// The [`FREE`] part of a solution that also moved the cup.
-fn without_cup(th: &[f64; N_WITH_CUP]) -> [f64; N_FREE] {
+/// The [`FREE`] part of a solution that also moved the cup or the belly.
+fn free_part<const N: usize>(th: &[f64; N]) -> [f64; N_FREE] {
     std::array::from_fn(|j| th[j])
 }
 
@@ -1317,7 +1394,7 @@ fn optimize_tape(
     rows: &[TapeRow],
     initial_height: f64,
     local_sigma: f64,
-    read: impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
+    read: impl Fn(&[f64; N_FREE]) -> Result<[Option<f64>; N_READ], Refusal>,
 ) -> Result<TapeSolution, Refusal> {
     let start = average_start(initial_height);
     let direct = descend_tape(rows, start, local_sigma, 1.0, &read)?;
@@ -1339,7 +1416,7 @@ fn loosened_descent<const N: usize>(
     rows: &[TapeRow],
     start: [f64; N],
     local_sigma: f64,
-    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
+    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_READ], Refusal>,
 ) -> Option<TapeSolution<N>> {
     let (mut free, mut iterations) = (start, 0);
     let mut last = None;
@@ -1362,7 +1439,7 @@ fn descend_tape<const N: usize>(
     start: [f64; N],
     local_sigma: f64,
     loosen: f64,
-    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_TAPE + 1], Refusal>,
+    read: &impl Fn(&[f64; N]) -> Result<[Option<f64>; N_READ], Refusal>,
 ) -> Result<TapeSolution<N>, Refusal> {
     let pheno = is_phenotype;
     let prior = |j: usize| if pheno(j) { 0.5 } else { 0.0 };
@@ -1384,8 +1461,8 @@ fn descend_tape<const N: usize>(
     };
     // residual vector: the measurements, then the priors
     let available = |reading: Option<f64>| reading.is_some_and(|v| v.is_finite() && v > 0.0);
-    let admitted = |r: &[Option<f64>; N_TAPE + 1]| rows.iter().all(|row| available(r[row.field]));
-    let resid = |th: &[f64; N], r: &[Option<f64>; N_TAPE + 1]| -> Vec<f64> {
+    let admitted = |r: &[Option<f64>; N_READ]| rows.iter().all(|row| available(r[row.field]));
+    let resid = |th: &[f64; N], r: &[Option<f64>; N_READ]| -> Vec<f64> {
         rows.iter()
             .map(|row| {
                 (r[row.field].expect("requested readings are admitted") - row.target)
@@ -1401,13 +1478,7 @@ fn descend_tape<const N: usize>(
         let missing: Vec<_> = rows
             .iter()
             .filter(|row| !available(readings[row.field]))
-            .map(|row| {
-                if row.field < N_TAPE {
-                    TAPE_FIELDS[row.field]
-                } else {
-                    "weight"
-                }
-            })
+            .map(|row| reading_name(row.field))
             .collect();
         return Err(Refusal::new(
             RefusalCode::DegenerateGeometry,
@@ -1630,7 +1701,7 @@ mod tests {
         });
         let t = tape_targets(&m).unwrap();
         let got: Vec<(&str, f64)> = t.iter().map(|t| (t.name.as_str(), t.value_mm)).collect();
-        // in TAPE_FIELDS order; no value_mm (hip) or not a tape reading (belly_depth): left out
+        // in TAPE_FIELDS order; no value_mm (hip) or a belly depth nobody says was measured: left out
         assert_eq!(
             got,
             [
@@ -1641,6 +1712,24 @@ mod tests {
             ]
         );
         assert!(t.iter().all(|target| target.sigma_mm.is_none()));
+    }
+
+    #[test]
+    fn a_belly_depth_is_a_target_only_when_it_was_measured() {
+        let last = |provenance: &str| {
+            let m = serde_json::json!({"fused": {"waist": {"value_mm": 530.0},
+                "belly_depth": {"value_mm": 160.0, "sigma_mm": 10.0,
+                    "primary_provenance": provenance}}});
+            tape_targets(&m).unwrap().pop().unwrap()
+        };
+        for guess in ["CHART_PRIOR", "MODEL_FIT"] {
+            assert_eq!(last(guess).name, "waist");
+        }
+        let belly = last("PHOTO_ESTIMATED");
+        assert_eq!(
+            (belly.name.as_str(), belly.value_mm, belly.sigma_mm),
+            (BELLY_DEPTH, 160.0, Some(10.0))
+        );
     }
 
     #[test]
@@ -1850,7 +1939,7 @@ mod tests {
             let expected = 100.0 * 40.0 * size / (10_000.0 + (50.0 * size).powi(2) / sigma.powi(2));
             for initial_height in [0.1, 0.9] {
                 let fit = optimize_tape(&rows, initial_height, sigma, |th| {
-                    let mut readings = [None; N_TAPE + 1];
+                    let mut readings = [None; N_READ];
                     readings[0] = Some(wearer.stature_mm + 100.0 * (th[0] - 0.5));
                     readings[2] = Some(500.0 * size + 100.0 * th[N_PHENOTYPE]);
                     Ok(readings)
@@ -1895,7 +1984,7 @@ mod tests {
                 });
                 params.local_changes[0] = th[local_index];
                 let rest = model.rest(&params)?;
-                let mut readings = [None; N_TAPE + 1];
+                let mut readings = [None; N_READ];
                 readings[0] = Some(model.anthropometry(&rest).height * 1000.0);
                 Ok(readings)
             })
@@ -2078,7 +2167,7 @@ mod tests {
             // Contradictory targets force the production LM solver to use both declared scales.
             // The exact optimum follows by differentiating the weighted quadratic plus q's prior.
             let result = optimize_tape(&rows, 0.5, PRIOR_SIGMA_LOCAL, |th| {
-                let mut readings = [Some(500.0); N_TAPE + 1];
+                let mut readings = [Some(500.0); N_READ];
                 readings[0] = Some(920.0);
                 readings[1] = Some(500.0 + 100.0 * th[N_PHENOTYPE]);
                 readings[2] = readings[1];
@@ -2138,7 +2227,7 @@ mod tests {
             let mut rows = rows.clone();
             rows[1].target = target;
             let fit = optimize_tape(&rows, 0.5, PRIOR_SIGMA_LOCAL, |th| {
-                let mut readings = [None; N_TAPE + 1];
+                let mut readings = [None; N_READ];
                 readings[0] = Some(wearer.stature_mm);
                 readings[2] = Some(500.0 + direction * 100.0 * th[N_PHENOTYPE].abs());
                 Ok(readings)
@@ -2171,7 +2260,7 @@ mod tests {
         };
         let rows = tape_rows(&wearer, std::slice::from_ref(&waist)).unwrap();
         let read = |th: &[f64; N_FREE], complete: bool| {
-            let mut readings = [if complete { Some(500.0) } else { None }; N_TAPE + 1];
+            let mut readings = [if complete { Some(500.0) } else { None }; N_READ];
             readings[0] = Some(wearer.stature_mm);
             readings[2] = Some(500.0 + 100.0 * th[N_PHENOTYPE]);
             readings
@@ -2260,7 +2349,7 @@ mod tests {
         .unwrap();
         let solve = |upper_limit: f64| {
             optimize_tape(&rows, 0.5, PRIOR_SIGMA_LOCAL, |th| {
-                let mut readings = [None; N_TAPE + 1];
+                let mut readings = [None; N_READ];
                 readings[0] = Some(wearer.stature_mm);
                 let q = th[N_PHENOTYPE];
                 // The negative initial probe lacks the requested section; the positive probe remains

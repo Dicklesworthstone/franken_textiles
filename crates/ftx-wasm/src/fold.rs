@@ -1220,6 +1220,7 @@ mod tests {
                 },
             ],
             free: std::array::from_fn(|_| 0.0),
+            belly: 0.0,
             iterations: 7,
         };
         let got = body_report(

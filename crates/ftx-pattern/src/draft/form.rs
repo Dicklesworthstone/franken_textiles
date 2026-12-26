@@ -48,6 +48,12 @@ impl super::DraftBody for Meas<'_> {
     }
 
     fn landmark_h(&self, part: &str, name: &str) -> Result<f64, Refusal> {
+        // The reference calls its armscye level, C7 less the armscye depth, `chest`.
+        let name = if (part, name) == ("torso", "armscye") {
+            "chest"
+        } else {
+            name
+        };
         landmark_h(*self, part, name)
     }
 

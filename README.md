@@ -69,14 +69,17 @@ fitted bodies. The `main` column ran on `811ec4ff` at the default 12 mm spacing:
 - **Some adult boleros are slow, and a few are refused** (`ftx-jn89`). Of the 7 adults that did not settle, 6 were
   still running when the trial cut them off after 4 hours on a busy machine, so how they end is not known. One is
   refused at the default arm angle and settles with the arms raised (`--arm-deg 45`), which the refusal suggests.
-- **A fuller woman of 162 cm**, outside the table, is refused at the default angle. At 45 degrees her bolero settles
-  when it is drafted from her tape, and is refused when it is drafted from her fitted body.
+- **A fuller woman of 162 cm**, outside the table. Drafted from her fitted body, her bolero now settles at the default
+  angle; before the armholes were corrected (`ftx-3u75`) it was refused, even at 45 degrees. Drafted from her tape it is
+  refused at the default angle and settles at 45.
 - **Two broad babies**, also outside the table and picked because an earlier build refused them, come to rest too close
   to the skin at the default angle, and settle at 45 degrees. The message says so.
 - **The one style that failed** is a pair of trousers whose elastic is cut to 99% of the waist. It slides down 30 mm and
   is flagged.
 - **Adult trousers** need the firmer elastic (`--elastic-ea 45`). With it all 8 adults settled on December 24, six
-  at an 18 mm mesh and the other two at 12 mm. They have not been rerun since.
+  at an 18 mm mesh and the other two at 12 mm. They have not been rerun since. One broad man from the survey is refused
+  with straight legs, because his thighs touch, and settles with each leg 6 degrees out (`--hip-abduction-deg 6`), which
+  the refusal now suggests. At 10 degrees he is refused again.
 - **A drape of several garments** needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to
   copy.
 - **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
@@ -128,13 +131,35 @@ people, with a chart made without them:
 
 The survey measured soldiers of 17 to 58. It tapes the waist at the navel and these patterns use the natural waist, so
 part of the waist's miss is the difference between the two, and nothing here says how much. Every release states
-±12 mm for all of these; `main` states the spread it measured, and the readiness check still asks for a tape. Tape what
-the garment depends on, the waist first.
+±12 mm for all of these; `main` states the spread it measured, and the readiness check still asks for a tape. Not every
+row improved: a man's total crotch length now misses by 65 mm, against 44 before. With only chest, waist, hip, height
+and weight known, a woman's crotch height still comes out 19 mm short on average, her thigh 12 mm small and her back
+13 mm narrow. Tape what the garment depends on, the waist first.
+
+**An adult no longer has to measure the armhole's depth** (`ftx-99qx`, fixed on `main`). Without the body model a
+bolero needs `armscye_depth`, and the chart now has it. If you measure it for a release, start at the bony bump at the
+base of the neck and go straight down the back to the level of the armhole's base, some 6 cm below the crease at the
+front of the armpit. The releases' own text starts at the shoulder point, which makes the armhole too shallow.
 
 **A taped inseam and outseam hardly counted** (`ftx-ztpt`, `ftx-9129`, fixed on `main`). The check asked for both, but
 the draft used the size chart's crotch and waist heights: with the other sizes from the chart, a 33 cm and a 41 cm
 inseam gave the same trousers, and so did a 50 cm and a 58 cm outseam drafted without a body model. In a release, enter
 the inseam a second time as `crotch_height`, and the outseam less 1 cm as `waist_height`.
+
+**A measured belly depth was ignored** (`ftx-lx5m`, fixed on `main`). The check asks for the belly's front-to-back
+depth from a side photo, and nothing used it. The fitted body's belly now follows it: asked for 10, 25 and 40 mm more
+than their own, four model bodies (toddler, child, woman, man) came within 9 mm, with their taped chest, waist, hip
+and height within half a millimetre of where they were. A waist nobody taped gives way instead: 18 mm on a toddler.
+A belly much flatter than the average build's stays partly unmatched, and a fit with a belly depth takes two to four
+times as many steps. No real side photo has been compared.
+
+**A bolero drafted from a fitted body had armholes that were too deep** (`ftx-3u75`, fixed on `main`; every release has
+it). `ftx draft --model` and the page's "Use a fitted body" took the underarm's level from the underside of the
+held-out arm. For seven people their armholes came out 18 to 36% longer than from the same tapes without the body
+model. `main` starts from the armpit, and there the difference is −3 to +17%. **If you drafted a bolero from a body
+with a release, draft it again.** Boleros drafted from the tape alone never had this. How far below the armpit the
+level lies, 2% of the height, rests on one published men's size chart and the body model's average builds; no women's
+or children's chart, and no sewn armhole, has been compared.
 
 The [December 21 reality check](docs/reality-check-2026-10-20.md#2026-12-21-project-reality-check)
 separates the release, this checkout and the public workbenches. On an M4 Pro Mac mini the `v0.1.1` binary drapes

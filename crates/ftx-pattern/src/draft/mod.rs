@@ -297,6 +297,7 @@ mod tests {
             landmarks: BTreeMap::from([
                 ("torso/waist", 530.0),
                 ("torso/chest", 640.0),
+                ("torso/armscye", 640.0),
                 ("torso/across_back", 675.0),
                 ("torso/hip", 455.0),
                 ("torso/calf", 180.0),
@@ -375,10 +376,19 @@ mod tests {
 
     #[test]
     fn selected_body_controls_bodice_levels_and_sleeve_reach() {
-        let body = selected();
-        let (pattern, _) =
-            draft_on_body("zouave_bolero", &body, Some(&json!({"soutache": false}))).unwrap();
+        let mut body = selected();
+        let plain = json!({"soutache": false});
+        let (pattern, fit) = draft_on_body("zouave_bolero", &body, Some(&plain)).unwrap();
         assert_eq!(piece(&pattern, "back")["vertices"]["ua"][1], json!(98.0));
+        // The underarm follows the armscye; the finished chest is still read at the chest's own level.
+        body.landmarks.insert("torso/armscye", 655.0);
+        let (raised, same_fit) = draft_on_body("zouave_bolero", &body, Some(&plain)).unwrap();
+        assert_eq!(piece(&raised, "back")["vertices"]["ua"][1], json!(113.0));
+        assert_eq!(same_fit["points"][0], fit["points"][0]);
+        let armhole = |p: &Value| p["meta"]["solved"]["armhole_mm"].as_f64().unwrap();
+        assert!(armhole(&raised) < armhole(&pattern) - 15.0);
+        body.landmarks.remove("torso/armscye");
+        assert!(draft_on_body("zouave_bolero", &body, Some(&plain)).is_err());
         assert_eq!(
             piece(&pattern, "sleeve")["placement"]["radius_mm"],
             json!(106.0)

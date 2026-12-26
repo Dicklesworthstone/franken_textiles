@@ -638,6 +638,30 @@ fn raise_arms(pattern: &Pattern, crossing: &[&str], arm_deg: f64) -> Option<Stri
     })
 }
 
+/// Hip angle per leg (degrees) at which the trousers of one broad man, whose thighs touch, started and settled. With
+/// the legs straight they were refused (`ftx-jn89`).
+const SPREAD_LEGS_DEG: f64 = 6.0;
+
+/// What to try when a garment's two legs start through each other. Between thighs that touch there is no room for two
+/// layers of cloth.
+fn spread_legs(pattern: &Pattern, crossing: &[&str]) -> Option<String> {
+    let left = |id: &str| {
+        let instance = pattern.instance(id)?;
+        let piece = &pattern.raw()["pieces"][instance.piece_index];
+        let physical = physical_side(piece).ok()?;
+        (piece["placement"]["part"] == "leg")
+            .then_some((instance.mirrored && physical.is_none()) || physical == Some(Side::L))
+    };
+    let &[a, b] = crossing else { return None };
+    (left(a)? != left(b)?).then(|| {
+        format!(
+            "Stand the legs apart: {a} and {b} cross between the legs, where thighs that touch leave no room for two \
+             layers of cloth. Drape with --hip-abduction-deg {SPREAD_LEGS_DEG} (the page's \"Hip angle per leg\"). That \
+             settled the one broad man it was tried on; 10 did not."
+        )
+    })
+}
+
 /// What to say when a garment with sleeves comes to rest with less than the cloth's full offset from the skin.
 /// Raising the arms from 35° cleared it on both of the invented babies it was seen on.
 fn pinched_under_arm(pattern: &Pattern, arm_deg: f64) -> Option<String> {
@@ -1505,6 +1529,7 @@ fn start_scene(
                     if let Some(repair) = effective_arm_deg(body)
                         .ok()
                         .and_then(|deg| raise_arms(pattern, &owners, deg))
+                        .or_else(|| spread_legs(pattern, &owners))
                     {
                         refusal.repairs.insert(0, repair);
                     }
@@ -1703,7 +1728,7 @@ fn drape_from_start(
         .map(|c| c.accepted_sample(&scene.solver.x));
     let mut phases = Vec::new();
     let mut subdivision_trials = 0;
-    let mut advance = |scene: &mut Scene, name, steps, gravity, completed| {
+    let mut advance = |scene: &mut Scene, frames: &mut Vec<Vec<Vec3>>, name, steps, g, done| {
         let first_frame = frames.len();
         let mut audit = display_contact
             .as_mut()
@@ -1712,7 +1737,7 @@ fn drape_from_start(
             scene,
             steps,
             opts.step,
-            gravity,
+            g,
             opts.time_subdivision,
             &mut subdivision_trials,
             audit.as_mut(),
@@ -1730,7 +1755,7 @@ fn drape_from_start(
                 scene,
                 endpoint.positions,
                 name,
-                completed + endpoint.steps,
+                done + endpoint.steps,
                 endpoint.substep,
             ));
         }
@@ -1741,7 +1766,7 @@ fn drape_from_start(
         ("drape", opts.drape_steps, GRAVITY, opts.lag_rounds[1]),
     ] {
         scene.solver.friction_rounds = lag;
-        let rep = advance(&mut scene, name, steps, g, 0)?;
+        let rep = advance(&mut scene, &mut frames, name, steps, g, 0)?;
         progress(&format!(
             "{name}: {} steps, {} Newton iterations ({} unconverged), max speed {:.4} m/s",
             rep.steps, rep.iterations, rep.unconverged, rep.max_speed
@@ -1757,11 +1782,14 @@ fn drape_from_start(
                     .contact
                     .as_ref()
                     .is_none_or(|c| c.params.thickness >= scene.target_thickness)
+                // The report compares means up to 30 frames apart, so it still sees movement that has just ended.
+                && crate::metrics::drift_settled(&frames[first_sewn..])
             {
                 break;
             }
             let step = advance(
                 &mut scene,
+                &mut frames,
                 "settle",
                 1,
                 GRAVITY,
@@ -2371,7 +2399,8 @@ fn add_numerical_report(
     if opts.max_settle_steps > 0 {
         let steps = drape.steps - opts.drape_steps;
         let complete = settled == Some(true)
-            && body_thickness.is_none_or(|achieved| achieved >= target_thickness);
+            && body_thickness.is_none_or(|achieved| achieved >= target_thickness)
+            && report["settled"] != json!(false);
         report["numerical"]["settling"] = json!({
             "max_steps":opts.max_settle_steps,"steps":steps,"duration_s":steps as f64 * opts.step,
             "gravity_steps":drape.steps,"gravity_duration_s":drape.steps as f64 * opts.step,
@@ -4066,6 +4095,29 @@ mod self_contact_tests {
             piece["placement"]["part"] = json!("leg");
         }
         assert_eq!(pinched_under_arm(&Pattern::new(trousers), 35.0), None);
+    }
+
+    #[test]
+    fn trouser_legs_that_start_through_each_other_are_told_to_stand_apart() {
+        let mut doc = scope_pattern();
+        doc["pieces"][0]["cut"] = json!({"qty": 2});
+        let sleeves = Pattern::new(doc.clone());
+        doc["pieces"][0]["placement"]["part"] = json!("leg");
+        let mut back = doc["pieces"][0].clone();
+        back["id"] = json!("back");
+        doc["pieces"].as_array_mut().unwrap().push(back);
+        let pattern = Pattern::new(doc);
+        let said = spread_legs(&pattern, &["panel.R", "panel.L"]).unwrap();
+        assert!(
+            said.contains("--hip-abduction-deg 6") && said.contains("panel.R and panel.L"),
+            "{said}"
+        );
+        assert!(spread_legs(&pattern, &["panel.L", "back.R"]).is_some());
+        // Two pieces of one leg, one piece folded on itself, sleeves, or a piece the pattern does not have.
+        assert_eq!(spread_legs(&pattern, &["panel.R", "back.R"]), None);
+        assert_eq!(spread_legs(&pattern, &["panel.R"]), None);
+        assert_eq!(spread_legs(&sleeves, &["panel.R", "panel.L"]), None);
+        assert_eq!(spread_legs(&pattern, &["panel.R", "gusset"]), None);
     }
 
     #[test]

@@ -280,7 +280,7 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
         sl,
         wb,
         wf,
-        y_ua: (m.landmark_h("torso", "chest")? - m.landmark_h("torso", "waist")?)
+        y_ua: (m.landmark_h("torso", "armscye")? - m.landmark_h("torso", "waist")?)
             - sf(&s, "armhole_drop")?,
         hem: sf(&s, "hem_y")?,
         y_cbn: bnw,
@@ -315,7 +315,10 @@ fn build(m: &dyn DraftBody, s: Map<String, Value>) -> Result<(Value, Value), Ref
     }
     let (b, mut f) = bodice(&s, &x, k_neck, scoop)?;
     if !m.is_analytic_form() {
-        let y = x.y_ua - CHEST_BELOW_UNDERARM_MM;
+        // The level the fit spec's chest point reads. A fitted body's `chest` is below its armscye level.
+        let y = (m.landmark_h("torso", "chest")? - m.landmark_h("torso", "waist")?)
+            - sf(&s, "armhole_drop")?
+            - CHEST_BELOW_UNDERARM_MM;
         let target = chest + chest_ease;
         // Preserve the solved across-back and the cutaway. Each front carries half the change.
         x.wf += (target - chest_width(&b, &f, y)?) / 2.0;
