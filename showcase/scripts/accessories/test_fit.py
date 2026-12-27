@@ -602,8 +602,12 @@ class CostumeFit(unittest.TestCase):
                     cut = json.loads(Path(base+"-pattern.json").read_text())
                     piece = next(p for p in cut["pieces"] if p["id"] == "tunic::epaulette_strap")
                     self.assertEqual(len(m.parts["epaulette_strap"]["v"]), piece["cut"]["qty"])
+                    shoulders = np.delete(d.cloth, d.piece("collar"), axis=0)
                     for v in m.parts["epaulette_strap"]["v"]:
                         strap = v[:-2].reshape(-1, 4, 3)
+                        for p in strap.mean(1)[::5]:  # on the shoulder, not floating over the collar
+                            near = shoulders[np.hypot(*(shoulders[:, :2]-p[:2]).T) < .012]
+                            self.assertLess(p[2]-near[:, 2].max(), .012)
                         length = np.linalg.norm(np.diff(strap.mean(1), axis=0), axis=1).sum()
                         width = np.linalg.norm(strap[0, 0]-strap[0, 1])
                         np.testing.assert_allclose(np.array([length, width])*1000, piece["vertices"]["tr"], atol=.2)
@@ -612,11 +616,14 @@ class CostumeFit(unittest.TestCase):
         d = Drape(str(SITE / "public") + ENSEMBLES["generals-tunic"]["child-5y"]["source"])
         fig, mesh = Figure(d, 1.1), Mesh()
         bullion_epaulettes(mesh, fig, field="#b00", metal="#dc8", fringe="#dc8")
-        strands = mesh.parts["epaulette_fringe"]["v"]
-        self.assertGreater(len(strands), 40)
-        for strand in strands:
-            rings = strand[:-2].reshape(-1, 6, 3).mean(1)
+        strands = [v[:-2].reshape(-1, 6, 3).mean(1) for v in mesh.parts["epaulette_fringe"]["v"]]
+        cord = np.linalg.norm(mesh.parts["epaulette_fringe"]["v"][0][0]-strands[0][0])*2
+        self.assertEqual(len(strands), 56)
+        for rings in strands:
             self.assertTrue((np.diff(rings[:, 2]) < 0).all())
+        for a, b in (pair for half in (strands[:28], strands[28:]) for pair in zip(half, half[1:])):
+            gap = np.linalg.norm(a[:, None]-b[None], axis=2).min()
+            self.assertGreater(gap, cord)  # separate cords, not one sheet
         medal(mesh, fig, "bar", "ribbons", ["#123"]*6, z=fig.neck_z-.078, theta=.87, size=.067)
         for k, cross in zip((2, 5), mesh.parts["bar_mini_cross"]["v"], strict=True):
             offset = cross.mean(0) - mesh.parts[f"bar_{k}"]["v"][0].mean(0)

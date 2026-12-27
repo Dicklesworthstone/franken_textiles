@@ -226,6 +226,26 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     p[i+2] = z * height;
   }
 
+  // An epaulette rides on the shoulder. Its field and ropes stay whole and
+  // level while the arm comes down; only the fringe follows the sleeve.
+  const riding = /^epaulette_(field|emblem|crescent|fringe)$/;
+  const seats = [-1, 1].map(side => {
+    const field = accessories.find(({ id }) => id === "epaulette_field")?.positions ?? [];
+    const p = new Float32Array(3);
+    let n = 0;
+    for (let i = 0; i < field.length; i += 3) {
+      if (field[i] * side <= 0) continue;
+      p[0] += field[i]; p[1] += field[i+2]; p[2] -= field[i+1];
+      n++;
+    }
+    if (!n) return null;
+    const from = p.map((v, i) => p[i] = v / n);
+    (side < 0 ? left : right)(p, 0, Math.abs(p[0]) / height, (p[1] - floor) / height);
+    slope(p, 0);
+    silhouette(p, 0);
+    return { from, move: p.map((v, i) => v - from[i]) };
+  });
+
   const place = (points: Float32Array, part = "form", panels?: Record<string, [number, number]>) => {
     const standing = planted.test(part);
     const prop = part.startsWith("shield_") ? far : standing || part.startsWith("tool_") ? near : null;
@@ -283,6 +303,10 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         continue;
       }
       const x = points[i] / height, y = (points[i+1] - floor) / height, z = points[i+2] / height;
+      const seat = riding.test(part) ? seats[x < 0 ? 0 : 1] : null;
+      const carriedTo = seat && [points[i] + seat.move[0], points[i+1] + seat.move[1], points[i+2] + seat.move[2]];
+      const hung = seat && part === "epaulette_fringe"
+        ? MathUtils.smoothstep((seat.from[1] - points[i+1]) / height, .008, .034) : 0;
       // Shape the hat, binding, plume and insignia in the same local frame.
       // The arched shako front rises above the peak; the hussar's crown is
       // already cut that way. Leave the hatband's fit over the form intact.
@@ -346,6 +370,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
       }
       slope(points, i);
       silhouette(points, i);
+      if (carriedTo) for (let k = 0; k < 3; k++) points[i+k] = MathUtils.lerp(carriedTo[k], points[i+k], hung);
     }
   };
   return Object.assign(place, { seatDrop: lower * height });

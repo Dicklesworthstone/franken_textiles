@@ -72,6 +72,21 @@ def _plait(mesh, pid, material, colour, path, across, out, *, width, cord, perio
         mesh.add(pid, material, colour, *tube(line, cord, 6))
 
 
+def _laid_cord(path, radius, pitch):
+    """A cord of three plies winding once about `path` every `pitch` metres, seen as the ridges along it. `radius` is a
+    number or one per path point."""
+    path = np.asarray(path, dtype=np.float64)
+    run = np.r_[0., np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    s = np.linspace(0., run[-1], max(3, round(9*run[-1]/pitch)+1))
+    radius = np.interp(s, run, np.broadcast_to(radius, run.shape))[:, None]
+    path = np.stack([np.interp(s, run, path[:, k]) for k in range(3)], axis=1)
+    _, n1, n2 = frame_along(path)
+    turn = angles(6) + TAU*s[:, None]/pitch
+    r = radius*np.where(np.arange(6) % 2, .72, 1.)
+    return loft(path[:, None] + (r*np.cos(turn))[..., None]*n1[:, None] + (r*np.sin(turn))[..., None]*n2[:, None],
+                cap_start=True, cap_end=True)
+
+
 def _thread_tassel(mesh, pid, colour, top, *, length, radius, seed=5, material="bullion"):
     """A tassel hanging from `top`: a corded knob, a tight neck and a skirt of separate twisted threads."""
     rng = np.random.default_rng(seed)
@@ -4353,38 +4368,31 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
 
 
 def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
-    """Full-dress epaulettes as photographed: a padded field of the facing cloth lying along the top of each shoulder,
-    a thick bullion crescent curling down round its outer end over the point of the shoulder, and a heavy fringe of
-    twisted bullion falling from the crescent over the upper arm, kept just outside the sleeve."""
+    """Full-dress epaulettes: a gold lace strap edged in the facing cloth, held by a keeper, and a round padded field
+    lying nearly level on the point of the shoulder inside a crescent of three laid ropes, from which a fringe of
+    separate twisted cords hangs over the upper arm, kept just outside the sleeve."""
     cloth = fig.d.cloth
     solid = np.concatenate([fig.d.body, cloth])
-    up = np.array([0.0, 0.0, 1.0])
-
     normals = fig.d.vertex_normals()
-
-    def clear(q, gap):
-        # keep a point `gap` outside the cloth: measured along the nearest cloth vertex's normal (a point between sparse
-        # vertices can be inside the surface yet far from every vertex)
-        for _ in range(3):
-            k = int(np.argmin(np.linalg.norm(cloth - q, axis=1)))
-            depth = float((q - cloth[k]) @ normals[k])
-            if depth >= gap:
-                break
-            q = q + normals[k] * (gap - depth)
-        return q
-
+    up = np.array([0.0, 0.0, 1.0])
+    # Lean both parts a little to the front, as the general's boards are: level ones are edge-on to the stage.
+    lean = math.radians(24.)
+    # A strap lies on the shoulder: leave the stand collar beside it out of both its height and its seat.
+    stand = np.zeros(len(cloth), dtype=bool)
+    stand[fig.d.piece("collar")] = True
+    shoulder, ground = cloth[~stand], cloth[fig.d.faces[~stand[fig.d.faces].any(axis=1)]]
+    across, face = np.array([0., math.cos(lean), math.sin(lean)]), np.array([0., -math.sin(lean), math.cos(lean)])
     for side in (-1, 1):
         tip = fig.shoulder(side)
         out = np.array([float(side), 0.0, 0.0])
         # The two chart cuts provide a rectangular strap, a round padded
         # field and a crescent between radii 1 and 1.4 times the field.
         length, width, rad = (.0668, .020, .0315) if scale == 1. else (.0551, .017, .027)
-        across = np.array([0., 1., 0.])
-        centre = tip + out*.42*rad
+        centre = tip + out*.42*rad - [0., .006*scale, 0.]
         heights = []
         xs = np.linspace(centre[0]-side*length, centre[0], 21)
         for x in xs:
-            near = cloth[np.hypot(cloth[:, 0]-x, cloth[:, 1]-tip[1]) < .009]
+            near = shoulder[np.hypot(shoulder[:, 0]-x, shoulder[:, 1]-centre[1]) < .009]
             heights.append(near[:, 2].max() if len(near) else tip[2])
         heights = np.array(heights)
         for _ in range(4):
@@ -4392,63 +4400,88 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
         # Walk from the field towards the collar along the dressed shoulder.
         run = np.r_[0., np.cumsum(np.hypot(np.diff(xs), np.diff(heights)))]
         stations = np.linspace(run[-1]-length, run[-1], len(xs))
-        strap = np.column_stack([np.interp(stations, run, xs), np.full_like(xs, tip[1]),
-                                 np.interp(stations, run, heights)+.005])
+        strap = np.column_stack([np.interp(stations, run, xs), np.full_like(xs, centre[1]),
+                                 np.interp(stations, run, heights)+.003])
+        seated = strap.copy()
+        _seat_board(seated, .5*width*across[1], math.tan(lean), ground)
+        strap += (seated-strap)[:, 2].max()*up
         edges = [strap+sign*width*.5*across for sign in (-1, 1)]
         mesh.add("epaulette_strap", "bullion", metal, *loft(np.stack([edges[0], edges[1],
-                 edges[1]-.003*up, edges[0]-.003*up], axis=1), cap_start=True, cap_end=True))
-        for edge in edges:
-            mesh.add("epaulette_binding", "bullion", metal, *tube(edge, .0014*scale, 6))
-        mesh.add("epaulette_stripe", "cloth", "#b3171d", *tube(strap+.0004*up, .00135*scale, 6))
-        mesh.add("epaulette_button", "brass", metal, *_placed_sphere(strap[2]+.002*up, .005*scale))
-        centre[2] = tip[2]+.007*scale
-        pad, faces = sphere(rad, 10, 36, squash=.27)
-        pad[:, 2] -= (pad@out)*.25
-        mesh.add("epaulette_field", "cloth", field, pad+centre, faces)
+                 edges[1]-.003*face, edges[0]-.003*face], axis=1), cap_start=True, cap_end=True))
+        rim = np.concatenate([edges[0][::-1], edges[1]])
+        mesh.add("epaulette_piping", "cloth", field, *tube(rim, .0013*scale, 6))
+        for sign in (-1, 1):
+            mesh.add("epaulette_binding", "bullion", metal, *_laid_cord(strap+sign*width*.36*across+.0006*face, .0013*scale, .006*scale))
+        fine = np.linspace(0., 1., 121)
+        spine = np.stack([np.interp(fine, np.linspace(0., 1., len(strap)), strap[:, k]) for k in range(3)], axis=1)
+        _plait(mesh, "epaulette_lace", "bullion", metal, spine+.0012*face, across, face, width=width*.52, cord=.0014*scale, period=.0125*scale)
+        mesh.add("epaulette_button", "brass", metal, *_placed_sphere(strap[2]+.0035*face, .0048*scale))
+        # The keeper: three cords over the strap just inside the field, a line of the facing cloth on either side.
+        along = (strap[13]-strap[11])/np.linalg.norm(strap[13]-strap[11])
+        for k in range(-2, 3):
+            bar = strap[11]+k*.0029*scale*along+.0030*face
+            ends = np.linspace(-.56, .56, 9)[:, None]*width*across - .0045*np.abs(np.linspace(-1., 1., 9)[:, None])**6*face
+            if abs(k) == 2:
+                mesh.add("epaulette_stripe", "cloth", field, *tube(bar+ends, .0015*scale, 6))
+            else:
+                mesh.add("epaulette_keeper", "bullion", metal, *_laid_cord(bar+ends, .0018*scale, .006*scale))
+
+        # The field and its crescent keep one plane, falling a little to the arm, raised as a whole until the ropes
+        # clear the dressed shoulder.
+        reach = out-.12*up
+        reach /= np.linalg.norm(reach)
+        lift = reach*side
+        lift = np.cross(lift, across)
+        lift *= np.sign(lift[2])
+        centre[2] = tip[2]+.006*scale
+        sweep = np.linspace(-math.pi*.60, math.pi*.60, 61)[:, None]
+        arc = lambda r: centre+r*rad*(np.cos(sweep)*reach+np.sin(sweep)*across)
+        short = 0.
+        for q in arc(1.22)[::4]:
+            k = int(np.argmin(np.linalg.norm(cloth-q, axis=1)))
+            if normals[k, 2] > .3:
+                short = max(short, (.17*rad-(q-cloth[k])@normals[k])/normals[k, 2])
+        centre += min(short, .010*scale)*up
+        pad, faces = sphere(rad, 10, 36, squash=.24)
+        mesh.add("epaulette_field", "cloth", field, centre+pad@np.stack([reach, across, lift]),
+                 faces if side > 0 else faces[:, ::-1])
         # A looped thread rosette interprets the unspecified embroidered emblem.
-        a = np.linspace(0., TAU, 81)[:, None]
-        r = .38+.16*np.cos(8*a)
-        rosette = centre+rad*(r*(np.cos(a)*(out-.25*up)+np.sin(a)*across)
-                              +.27*np.sqrt(1-r*r)*up)
-        mesh.add("epaulette_emblem", "bullion", metal, *tube(rosette, .001*scale, 6, cap=False))
-        # the crescent: a thick roll round the outer half of the field, curling down over the shoulder point
-        cres = []
-        for a in np.linspace(-math.pi * 0.62, math.pi * 0.62, 25):
-            q = centre + 1.2*rad*(math.cos(a)*(out-.25*up)+math.sin(a)*across)
-            cres.append(clear(q, .2*rad))
-        cres = np.array(cres)
-        for _ in range(4):
-            cres[1:-1] = (cres[:-2] + 2*cres[1:-1] + cres[2:])*.25
-        mesh.add("epaulette_crescent", "bullion", metal, *tube(cres, .2*rad, 10))
-        # the fringe: twisted bullion cords hanging from under the crescent, falling over the arm
-        # A dense, heavy fringe of thick cords, about as deep as the field and its crescent.
-        idx = np.linspace(1., len(cres)-2., 2*len(cres)-5)
-        dense = np.stack([np.interp(idx, np.arange(len(cres)), cres[:, i]) for i in range(3)], axis=1)
-        for k, base_pt in enumerate(dense):
-            length = 1.45*rad
+        a = np.linspace(0., TAU, 121)[:, None]
+        for r, coil in ((.36+.17*np.cos(8*a), .0011), (.19+.07*np.cos(6*a), .0010)):
+            rosette = centre+rad*(r*(np.cos(a)*reach+np.sin(a)*across)+.245*np.sqrt(1-r*r)*lift)
+            mesh.add("epaulette_emblem", "bullion", metal, *tube(rosette, coil*scale, 6, cap=False))
+        for r, thick, rise in ((1.04, .075, .10), (1.20, .115, .07), (1.36, .075, .0)):
+            mesh.add("epaulette_crescent", "bullion", metal, *_laid_cord(arc(r)+rise*rad*lift,
+                     thick*rad*(1.-.6*np.abs(sweep[:, 0]/sweep[-1, 0])**12), .30*rad))
+        # The fringe: heavy twisted cords side by side under the outer rope, each hanging clear of its neighbours.
+        count, t = 28, np.linspace(0., 1., 13)
+        turn = np.linspace(-math.pi*.54, math.pi*.54, count)
+        lifts, cords = np.zeros((count, len(t))), []
+        for k, b in enumerate(turn):
             # A strand can ride outward over the raised arm, never turn
             # back up it. Project horizontally at its own height: nearest
             # vertex normals on the underside used to hook the tips back.
-            a = (idx[k]-12)*math.pi*.62/12
-            normal = out*math.cos(a) + [0, math.sin(a), 0]
+            normal = out*math.cos(b) + [0, math.sin(b), 0]
             tangent = np.cross(up, normal)
-            t = np.linspace(0., 1., 13)
-            pts = base_pt - np.outer(.006*scale + length*t, up) + np.outer(.008*scale*t, out)
-            lift = np.zeros(len(t))
+            pts = centre+1.30*rad*(math.cos(b)*reach+math.sin(b)*across) - np.outer(1.5*rad*t, up)
             for j, q in enumerate(pts):
                 rel = solid[np.abs(solid[:, 2]-q[2]) < .006] - q
                 near = rel[(np.abs(rel @ tangent) < .009) & (np.linalg.norm(rel, axis=1) < .075)]
                 if len(near):
-                    lift[j] = max(0., (near @ normal).max() + .006*scale)
-            # Bridge the narrow gaps between rows of sleeve vertices.
-            for seq in (lift, lift[::-1]):
-                for j in range(1, len(seq)):
-                    seq[j] = max(seq[j], seq[j-1] - .006*scale)
-            lift[0] = 0.
-            pts += np.outer(lift, normal)
+                    lifts[k, j] = max(0., (near @ normal).max() + .006*scale)
+            cords.append((pts, normal, tangent))
+        # Neighbours ride out together, and each bridges the narrow gaps between rows of sleeve vertices.
+        for _ in range(4):
+            lifts[1:-1] = np.maximum(lifts[1:-1], .5*(lifts[:-2]+lifts[2:]))
+        for seq in (lifts.T, lifts.T[::-1]):
+            for j in range(1, len(seq)):
+                seq[j] = np.maximum(seq[j], seq[j-1] - .006*scale)
+        lifts[:, 0] = 0.
+        for k, (pts, normal, tangent) in enumerate(cords):
+            pts = pts + np.outer(lifts[k], normal)
             pts[1:-1] = (pts[:-2] + 2*pts[1:-1] + pts[2:])*.25
-            pts += np.outer(.0007*scale*np.sin(18*t+k), tangent)
-            mesh.add("epaulette_fringe", "bullion", fringe, *tube(pts, (.0035-.0007*t)*scale, 6))
+            pts += np.outer(.0003*scale*np.sin(9*t+k), tangent)
+            mesh.add("epaulette_fringe", "bullion", fringe, *_laid_cord(pts, .067*rad, .0105*scale))
 
 
 def fur_collar(mesh, fig, colour, *, roll=0.013, rise=0.35, pile=0.016, grizzle=0.):
