@@ -164,6 +164,21 @@ function patternSheet(pack: Package, flat: Float32Array, colours: Map<string, st
   return { box, pieces };
 }
 
+/** The line under the sheet for each piece's name: the first with room for it, so no two names print over each other.
+ *  `advance` is one letter's width in the sheet's units; `from` and `to` are the sides of a drawing that holds them all. */
+function nameLines({ box, pieces }: Sheet, names: string[], advance: number) {
+  const ends: number[] = [], line: number[] = [];
+  let from = box[0] - 30, to = box[2] + 30;
+  for (const k of pieces.map((_, i) => i).sort((a, b) => pieces[a].at[0] - pieces[b].at[0])) {
+    const x = pieces[k].at[0], half = names[k].length * advance / 2;
+    const free = ends.findIndex(end => x - half > end + advance);
+    line[k] = free < 0 ? ends.length : free;
+    ends[line[k]] = x + half;
+    from = Math.min(from, x - half - 4); to = Math.max(to, x + half + 4);
+  }
+  return { line, count: ends.length, from, to };
+}
+
 /** A `ftx-outfit-accessories/1` file: modelled parts in the solver's frame (metres, z up, the wearer facing -y). */
 interface Accessories { schema: string; coveredPatches?: number[]; parts: { id: string; material: string; colour: string; positions: number[]; indices: number[]; pile?: number; grizzle?: number }[] }
 
@@ -1010,6 +1025,8 @@ export default function SolverDrape(props: SolverDrapeProps) {
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));
+  const names = sheet?.pieces.map(piece => name(piece.panel));
+  const under = sheet && names && nameLines(sheet, names, 34 * .6);   // a mono letter is 0.6 of its size wide
   return <div className={"mk" + (className ? " " + className : "")} ref={root}>
     <div className="mk-stage">
       {failed ? <p className="mk-failed" role="status">The 3D replay is unavailable. The solver readings and full-size sewing pattern are below.</p> : <div className="mk-canvas" ref={host} />}
@@ -1024,12 +1041,11 @@ export default function SolverDrape(props: SolverDrapeProps) {
         onChange={event => { props.onRecorded?.(); offered.current = true; play(false); setFrame(Number(event.target.value)); }} />
       <span>{info ? (shown === info.frames - 1 ? props.portrait ? "Portrait" : "Final frame" : STAGES[stage]) : "Loading the drape…"}</span>
     </div>}
-    {sheet && <figure className="mk-pattern">
-      <svg viewBox={`${sheet.box[0] - 30} ${sheet.box[1] - 30} ${sheet.box[2] - sheet.box[0] + 60} ${sheet.box[3] - sheet.box[1] + 130}`} role="img"
+    {sheet && names && under && <figure className="mk-pattern">
+      <svg viewBox={`${under.from} ${sheet.box[1] - 30} ${under.to - under.from} ${sheet.box[3] - sheet.box[1] + 52 + 44 * under.count}`} role="img"
         aria-label={`The flat pattern: ${sheet.pieces.length} cut pieces`}>
         {sheet.pieces.map((piece, k) => <g key={piece.panel}><path d={piece.path} fill={piece.colour} fillOpacity=".86" stroke="#2c2a25" strokeWidth="3.2" strokeLinejoin="round" />
-          {/* Names sit on two lines in turn, so neighbouring narrow pieces do not print over each other. */}
-          <text x={piece.at[0]} y={sheet.box[3] + (k % 2 ? 96 : 52)} textAnchor="middle" fontSize="34">{name(piece.panel)}</text></g>)}
+          <text x={piece.at[0]} y={sheet.box[3] + 52 + 44 * under.line[k]} textAnchor="middle" fontSize="34">{names[k]}</text></g>)}
       </svg>
       <figcaption><span><b>The flat pattern</b> · {sheet.pieces.length} cut pieces, each in the colour it carries on the form until it is sewn</span>
         {!failed && <label><input type="checkbox" checked={tinted} onChange={event => keepTint(event.target.checked)} /> Keep the pieces coloured</label>}</figcaption>
