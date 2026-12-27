@@ -82,10 +82,10 @@ export const OUTFITS: Outfit[] = [
     id: "prussian-tunic",
     title: "The Prussian Jäger",
     detail: "Waffenrock · trousers · shako or Pickelhaube · belt",
-    lead: "The dark green Prussian Waffenrock piped in red: eight buttons, a stand collar, Brandenburg cuffs and shoulder straps, with piped dark blue trousers, a brown leather belt, the Jäger shako at age 5 and the spiked Pickelhaube at age 2.",
+    lead: "The dark green Prussian Waffenrock piped in red: a row of brass buttons, a stand collar, Brandenburg cuffs and shoulder straps, with piped dark blue trousers, a brown leather belt, the Jäger shako at age 5 and the spiked Pickelhaube at age 2.",
     ages: BOTH,
     garments: [
-      { id: "tunic", name: "Waffenrock", how: "Single-breasted, the left front over the right, eight buttons (seven at age 2) and red piping down the front edge; a scarlet stand collar at age 5 (dark green piped red at age 2), Brandenburg cuffs piped red with a green flap of three buttons, pointed shoulder straps piped red; the hem below the hip.", long: true },
+      { id: "tunic", name: "Waffenrock", how: "Single-breasted, seven buttons (six at age 2) set in from the red piping down the left front's edge, the last one under the belt; a scarlet stand collar at age 5 (dark green piped red at age 2), Brandenburg cuffs piped red with a green flap of three buttons, pointed shoulder straps piped red; the hem below the hip.", long: true },
       { id: "trousers", name: "Trousers", how: "Dark blue with red piping down the outside seam: at age 5 breeches full through the thigh, gathered into a knee band and bloused over the boots; at age 2 straight to the ankle.", lower: true },
       { id: "cap", name: "Jäger shako", how: "A straight dark green body on a black band, the crown piped in red and a black leather peak bound in brass, with the eagle plate and the cockade at the front.", ages: ["child-5y"] },
       { id: "helmet", name: "Pickelhaube", how: "A costume helmet of black leather over buckram: a skull of six gores, a front peak bound in brass, a sloping neck guard, a leather head band and a chin strap with square brass slides; the spike, the eagle plate and the side rosettes placed for bought fittings.", ages: ["toddler-2y"] },

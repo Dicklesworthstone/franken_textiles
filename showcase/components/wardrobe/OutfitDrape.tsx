@@ -200,7 +200,7 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
       onRecorded={dressed ? () => setPortrait(false) : undefined}
       buttonDiameterMm={buttonSize(outfit.id, shown.wearer, shown.garment)}
       pairedToggles={outfit.id === "hussar-pelisse"}
-      pipedFront={lapped || outfit.id === "generals-tunic" || outfit.id === "dress-tunic" ? "L" : undefined}
+      pipedFront={["generals-tunic", "dress-tunic", "prussian-tunic"].includes(outfit.id) ? "L" : undefined}
       buttonFront={outfit.id === "zouave-turban" ? "R" :
         ["generals-tunic", "dress-tunic", "prussian-tunic", "landsknecht"].includes(outfit.id) ? "L" : undefined}
       head={dressed ? "smooth" : shown.head}

@@ -1246,13 +1246,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "016",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 14,
      "points": 7
@@ -1266,10 +1266,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-3a8b8de2847e",
+     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-78466aae447a",
      "recording": {
       "sourcePc2Sha256": "3529b991be6ae533a19f741295d7d1975e2d9aad36692230436d75cacd8de820",
-      "layoutIntegrity": "sha256-n6BvEnNN8fUeMWMhFqCXEW3Z83x7PZf+PGhJbDz84gU=",
+      "layoutIntegrity": "sha256-fnIDZaU22wYCWypo2GXE9CRnQTGwhVqzdjxdTEpKW9U=",
       "geometryIntegrity": "sha256-6Li8+ayKT3kkC94AM1nNaTTAZgroH1Ey+wCfGN4B/hk=",
       "rise": "27 mm with arms at 35°",
       "balance": "front hangs 22 mm higher than the back"

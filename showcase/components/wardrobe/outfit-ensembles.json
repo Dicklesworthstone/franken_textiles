@@ -247,10 +247,10 @@
  },
  "prussian-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-1c176eab169e",
+   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-155fdd486d09",
    "recording": {
     "sourcePc2Sha256": "b1b27f5302786964f4554800a8854bb9980d124d1b59459ffc59ec555249cf09",
-    "layoutIntegrity": "sha256-1xjlJ7ylmHLpyIqtE/YUPdh554eq8E5s3AVAt2Hcuu8=",
+    "layoutIntegrity": "sha256-gUJv6AKLEkftf5xTP7gv1kZrOBB9ft5k9N4DjI/SMSg=",
     "geometryIntegrity": "sha256-3ck7T9f9i3Swe/MzpZ3BhehIOUYJMEy2ly8vzxu2Ono="
    },
    "garments": [
