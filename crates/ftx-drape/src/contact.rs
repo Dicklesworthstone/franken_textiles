@@ -1761,15 +1761,14 @@ impl Contact {
         self.params.kappa
     }
 
-    /// Stiffens a fixed body barrier once, by the default adaptive policy's factor and up to its cap, if cloth is
-    /// pressed closer to the body than `gap` (m) or a quarter of `dhat`, whichever is less. A barrier too soft for its
-    /// load holds cloth micrometres off the skin, and the body offset can only follow it out by a fraction of that gap
-    /// a step (`ftx-jn89`). Never softens, and leaves a chosen adaptive policy alone.
-    pub(crate) fn stiffen_pressed_body_barrier(&mut self, x: &[Vec3], gap: f64) {
-        let gap = gap.min(0.25 * self.params.dhat);
-        if self.adaptive_barrier.is_none() && self.min_gap(x, gap).is_some_and(|g| g < gap) {
+    /// Stiffens a fixed body barrier by one step of the default adaptive policy where cloth is pressed deep into it.
+    /// A barrier too soft for its load holds cloth micrometres off the skin, and the body offset can only follow it
+    /// out by a fraction of that gap a step (`ftx-jn89`). Never softens, and leaves a chosen adaptive policy alone.
+    pub(crate) fn stiffen_pressed_body_barrier(&mut self, x: &[Vec3]) {
+        if self.adaptive_barrier.is_none() {
+            let min_body = self.min_gap(x, self.params.dhat);
             let policy = AdaptiveBarrierPolicy::default();
-            let next = (self.params.kappa * policy.growth_factor).min(policy.kappa_max);
+            let next = policy.adapt_kappa(self.params.kappa, min_body, self.params.dhat);
             self.params.kappa = self.params.kappa.max(next);
         }
     }

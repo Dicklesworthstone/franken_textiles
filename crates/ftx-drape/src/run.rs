@@ -1810,8 +1810,7 @@ fn drape_from_start(
                 break;
             }
             if !offset_done && let Some(contact) = &mut scene.solver.contact {
-                // Until the smallest gap can give the offset its whole increment a step.
-                contact.stiffen_pressed_body_barrier(&scene.solver.x, crate::scene::THICKNESS_RAMP);
+                contact.stiffen_pressed_body_barrier(&scene.solver.x);
             }
             let step = advance(&mut scene, &mut frames, "settle", 1, GRAVITY, done)?;
             drape.append(step);

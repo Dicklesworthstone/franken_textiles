@@ -801,8 +801,8 @@ smoothing speed, cloth can stay put under up to about twice the pull that fricti
 A body offset waits for the cloth to ease off the skin, and cloth held that way can wait, unmoved, for the offset
 (`ftx-jn89`). And cloth that friction holds creeps at up to the smoothing speed, which is also the speed that counts
 as rest, while a corner hanging from it swings several times faster, so some boleros crept for hundreds of steps.
-While the body offset is short of its target, each step of the tail also starts with a body barrier up to twice as
-stiff if cloth is pressed closer than a twentieth of `dhat` (the default `AdaptiveBarrierPolicy`'s rule and its cap).
+While the body offset is short of its target, each step of the tail also starts with a body barrier twice as stiff if
+cloth is pressed closer than a twentieth of `dhat` (the default `AdaptiveBarrierPolicy`'s rule and its cap).
 The offset may use up at most nine tenths of the smallest gap in a step, and a fixed 100 N/m holds a heavily loaded
 edge only a micrometre off the skin, so there it could not finish in 256 steps. Drapes that finish the offset on
 schedule keep the barrier they asked for; `numerical.settling.body_barrier_n_m` names a stiffer one. The final
