@@ -39,8 +39,22 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   const lower = seated ? hip - hipRadius - kneeRadius - knee : 0;
   const axis = toddler ? .077 : .062;
 
+  // The recordings hold the arms out, which lifts the outer end of each shoulder. With the arms down that end stood up
+  // as a corner over the sleeve. Let the line fall ever more steeply from the neck into the sleeve. The arm goes with
+  // it, and the fall fades out by the hand; on the chest it fades out sooner, or rows of braid would droop at their
+  // ends. Form, cloth and trims share the field, so it cannot open or cross them.
+  const shoulderFall = seated ? .024 : .032;
+  function slope(p: Float32Array, i: number) {
+    if (skirt) return;
+    const y = (p[i+1] - floor) / height + lower;
+    const x = Math.abs(p[i]) / height, out = MathUtils.clamp((x - .055) / .11, 0, 1);
+    const reach = MathUtils.lerp(MathUtils.smoothstep(y, .64, .80), MathUtils.smoothstep(y, .42, .74),
+      MathUtils.smoothstep(x, .10, .15));
+    p[i+1] -= height * shoulderFall * out ** 1.6 * reach;
+  }
+
   // Art direction in fractions of the chart form. Fit the outline by
-  // station, leaving the crown, shoulder line, soles and camera scale alone.
+  // station, leaving the crown, soles and camera scale alone.
   // The coat waist and the fullness below it vary independently. In
   // particular the gathered hose should fall down from the hips. The
   // dress has its own drape below the sash and an unaltered bodice.
@@ -155,6 +169,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     const p = new Float32Array([side*x*height, floor+y*height, depth*height]);
     const origin = p.slice();
     (side < 0 ? left : right)(p, 0, x, y);
+    slope(p, 0);
     silhouette(p, 0);
     return p.map((v, i) => v - origin[i]);
   };
@@ -329,6 +344,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         points[i+1] += height * ((y - .608) * (1.05 * wing * (1 - tail) + .41 * tail));
         points[i+2] += height * (.008 * wing + .055 * tail);
       }
+      slope(points, i);
       silhouette(points, i);
     }
   };

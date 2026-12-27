@@ -346,7 +346,7 @@ function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(
   return new T.Mesh(g, m);
 }
 
-/** A linen milliner's block sized from the form, with a tapered jaw below the hat band. */
+/** A linen milliner's block sized from the form, with a round jaw below the hat band. */
 function smoothHead(body: T.BufferGeometry) {
   const pos = body.getAttribute("position"), bb = body.boundingBox!, height = bb.max.y - bb.min.y;
   let neckY = bb.max.y - 0.15 * height, narrowest = Infinity;
@@ -362,13 +362,13 @@ function smoothHead(body: T.BufferGeometry) {
   const bottom = neckY - 0.01, heightToCrown = head.max.y + 0.004 - bottom;
   // The millinery is cut over this same elliptical crown (items.py stage_egg).
   // A fuller spline here used to show a strip of the form through fitted hats.
-  // A narrow chin set back over the neck: a stand collar shows all round below it, as on a child, instead of
-  // disappearing behind a broad jaw. Only the lower half changes; the crown the hats are cut over is the same.
-  // The last control point gives the join a vertical tangent. Sample the
-  // crown itself from the exact hat ellipse.
-  const jaw = [[0, 0], [.24, .025], [.48, .105], [.77, .25], [.965, .398], [1, .5], [.965, .602]];
-  const curve = new T.SplineCurve(jaw.map(([r,y]) => new T.Vector2(r,y)));
-  const profile = Array.from({ length: 21 }, (_, i) => curve.getPoint(i / 24));
+  // Only the lower half differs from that ellipse: full cheeks and a round chin that ends above the narrowest part
+  // of the neck, so a stand collar shows below it. Both halves are upright where they meet, which leaves no ridge.
+  const chinY = .065;
+  const profile = Array.from({ length: 22 }, (_, i) => {
+    const t = Math.cos(i * Math.PI / 42);
+    return new T.Vector2(Math.sqrt(1 - t ** 2.2), .5 - (.5 - chinY) * t);
+  });
   for (let i = 1; i <= 24; i++) {
     const a = i * Math.PI / 48;
     profile.push(new T.Vector2(Math.cos(a), .5 + .5 * Math.sin(a)));
