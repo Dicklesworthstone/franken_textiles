@@ -115,6 +115,7 @@ const DYES = { "dress-tunic": { "dark green wool": "#1a4034" },
   "prussian-tunic": { "dark green wool": "#192c25" },
   viking: { "tan leather": "#5f3a22", suede: "#463524", "dark brown wool": "#2c2119" },
   landsknecht: { "red wool": "#74101a" },
+  "hussar-pelisse": { "dark blue wool": "#0b1023" },
   "generals-tunic": { "silver lace": "#dcd0b8", "dark blue wool": "#141f40" } };
 export const dyeOf = (outfit, cloth) => DYES[outfit]?.[cloth] ?? CLOTH_COLOURS[cloth];
 // A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and
