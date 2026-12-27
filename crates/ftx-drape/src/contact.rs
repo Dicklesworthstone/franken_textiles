@@ -1761,6 +1761,19 @@ impl Contact {
         self.params.kappa
     }
 
+    /// Stiffens a fixed body barrier once, by the default adaptive policy's factor and up to its cap, if cloth is
+    /// pressed closer to the body than `gap` (m) or a quarter of `dhat`, whichever is less. A barrier too soft for its
+    /// load holds cloth micrometres off the skin, and the body offset can only follow it out by a fraction of that gap
+    /// a step (`ftx-jn89`). Never softens, and leaves a chosen adaptive policy alone.
+    pub(crate) fn stiffen_pressed_body_barrier(&mut self, x: &[Vec3], gap: f64) {
+        let gap = gap.min(0.25 * self.params.dhat);
+        if self.adaptive_barrier.is_none() && self.min_gap(x, gap).is_some_and(|g| g < gap) {
+            let policy = AdaptiveBarrierPolicy::default();
+            let next = (self.params.kappa * policy.growth_factor).min(policy.kappa_max);
+            self.params.kappa = self.params.kappa.max(next);
+        }
+    }
+
     /// Li et al. (2020) §5.1 in-solve barrier stiffness escalation: when adaptive barrier scaling is
     /// enabled and an intense load (such as tight sewing hoop tension) crushes an active gap far
     /// below `min_gap_fraction * dhat` within a single Newton solve, scales `kappa` upward (at

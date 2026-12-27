@@ -46,9 +46,10 @@ pub const NEDO_FIXED_BUDGET_NO_CLAIM: &str = "Fixed-iteration NeDO steps certify
 
 const SETTLE_SPEED_M_S: f64 = 1e-3;
 const SETTLE_QUIET_STEPS: usize = 3;
-/// Cloth still moving in the settling tail has its friction smoothing speed divided by this. Cloth that friction
-/// holds creeps at up to that speed, and a corner hanging from it swings several times faster: at the schedule's
-/// speed some boleros kept moving for hundreds of steps (`ftx-jn89`). A power of two, so undoing it is exact.
+/// The settling tail divides the friction smoothing speed by this, and its Newton tolerance is that speed divided by
+/// this again. Cloth that friction holds creeps at up to the smoothing speed, and a corner hanging from it swings
+/// several times faster: at the schedule's speed some boleros kept moving for hundreds of steps (`ftx-jn89`). A power
+/// of two, so undoing it is exact.
 const SETTLE_CREEP_DIVISOR: f64 = 8.0;
 /// Minimum clearance (mm) above the ankle joint centre (`head("foot.R/L")`) for the bottom of an
 /// ankle-anchored leg piece's wrap start (`ftx-nts7`), placing the cuff on the narrow lower shin
@@ -355,8 +356,9 @@ impl Default for DrapeOptions {
 
 impl DrapeOptions {
     /// Gravity steps a drape on the ordinary schedule may add while its cloth still moves: as many as
-    /// [`Self::max_settle_steps`] allows. A garment already at rest takes none. Two of some hundred trial boleros
-    /// were still creeping after 150 and came to rest after 193 and 252 (`ftx-jn89`).
+    /// [`Self::max_settle_steps`] allows. A garment already at rest takes three, which show that it is (`ftx-ghzk`).
+    /// Two of some hundred trial boleros were still creeping after 150 and came to rest after 193 and 252
+    /// (`ftx-jn89`).
     pub const SETTLE_AS_NEEDED_STEPS: usize = 256;
 
     /// The settling allowance when the caller named neither a drape length nor a limit. Zero for cloth with a
@@ -662,7 +664,8 @@ fn spread_legs(pattern: &Pattern, crossing: &[&str]) -> Option<String> {
         format!(
             "Stand the legs apart: {a} and {b} cross between the legs, where thighs that touch leave no room for two \
              layers of cloth. Drape with --hip-abduction-deg {SPREAD_LEGS_DEG} (the page's \"Hip angle per leg\"). That \
-             settled the one broad man it was tried on; 10 did not."
+             settled one broad man; 10 did not. If the legs already stand that far apart, compare the fitted body with \
+             the tape instead."
         )
     })
 }
@@ -1780,42 +1783,37 @@ fn drape_from_start(
     }
     let (sew, mut drape) = (phases[0].clone(), phases[1].clone());
     let mut schedule_tol = None;
-    let mut last_offset = None;
     if opts.max_settle_steps > 0 {
-        for _ in 0..opts.max_settle_steps {
-            let quiet = consecutive_quiet_steps(&drape) >= SETTLE_QUIET_STEPS;
-            let offset = scene.solver.contact.as_ref().map(|c| c.params.thickness);
-            let offset_done = offset.is_none_or(|t| t >= scene.target_thickness);
-            if quiet
+        // Newton accepts a step unmoved when it expects to move less than its tolerance. The schedule's is as large as
+        // the friction smoothing speed, so there cloth can stay put under up to about twice the pull friction allows,
+        // and its quiet steps show no rest (`ftx-ghzk`). Nor would a body offset that waits for such cloth to ease off
+        // the skin ever finish (`ftx-jn89`). So the tail goes well below, and has to be quiet there.
+        if let Some(contact) = &mut scene.solver.contact {
+            contact.scale_smoothing(1.0 / SETTLE_CREEP_DIVISOR);
+            let tol = contact.params.eps_v / SETTLE_CREEP_DIVISOR;
+            schedule_tol = Some(scene.solver.tol);
+            scene.solver.tol = scene.solver.tol.min(tol);
+        }
+        let least = schedule_tol.map_or(0, |_| SETTLE_QUIET_STEPS);
+        for done in 0..opts.max_settle_steps {
+            let offset_done = scene
+                .solver
+                .contact
+                .as_ref()
+                .is_none_or(|c| c.params.thickness >= scene.target_thickness);
+            if done >= least
+                && consecutive_quiet_steps(&drape) >= SETTLE_QUIET_STEPS
                 && offset_done
                 // The report compares means up to 30 frames apart, so it still sees movement that has just ended.
                 && crate::metrics::drift_settled(&frames[first_sewn..])
             {
                 break;
             }
-            // The body offset grows only when the cloth eases off the skin, and at the schedule's tolerance cloth
-            // pressed on it can stay unmoved for good (`ftx-jn89`): then neither would ever change.
-            let offset_stuck = !offset_done && offset == last_offset;
-            last_offset = offset;
-            if schedule_tol.is_none()
-                && (!quiet || offset_stuck)
-                && let Some(contact) = &mut scene.solver.contact
-            {
-                contact.scale_smoothing(1.0 / SETTLE_CREEP_DIVISOR);
-                // Newton accepts a step unmoved when it expects to move less than its tolerance. Near the smoothing
-                // speed that would hold cloth which friction should let go (`ftx-ghzk`), so it goes well below.
-                let tol = contact.params.eps_v / SETTLE_CREEP_DIVISOR;
-                schedule_tol = Some(scene.solver.tol);
-                scene.solver.tol = scene.solver.tol.min(tol);
+            if !offset_done && let Some(contact) = &mut scene.solver.contact {
+                // Until the smallest gap can give the offset its whole increment a step.
+                contact.stiffen_pressed_body_barrier(&scene.solver.x, crate::scene::THICKNESS_RAMP);
             }
-            let step = advance(
-                &mut scene,
-                &mut frames,
-                "settle",
-                1,
-                GRAVITY,
-                drape.steps - opts.drape_steps,
-            )?;
+            let step = advance(&mut scene, &mut frames, "settle", 1, GRAVITY, done)?;
             drape.append(step);
         }
         progress(&format!(
@@ -2442,6 +2440,9 @@ fn add_numerical_report(
             let settling = &mut report["numerical"]["settling"];
             settling["friction_smoothing_speed_m_s"] = json!(contact.params.eps_v);
             settling["newton_correction_speed_tolerance_m_s"] = json!(solver.tol);
+            if opts.adaptive_barrier.is_none() && contact.params.kappa > opts.contact.kappa {
+                settling["body_barrier_n_m"] = json!(contact.params.kappa);
+            }
         }
     }
     if settled == Some(false) {
@@ -4145,7 +4146,9 @@ mod self_contact_tests {
         let pattern = Pattern::new(doc);
         let said = spread_legs(&pattern, &["panel.R", "panel.L"]).unwrap();
         assert!(
-            said.contains("--hip-abduction-deg 6") && said.contains("panel.R and panel.L"),
+            said.contains("--hip-abduction-deg 6")
+                && said.contains("panel.R and panel.L")
+                && said.contains("already stand that far apart"),
             "{said}"
         );
         assert!(spread_legs(&pattern, &["panel.L", "back.R"]).is_some());

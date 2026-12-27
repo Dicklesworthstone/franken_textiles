@@ -4,7 +4,7 @@ use ftx_core::{Vec2, Vec3};
 use ftx_drape::material::{Fabric, resolve};
 use ftx_drape::run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape};
 use ftx_drape::scene::PartFrames;
-use ftx_drape::{Body, ClothModel, MembraneElement, PartFrame};
+use ftx_drape::{AdaptiveBarrierPolicy, Body, ClothModel, MembraneElement, PartFrame};
 use ftx_pattern::Pattern;
 use serde_json::{Value, json};
 
@@ -497,7 +497,8 @@ fn bounded_settling_stops_as_soon_as_the_report_calls_the_garment_settled() {
         earlier.fold.frames[..],
         run.fold.frames[..earlier.fold.frames.len()]
     );
-    // A schedule that ends at rest gets no tail, and so no change of friction.
+    // A schedule that ends at rest has to show it for at least three more steps, at the tail's own friction and
+    // tolerance.
     let fixed_options = DrapeOptions {
         drape_steps: 64,
         max_settle_steps: 0,
@@ -518,9 +519,33 @@ fn bounded_settling_stops_as_soon_as_the_report_calls_the_garment_settled() {
     )
     .unwrap();
     let settling = &already_quiet.report["numerical"]["settling"];
-    assert_eq!(settling["steps"], 0);
-    assert!(settling["friction_smoothing_speed_m_s"].is_null());
-    assert_eq!(already_quiet.fold.frames, fixed.fold.frames);
+    assert!((3..16).contains(&settling["steps"].as_u64().unwrap()));
+    assert_eq!(settling["stop_reason"], "quiet_window");
+    assert_eq!(settling["friction_smoothing_speed_m_s"], 1e-3 / 8.);
+    let schedule = fixed.fold.frames.len();
+    assert_eq!(already_quiet.fold.frames[..schedule], fixed.fold.frames[..]);
+
+    // A solver too coarse to see any move holds the band where it starts and calls that settled. The tail lets it
+    // fall to where the cone holds it (`ftx-ghzk`).
+    let coarse = |max_settle_steps| {
+        let options = DrapeOptions {
+            sew_steps: 0,
+            drape_steps: 8,
+            tol: 10.,
+            max_settle_steps,
+            ..options
+        };
+        drape(&pattern, &json!({}), &body, &options, |_| {}).unwrap()
+    };
+    let (held, freed) = (coarse(0), coarse(128));
+    assert_eq!(held.report["numerical"]["settled"], true);
+    assert_eq!(held.drape.max_speed, 0.);
+    assert_eq!(freed.report["numerical"]["settled"], true);
+    let height = |run: &ftx_drape::run::DrapeRun| {
+        let last = run.fold.frames.last().unwrap();
+        last.iter().map(|p| p.z).sum::<f64>() / last.len() as f64
+    };
+    assert!(height(&freed) < height(&held) - 0.01);
 }
 
 #[test]
@@ -610,7 +635,21 @@ fn bounded_settling_finishes_the_body_offset_even_when_the_garment_is_quiet() {
             .as_object_mut()
             .unwrap()
             .remove("settling");
-        assert_eq!(report, fixed.report);
+        // The tail's contact policy is its own, with slower friction creep. That also shows, in the last digits, in the
+        // friction energy that every solve's diagnostics include.
+        let mut schedule = fixed.report.clone();
+        let policy = "/contact_diagnostics/final_reactions/result/active_policy_sha256";
+        assert_ne!(report.pointer(policy), schedule.pointer(policy));
+        for report in [&mut report, &mut schedule] {
+            report.pointer_mut(policy).unwrap().take();
+            for step in report["numerical"]["drape"]["samples"]
+                .as_array_mut()
+                .unwrap()
+            {
+                step["solve"].take();
+            }
+        }
+        assert_eq!(report, schedule);
     }
 }
 
@@ -639,34 +678,62 @@ fn bounded_settling_frees_a_body_offset_that_waits_for_unmoved_cloth() {
         arm_pose: None,
     };
     let pattern = band(json!({}));
-    let run = |thickness, drape_steps, max_settle_steps| {
+    let run = |thickness, max_settle_steps, adaptive_barrier| {
         let options = DrapeOptions {
             spacing: 24.,
             sew_steps: 0,
-            drape_steps,
+            drape_steps: 100,
             tol: 10.,
             max_settle_steps,
             contact: ftx_drape::ContactParams {
                 thickness,
                 ..DrapeOptions::default().contact
             },
+            adaptive_barrier,
             ..DrapeOptions::default()
         };
         drape(&pattern, &json!({}), &body, &options, |_| {}).unwrap()
     };
-    let met = run(0.02, 100, 0);
-    let target = met.drape.thickness + 5e-4;
-    let stuck = run(target, 100, 0);
-    assert_eq!(stuck.drape.max_speed, 0.);
-    assert!(stuck.drape.thickness < target);
-    let freed = run(target, 100, 64);
-    assert_eq!(freed.drape.thickness, target);
-    assert!(
-        !freed
-            .gating()
+    let short = |run: &ftx_drape::run::DrapeRun| {
+        run.gating()
             .iter()
             .any(|flag| flag == "body thickness ramp did not reach its target")
-    );
+    };
+    let met = run(0.02, 0, None).drape.thickness;
+    let target = met + 5e-4;
+    let stuck = run(target, 0, None);
+    assert_eq!(stuck.drape.max_speed, 0.);
+    assert!(stuck.drape.thickness < target);
+    let freed = run(target, 64, None);
+    assert_eq!(freed.drape.thickness, target);
+    assert!(!short(&freed));
+
+    // Further out the band has to stretch. A barrier kept at 100 N/m then holds it micrometres off the skin, and the
+    // offset can only creep out by part of that gap a step. The tail stiffens the barrier instead.
+    let soft = AdaptiveBarrierPolicy {
+        kappa_min: 100.,
+        kappa_max: 100.,
+        growth_factor: 1.,
+        ..AdaptiveBarrierPolicy::default()
+    };
+    for more in [1e-3, 1.5e-3, 2e-3, 3e-3, 5e-3] {
+        for (name, policy) in [("soft", Some(soft)), ("tail", None)] {
+            let r = run(met + more, 64, policy);
+            eprintln!(
+                "TRY {more} {name}: {} of {} settling {}",
+                r.drape.thickness - met,
+                more,
+                r.report["numerical"]["settling"]
+            );
+        }
+    }
+    let target = met + 5e-3;
+    assert!(short(&run(target, 64, Some(soft))));
+    let stretched = run(target, 64, None);
+    assert_eq!(stretched.drape.thickness, target);
+    assert!(!short(&stretched));
+    let barrier = &stretched.report["numerical"]["settling"]["body_barrier_n_m"];
+    assert!(barrier.as_f64().unwrap() > 100., "{barrier}");
 }
 
 #[test]

@@ -2502,8 +2502,9 @@ async function offlineViewer(browser, file) {
         const defaults = JSON.parse(await bytes("a[download='fold-settings.json']"));
         check(defaults.self_contact_mm === 2 && defaults.two_start === false && defaults.arm_abduction_deg === 35
           && defaults.legs === "standing" && defaults.leg_fraction === 1 && !("max_settle_steps" in defaults)
-          && report.numerical.settling?.max_steps === 256 && report.numerical.settling.steps === 0,
-          `${program} default fold includes its settings and needs no extra settling`);
+          && report.numerical.settling?.max_steps === 256 && report.numerical.settling.stop_reason === "quiet_window"
+          && report.numerical.settling.steps >= 3 && report.numerical.settling.friction_smoothing_speed_m_s === 1e-3 / 8,
+          `${program} default fold includes its settings and rests at the finer friction setting (${report.numerical.settling?.steps} more steps)`);
         const summary = await page.textContent("#foldSummary");
         check(report.numerical.settled === true && summary.includes(`settled (${report.numerical.consecutive_quiet_steps} quiet steps`)
           && summary.includes("1.500 / 1.5 mm") && summary.includes("2 mm offset, audit passed")
@@ -2697,10 +2698,11 @@ async function offlineViewer(browser, file) {
           check(row("Finished · Sleeve length").join("|").endsWith("|335 IN_BAND|385 HIGH (30 mm above limit)|+50")
             && row("Flat check")[2] === "NOT_CONVERGED" && row("Measurements")[2] === "READY_REFERENCE",
             "flat sleeve failure stays separate from reference measurement status");
-          check(longer.numerical.settled && longer.gating.includes("body thickness ramp did not reach its target")
-            && row("Drape gates")[2] === longer.gating.join(" · ")
-            && row("Body offset")[2] === (longer.numerical.drape.thickness * 1000).toFixed(3) + " / 1.5 mm"
-            && row("Front − back")[3] === "+4.2", "settled but gated sleeve preserves achieved offset and signed hem change");
+          // This sleeve's skin gap stopped at 0.84 mm, a gating flag, until the settling tail freed it (ftx-jn89).
+          const balance = Number((longer.hem_balance_mm - report.hem_balance_mm).toFixed(3));
+          check(longer.numerical.settled && row("Drape gates")[2] === (longer.gating.join(" · ") || "none")
+            && longer.numerical.drape.thickness === 0.0015 && row("Body offset")[2] === "1.500 / 1.5 mm"
+            && row("Front − back")[3] === (balance > 0 ? "+" : "") + balance, "longer sleeve shows its own gates, a complete offset and the signed hem change");
           const predictions=await foldSheet("muslin-pair",longer);
           check(predictions.length===2 && [report,longer].every((run,i)=>
             predictions[i].includes("Drape gates · "+(run.gating.join(" · ")||"none")) &&

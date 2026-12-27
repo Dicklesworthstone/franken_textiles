@@ -790,19 +790,26 @@ contact state and fixed time step; it stops when the existing three-endpoint qui
 requested body offset are both complete and the report's own drift rule calls the garment settled
 (`metrics::drift_settled`, `ftx-ttyd`), or at its cap. That rule compares means up to 30 frames apart, so
 it still sees movement that has just ended: stopping at the third quiet step reported two surveyed
-adults' boleros "not settled" with most of the tail unused. Already-quiet runs add no steps only when
-their body offset is complete and the drift rule agrees.
-If the cloth still moves when the tail begins, or starts to move in it, the tail runs with an eighth of the
-friction smoothing speed, on the body and between layers, and with a Newton tolerance of at most an eighth
-of that (`ftx-jn89`). It does the same when the body offset is unfinished and a tail step left it unchanged:
-the offset waits for the cloth to ease off the skin, and at the schedule's tolerance the cloth can wait,
-unmoved, for the offset. `numerical.settling` names both numbers; `mu` is unchanged. Cloth that friction
-holds creeps at up to the smoothing speed, which is also the speed that counts as rest, and a corner hanging
-from it swings several times faster, so some boleros crept for hundreds of steps. So a tail of n steps is not
-the same motion as a schedule n steps longer. The returned scene has the schedule's own friction and
-tolerance again. The schedule itself still runs with both at 1 mm/s, and there cloth at rest can bear up to
-about twice the pull that friction allows (`ftx-ghzk`): Newton accepts a step unmoved when it expects to move
-less than its tolerance. Material relaxation and permanent membrane/bending histories refuse
+adults' boleros "not settled" with most of the tail unused.
+The tail runs with an eighth of the friction smoothing speed, on the body and between layers, and with a Newton
+tolerance of at most an eighth of that, and the three quiet steps have to be its own: a garment quiet on schedule
+still takes three (`ftx-ghzk`). `numerical.settling` names both numbers; `mu` is unchanged. There are three reasons.
+Newton accepts a step unmoved when it expects to move less than its tolerance, and at the schedule's, equal to the
+smoothing speed, cloth can stay put under up to about twice the pull that friction allows, at a speed of exactly
+0. In the tail a ring on a cylinder already slides at 1.1 times its limit
+(`ring_on_a_cylinder_slides_above_two_pi_mu_t_at_the_settling_tails_own_tolerance`).
+A body offset waits for the cloth to ease off the skin, and cloth held that way can wait, unmoved, for the offset
+(`ftx-jn89`). And cloth that friction holds creeps at up to the smoothing speed, which is also the speed that counts
+as rest, while a corner hanging from it swings several times faster, so some boleros crept for hundreds of steps.
+While the body offset is short of its target, each step of the tail also starts with a body barrier up to twice as
+stiff if cloth is pressed closer than a twentieth of `dhat` (the default `AdaptiveBarrierPolicy`'s rule and its cap).
+The offset may use up at most nine tenths of the smallest gap in a step, and a fixed 100 N/m holds a heavily loaded
+edge only a micrometre off the skin, so there it could not finish in 256 steps. Drapes that finish the offset on
+schedule keep the barrier they asked for; `numerical.settling.body_barrier_n_m` names a stiffer one. The final
+positions balance against it, so the returned scene keeps it.
+So a tail of n steps is not the same motion as a schedule n steps longer. The returned scene has the schedule's own
+friction and tolerance again. Without a tail, or with one capped below three steps, quiet steps show only that the
+cloth is slow. Material relaxation and permanent membrane/bending histories refuse
 automatic stopping before sewing, using the same admission as `Solver::settle`; a speed threshold
 cannot choose their constitutive duration or loading path. The accepted tail remains part of the
 gravity phase in diagnostics, contact samples, animation, thermal source geometry and casing windows.
@@ -1229,7 +1236,8 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
 - A start refused because pieces of opposite legs cross says first to stand the legs apart (`spread_legs`,
   `ftx-jn89`). Between thighs that touch there is no room for two layers of cloth: no start repair helped one broad
   man's trousers with straight legs, and at `--hip-abduction-deg 6` the same repairs gave a start that settled. At
-  10 the start was admitted and the first sewing step did not converge. Advice only, from one person.
+  10 the start was admitted and the first sewing step did not converge. Advice only, from one person. It also says to
+  compare the fitted body with the tape if the legs already stand that far apart: the refusal does not know the pose.
 - Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
   leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
   cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's

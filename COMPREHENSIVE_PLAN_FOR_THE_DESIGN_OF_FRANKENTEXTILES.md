@@ -794,9 +794,9 @@ G2.
 - **Friction creep floor**: a held band still creeps at about the friction smoothing velocity; "holds" is
   slip below a threshold over a fixed simulated time, calibrated by the ring-on-cylinder test. In the settling tail
   the smoothing velocity is an eighth of the schedule's (`ftx-jn89`).
-- **Friction that holds too much**: the ring test solves far more tightly than a drape. At a drape's own Newton
-  tolerance, equal to the smoothing velocity, cloth at rest can bear up to about twice the pull friction allows. With a
-  ten times tighter solve one waistband ended 6 mm lower, and one on soft elastic was flagged as sliding (`ftx-ghzk`).
+- **Friction that holds too much**: at the schedule's Newton tolerance, equal to the smoothing velocity, cloth can stay
+  put under more pull than friction allows. The settling tail therefore solves more finely and has to be quiet there; a
+  ring test runs at its settings (`ftx-ghzk`). A drape without a tail does not have this check.
 - **Local minima** remain; the two-start spread and the muslin stay.
 - **Anny for children**: calibrated for height-for-age; how well its shape space covers individual toddlers'
   bellies, seats and nappies is unproven; local changes and photo terms are the remedy, residuals the report.

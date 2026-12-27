@@ -420,12 +420,14 @@ the Blender sim could not answer:
 - **Is it tight?** Check simulated clearance and hoop strain against the fitted collider. Compare
   the collider's girth with the target before drawing conclusions about the wearer.
 - **Is it settled?** Every Newton step must converge, and gravity draping requires three consecutive
-  accepted endpoints at at most 1 mm/s. The legacy drift metric is reported separately. "Settled" therefore means
-  slower than 1 mm/s, not proven balance: with the default tolerance, cloth that has stopped can bear up to about twice
-  the pull friction allows (`ftx-ghzk`). In four pairs of trouser drapes, a ten times tighter solve
-  (`--newton-tol-m-s 1e-4`) left a woman's hems within 0.2 mm and lowered two children's by 3 to 8 mm. One of the
-  children's pairs, on the soft default elastic, was then flagged for a waistband that slid down. Optional paired
-  sewing schedules expose sensitivity to sewing duration; perturbed-placement robustness remains unqualified.
+  accepted endpoints at at most 1 mm/s. The legacy drift metric is reported separately. An ordinary drape takes those
+  three steps after its fixed schedule, with an eighth of the friction smoothing speed and a finer Newton tolerance: at
+  the schedule's own, a test ring loaded to 1.9 times what friction can hold did not move (`ftx-ghzk`). In six children's
+  trouser drapes compared point by point, the extra steps left waistbands, cuffs and hems where they were to 0.1 mm;
+  the largest move of any point was 2.6 mm. "Settled" still means slower than 1 mm/s, not proven balance, and not the
+  only place the garment could rest: solving the whole drape with a ten times finer tolerance put one child's waistband
+  5 mm lower, a difference made in the first sewing step. Optional paired sewing schedules expose sensitivity to sewing
+  duration; perturbed-placement robustness remains unqualified.
 
 Every metric and flag of the reference (seam closure, ring strain, contact, slip, hem balance, ride-up, band
 positions) is kept with the same gating/advisory split.

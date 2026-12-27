@@ -171,13 +171,35 @@ fn ease_sweep_on_a_tube() {
     );
 }
 
-/// Mean axial travel (m) of a band hanging a weight `w_fraction · 2πμT` on a cylinder, over `t` s.
-fn band_slip_on_cylinder(mu: f64, w_fraction: f64) -> (f64, f64) {
+/// How a loaded band is stepped: its areal density (kg/m²), the friction smoothing speed and Newton tolerance (m/s),
+/// and the time steps (s).
+#[derive(Clone, Copy)]
+struct Stepping {
+    rho: f64,
+    eps_v: f64,
+    tol: f64,
+    step: f64,
+    steps: usize,
+}
+
+const FINE: Stepping = Stepping {
+    rho: 1.0,
+    eps_v: 1e-3,
+    tol: 1e-6,
+    step: 0.002,
+    steps: 10,
+};
+
+/// Mean axial travel (m) of a band hanging a weight `w_fraction · 2πμT` on a cylinder, and `2πμT` (N).
+fn band_slip_on_cylinder(mu: f64, w_fraction: f64, run: Stepping) -> (f64, f64) {
     let r = 0.08;
     let body = revolution(|_| r, -0.25, 0.10, 35, 192);
-    let p = params(mu);
+    let p = ContactParams {
+        eps_v: run.eps_v,
+        ..params(mu)
+    };
     let c = 2.0 * PI * r - 0.02;
-    let (h, rho) = (0.02, 1.0);
+    let (h, rho) = (0.02, run.rho);
     // Relax onto the body without friction or gravity, bottom row held.
     let (solver, _) = band(c, h, 0.008, 0.0, |_| r + p.thickness + 0.8e-3, rho, true);
     let mut s = solver
@@ -195,9 +217,10 @@ fn band_slip_on_cylinder(mu: f64, w_fraction: f64) -> (f64, f64) {
     s.x = relaxed;
     s.gravity = Vec3::new(0.0, 0.0, -w_fraction * capacity / mass);
     let mut s = s.with_contact(body, p).unwrap();
+    s.tol = run.tol;
     let z0 = mean_z(&s.x);
-    for _ in 0..10 {
-        s.step(0.002).unwrap();
+    for _ in 0..run.steps {
+        assert!(s.step(run.step).unwrap().converged);
     }
     let contact = s.contact.as_ref().unwrap();
     let sample = contact.accepted_sample(&s.x);
@@ -236,8 +259,8 @@ fn band_slip_on_cylinder(mu: f64, w_fraction: f64) -> (f64, f64) {
 #[cfg_attr(debug_assertions, ignore = "dynamic contact; run with --release")]
 fn ring_on_a_cylinder_holds_below_two_pi_mu_t() {
     let mu = 0.4;
-    let (hold, capacity) = band_slip_on_cylinder(mu, 0.9);
-    let (slide, _) = band_slip_on_cylinder(mu, 1.1);
+    let (hold, capacity) = band_slip_on_cylinder(mu, 0.9, FINE);
+    let (slide, _) = band_slip_on_cylinder(mu, 1.1, FINE);
     println!(
         "ring on cylinder, μ = {mu}, 2πμT = {capacity:.3} N: travel at 0.9 W* {:.4} mm, at 1.1 W* {:.4} mm",
         hold * 1e3,
@@ -245,6 +268,45 @@ fn ring_on_a_cylinder_holds_below_two_pi_mu_t() {
     );
     assert!(hold.abs() < 0.2e-3, "holds below the threshold");
     assert!(slide < -1.0e-3, "slides above it");
+}
+
+/// KAT 4 at the steps a drape takes (1/24 s, cloth pulled by about 1 g), with the friction smoothing speed and Newton
+/// tolerance of its settling tail. A drape is called settled only after quiet steps at these (`ftx-ghzk`). With both
+/// at the schedule's 1 mm/s the same ring stays put well above the threshold: Newton accepts a step unmoved when it
+/// expects to move less than its tolerance. So quiet steps at those show no balance; the test prints how far it slides.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "dynamic contact; run with --release")]
+fn ring_on_a_cylinder_slides_above_two_pi_mu_t_at_the_settling_tails_own_tolerance() {
+    let mu = 0.4;
+    let schedule = Stepping {
+        rho: 20.0,
+        eps_v: 1e-3,
+        tol: 1e-3,
+        step: 1.0 / 24.0,
+        steps: 4, // a fifth would carry the heaviest ring off the end of the cylinder
+    };
+    let tail = Stepping {
+        eps_v: 1e-3 / 8.0,
+        tol: 1e-3 / 64.0,
+        ..schedule
+    };
+    let exact = Stepping { tol: 1e-6, ..tail };
+    let travel = |run| [0.9, 1.1, 1.5, 1.9].map(|w| band_slip_on_cylinder(mu, w, run).0 * 1e3);
+    let (before, after, exact) = (travel(schedule), travel(tail), travel(exact));
+    println!(
+        "travel (mm) at 0.9, 1.1, 1.5, 1.9 W*: schedule {before:.3?}, tail {after:.3?}, at 1e-6 m/s {exact:.3?}"
+    );
+    // Held cloth may still creep at the smoothing speed: 4 steps of 1/24 s at 1/8 mm/s are 0.021 mm.
+    assert!(after[0].abs() < 0.03, "holds below the threshold");
+    assert!(after[1] < -1.0, "slides just above it");
+    // Freed cloth falls at the excess pull: with W* pulling at 13 m/s², 114 and 205 mm in 4 implicit steps. The meshed
+    // ring slides 16 to 21 mm less, solved to 1e-6 m/s as well: it holds 7 to 9 % more than 2πμT.
+    assert!((after[2] + 114.0).abs() < 25.0, "at the excess pull");
+    assert!((after[3] + 205.0).abs() < 25.0, "at the excess pull");
+    // The tail's tolerance adds less than that, with no one sign (measured: 3.7 short, 5.3 over, 1.5 short).
+    for (tail, exact) in after.iter().zip(exact) {
+        assert!((tail - exact).abs() < 8.0, "tail {tail}, exact {exact}");
+    }
 }
 
 /// Mean axial travel of a tight band on a cone r = r₀ + z·tan α (narrowing downward), no gravity.
