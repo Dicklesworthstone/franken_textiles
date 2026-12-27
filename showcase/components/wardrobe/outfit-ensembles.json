@@ -254,11 +254,12 @@
  },
  "prussian-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-155fdd486d09",
+   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-483022a26d39",
    "recording": {
-    "sourcePc2Sha256": "b1b27f5302786964f4554800a8854bb9980d124d1b59459ffc59ec555249cf09",
-    "layoutIntegrity": "sha256-gUJv6AKLEkftf5xTP7gv1kZrOBB9ft5k9N4DjI/SMSg=",
-    "geometryIntegrity": "sha256-3ck7T9f9i3Swe/MzpZ3BhehIOUYJMEy2ly8vzxu2Ono="
+    "sourcePc2Sha256": "9669cd67cf81dce13d4d67cacb8535aacfe1986db85bc5c79ae5228e48e75598",
+    "layoutIntegrity": "sha256-DlIMrUGF3FOm1BmnLJJ8UYrEm2cL2auGNLS9U7O9ZO4=",
+    "geometryIntegrity": "sha256-OuRlpeSUcz5Ry4iTvKedmSEVQmpdNOYWIUY2PmLb2OQ=",
+    "rise": "27 mm with arms at 35°"
    },
    "garments": [
     "trousers",
@@ -284,7 +285,7 @@
    },
    "head": "smooth",
    "crown": 1.07,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-abf13fe055dc.json"
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-c3dce81f4958.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-92b0f95197a3",

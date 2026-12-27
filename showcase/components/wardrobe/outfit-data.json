@@ -1212,7 +1212,7 @@
       "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1226,13 +1226,13 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-78466aae447a",
+     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-337c267db143",
      "recording": {
-      "sourcePc2Sha256": "3529b991be6ae533a19f741295d7d1975e2d9aad36692230436d75cacd8de820",
-      "layoutIntegrity": "sha256-fnIDZaU22wYCWypo2GXE9CRnQTGwhVqzdjxdTEpKW9U=",
-      "geometryIntegrity": "sha256-6Li8+ayKT3kkC94AM1nNaTTAZgroH1Ey+wCfGN4B/hk=",
+      "sourcePc2Sha256": "033413ebd104931f745dfeef4fa8ddf2979a339710f3df6c56ad283457f78078",
+      "layoutIntegrity": "sha256-cw7iHqMgyHPzO6l0G4wYqk5AlLoRweTcfNrwINAtVK4=",
+      "geometryIntegrity": "sha256-eIUB+QLuSZZpGv1yPrM05TeyK7OG0y2/qPPk/OBAPm4=",
       "rise": "27 mm with arms at 35°",
-      "balance": "front hangs 22 mm higher than the back"
+      "balance": "front hangs 20 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1249,7 +1249,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-ed3547717555.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-f9fae344d746.json"
     }
    },
    "trousers": {
