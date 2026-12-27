@@ -462,7 +462,7 @@
    "cloths": {
     "colours": {
      "blue wool": "#182e66",
-     "red wool": "#8e121d",
+     "red wool": "#74101a",
      "yellow satin": "#e2ac2a",
      "yellow wool": "#dca21c"
     },
@@ -473,7 +473,7 @@
    },
    "head": "smooth",
    "crown": 1.169,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-7134fde14c70.json"
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-8603b5a8fd1f.json"
   }
  },
  "renaissance-dress": {},

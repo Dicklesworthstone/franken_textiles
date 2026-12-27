@@ -113,6 +113,7 @@ export const CLOTH_COLOURS = {
 // A cloth name that covers a different dye in one costume.
 const DYES = { "dress-tunic": { "dark green wool": "#1a4034" },
   viking: { "tan leather": "#5f3a22", suede: "#463524", "dark brown wool": "#2c2119" },
+  landsknecht: { "red wool": "#74101a" },
   "generals-tunic": { "silver lace": "#dcd0b8" } };
 export const dyeOf = (outfit, cloth) => DYES[outfit]?.[cloth] ?? CLOTH_COLOURS[cloth];
 // A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and

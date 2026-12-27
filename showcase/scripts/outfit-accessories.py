@@ -163,7 +163,7 @@ def dress_tunic(m, f, size):
 def landsknecht(m, f, size):
     # From the centre front round by the wearer's left: yellow slashed over red, red and black over yellow, with black
     # meeting yellow at the front.
-    yellow, black, red = "#dba51f", "#14151a", "#8f1420"
+    yellow, black, red = "#dba51f", "#14151a", "#74111b"
     segments = [yellow, red, black, yellow, black, red, yellow, black]
     under = {yellow: "#a5182a", black: "#dfa91f", red: "#dfa91f"}
     top = it.tellerbarett(m, f, segments=segments, puffs=[under[c] for c in segments],
@@ -185,10 +185,10 @@ def renaissance(m, f, size):
     top = it.beret(m, f, crown="#1c3570", band_colour="#1c5842", piping="#e0677f", puffs="#e0677f", tilt=0.96,
                    radius=.19, height=.056)
     it.dress_waist(m, f, colour="#e0677f")
-    it.frills(m, f, "#e0677f", collar=False, cuff=.022)
+    it.frills(m, f, "#e0677f", collar=False, cuff=.015)
     # photo: a side drum on a black strap from the right shoulder, at the left hip
-    it.drum(m, f, side=1, z=f.waist_z - .108, radius=.085, depth=.128,
-            shell=["#68311c", "#935533", "#582a1b", "#713c26"], hoop="#2a1d14")
+    it.drum(m, f, side=1, z=f.waist_z - .134, radius=.082, depth=.122,
+            shell=["#5e2a1a", "#8f5f1f", "#6b3420", "#8a4a26", "#54201c", "#7a4a1c"], hoop="#2a1d14")
     it.shoes(m, f, colour="#3b2a20", style="strap", hose="#f2e8d7")
     return top
 

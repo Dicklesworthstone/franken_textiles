@@ -1878,7 +1878,7 @@
      "cloths": {
       "colours": {
        "blue wool": "#182e66",
-       "red wool": "#8e121d",
+       "red wool": "#74101a",
        "yellow satin": "#e2ac2a",
        "yellow wool": "#dca21c"
       },
@@ -1887,7 +1887,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-28b7b710f4c0.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-cb55b2784bdd.json"
     }
    },
    "shirt": {
@@ -2055,7 +2055,7 @@
      },
      "head": "smooth",
      "crown": 1.075,
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-07fc48126674.json"
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-1167580e54cf.json"
     }
    },
    "beret": {

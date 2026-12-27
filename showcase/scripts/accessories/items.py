@@ -232,7 +232,7 @@ def shako(mesh, fig, *, felt, trim, height, flare, rise=.038, band_colour=None, 
 
 def _ostrich(mesh, pid, colour, controls, *, vane, seed=3, stations=34, barbs=4):
     """One ostrich plume: a shaft along the cubic curve of the four `controls`, clothed in soft barbs about `vane` long
-    that fan out to both sides, sweep toward the tip and curl down at their ends, fullest at mid-length."""
+    that fan out to both sides, sweep toward the tip and curl down at their ends, broad right to the rounded tip."""
     rng = np.random.default_rng(seed)
     up = np.array([0.0, 0.0, 1.0])
     root, c1, c2, tip = controls
@@ -253,21 +253,23 @@ def _ostrich(mesh, pid, colour, controls, *, vane, seed=3, stations=34, barbs=4)
         k = int(round(s * (len(shaft) - 1)))
         base, tg, sd = shaft[k], tangent[k], side[k]
         nrm = np.cross(sd, tg)
-        full = math.sin(math.pi * (0.06 + 0.86 * s)) ** 0.55 * (1.0 - 0.3 * s)  # still soft at the tip
+        full = min(1., .25 + 2.6 * s) * (1.0 - .22 * s)  # an ostrich plume ends broad and round
         for sign in (-1, 1):
             for j in range(barbs):
+                # Each strand leaves the quill at its own slant, then falls under its own weight.
                 fan = rng.uniform(-1.05, 1.15)
-                d = sign * sd * math.cos(fan) + nrm * math.sin(fan) + tg * rng.uniform(0.35, 0.8)
+                d = sign * sd * math.cos(fan) + nrm * math.sin(fan) + tg * rng.uniform(0.4, 1.3 + 1.5 * s)
                 d /= np.linalg.norm(d)
-                ln = vane * full * rng.uniform(0.75, 1.15)
-                curl = ln * rng.uniform(0.35, 0.7)
-                pts = [base + d * ln * u - up * curl * u * u + tg * ln * 0.25 * u * u for u in np.linspace(0, 1, 6)]
-                w = 0.0026 * (0.6 + full)
+                ln = vane * full * rng.uniform(0.6, 1.2)
+                curl = ln * rng.uniform(0.35, 1.05)
+                sway = (sd * rng.uniform(-.16, .16) + nrm * rng.uniform(-.2, .2)) * ln
+                pts = [base + d * ln * (u - .22 * u * u) - up * curl * u * u + sway * u * u * u for u in np.linspace(0, 1, 5)]
+                w = 0.0019 * (0.6 + full)
                 start = len(verts)
-                for u, p in zip(np.linspace(0, 1, 6), pts):
+                for u, p in zip(np.linspace(0, 1, 5), pts):
                     half = w * (1.0 - 0.8 * u) / 2
                     verts += [p - tg * half, p + tg * half]
-                for i in range(5):
+                for i in range(4):
                     a = start + 2 * i
                     faces += [(a, a + 2, a + 3), (a, a + 3, a + 1)]
     mesh.add(f"{pid}_barbs", "plume", colour, np.asarray(verts), np.asarray(faces))
@@ -754,7 +756,7 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     for k in range(8):
         a0, a1 = TAU * k / 8, TAU * (k + 1) / 8  # segments 7 and 0 meet at the centre front
         sweep = np.linspace(a0, a1, 13)
-        # Two openings side by side, one on each half of the wedge, cut 48 x 18 mm on the crown's upright side. `low` is
+        # Two openings side by side, one on each half of the wedge, cut 58 x 23 mm on the crown's upright side. `low` is
         # the height of an opening's middle over the edge where the cloth turns under.
         for i, low in enumerate((.052, .046)):
             us = np.linspace(0., 1., 201)
@@ -762,7 +764,7 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
             run = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
             _slashed_sector(mesh, f"bonnet_top_{k}", segments[k], puffs[k % len(puffs)], surface,
                             a0+(a1-a0)*i/2, a0+(a1-a0)*(i+1)/2,
-                            [(*np.interp([run[-1]-low-.024, run[-1]-low+.024], run, us), .0105)])
+                            [(*np.interp([run[-1]-low-.029, run[-1]-low+.029], run, us), .0130)])
         profiles = [under(a) for a in sweep]
         rows = [[at(a, *pr[0][i]) for a, pr in zip(sweep, profiles)] for i in range(9)]
         mesh.add(f"bonnet_under_{k}", "cloth", segments[k], *loft(rows[:6], closed=False))
@@ -772,10 +774,10 @@ def tellerbarett(mesh, fig, *, segments, puffs, ring_colour, band_colour, plumes
     # that only the tips of their barbs show over it, then curl out over the brim and fall beside the cheek.
     for s_, colour in zip((-1, 1), plumes):
         for j, path in enumerate((
-                ((.030, .105, .040), (.110, .115, .104), (.245, .070, .090), (.205, .035, -.150)),
-                ((.055, .100, .020), (.150, .125, .075), (.215, .105, .030), (.170, .085, -.175)))):
+                ((.030, .105, .040), (.110, .115, .100), (.245, .070, .088), (.222, .035, -.085)),
+                ((.055, .100, .020), (.150, .125, .075), (.215, .105, .030), (.180, .085, -.110)))):
             controls = [np.array([centre[0]+s_*x, centre[1]+y, z0+hc+h-math.sin(tilt)*s_*x]) for x, y, h in path]
-            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, controls, vane=.050, seed=5 + 3 * j + (s_ > 0), stations=60)
+            _ostrich(mesh, f"bonnet_plume_{s_}_{j}", colour, controls, vane=.066, seed=5 + 3 * j + (s_ > 0), stations=84)
     return z0 + crown + 0.12
 
 
@@ -1098,7 +1100,7 @@ def _shoulder_strap(mesh, fig, pid, colour, from_side, front, back, width, lift=
     x0 = .86*sh[0]+.14*fig.axis[0]
     z0 = sh[2]-.033
     layers = [fig.dressed, fig.d.body]
-    for name in ("belt", "sash", "dress_sash", "vest", "vest_front", "vest_buttons", "placket_buttons", "back_buttons"):
+    for name in ("belt", "sash", "dress_sash", "vest", "vest_front", "vest_buttons", "placket_buttons", "back_buttons", "bow"):
         if name in mesh.parts:
             layers.extend(mesh.parts[name]["v"])
     trunk = np.vstack(layers)
@@ -2807,11 +2809,31 @@ def prussian_facings(mesh, drape, pattern, colours):
         finish(strap, pointed, across)
 
 
+def _wrist_band(mesh, colour, rim, centre, axis, depth):
+    """A narrow gathered band sewn to a sleeve's open end: it takes the shape of that edge and waves a little."""
+    x = np.cross(axis, [0., 1., 0.])
+    x /= np.linalg.norm(x)
+    y = np.cross(axis, x)
+    rel = rim - centre
+    angle, reach = np.arctan2(rel@y, rel@x), np.hypot(rel@x, rel@y)
+    t = angles(144)
+    # the edge's own outline, evened over about a fifth of a turn
+    near = np.exp(-.5*(np.angle(np.exp(1j*(t[:, None]-angle)))/.22)**2)
+    r = near@reach/near.sum(1)
+    rad = np.outer(np.cos(t), x) + np.outer(np.sin(t), y)
+    wave = np.sin(13*t+.8*np.sin(2*t))
+    rows = [centre + rad*(r+.0012+.0012*w+.0021*w*wave)[:, None]
+            + np.outer(depth*u + .0011*w*np.cos(13*t+.8*np.sin(2*t)+.6), axis)
+            for u in (-.45, 0., .3, .6, .85, 1.) for w in (max(u, 0.),)]
+    mesh.add("gathered_frill", "cloth", colour, *loft(rows))
+    mesh.add("frill_edge", "cloth", colour, *tube(np.vstack([rows[-1], rows[-1][0]]), .0008, 4, cap=False))
+
+
 def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_frill=None, plain_collar=False, vest=False,
            cuff=None):
     """Gathered trim flares from a fitted band at the neck and the open ends of the sleeves. `plain_collar`: the neck
     is a plain standing band (a shirt's collar), not a gathered frill. `cuff`: the finished depth (m) of a sleeve's own
-    frill, which then stands close round the wrist in small pleats."""
+    frill, which then follows the sleeve's edge as a narrow gathered band."""
     def ruffle(origin, axis, r, length, count, plain=False, turned=False, flare=(.56, .24)):
         axis = axis / np.linalg.norm(axis)
         x = np.cross(axis, [0., 1., 0.])
@@ -2908,7 +2930,7 @@ def frills(mesh, fig, colour, *, collar=True, depth=.024, shirt=False, wrist_fri
         centre += axis*(along.max()-centre@axis)
         if not shirt:
             if cuff:
-                ruffle(centre, axis, .031*fig.stature, cuff, 20, flare=(.26, .15))
+                _wrist_band(mesh, colour, rim, centre, axis, cuff)
             else:
                 ruffle(centre, axis, .031*fig.stature, .029*fig.stature, 14)
             continue
@@ -2978,15 +3000,16 @@ def dress_waist(mesh, fig, *, colour):
                       lift=.0025, thickness=.002, cloth_only=True)
     for i in (0, 6):
         line = ring(fig.axis, radii[i]+.002, centre+(i-3)*.005)
-        mesh.add("sash_selvedge", "cloth", "#f0a9b8", *tube([*line, line[0]], .00085, 6, cap=False))
-    bow(mesh, fig, colour=colour, centre=centre, seat=radii[3, 0]+.002)
+        mesh.add("sash_selvedge", "cloth", "#cf5c74", *tube([*line, line[0]], .00085, 6, cap=False))
+    # The knot sits low on the band, clear of the bodice slashes.
+    bow(mesh, fig, colour=colour, centre=centre-.010, seat=radii[3, 0]+.002)
 
 
 def bow(mesh, fig, *, colour, centre, seat=None):
     """Folded ribbons open out from the pinched centre and return behind the knot."""
     p, d = fig.outer_point(centre, 0.0, 0.028)
     if seat is not None:
-        p[1] = fig.axis[1] - seat - .018
+        p[1] = fig.axis[1] - seat - .0205
     up = np.array([0.0, 0.0, 1.0])
     side = np.cross(up, d)
     for s in (-1, 1):
@@ -2997,24 +3020,24 @@ def bow(mesh, fig, *, colour, centre, seat=None):
             u = .5 - .5*math.cos(a)
             rows.append([p + side*s*(.005 + .070*u - .003*t*t - .004*t*u)
                          + up*((.003+.004*s)*u + .005*math.sin(a) + t*(.009 + .014*u))
-                         + d*(.015*math.sin(a) + .0035*math.cos(5*t+u*s)*(1-.68*u))
+                         + d*(.015*math.sin(a) + .0044*math.cos(6*t+u*s)*(1-.78*u))
                          for t in np.linspace(-1, 1, 17)])
         mesh.add("bow", "cloth", colour, *loft(rows, closed=False))
         for edge in (0, -1):
-            mesh.add("bow_selvedge", "cloth", "#f0a9b8", *tube(np.asarray(rows)[:, edge], .0008, 6, cap=False))
+            mesh.add("bow_selvedge", "cloth", "#cf5c74", *tube(np.asarray(rows)[:, edge], .0008, 6, cap=False))
         def hang(drop):
             tail = []
             for u in np.linspace(0, 1, 34):
                 z = centre - drop*u
-                q = p + side*s*(.005 + .034*u + .006*math.sin(math.pi*u)) - d*.01
+                q = p + side*s*(.006 + .042*u + .004*math.sin(math.pi*u)) - d*.01
                 q[2] = z
-                row = np.array([q + side*t*(.010+.014*u) + d*.0032*math.sin(4*t+3*u)
-                                - up*.020*u**7*t*s for t in np.linspace(-1, 1, 13)])
+                row = np.array([q + side*t*(.011+.016*min(1., 1.4*u)) + d*.0036*math.sin(4*t+3*u)
+                                + up*.022*u**5*t*s for t in np.linspace(-1, 1, 13)])
                 # A broad bias-cut end spans several skirt folds. Bridge them
                 # without letting a pleat break through either edge of the tail.
                 panel = fig.dressed
-                strip = panel[(np.abs(panel[:, 0]-q[0]) < .017+.014*u) &
-                              (np.abs(panel[:, 2]-z) < .009+.020*u**7)]
+                strip = panel[(np.abs(panel[:, 0]-q[0]) < .017+.017*min(1., 1.4*u)) &
+                              (np.abs(panel[:, 2]-z) < .009+.022*u**5)]
                 if len(strip):
                     row[:, 1] -= max(0., row[:, 1].max()-strip[:, 1].min()+.004)
                 tail.append(row)
@@ -3036,7 +3059,7 @@ def bow(mesh, fig, *, colour, centre, seat=None):
         tail = hang(drop)
         mesh.add("bow", "cloth", colour, *loft(tail, closed=False))
         for edge in (tail[:, 0], tail[:, -1], tail[-1]):
-            mesh.add("bow_selvedge", "cloth", "#f0a9b8", *tube(edge, .0008, 6))
+            mesh.add("bow_selvedge", "cloth", "#cf5c74", *tube(edge, .0008, 6))
     # A gathered ribbon turns around the pinched loops at the centre.
     t = angles(24)
     knot = [p + side*x*.013 + d*.003 + np.outer((.0135+.001*x*x)*np.cos(t), d) +
@@ -4270,8 +4293,8 @@ def halberd(mesh, fig, *, side, wood="#6b4a2f", iron="#8c8c8a"):
 
 def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope="#f2eee4", strap="#151515"):
     """A side drum slung on a strap from the opposite shoulder, hanging at the hip on `side`, its head tilted up and
-    out; a striped shell, hoops, a zigzag rope."""
-    theta = side * .93
+    out; a striped shell between deep counterhoops, and a rope hooked over both hoops and drawn into Ys by leather tugs."""
+    theta = side * .68
     p, d = fig.outer_point(z, theta, 0.0)
     axis = np.array([d[0] * .26, d[1] * .52, .89])
     axis /= np.linalg.norm(axis)
@@ -4286,23 +4309,27 @@ def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope
         rows = [np.array(ring_) - axis * depth / 2, np.array(ring_) + axis * depth / 2]
         mesh.add("drum_shell_" + shell[k].lstrip("#"), "leather", shell[k], *loft(rows, closed=False))
     for sgn in (-1, 1):
-        rim = [centre + axis * sgn * depth / 2 + e1 * radius * math.cos(a) + e2 * radius * math.sin(a)
-               for a in np.linspace(0, TAU, n + 1)]
-        mesh.add("drum_hoop", "leather", hoop, *tube(rim, 0.0055, 8, cap=False))
+        # A flat counterhoop, 16 mm deep, stands 7 mm past the head; the white flesh hoop shows at its inner edge.
+        t = angles(n)
+        ray = np.outer(np.cos(t), e1) + np.outer(np.sin(t), e2)
+        at = lambda r, h: centre + axis * sgn * (depth / 2 + h) + ray * r
+        mesh.add("drum_hoop", "leather", hoop, *loft([at(radius-.001, -.001), at(radius-.001, .007), at(radius+.005, .007),
+                                                      at(radius+.005, -.009), at(radius, -.009)][::sgn]))
+        mesh.add("drum_flesh_hoop", "cloth", rope, *tube(np.vstack([at(radius+.0022, -.0115), at(radius+.0022, -.0115)[:1]]), .0024, 6, cap=False))
         v, f = cylinder(radius * 0.97, 0.002, n)
         mesh.add("drum_head", "cloth", head, transform(v, centre + axis * sgn * (depth / 2 - 0.001), e1, e2, axis), f)
-    zig = []
-    for k in range(17):
-        a = TAU * k / 16
-        sgn = 1 if k % 2 else -1
-        zig.append(centre + axis * sgn * (depth / 2 - 0.006) + (e1 * math.cos(a) + e2 * math.sin(a)) * (radius + 0.003))
-    mesh.add("drum_rope", "cloth", rope, *tube(zig, 0.0016, 5))
-    for k in range(0, 16, 2):  # a leather tug on each pair of cords, a third of the way up from the lower hoop
-        a, spread = TAU * k / 16, TAU / 16 * .30
-        band_ = [centre - axis * (depth / 2 - .006) * .40 + (e1 * math.cos(b) + e2 * math.sin(b)) * (radius + .0042)
-                 for b in np.linspace(a - spread, a + spread, 7)]
-        rows = [np.array(band_) + axis * h for h in (-.0065, .0065)]
-        mesh.add("drum_tugs", "leather", "#1d1712", *loft(rows, closed=False))
+    spot = lambda a, r, h: centre + axis * h + (e1 * math.cos(a) + e2 * math.sin(a)) * r
+    upper, lower, tug = depth / 2, -depth / 2, depth * .10
+    for k in range(8):  # from a hook over the upper hoop two cords run close to a leather tug, then part to the lower hoop
+        a = TAU * k / 8
+        for s in (-1, 1):
+            foot = a + s * TAU / 16
+            mesh.add("drum_rope", "cloth", rope, *tube([
+                spot(a+s*.010, radius-.002, upper-.001), spot(a+s*.012, radius+.001, upper+.0095), spot(a+s*.014, radius+.0062, upper+.0085),
+                spot(a+s*.018, radius+.0074, upper-.010), spot(a+s*.045, radius+.0044, tug), spot(foot-s*.02, radius+.0074, lower+.010),
+                spot(foot-s*.012, radius+.0062, lower-.0085), spot(foot-s*.010, radius+.001, lower-.0095), spot(foot-s*.008, radius-.002, lower+.001)], .0015, 6))
+        rows = [[spot(b, radius+.0066, tug+h) for b in np.linspace(a-w, a+w, 7)] for h, w in ((-.009, .105), (0., .082), (.009, .064))]
+        mesh.add("drum_tugs", "leather", "#1d1712", *loft(np.asarray(rows), closed=False))
     # Suspend the shell from two lugs on the tilted upper hoop. The waist
     # contour and the radius of the skirt at drum height need not coincide.
     top = centre + axis * depth / 2
