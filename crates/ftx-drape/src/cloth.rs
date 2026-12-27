@@ -956,6 +956,21 @@ pub struct SolveReport {
     pub knit_precond_fallbacks: usize,
 }
 
+impl SolveReport {
+    /// What an unconverged solve reached, for its refusal. `trials` names what `line_search_failures` counts.
+    fn unconverged(&self, method: &str, trials: &str) -> String {
+        format!(
+            "{method} did not converge after {} iterations (residual {:.3e} N, last correction {:.3e} m, {} failed \
+             {trials}, {} steps cut short by contact)",
+            self.iterations,
+            self.residual,
+            self.last_step,
+            self.line_search_failures,
+            self.ccd_limited
+        )
+    }
+}
+
 const fn is_zero_usize(v: &usize) -> bool {
     *v == 0
 }
@@ -5517,10 +5532,7 @@ impl Solver {
             rep.residual = max_abs_or_nan(&g);
             let mut refusal = Refusal::new(
                 RefusalCode::NotConverged,
-                format!(
-                    "Newton did not converge after {} iterations (residual {} N, last correction {} m, {} failed line searches); diagnostics {rep:?}",
-                    rep.iterations, rep.residual, rep.last_step, rep.line_search_failures
-                ),
+                rep.unconverged("Newton", "line searches"),
             )
             .repair(if ctx.is_dynamic() {
                 STALLED_STEP_REPAIR
@@ -6069,10 +6081,7 @@ impl Solver {
             rep.residual = max_abs_or_nan(&g);
             let mut refusal = Refusal::new(
                 RefusalCode::NotConverged,
-                format!(
-                    "trust-region Newton did not converge after {} iterations (residual {} N, last correction {} m, {} failed steps); diagnostics {rep:?}",
-                    rep.iterations, rep.residual, rep.last_step, rep.line_search_failures
-                ),
+                rep.unconverged("trust-region Newton", "steps"),
             )
             .repair(if ctx.is_dynamic() {
                 STALLED_STEP_REPAIR
@@ -8064,6 +8073,7 @@ mod self_contact_tests {
             error.message.contains("1 failed line searches"),
             "{error:?}"
         );
+        assert!(!error.message.contains("SolveReport"), "{error:?}");
         assert_eq!(format!("{s:?}"), before);
     }
 
