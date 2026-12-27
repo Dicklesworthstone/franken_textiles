@@ -1230,25 +1230,29 @@ def parade_belt(mesh, fig, *, silver):
     metal = "#dcd0b8" if silver else "#d3aa56"
     # The closed tunic carries the belt. Keep the trunk probe's 1 mm vertex margin
     # without including forearms that approach the waist during a bend.
-    belt = waistband(mesh, fig, "parade_belt", "cloth" if silver else "bullion", metal, centre=centre, width=width,
-                     lift=.002, cloth_only=True, cloth_margin=.001)
+    belt = waistband(mesh, fig, "parade_belt", "cloth" if silver else "bullion", metal if silver else "#a47a30",
+                     centre=centre, width=width, lift=.002, cloth_only=True, cloth_margin=.001)
     if silver:  # plain cream lace with four fine lines woven along it
         for k in (1, 2, 4, 5):
             row = ring(fig.axis, belt[k]+.003, centre + (k-3)*width/6)
             mesh.add("belt_lace_0", "cloth", "#a08f78", *tube(np.vstack([row, row[0]]), .0008, 5))
         return
-    # The lace is woven in a raised zigzag, unbroken across the front: the clasp is hidden under it.
-    turns = np.arange(289) % 288
-    r = np.interp(turns/288*TAU, angles(belt.shape[1]), belt[3], period=TAU) + .0034
-    a = turns/288*TAU
-    for sign in (-1, 1):
-        rise = sign*width*.17*(2*np.abs(np.arange(289)/6 % 2 - 1) - 1)
-        mesh.add("belt_weave", "bullion", metal, *tube(
-            np.c_[fig.axis + direction(a)[:, :2]*r[:, None], centre + rise], .0009, 5, cap=False))
-    for sign in (-1, 1):
-        for k, tone in enumerate(("#936d32", "#ffde83")):
-            row = ring(fig.axis, belt[3+sign*2]+.003, centre + sign*(width*.5-.004-.003*k))
-            mesh.add(f"belt_lace_{k}", "bullion", tone, *tube(np.vstack([row, row[0]]), .0014, 5))
+    # Lace woven in ribs along the belt, with a band of fine crossed threads on either side of its middle ribs. It runs
+    # unbroken across the front: the clasp is hidden under it.
+    levels = np.linspace(-.5, .5, len(belt))
+    for at in (-.45, -.385, -.32, -.065, 0., .065, .32, .385, .45):
+        r = np.array([np.interp(at, levels, belt[:, k]) for k in range(belt.shape[1])]) + .0031
+        row = ring(fig.axis, r, centre + at*width)
+        mesh.add("belt_lace", "bullion", "#e0bb66", *tube(np.vstack([row, row[0]]), .031*width, 4, cap=False))
+    steps = 2*round(TAU*belt.mean()/(.24*width))
+    a = np.arange(steps + 1) % steps / steps * TAU
+    for at in (-.1925, .1925):
+        r = np.interp(a, angles(belt.shape[1]), [np.interp(at, levels, belt[:, k]) for k in range(belt.shape[1])],
+                      period=TAU) + .0032
+        for sign in (-1, 1):
+            rise = width*(at + sign*.085*np.where(np.arange(steps + 1) % 2, 1, -1))
+            mesh.add("belt_weave", "bullion", metal, *tube(
+                np.c_[fig.axis + direction(a)[:, :2]*r[:, None], centre + rise], .0006, 4, cap=False))
 
 
 def brocade(mesh, fig, centre, gold, field="#7d3640", plate_theta=0.1):
@@ -4078,12 +4082,36 @@ def _lace_ground(piece, marks):
     corners = np.array(list(piece["vertices"].values()), dtype=np.float64)
     x, y = (corners - corners.mean(0)).T
     corners = corners[np.argsort(np.arctan2(y, x))]  # counter-clockwise
+    rows = np.vstack([np.asarray(d["pts"], dtype=np.float64) for d in marks if len(d["pts"]) == 2])
     lines = []
     for a, b in zip(corners, np.roll(corners, -1, axis=0)):
         inward = np.array([a[1]-b[1], b[0]-a[0]]) / np.linalg.norm(b-a)
         fold = (piece.get("cut") or {}).get("on_fold") and max(a[0], b[0]) < corners[:, 0].min()+.5
         lines.append((inward, inward @ a + (0. if fold else 4.5)))
-    return np.array([np.linalg.solve(np.array([m, n]), [p, q]) for (m, p), (n, q) in zip(lines, lines[1:]+lines[:1])])
+    whole = np.array([np.linalg.solve(np.array([m, n]), [p, q]) for (m, p), (n, q) in zip(lines, lines[1:]+lines[:1])])
+    # Behind the lattice's end the lace stops at its upper edge and the collar cloth shows above it; in front of it the
+    # lace is as high as the collar.
+    x_end, y_top = rows.max(0) + [0., 1.5]
+    k = int(np.argmin(whole @ [1., -1.]))  # the upper corner at the fold
+    front = whole[k-1]
+    t = (front[0] - x_end) / (front[0] - whole[k][0])
+    return np.insert(np.delete(whole, k, axis=0), k,
+                     [front + t*(whole[k]-front), [x_end, y_top], [whole[k][0], y_top]], axis=0)
+
+
+def _lace_weave(marks):
+    """The weave of the lace a lattice stands for: its first zigzag as pairs of threads, each triangle between two legs
+    hatched along the first of them, inside doubled edges. Yields (points mm, thread width mm)."""
+    zigzag = next(np.asarray(d["pts"], dtype=np.float64) for d in marks if len(d["pts"]) > 6 and not d.get("closed"))
+    for a, b, c in zip(zigzag, zigzag[1:], zigzag[2:]):
+        for t in (0., .1, .3, .5, .7):
+            yield np.array([a + t*(c-a), b + t*(c-b)]), 1.3 if t < .2 else .9
+    yield zigzag[-2:], 1.3
+    edges = [np.asarray(d["pts"], dtype=np.float64) for d in marks if len(d["pts"]) == 2]
+    middle = np.mean([e[:, 1].mean() for e in edges])
+    for e in edges:
+        yield e, 1.5
+        yield e + [0., 2.2*np.sign(middle - e[0, 1])], 1.
 
 
 def piece_outline(piece, n=24):
@@ -4138,10 +4166,18 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                 lo, hi = drape.panels[instance]
                 tris = drape.faces[(drape.faces[:, 0] >= lo) & (drape.faces[:, 0] < hi)]
                 for to_board in _board_maps(drape, host, instance):
+                    drawn = marks
                     if lace:
-                        overlay_polygon(mesh, drape, instance, to_board(_lace_ground(piece, marks) + shift),
+                        base = _lace_ground(piece, marks)
+                        overlay_polygon(mesh, drape, instance, to_board(base + shift),
                                         "embroidery_ground", "bullion", ground, lift*.72)
-                    for d in marks:
+                        threads = list(_lace_weave(marks)) + [(np.vstack([base, base[:1]]), 1.2)]
+                        for pts, width in threads:
+                            p3, n3 = _map_flat(drape, tris, _resample(to_board(pts + shift), .003, closed=False))
+                            mesh.add(pid, "bullion", colour, *tube(p3 + n3*(lift + width*.0003), width*.0005, 4))
+                        count += len(threads)
+                        drawn = [d for d in marks if d.get("closed") or 2 < len(d["pts"]) and d.get("width_mm") != 1.5]
+                    for d in drawn:
                         pts = np.asarray(d["pts"], dtype=np.float64) + shift
                         closed = d.get("closed") or (len(pts) > 3 and np.allclose(pts[0], pts[-1]))
                         if closed and not fill:
@@ -4522,11 +4558,17 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
         pad, faces = sphere(rad, 10, 36, squash=.24)
         mesh.add("epaulette_field", "cloth", field, centre+pad@np.stack([reach, across, lift]),
                  faces if side > 0 else faces[:, ::-1])
-        # A looped thread rosette interprets the unspecified embroidered emblem.
-        a = np.linspace(0., TAU, 121)[:, None]
-        for r, coil in ((.36+.17*np.cos(8*a), .0011), (.19+.07*np.cos(6*a), .0010)):
-            rosette = centre+rad*(r*(np.cos(a)*reach+np.sin(a)*across)+.245*np.sqrt(1-r*r)*lift)
-            mesh.add("epaulette_emblem", "bullion", metal, *tube(rosette, coil*scale, 6, cap=False))
+        # A square monogram worked in crossed silver thread, and a small gold crown above it towards the collar.
+        t = np.linspace(-1., 1., 9)[:, None]
+
+        def on_field(u, v):
+            return centre + rad*(u*reach + v*across + (.24*np.sqrt(1-u*u-v*v)+.02)*lift)
+        for k in np.linspace(-1., 1., 6):
+            mesh.add("epaulette_monogram", "bullion", "#cdc6b4", *tube(on_field(.16+.34*k*np.ones_like(t), .34*t), .0010*scale, 5))
+            mesh.add("epaulette_monogram", "bullion", "#cdc6b4", *tube(on_field(.16+.34*t, .34*k*np.ones_like(t)), .0010*scale, 5))
+        for k in (-1, 0, 1):
+            mesh.add("epaulette_emblem", "bullion", metal, *tube(on_field(-.38-.20*(t+1)/2, (.07+.05*(t+1)/2)*k), .0011*scale, 5))
+        mesh.add("epaulette_emblem", "bullion", metal, *tube(on_field(-.36*np.ones_like(t), .13*t), .0012*scale, 5))
         for r, thick, rise in ((1.04, .075, .10), (1.20, .115, .07), (1.36, .075, .0)):
             mesh.add("epaulette_crescent", "bullion", metal, *_laid_cord(arc(r)+rise*rad*lift,
                      thick*rad*(1.-.6*np.abs(sweep[:, 0]/sweep[-1, 0])**12), .30*rad))
