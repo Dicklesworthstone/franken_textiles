@@ -319,35 +319,52 @@ def _eagle_plate(mesh, pid, brass, rings, z, scale, lift):
             rows.append(np.column_stack([xy, raised+1.6*swell*(1-w*w)]))
         mount(*loft(rows, closed=False))
 
-    # Local coordinates in a 110 by 60 mm spread. The flight feathers hang from the wing's arched leading edge; a row
-    # of coverts and the edge itself lie over them and catch the light separately.
-    lead = np.array([(4., 9.), (13., 19.), (25., 23.), (38., 19.), (46.5, 9.), (53.1, -5.)])
-    trail = np.array([(9., -9.), (16., -13.), (26., -15.), (36., -14.5), (45., -11.5), (53.1, -5.)])
+    # Local coordinates in a 110 by 60 mm spread. Each wing rises to a wrist beside the neck and sweeps out and down to
+    # its point. The flight feathers fan with it, the inner ones hanging and the outer ones lying along the leading edge.
+    lead = np.array([(4.5, 4.), (9., 13.5), (16., 20.5), (25., 18.5), (35.5, 11.), (45.5, .5), (54.3, -10.5)])
+    trail = np.array([(8., -3.), (14.5, -6.), (23., -8.), (32.5, -10.), (42., -12.), (49.5, -13.), (54.3, -10.5)])
 
     def at(line, t):
         return np.array([np.interp(t, np.linspace(0., 1., len(line)), c) for c in line.T])
     for sign in (-1, 1):
         flip = np.array([sign, 1.])
-        for t in np.linspace(0., 1., 10):
-            feather(flip*at(lead, .1+.8*t), flip*at(trail, t), 3.6)
-        for t in np.linspace(.05, .88, 8):
-            feather(flip*at(lead, t), flip*(.5*at(lead, t)+.5*at(trail, min(1., t+.04))), 3., 1.2)
-        for a, b in zip(lead[:-1], lead[1:]):
-            feather(flip*a, flip*b, 2.2, 2.2)
-        feather((sign*3, -12), (sign*12, -20), 3.2, 2.5)
-    for i in range(-2, 3):
-        feather((0, -12), (i*6.5, -30+1.5*abs(i)), 3.6)
-    feather((0, -15), (0, 15), 8.5, 2.5)
-    feather((0, 8), (-2.5, 24), 4.2, 2.8)
-    feather((0, 24.5), (-7, 22.5), 2.8, 3.)
-    feather((-6, 23), (-11, 20.5), 1.4, 3.)
+        for t in np.linspace(0., 1., 11):
+            feather(flip*at(lead, .08+.6*t), flip*at(trail, t), 2.7)
+        for t, reach, raised, width in [*((t, .60, 1.3, 2.3) for t in np.linspace(.04, .94, 9)),
+                                        *((t, .32, 2.3, 1.9) for t in np.linspace(.08, .88, 8))]:
+            a = at(lead, .08+.6*t)
+            feather(flip*a, flip*(a+reach*(at(trail, t)-a)), width, raised)
+        for a, b in pairwise(lead):
+            feather(flip*a, flip*b, 1.5, 3.2)
+        # A feathered thigh, the shank below it and three talons.
+        feather((sign*4., -9.), (sign*13., -19.5), 3.6, 2.4)
+        feather((sign*11.5, -18.), (sign*17., -22.5), 1.5, 3.2)
+        for dx, dy in ((5.5, .6), (4.5, -2.2), (1.5, -3.6)):
+            feather((sign*16., -21.8), (sign*(16.+dx), -21.8+dy), 1., 3.4)
+    for i in range(-3, 4):
+        feather((i*.8, -12.), (i*4.2, -30.+.35*i*i), 2.3, 1.2+.3*(3-abs(i)))
+    # The breast is covered in short feathers, laid from the tail up so that each row covers the roots of the one below.
+    feather((0., -16.), (0., 15.), 8.2, 2.2)
+    for k, y in enumerate((-9.5, -5.5, -1.5, 2.5, 6.5)):
+        count = 4 if k % 2 else 3
+        for i in range(count):
+            x = (i-(count-1)/2)*4.
+            feather((x*.9, y+2.8), (x, y-3.4), 1.9, 3.5-.055*x*x)
+    # The neck, the crowned head turned to one side and its hooked beak.
+    feather((.4, 5.), (-1.4, 22.), 5.6, 3.2)
+    feather((2., 20.4), (-6.4, 19.8), 3.2, 3.8)
+    feather((-5., 20.2), (-9.8, 19.2), 1.6, 3.8)
+    feather((-9.2, 19.8), (-10.6, 16.4), .9, 3.8)
+    feather((-5.2, 23.8), (2.4, 24.), 1.1, 4.)
     for i in range(-1, 2):
-        feather((i*1.5-2.5, 25), (i*3-2.5, 30-.8*abs(i)), 1.6, 3.2)
+        feather((i*2.3-1.4, 23.8), (i*3.3-1.4, 30.-.8*abs(i)), 1.2, 4.)
     # The sceptre in one claw, the orb and its cross in the other.
-    feather((-7, -25), (-32, -9), 1.4, 3.2)
-    feather((-30, -10.5), (-36, -6.5), 2.6, 3.4)
-    feather((14, -22), (22, -18), 3.8, 3.)
-    feather((21, -19), (26, -15), 1.4, 3.2)
+    feather((-12., -26.), (-36., -8.5), 1.2, 4.)
+    feather((-34., -10.6), (-39.5, -5.6), 2.4, 4.2)
+    feather((-35.6, -5.4), (-39.4, -9.8), 1.1, 4.4)
+    feather((20.6, -24.6), (29.4, -20.2), 4.4, 3.6)
+    feather((28., -20.8), (33.4, -18.), 1., 4.)
+    feather((29.6, -16.8), (32., -21.6), .9, 4.)
 
 
 def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.54):
@@ -371,7 +388,7 @@ def jaeger_shako(mesh, fig, *, felt, band_colour, piping, height, depth=0.54):
     front, up = direction(0.0), np.array([0.0, 0.0, 1.0])
     side = np.cross(up, front)
     # photo: a big eagle spread across the crown, between the band and the cockade
-    _eagle_plate(mesh, "shako_eagle", "#c9a24a", rings, z0+.5*height, (1.08, 1.12), .0038)
+    _eagle_plate(mesh, "shako_eagle", "#e2bd62", rings, z0+.5*height, (1.08, 1.12), .0038)
     cock = np.array([c[0], c[1], z0+height-.004]) + front * (base[0] * 1.2 + 0.006 * 0.9 + 0.004)
     for r, col in ((0.0145, "#151515"), (0.0112, "#e9e6df"), (0.0070, "#a51c24"), (0.0032, "#151515")):
         v, f = _disc(r, 0.003, 24)
@@ -480,9 +497,9 @@ def turban_fez(mesh, fig, *, fez_colour, turban, spray, height=0.075, tilt=.48, 
 
 def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
     """A costume Pickelhaube: a black leather skull over the head, front and rear peaks, a head band, a spike on a
-    cruciform base, the eagle plate, side rosettes and a chin strap with square brass slides."""
+    round bell, the eagle plate, side rosettes and a chin strap with square brass slides."""
     c, base, z0 = _egg_band(fig, depth, 0.006)
-    crown = fig.top + 0.02
+    crown = fig.top + 0.014
     rings = []
     # End the dome with one apex. A 96-point ring at the pole
     # collapses into coincident vertices in the packed geometry.
@@ -504,27 +521,18 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
     mesh.add("helmet_rear_peak", "patent", leather, v, f)
     up = np.array([0.0, 0.0, 1.0])
     top = np.array([c[0], c[1], crown - 0.004])
-    # photo: a heavy spike on a cross-shaped base whose four arms run down the dome, a collar and a fluted neck
-    for a in (0.0, math.pi / 2, math.pi, 3 * math.pi / 2):
-        d = direction(a)
-        arm = [top + up * 0.002 + d * 0.004]
-        for s in np.linspace(0.012, 0.042, 4):
-            q = np.array([c[0], c[1], 0.0]) + d * s
-            k = int(round(np.mod(a, TAU) / TAU * 96)) % 96
-            frac = min(s / (base[k] * 0.98), 0.999)
-            arm.append(np.array([q[0], q[1], z0 + (crown - z0) * math.cos(math.asin(frac)) + 0.0015]))
-        mesh.add("helmet_spike_base", "brass", brass, *tube(np.array(arm), np.linspace(0.007, 0.004, len(arm)), 8))
-    turned = ((0., .0190), (.005, .0180), (.007, .0145), (.011, .0135), (.013, .0190), (.015, .0245), (.017, .0245),
-              (.0185, .0190), (.023, .0125), (.030, .0082), (.040, .0049), (.052, .0025), (.064, .0006))
+    # A short spike drawn up from a wide bell, which sits on a plain collar.
+    turned = ((0., .0165), (.0045, .0160), (.0060, .0195), (.0075, .0212), (.0090, .0212), (.0105, .0196), (.0135, .0148),
+              (.0175, .0104), (.0230, .0070), (.0300, .0044), (.0380, .0025), (.0460, .0012), (.0510, .0005))
     mesh.add("helmet_spike", "brass", brass,
              *loft([ring(top[:2], np.full(32, r), top[2] + h) for h, r in turned], cap_start=True, cap_end=True))
-    _eagle_plate(mesh, "helmet_eagle", brass, rings, z0+.054, (.98, 1.02), .001)
+    _eagle_plate(mesh, "helmet_eagle", brass, rings, z0+.051, (.96, .90), .001)
     # Worn up over the peak. The 15 mm strap passes through two open slides.
     for s in (-1, 1):
         t = np.linspace(0., s*math.pi/2, 33)
         ray = direction(t)
         radii = np.interp(t, angles(len(base)), base, period=TAU)
-        strap = [c[0], c[1], z0+.0170] + ray*(radii+.003)[:, None]
+        strap = [c[0], c[1], z0+.0200] + ray*(radii+.003)[:, None]
         strap[:, 2] += .0035*np.sin(t)**2
         rows = [strap + dr*ray + dh*up for dr, dh in
                 [(0., -.0075), (.002, -.0075), (.002, .0075), (0., .0075), (0., -.0075)]]
@@ -533,13 +541,13 @@ def pickelhaube(mesh, fig, *, leather, brass, depth=0.45):
         normal = ray[-1]
         _place(mesh, "helmet_rosettes", "brass", brass, _disc(.010, .004, 20),
                strap[-1]+normal*.002, np.cross(up, normal), up, normal)
-        normal = ray[9]
+        normal = ray[7]
         side = np.cross(up, normal)
         for sign in (-1, 1):
             for x, z, width, height in ((0., .0100, .0235, .0032), (.0102, 0., .0032, .0172)):
-                at = strap[9]+.0030*normal+sign*(x*side+z*up)
+                at = strap[7]+.0030*normal+sign*(x*side+z*up)
                 _place(mesh, "helmet_slides", "brass", brass, box((width, height, .003)), at, side, up, normal)
-    return crown + 0.066
+    return crown + 0.047
 
 
 def stage_egg(fig):

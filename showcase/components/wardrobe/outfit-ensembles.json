@@ -276,8 +276,8 @@
     }
    },
    "head": "smooth",
-   "crown": 1.099,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-c15f2edc0e82.json"
+   "crown": 1.07,
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-0c62a308e0ce.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-88244e26e0cf",
@@ -312,7 +312,7 @@
    },
    "head": "smooth",
    "crown": 1.029,
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-db3aed90a00f.json"
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-ee722d7608f1.json"
   }
  },
  "generals-tunic": {

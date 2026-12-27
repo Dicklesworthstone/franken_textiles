@@ -91,7 +91,7 @@ class CostumeFit(unittest.TestCase):
             else:
                 pickelhaube(m, fig, leather="#111", brass="#fb0")
                 crown, plate = "helmet_skull", "helmet_eagle"
-                width, height, bottom = .110*.98, .060*1.02, .054-.030*1.02
+                width, height, bottom = .110*.96, .060*.90, .051-.030*.90
                 strap = m.parts["helmet_chin_strap"]["v"]
                 self.assertEqual(len(strap), 2)
                 for side in strap:
