@@ -30,6 +30,8 @@
 .wb-intro{padding:clamp(27px,3.6vw,52px);align-self:center}
 .wb .wb-hero h1{font-size:clamp(45px,5.3vw,76px);line-height:.99;margin:0 0 16px;color:inherit}
 .wb .wb-intro p{font-size:clamp(15px,1.3vw,18px);line-height:1.5;max-width:37ch;color:#e3e3d1;margin:0 0 22px}
+.wb .wb-intro .wb-limits{font-size:14px;max-width:52ch;color:#cfd2bf;margin-bottom:14px}
+.wb .wb-intro .wb-limits[role=status]{margin:14px 0 0}
 .wb .wb-jump{display:inline-flex;align-items:center;gap:20px;min-height:40px;border-bottom:1px solid #c4bd9b;color:#fff4df;text-decoration:none;font-size:14px;font-weight:600}
 .wb .wb-jump:hover{border-color:white}
 .wb .wb-hero figure{position:relative;align-self:stretch;margin:0;min-height:235px;isolation:isolate}
@@ -38,6 +40,7 @@
 .wb-trace .wb-hero figure>img,.wb-materials .wb-hero figure>img{object-fit:contain}
 .wb-materials .wb-hero figure>img{background:#bdc8c0}
 .wb-trace .wb-hero figure>img{background:#f1eee6}
+.wb-knit .wb-hero figure>img{object-fit:contain;background:#18242b}
 .wb main>section,.wb .grid>section{padding:clamp(20px,2.5vw,34px);background:var(--surface);border:1px solid var(--edge);border-radius:3px;margin:16px 0;min-width:0}
 .wb main>section :where(section){background:var(--inset);color:var(--text);border-color:var(--edge);border-radius:3px}
 .wb .grid{gap:16px;align-items:start}
@@ -81,12 +84,16 @@
 .wb button.primary,.wb #bind,.wb #measure,.wb #detect{color:var(--action-ink);background:var(--action);border-color:var(--action)}
 .wb button.primary:hover:not(:disabled){color:var(--action-ink);filter:brightness(1.11)}
 .wb .seg{gap:8px}
-.wb .seg label{display:flex;align-items:center;flex-wrap:wrap;column-gap:6px;border:1px solid var(--edge);border-radius:3px;background:var(--inset);padding:12px 14px;line-height:1.4;margin:0}
+.wb .seg label{display:flex;align-items:center;column-gap:6px;border:1px solid var(--edge);border-radius:3px;background:var(--inset);padding:12px 14px;line-height:1.4;margin:0}
+.wb .seg input{flex:none}
 .wb .seg label:has(:checked){border-color:var(--action);box-shadow:inset 0 0 0 1px var(--action);color:var(--action)}
 .wb .row{gap:10px 16px}
 .wb fieldset{min-width:0;border:1px solid var(--edge);border-radius:3px}
 .wb details{border:0;background:transparent;margin:8px 0}
 .wb details>summary{color:var(--text);cursor:pointer;padding:10px 0;line-height:1.45;font-weight:600;border-top:1px solid var(--edge)}
+.wb section>details:only-child{margin:0}
+.wb section>details:only-child>summary{border:0;margin:0;padding:0}
+.wb section>details[open]:only-child>summary{margin-bottom:14px}
 .wb summary:hover{color:var(--accent)}
 .wb details > summary::marker{color:var(--action)}
 .wb .wb-fold{margin:0}

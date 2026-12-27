@@ -24,8 +24,6 @@ a { color: light-dark(#095da8,#8bc5ff); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; max-height: 28em; overflow: auto; background: light-dark(#eef1f4, #1e2228); padding: 12px; border-radius: 6px; }
 .warning, #error { border-left: 4px solid #c26d12; padding: 8px 12px; background: light-dark(#fff8ee, #292117); border-radius: 4px; }
 #error { border-color: #b52b20; color: light-dark(#9a2016,#ffb3a9); background: light-dark(#fff2f1, #2c1716); }
-.honesty-bar { display: flex; flex-wrap: wrap; gap: 10px; font-size: .82rem; margin: 12px 0; }
-.badge { padding: 4px 10px; border-radius: 999px; border: 1px solid #82909b; font-family: ui-monospace, monospace; }
 .preview-box { border: 1px solid #82909b; border-radius: 8px; padding: 12px; background: light-dark(#fffdf8, #1a1d22); overflow: auto; }
 .preview-box svg { display: block; max-width: 100%; height: auto; }
 canvas { image-rendering: pixelated; border: 1px solid #82909b; border-radius: 4px; max-width: 100%; }
@@ -41,17 +39,13 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 <body class="wb wb-knit"><main>
 <header class="wb-hero">
   <div class="wb-intro">
-    <h1>Knitting &amp; Programmed Yarn Dyeing</h1>
-    <p>Draft and verify flat-bed &amp; hand-knit patterns, generate hard-capped machine calibration swatches (Knitout v2, Kniterate 7E, Brother AYAB, vector CYC SVG), and solve drift-robust continuous length-wise yarn dyeing plans locally in your browser.</p>
-    <div class="honesty-bar" aria-label="Safety and claim boundaries">
-      <span class="badge">hardware_execution_authorized: false</span>
-      <span class="badge">physical_knitting_validated: false</span>
-      <span class="badge">physical_dyeing_validated: false</span>
-      <span class="badge">fit_claimed: false</span>
-      <span class="badge">local-only · zero uploads</span>
-    </div>
-    <p id="knitStatus" role="status" aria-live="polite">Initializing local WebAssembly knitting &amp; dyeing engine…</p>
+    <h1>Knitting &amp; Dyeing</h1>
+    <p>Chart a knitted piece, check every stitch and write the file your machine reads. Plan one dyed yarn that knits into a picture.</p>
+    <p class="wb-limits">Checked in software only: nothing here has been knitted or dyed for real, no file is cleared to run a machine, and no fit is promised. Knit a swatch first.</p>
+    <a class="wb-jump" href="#swatchSection">Start with a swatch <span aria-hidden="true">↓</span></a>
+    <p id="knitStatus" class="wb-limits" role="status" aria-live="polite">Loading the knitting engine…</p>
   </div>
+  <figure><img src="atelier-assets/knit-workbench.webp" width="900" height="600" alt="A stitch chart beside two needle beds and a row of yarn loops"><figcaption>Chart, needles, loops</figcaption></figure>
 </header>
 
 <p id="error" role="alert" hidden></p>
@@ -73,7 +67,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 </section>
 
 <section id="swatchSection">
-  <h2>1. Stepped Calibration Swatch Kit (Exp-3)</h2>
+  <h2>1. Calibration Swatch Kit</h2>
   <p>Before running any garment program on a knitting machine, knit, wash, and block a hard-capped calibration swatch (<code>CalibrationSwatchOnly</code>: max 80 needles, 200 courses, 50% speed, 60% takedown, 40 m yarn) to measure real yarn gauge, shrinkage, and drift.</p>
   <div class="row">
     <label>Machine Profile

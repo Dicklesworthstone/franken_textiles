@@ -2612,7 +2612,7 @@ function startWorker() {
     }
     if (msg.type === "ready") {
       engineReady = true;
-      statusEl.textContent = "Local WASM knitting & dyeing engine ready.";
+      statusEl.textContent = "Ready. Everything runs in this tab.";
       runSwatchBtn.disabled = false;
       runPanelBtn.disabled = false;
       runOutlineBtn.disabled = false;

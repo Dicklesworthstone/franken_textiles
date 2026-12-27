@@ -17,13 +17,12 @@ const nav = fs.readFileSync(path.join(root, "web/atelier-assets/navigation.js"),
 // 1. Navigation wiring
 assert(nav.includes('"knit", "knit.html", "Knitting & Dyeing"'), "navigation.js missing knit.html link");
 
-// 2. Honesty badges and safety disclosures in HTML
+// 2. What is not proven, and the safety disclosures, in HTML
 for (const marker of [
   'class="wb wb-knit"',
-  "hardware_execution_authorized: false",
-  "physical_knitting_validated: false",
-  "physical_dyeing_validated: false",
-  "fit_claimed: false",
+  "nothing here has been knitted or dyed for real",
+  "no file is cleared to run a machine",
+  "no fit is promised",
   "CalibrationSwatchOnly",
   "EN 14682",
   "knit-page.js",
