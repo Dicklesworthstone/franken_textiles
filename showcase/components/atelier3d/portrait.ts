@@ -348,7 +348,9 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         // Release the gathers below the sash. Use a continuous angular
         // coordinate so the hem braid follows the folds across side seams.
         const dz = z - .092;
-        const a = Math.atan2(x, dz), r = Math.hypot(x, dz);
+        // A band lies 2.6 mm out from the skirt (outfit-accessories.py). It takes the fold of the cloth under it: folded by
+        // its own radius it would sink into the skirt where the folds begin.
+        const a = Math.atan2(x, dz), out = Math.hypot(x, dz), r = part === "cloth" ? out : out - .0026 / height;
         const waist = 1 - MathUtils.smoothstep(y, .42, .594);
         const wave = 10 * a + .8 * Math.sin(3 * a) + (y - .59) * Math.sin(4 * a);
         // On this chart form the seat reaches .125 of stature. Start
@@ -358,8 +360,8 @@ export function portraitPose(outfit: string, floor: number, height: number, half
           // offsets the leading arc-length increase of the two harmonics.
           const amp = .009 * waist * MathUtils.smoothstep(r, .137, .177);
           const relief = amp * (Math.cos(wave) - .18 * Math.cos(2 * wave)) - 28.24 * amp * amp / r;
-          points[i] += height * relief * x / r;
-          points[i+2] += height * relief * dz / r;
+          points[i] += height * relief * x / out;
+          points[i+2] += height * relief * dz / out;
         }
       }
       if (skirt && ribbon) {

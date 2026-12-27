@@ -1658,12 +1658,16 @@ test("portrait articulation carries sleeves and footwear without rescaling the c
   for (const fixed of [[.09, .61, .07], [.02, .9, 0], [.13, .41, .08]]) {
     assert.deepEqual(at(fixed, "cloth"), Float32Array.from(fixed, v => v * h));
   }
-  // The skirt hangs from the waist: the folds reach its whole width and its bands, and the arm leaves it alone.
+  // The skirt hangs from the waist: the folds reach its whole width and its bands, and the arm leaves it alone. A band
+  // keeps its 2.6 mm off the cloth all round, from where the folds begin to the widest hem.
   const skirt = { skirt_front: [0, 1] };
   for (const hem of [[.17, .18, .02], [.25, .18, .06]]) {
     assert.notDeepEqual(at(hem, "cloth", skirt), Float32Array.from(hem, v => v * h));
-    assert.deepEqual(at(hem, "applied_pink_wool"), at(hem, "cloth", skirt));
-    assert.deepEqual(at(hem, "applied_blue_wool"), at(hem, "cloth", skirt));
+  }
+  for (let r = .125; r < .26; r += .003) for (let a = 0; a < 6.28; a += .05) {
+    const on = d => [(r + d/h) * Math.sin(a), .1, .092 + (r + d/h) * Math.cos(a)];
+    const cloth = at(on(0), "cloth", skirt), band = at(on(.0026), "applied_pink_wool");
+    assert.ok(Math.abs(Math.hypot(...band.map((v, i) => v - cloth[i])) - .0026) < 2e-6, `band at ${r}, ${a}`);
   }
   assert.ok(Math.abs(at([.22, .45, .05], "cloth", skirt)[1] - .45*h) < 1e-6);
   const stripe = at([.17, .18, .021], "applied_green_wool");
