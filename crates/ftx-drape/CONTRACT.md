@@ -801,12 +801,6 @@ smoothing speed, cloth can stay put under up to about twice the pull that fricti
 A body offset waits for the cloth to ease off the skin, and cloth held that way can wait, unmoved, for the offset
 (`ftx-jn89`). And cloth that friction holds creeps at up to the smoothing speed, which is also the speed that counts
 as rest, while a corner hanging from it swings several times faster, so some boleros crept for hundreds of steps.
-While the body offset is short of its target, each step of the tail also starts with a body barrier twice as stiff if
-cloth is pressed closer than a twentieth of `dhat` (the default `AdaptiveBarrierPolicy`'s rule and its cap).
-The offset may use up at most nine tenths of the smallest gap in a step, and a fixed 100 N/m holds a heavily loaded
-edge only a micrometre off the skin, so there it could not finish in 256 steps. Drapes that finish the offset on
-schedule keep the barrier they asked for; `numerical.settling.body_barrier_n_m` names a stiffer one. The final
-positions balance against it, so the returned scene keeps it.
 So a tail of n steps is not the same motion as a schedule n steps longer. The returned scene has the schedule's own
 friction and tolerance again. Without a tail, or with one capped below three steps, quiet steps show only that the
 cloth is slow. Material relaxation and permanent membrane/bending histories refuse
@@ -1233,11 +1227,15 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   is never changed on its own. A sleeved garment that comes to rest with less than the cloth's full offset from
   the skin (the gating flag `body thickness ramp did not reach its target`) gets the same advice as an advisory
   flag (`pinched_under_arm`): both babies it was seen on came clear at 45°.
-- A start refused because pieces of opposite legs cross says first to stand the legs apart (`spread_legs`,
+- A start refused because pieces of opposite legs cross says to stand the legs apart (`spread_legs`,
   `ftx-jn89`). Between thighs that touch there is no room for two layers of cloth: no start repair helped one broad
   man's trousers with straight legs, and at `--hip-abduction-deg 6` the same repairs gave a start that settled. At
-  10 the start was admitted and the first sewing step did not converge. Advice only, from one person. It also says to
-  compare the fitted body with the tape if the legs already stand that far apart: the refusal does not know the pose.
+  10 the start was admitted and the first sewing step did not converge. Trousers that come to rest short of the
+  cloth's full offset get the same advice as an advisory flag (`pinched_between_legs`). One invented adult's thighs
+  left 2.92 mm at the crotch seam, less than 1.5 mm on both sides, so the offset stopped at 1.45 mm however long the
+  tail ran and however stiff the barrier was; at 6 it was complete in 5 steps. Advice only: 6 settled three of the
+  four adults it was tried on, and the fourth's tape contradicts itself. The refusal does not know the pose, so it
+  also says to compare the fitted body with the tape if the legs already stand that far apart.
 - Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
   leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
   cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's

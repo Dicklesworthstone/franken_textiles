@@ -4,7 +4,7 @@ use ftx_core::{Vec2, Vec3};
 use ftx_drape::material::{Fabric, resolve};
 use ftx_drape::run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape};
 use ftx_drape::scene::PartFrames;
-use ftx_drape::{AdaptiveBarrierPolicy, Body, ClothModel, MembraneElement, PartFrame};
+use ftx_drape::{Body, ClothModel, MembraneElement, PartFrame};
 use ftx_pattern::Pattern;
 use serde_json::{Value, json};
 
@@ -678,51 +678,34 @@ fn bounded_settling_frees_a_body_offset_that_waits_for_unmoved_cloth() {
         arm_pose: None,
     };
     let pattern = band(json!({}));
-    let run = |thickness, max_settle_steps, adaptive_barrier| {
+    let run = |thickness, drape_steps, max_settle_steps| {
         let options = DrapeOptions {
             spacing: 24.,
             sew_steps: 0,
-            drape_steps: 100,
+            drape_steps,
             tol: 10.,
             max_settle_steps,
             contact: ftx_drape::ContactParams {
                 thickness,
                 ..DrapeOptions::default().contact
             },
-            adaptive_barrier,
             ..DrapeOptions::default()
         };
         drape(&pattern, &json!({}), &body, &options, |_| {}).unwrap()
     };
-    let short = |run: &ftx_drape::run::DrapeRun| {
-        run.gating()
-            .iter()
-            .any(|flag| flag == "body thickness ramp did not reach its target")
-    };
-    let met = run(0.02, 0, None).drape.thickness;
-    let target = met + 5e-4;
-    let stuck = run(target, 0, None);
+    let met = run(0.02, 100, 0);
+    let target = met.drape.thickness + 5e-4;
+    let stuck = run(target, 100, 0);
     assert_eq!(stuck.drape.max_speed, 0.);
     assert!(stuck.drape.thickness < target);
-    let freed = run(target, 64, None);
+    let freed = run(target, 100, 64);
     assert_eq!(freed.drape.thickness, target);
-    assert!(!short(&freed));
-
-    // Further out the band has to stretch. A barrier kept at 100 N/m then holds it micrometres off the skin, and the
-    // offset can only creep out by part of that gap a step. The tail stiffens the barrier instead.
-    let soft = AdaptiveBarrierPolicy {
-        kappa_min: 100.,
-        kappa_max: 100.,
-        growth_factor: 1.,
-        ..AdaptiveBarrierPolicy::default()
-    };
-    let target = met + 3e-3;
-    assert!(short(&run(target, 64, Some(soft))));
-    let stretched = run(target, 64, None);
-    assert_eq!(stretched.drape.thickness, target);
-    assert!(!short(&stretched));
-    let barrier = &stretched.report["numerical"]["settling"]["body_barrier_n_m"];
-    assert!(barrier.as_f64().unwrap() > 100., "{barrier}");
+    assert!(
+        !freed
+            .gating()
+            .iter()
+            .any(|flag| flag == "body thickness ramp did not reach its target")
+    );
 }
 
 #[test]

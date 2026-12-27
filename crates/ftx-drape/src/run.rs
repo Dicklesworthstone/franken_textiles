@@ -645,8 +645,8 @@ fn raise_arms(pattern: &Pattern, crossing: &[&str], arm_deg: f64) -> Option<Stri
     })
 }
 
-/// Hip angle per leg (degrees) at which the trousers of one broad man, whose thighs touch, started and settled. With
-/// the legs straight they were refused (`ftx-jn89`).
+/// Hip angle per leg (degrees) at which the trousers of three adults whose thighs leave too little room settled. With
+/// the legs straight two were refused and one rested short of the cloth's full offset (`ftx-jn89`).
 const SPREAD_LEGS_DEG: f64 = 6.0;
 
 /// What to try when a garment's two legs start through each other. Between thighs that touch there is no room for two
@@ -664,10 +664,26 @@ fn spread_legs(pattern: &Pattern, crossing: &[&str]) -> Option<String> {
         format!(
             "Stand the legs apart: {a} and {b} cross between the legs, where thighs that touch leave no room for two \
              layers of cloth. Drape with --hip-abduction-deg {SPREAD_LEGS_DEG} (the page's \"Hip angle per leg\"). That \
-             settled one broad man; 10 did not. If the legs already stand that far apart, compare the fitted body with \
-             the tape instead."
+             settled three of the four people it was tried on; 10 failed for one of the three. If the legs already stand \
+             that far apart, compare the fitted body with the tape instead."
         )
     })
+}
+
+/// What to say when trousers come to rest with less than the cloth's full offset from the skin. One invented adult's
+/// thighs left 2.92 mm at the crotch seam, less than the offset on both sides; at [`SPREAD_LEGS_DEG`] it was complete.
+fn pinched_between_legs(pattern: &Pattern) -> Option<String> {
+    pattern.raw()["pieces"]
+        .as_array()?
+        .iter()
+        .any(|piece| piece["placement"]["part"] == "leg")
+        .then(|| {
+            format!(
+                "cloth pinched somewhere rests closer to the skin than its full thickness, in trousers perhaps between \
+                 thighs that nearly touch: if the legs stand straight, drape again with --hip-abduction-deg \
+                 {SPREAD_LEGS_DEG} (the page's \"Hip angle per leg\")"
+            )
+        })
 }
 
 /// What to say when a garment with sleeves comes to rest with less than the cloth's full offset from the skin.
@@ -1809,9 +1825,6 @@ fn drape_from_start(
             {
                 break;
             }
-            if !offset_done && let Some(contact) = &mut scene.solver.contact {
-                contact.stiffen_pressed_body_barrier(&scene.solver.x);
-            }
             let step = advance(&mut scene, &mut frames, "settle", 1, GRAVITY, done)?;
             drape.append(step);
         }
@@ -1884,7 +1897,8 @@ fn drape_from_start(
     );
     if drape.thickness < scene.target_thickness
         && scene.solver.contact.is_some()
-        && let Some(advice) = pinched_under_arm(pattern, arm_deg)
+        && let Some(advice) =
+            pinched_under_arm(pattern, arm_deg).or_else(|| pinched_between_legs(pattern))
         && let Some(flags) = report["flags"].as_array_mut()
     {
         flags.push(json!(advice));
@@ -2439,9 +2453,6 @@ fn add_numerical_report(
             let settling = &mut report["numerical"]["settling"];
             settling["friction_smoothing_speed_m_s"] = json!(contact.params.eps_v);
             settling["newton_correction_speed_tolerance_m_s"] = json!(solver.tol);
-            if opts.adaptive_barrier.is_none() && contact.params.kappa > opts.contact.kappa {
-                settling["body_barrier_n_m"] = json!(contact.params.kappa);
-            }
         }
     }
     if settled == Some(false) {
@@ -4156,6 +4167,11 @@ mod self_contact_tests {
         assert_eq!(spread_legs(&pattern, &["panel.R"]), None);
         assert_eq!(spread_legs(&sleeves, &["panel.R", "panel.L"]), None);
         assert_eq!(spread_legs(&pattern, &["panel.R", "gusset"]), None);
+
+        // The same advice for trousers whose cloth rests pinched, and none for a garment without legs.
+        let pinched = pinched_between_legs(&pattern).unwrap();
+        assert!(pinched.contains("--hip-abduction-deg 6"), "{pinched}");
+        assert_eq!(pinched_between_legs(&sleeves), None);
     }
 
     #[test]

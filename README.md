@@ -55,8 +55,9 @@ trousers with no gating flags. The Windows ARM64 archive has not been run.
 drafted from the fitted body (`ftx draft --model`). The table counts drapes that settle on invented people, each with
 every reading of a full tape varied on its own. Children's and babies' patterns are drafted from the tape
 alone. The 32 survey adults have the body proportions of people in a public survey. The `main` column is at the default
-12 mm spacing. Its children's and babies' rows ran on this version; adults' drapes that no later change could affect
-were not run again:
+12 mm spacing. Its children's and babies' rows ran on this version's solver, and so did the 8 adults' trousers and all
+but one of their tape-only boleros. Of the 32 adults' trousers only two were run again, with the same result, and the
+other adult rows were not:
 
 | Wearers | Garment | `v0.1.2` | `main` |
 |---|---|---|---|
@@ -67,6 +68,7 @@ were not run again:
 | 6 children, bolero over trousers | outfit | not tried | 6 of 6 |
 | 8 adults, 162 to 186 cm, drafted from the tape alone | bolero | 2 of 8, 18 mm mesh | 6 of 8 |
 | the same 8, drafted from the fitted body | bolero | not tried | 8 of 8 |
+| the same 8, fitted body, `--elastic-ea 45` | trousers | 6 of 8 from older patterns, 18 mm mesh | 5 of 8 |
 | 32 adults, survey proportions, fitted body | bolero | not tried | 32 of 32 |
 | the same 32, fitted body, `--elastic-ea 45` | trousers | not tried | 31 of 32 |
 
@@ -78,11 +80,11 @@ were not run again:
 - **The one style that failed** is a pair of trousers whose elastic is cut to 99% of the waist. It slides down 30 mm and
   is flagged.
 - **Adult trousers** need the firmer elastic (`--elastic-ea 45`), and whether they start can hang on a few millimetres.
-  The one of the 32 that failed is a broad man's: his thighs touch, so his are refused with straight legs. They settle
-  with each leg 6 degrees out (`--hip-abduction-deg 6`), which the refusal suggests, and are refused again at 10 degrees.
-  The 8 invented adults have no trousers row yet. Most of an earlier set of their patterns settled, but a measured belly
-  depth now counts, which moved their fitted bodies by a few millimetres and changed the patterns. Of today's patterns
-  one is already refused because the legs cross, and the others are still being tried (`ftx-jn89`).
+  The one of the 32 that failed is a broad man's: his thighs touch, so his are refused with straight legs. Of the 8, one
+  is refused the same way, and one comes to rest too close to the skin, because the thighs leave 2.9 mm for cloth that
+  needs 3. All three settle with each leg 6 degrees out (`--hip-abduction-deg 6`), which the message suggests; 10 degrees
+  failed for the broad man. The third of the 8 has not settled: it is refused at 6 degrees too, and its invented tape
+  contradicts itself. A belly depth on the tape now counts, so these patterns differ from the ones `v0.1.2` was tried on.
 - **A drape of several garments** needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to
   copy.
 - **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
