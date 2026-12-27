@@ -194,18 +194,17 @@ def renaissance(m, f, size):
 def viking(m, f, size):
     w = f.waist_z
     if size == "child-5y":
-        # photo: the helmet down to the brows, big horns; one shaggy fur cloak over both shoulders hanging to the
-        # shins behind (a cape over the arms' tops, a panel behind them); an axe, here pushed through the belt
+        # The helmet comes down to the brows, with big horns. One whole bear pelt lies over the right shoulder: its
+        # head ends the front corner above the belt, and the rest hangs behind the arms to the ankles.
         top = it.viking_helmet(m, f, dome="#4e3220", metal="#55514d", horn="#b79c74", depth=0.47, horns=1.12)
-        # photo: the pelt hangs to the ankles behind and down the right front to the knee
-        # photo: a dark brown pelt with grey-brown tips (#5b4330 rendered a ruddy blanket brown)
-        it.fur_cloak(m, f, "cloak", "#46382a", cape_drop=0.22, back_lo=f.ankle_z + 0.04, pile=0.05, opening=0.5,
-                    front_drop=(-1, f.knee_z + 0.03))
+        # Dark brown with golden tips (#5b4330 rendered a ruddy blanket brown).
+        it.fur_cloak(m, f, "cloak", "#3f3122", cape_drop=0.22, back_lo=f.ankle_z + 0.04, front_lo=w + .055,
+                     pile=0.045, grizzle=.5)
         it.hand_tool(m, f, side=-1, kind="axe", haft=0.24, back=0.06, thick=0.0118, wood="#6d452b", iron="#4d4a47", tilt=0.3)
-        it.belt(m, f, colour="#2e1d12", centre=w + 0.01, width=0.05, buckle="frame", metal="#7b7468", lift=0.012)
+        it.belt(m, f, colour="#2a1b12", centre=w + 0.006, width=0.056, buckle="star", metal="#8b867c", lift=0.012,
+                welt="#1f130c")
         it.bracer(m, f, colour="#6d6961", side=-1)  # on the right forearm, the axe hand
-        # the pelt's own head, as dark as the cloak: in the photo it barely shows (light cheeks and muzzle read as a mouse)
-        it.animal_head(m, f, f.neck_z - .135, -.62, "#44372a", tones=("#544533", "#5e4e3b", "#4c3e2e"))
+        it.bear_mask(m, f, w + .115, -.40, "#3f3122", "#463624")
     else:
         # The younger tunic has no belt to carry suspended accessories.
         # photo: a gunmetal dome with a copper-brown crest and band

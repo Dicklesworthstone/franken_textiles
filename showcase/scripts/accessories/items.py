@@ -982,6 +982,14 @@ def belt(mesh, fig, *, colour, centre, width, buckle="frame", metal="#c9a24a", p
             for t in np.linspace(-.8, .65, 8):
                 a, b = (path[k] + x*(half[k]-.002)*side + .0016*normal[k] for x in (t, t+.13))
                 mesh.add("tail_stitching", "cloth", "#d9c79c", *tube([a, b], .0006, 4))
+    elif buckle == "star":
+        # A cast five-pointed star riveted flat on the strap, its middle raised.
+        a = np.arange(10) * math.pi/5 + math.pi/2 + .16
+        reach = width * .5 * np.where(np.arange(10) % 2, .42, 1.)
+        edge = p + np.outer(reach*np.cos(a), side) + np.outer(reach*np.sin(a), up)
+        v = np.vstack([edge - .003*front, edge + .001*front, p + .005*front])
+        f = [t for i in range(10) for j in [(i+1) % 10] for t in ((i, j, 10+j), (i, 10+j, 10+i), (20, 10+i, 10+j))]
+        mesh.add("belt_star", "iron", metal, v, f)
     else:
         # A forged frame a little taller than the strap, its corners rounded, the tongue across it.
         w, h = width, width * 1.22
@@ -2588,6 +2596,50 @@ def animal_head(mesh, fig, height, angle, head_colour, tones=("#968061", "#b6a28
            point(0, .048, -.087), across, -out, along)
 
 
+def bear_mask(mesh, fig, height, angle, colour, muzzle, lean=.62):
+    """The flat, broad head left on a bear pelt: small round ears, a low brow and a short muzzle leaning by `lean`
+    towards the wearer's left. The skull keeps the pelt's long pile, so only the face stands clear of it."""
+    p, _ = fig.outer_point(height, angle, .024)
+    # Lie along the chest, which slopes back towards the neck.
+    up = fig.outer_point(height + .05, angle)[0] - fig.outer_point(height - .04, angle)[0]
+    up /= np.linalg.norm(up)
+    right = np.cross(up, direction(angle))
+    right /= np.linalg.norm(right)
+    out = np.cross(right, up)
+    along = up*math.cos(lean) - right*math.sin(lean)
+    across = right*math.cos(lean) + up*math.sin(lean)
+    scale = fig.stature / .95
+
+    def point(x, y, z):
+        return p + scale * (across*x + out*y + along*z)
+
+    def blob(name, material, tone, centre, axes, **extra):
+        v, f = sphere(1, 8, 16)
+        _place(mesh, name, material, tone, (v*axes*scale, f), point(*centre), across, -out, along)
+        mesh.parts[name].update(extra)
+
+    # Cross sections from the nose to the nape: z along the head, then the middle's height, half width and half depth.
+    def shell(name, tone, rows, **extra):
+        rings = [[point(rx*math.cos(t), y - ry*math.sin(t), z) for t in angles(28)] for z, y, rx, ry in rows]
+        mesh.add(name, "fur", tone, *loft(rings, cap_start=True, cap_end=True), **extra)
+
+    shell("bear_skull", colour, [(-.004, .006, .051, .021), (.010, .005, .056, .022), (.028, .001, .057, .021),
+                                 (.048, -.004, .049, .017), (.068, -.009, .032, .010)], pile=.024, grizzle=.5)
+    shell("bear_face", colour, [(-.034, .010, .026, .017), (-.022, .008, .038, .020), (-.008, .006, .049, .022),
+                                (.006, .005, .050, .022)], pile=.011, grizzle=.4)
+    shell("bear_muzzle", muzzle, [(-.069, .013, .010, .006), (-.062, .013, .019, .011), (-.047, .012, .024, .015),
+                                  (-.031, .010, .027, .017), (-.018, .008, .028, .017)], pile=.008, grizzle=.4)
+    for sign in (-1, 1):
+        blob("bear_ruff", "fur", colour, (sign*.043, -.003, -.012), [.017, .024, .013], pile=.022, grizzle=.5)
+        blob("bear_ears", "fur", colour, (sign*.044, .014, .036), [.015, .014, .008], pile=.012, grizzle=.4)
+        blob("bear_ear_hollows", "fur", "#30251a", (sign*.043, .021, .034), [.007, .006, .003], pile=.006)
+        blob("bear_brow", "fur", colour, (sign*.022, .024, .000), [.017, .008, .007], pile=.012, grizzle=.4)
+        # Shut, or nearly: a dark slit slanting down to the muzzle.
+        slit = [point(sign*x, y, z) for x, y, z in ((.012, .0285, -.019), (.018, .0290, -.0155), (.026, .0270, -.0145))]
+        mesh.add("bear_eyes", "leather", "#120d0a", *tube(slit, [.0012, .0026, .0010], 7))
+    blob("bear_nose", "leather", "#191310", (0, .019, -.069), [.0110, .0070, .0065])
+
+
 def lacing(mesh, drape, pattern, beneath="#33271e"):
     """Finish the Viking tunic on the settled cut. Slits are visual insets only, showing the cloth `beneath`."""
     for piece in pattern["pieces"]:
@@ -3658,16 +3710,18 @@ def _facing_out(verts, faces, axis):
     return v, f
 
 
-def fur_cloak(mesh, fig, pid, colour, *, cape_drop, back_lo, pile, lift=0.008, opening=0.4, back_half=1.0, flare=0.07,
-              reach=0.045, front_drop=None):
-    """A fur cloak as worn over a tunic: a cape from the neck over the shoulders and the tops of the arms (as far as
-    `reach` past the shoulder), hanging, never tucking in, down to `cape_drop` below the neck and open at the front,
-    over a long panel hanging from the shoulder blades behind the arms to `back_lo`. A fur roll lies round the neck."""
+def fur_cloak(mesh, fig, pid, colour, *, cape_drop, back_lo, front_lo, pile, grizzle=0., lift=0.008, opening=(1.4, .42),
+              back=(.8, 1.2), flare=0.07, reach=0.045):
+    """A whole pelt worn over the right shoulder: a cape from the neck over the shoulder and the top of the arm (as far
+    as `reach` past the shoulder), hanging, never tucking in, down to `cape_drop` below the neck. `opening` is the angle
+    from the centre front to its left and right edges. The right front runs on to a corner at `front_lo`; behind the
+    arms a long panel, reaching round by `back` to the left and right, hangs to `back_lo`. A fur roll lies round the
+    neck."""
     body_cloth = np.concatenate([fig.d.body, fig.d.cloth])
     shoulder_x = max(abs(fig.shoulder(s)[0] - fig.axis[0]) for s in (-1, 1))
     near = body_cloth[np.hypot(body_cloth[:, 0] - fig.axis[0], body_cloth[:, 1] - fig.axis[1]) < shoulder_x + reach]
     n = 96
-    ts = np.linspace(opening, TAU - opening, 49)
+    ts = np.linspace(opening[0], TAU - opening[1], 49)
     ks = (np.round(np.mod(ts, TAU) / TAU * n).astype(int)) % n
 
     def row(r, z):
@@ -3682,10 +3736,10 @@ def fur_cloak(mesh, fig, pid, colour, *, cape_drop, back_lo, pile, lift=0.008, o
         widest = r if widest is None else np.maximum(widest, r)
         s = i / (len(zs) - 1)
         rows.append(row(widest + lift + 0.004 + 0.018 * s, z))
-    mesh.add(pid, "fur", colour, *_facing_out(*loft(rows, closed=False), fig.axis), pile=pile)
+    mesh.add(pid, "fur", colour, *_facing_out(*loft(rows, closed=False), fig.axis), pile=pile, grizzle=grizzle)
     cape_last = widest + lift + 0.022
     # the back panel, from under the cape down behind the arms
-    tb = np.linspace(math.pi - back_half, math.pi + back_half, 33)
+    tb = np.linspace(math.pi - back[0], math.pi + back[1], 33)
     kb = (np.round(np.mod(tb, TAU) / TAU * n).astype(int)) % n
     cape_back = np.interp(tb, ts, cape_last)
     zs = np.linspace(fig.neck_z - 0.55 * cape_drop, back_lo, 22)
@@ -3699,23 +3753,21 @@ def fur_cloak(mesh, fig, pid, colour, *, cape_drop, back_lo, pile, lift=0.008, o
         d = direction(tb)
         rows.append(np.stack([fig.axis[0] + d[:, 0] * r_row, fig.axis[1] + d[:, 1] * r_row, hem], 1))
     mesh.add(pid, "fur", colour, *_facing_out(*loft(rows, closed=False), fig.axis), pile=pile)
-    # the pelt's long end hanging down the front over one shoulder (front_side: +1 the wearer's left, -1 the right)
-    if front_drop:
-        side = front_drop[0]
-        tf = np.linspace(side * 0.5, side * 1.5, 15)
-        kf = (np.round(np.mod(tf, TAU) / TAU * n).astype(int)) % n
-        cape_front = np.interp(np.mod(tf, TAU), np.mod(ts, TAU), cape_last) if side > 0 else np.interp(np.mod(tf, TAU) - TAU, ts - TAU, cape_last)
-        zs = np.linspace(fig.neck_z - 0.6 * cape_drop, front_drop[1], 14)
-        rows, widest = [], None
-        for i, z in enumerate(zs):
-            r = fig.outer(z, n=n)[kf]
-            widest = r if widest is None else np.maximum(widest, r)
-            s_ = i / (len(zs) - 1)
-            r_row = np.maximum(widest + lift + 0.01 + 0.025 * s_, cape_front - 0.006)
-            hem = z + 0.015 * np.sin(4.0 * tf) * s_ ** 3
-            d = direction(tf)
-            rows.append(np.stack([fig.axis[0] + d[:, 0] * r_row, fig.axis[1] + d[:, 1] * r_row, hem], 1))
-        mesh.add(pid, "fur", colour, *_facing_out(*loft(rows, closed=False), fig.axis), pile=pile)
+    # the right front: its edge swings in towards the centre as it falls, and its hem climbs back towards the arm
+    zs = np.linspace(fig.neck_z - 0.5 * cape_drop, front_lo, 14)
+    rows, widest = [], None
+    for i, z in enumerate(zs):
+        s = i / (len(zs) - 1)
+        u = np.linspace(0., 1., 17)
+        tf = -(opening[1] + (.10 - opening[1]) * s ** 1.3) * (1 - u) - 1.35 * u
+        r = np.interp(tf + TAU, np.arange(n) * TAU / n, fig.outer(z, n=n))
+        widest = r if widest is None else np.maximum(widest, r)
+        cape_front = np.interp(tf + TAU, ts, cape_last, right=0.)
+        r_row = np.maximum(widest + lift + 0.01 + 0.012 * s, np.minimum(cape_front - 0.006, widest + .05))
+        hem = z + (.045 * u ** 1.5 + .007 * np.sin(9.0 * tf)) * s ** 3
+        d = direction(tf)
+        rows.append(np.stack([fig.axis[0] + d[:, 0] * r_row, fig.axis[1] + d[:, 1] * r_row, hem], 1))
+    mesh.add(pid, "fur", colour, *_facing_out(*loft(rows, closed=False), fig.axis), pile=pile)
     # the fur roll at the neck
     neck = profile(fig.d.body, fig.axis, fig.neck_z - 0.004, 0.006, n=n)
     path = row(neck[ks] + 0.02, fig.neck_z - 0.004)
