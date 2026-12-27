@@ -182,10 +182,10 @@
  },
  "hussar-pelisse": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-7bad9236d103",
+   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-efd7a4d4370b",
    "recording": {
     "sourcePc2Sha256": "41fe6494a969a8ac44f5abc776ac80a016df02751ca8769903deb8e23b91e4a9",
-    "layoutIntegrity": "sha256-C6oEipwg6/4kjYYJ2ZAXILZ/kOGZRIlI/U+FVvjOwJ4=",
+    "layoutIntegrity": "sha256-cG00ySNBcoON8JR+8DZnWmVqFV8EyQxUH7PGm1ScxGI=",
     "geometryIntegrity": "sha256-SCeCxd1nWcvKbZksEQzNwVXACDIuZK/Ik7vvF7CsmKs=",
     "rise": "26 mm with arms at 35°"
    },
@@ -211,7 +211,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-d9f9294203c0.json"
+   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-7dc5a5c7aab0.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-d59e76b304ee",
