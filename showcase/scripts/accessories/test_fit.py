@@ -244,6 +244,10 @@ class CostumeFit(unittest.TestCase):
                     if name == "landsknecht":
                         names.update({"gathered_frill", "frill_edge"})
                     if entry is outfit:
+                        if name == "zouave-turban":
+                            # The undershirt's cuffs stay up inside the jacket sleeves.
+                            self.assertFalse(names & parts.keys())
+                            names = set()
                         if name != "landsknecht":
                             names.add("sash")
                         if name == "zouave":

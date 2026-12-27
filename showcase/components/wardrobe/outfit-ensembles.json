@@ -68,17 +68,17 @@
  },
  "zouave-turban": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-081f2dd8157b",
+   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-5df08bb93b3b",
    "recording": {
     "sourcePc2Sha256": "c96fa27f381502db66eeb2f7e57111f5f788e051a5e0a0be0732a0bf2c0c1400",
-    "layoutIntegrity": "sha256-t3PJ1QAiN633/hzcnIwIsMaDmrMAci3jUjEYbQdfOHo=",
+    "layoutIntegrity": "sha256-SJ+QSmP0WN5BN6lToUaAo+VpjC1BV5g8cUugVwnJ/N0=",
     "geometryIntegrity": "sha256-sI+X3kZ3XwJ1obTqJvtUsGV+6+GYq1DlkIqV5KBt3KA="
    },
    "garments": [
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-8eecb4aa421d.json",
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-218e7960fbcf.json",
    "head": "smooth",
    "crown": 1.047,
    "cloths": {
@@ -89,7 +89,7 @@
      "tan leather": "#a8835a"
     },
     "trims": {
-     "soutache": "#c8322e",
+     "soutache": "#bd2a33",
      "embroidery": "#d9b45a"
     },
     "foldNormals": {

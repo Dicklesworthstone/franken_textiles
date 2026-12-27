@@ -495,13 +495,13 @@
    "jacket": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 14,
      "points": 7
@@ -515,10 +515,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-87f969ba4fb6",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-29f0ca8e9b1e",
      "recording": {
       "sourcePc2Sha256": "b1c4c24a36208bb35d08d010597881c84be82f84f70a4fa9750628b4988de119",
-      "layoutIntegrity": "sha256-vesv7hpaE9VQKam9Co/2irqpF4E1K+jyfB17lKuCQHk=",
+      "layoutIntegrity": "sha256-Ec3VVx0k7eKG1lk4SnQ8iheJaPW2N+88Jh7ZimDCSeY=",
       "geometryIntegrity": "sha256-0eqgBgstvK5pMW0w4tGFqk3HJjjZ7+AXrFuc1alwc2o=",
       "balance": "front hangs 16 mm higher than the back"
      },
@@ -527,7 +527,7 @@
        "dark blue wool": "#151c36"
       },
       "trims": {
-       "soutache": "#c8322e",
+       "soutache": "#bd2a33",
        "embroidery": "#d9b45a"
       },
       "foldNormals": {
@@ -579,7 +579,7 @@
        "white cotton": "#f3efe6"
       },
       "trims": {
-       "soutache": "#c8322e",
+       "soutache": "#bd2a33",
        "embroidery": "#d9b45a"
       }
      },
@@ -620,7 +620,7 @@
        "madder red wool": "#781416"
       },
       "trims": {
-       "soutache": "#c8322e",
+       "soutache": "#bd2a33",
        "embroidery": "#d9b45a"
       }
      }

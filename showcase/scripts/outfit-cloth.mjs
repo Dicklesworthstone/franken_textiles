@@ -122,7 +122,7 @@ export const STRIPES = { "blue and yellow striped knit": ["#223f86", "#d2a03a", 
 const GOLD = "#d9b45a", SILVER = "#d8dcd8", RED = "#c8322e";
 export const TRIM = {
   zouave: { soutache: RED, embroidery: GOLD },
-  "zouave-turban": { soutache: RED, embroidery: GOLD },
+  "zouave-turban": { soutache: "#bd2a33", embroidery: GOLD },
   "hussar-dolman": { "child-5y": { soutache: GOLD, embroidery: GOLD }, "toddler-2y": { soutache: SILVER, embroidery: SILVER } },
   "hussar-pelisse": { soutache: GOLD, embroidery: GOLD },
   "prussian-tunic": { soutache: RED, embroidery: GOLD },

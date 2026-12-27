@@ -55,7 +55,7 @@ def zouave(m, f, size):
 
 
 def zouave_turban(m, f, size):
-    it.frills(m, f, "#f3f0e8", shirt=True, collar=False)
+    # The undershirt's cuffs stay up inside the jacket sleeves.
     top = it.turban_fez(m, f, fez_colour="#7a4234", turban="#1f2a52", spray="#e1bf3a")  # photo: brown cap, navy wrap
     it.zouave_waist(m, f)
     it.gaiters(m, f, colour="#ece8df")
