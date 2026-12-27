@@ -725,13 +725,13 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "018",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 235/235 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -745,13 +745,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-c65f929ba333",
+     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-27e9b13e38c9",
      "recording": {
-      "sourcePc2Sha256": "c1ee4fb0a38167818ea83aa6383270b37abbec9ccd12231a65e443c5eade5924",
-      "layoutIntegrity": "sha256-xgJjDzdmgRMfM8J2jW/EAeKCUquP3bCvMJqwaNdPjWM=",
-      "geometryIntegrity": "sha256-QaL+ISnbKrK8L/pTGtfhrqPf96/vEsemjrveUVYGNzM=",
-      "rise": "26 mm with arms at 35°",
-      "balance": "front hangs 10 mm higher than the back"
+      "sourcePc2Sha256": "6176f591d7250224e5d7d8511c672a0b986813884459f48ad7e95e9096b5a2f6",
+      "layoutIntegrity": "sha256-Xgb47nwx5X9DI1YaBG97B/SZAnDizMjnDAGgdaOuj08=",
+      "geometryIntegrity": "sha256-UXELzPpMj4JRNkZCd4pCwQ4F+wo/Xy2XLVpTuF8fzMQ=",
+      "balance": "front hangs 12 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -773,7 +772,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/accessories-cab97233b001.json"
+     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/accessories-9138e7a0e41d.json"
     }
    },
    "pelisse": {
@@ -1277,7 +1276,7 @@
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#1c2c21"
+       "dark green wool": "#192c25"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -1290,7 +1289,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-28311bd30079.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/accessories-ed3547717555.json"
     }
    },
    "trousers": {
@@ -1395,7 +1394,7 @@
      },
      "cloths": {
       "colours": {
-       "dark green wool": "#1c2c21",
+       "dark green wool": "#192c25",
        "scarlet wool": "#a3141d"
       },
       "trims": {
@@ -1409,7 +1408,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-8fd119a9e1be.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-7b0c27e2d6e4.json"
     }
    },
    "trousers": {

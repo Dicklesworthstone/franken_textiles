@@ -107,11 +107,11 @@
  },
  "hussar-dolman": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-c275d7479064",
+   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-9eb9133ea7ff",
    "recording": {
-    "sourcePc2Sha256": "83fdcd8a63e94419421bc2dcb4d939f301d68e358eb7d44e1a6ed1de79d44e87",
-    "layoutIntegrity": "sha256-rR6U+Yr71McLPViJY6qvj+rCk0fYZPCmjy3hzut5NVw=",
-    "geometryIntegrity": "sha256-LTVCdyyeIugg2uea9dAUIQFykTV0wL1FYR4J0VIDA5o="
+    "sourcePc2Sha256": "2d71a0b1ebe9a5040e93d99194c0152e5ff7f3fb9153a8cc3af21491d95458ee",
+    "layoutIntegrity": "sha256-uxZNZK0bw7ojAyufsT2qWoSfs80GuC08yQ+gjV8NEMo=",
+    "geometryIntegrity": "sha256-ztDE59VZ7Hru85oUcC3zoBWBSg9fYZ067BLy+1j33Jk="
    },
    "garments": [
     "breeches",
@@ -141,7 +141,7 @@
    },
    "head": "smooth",
    "crown": 1.11,
-   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-fe80ef44f92b.json"
+   "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-c315a78328f1.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-d1e400bdf2e2",
@@ -177,7 +177,7 @@
    },
    "head": "smooth",
    "crown": 1.197,
-   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-bed79a793113.json"
+   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-778c55f9559c.json"
   }
  },
  "hussar-pelisse": {
@@ -261,7 +261,7 @@
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark green wool": "#1c2c21",
+     "dark green wool": "#192c25",
      "navy black wool": "#11131f"
     },
     "trims": {
@@ -277,7 +277,7 @@
    },
    "head": "smooth",
    "crown": 1.07,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-0c62a308e0ce.json"
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-1dcad3c62bd1.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-88244e26e0cf",
@@ -295,7 +295,7 @@
    "cloths": {
     "colours": {
      "brown leather": "#6b4226",
-     "dark green wool": "#1c2c21",
+     "dark green wool": "#192c25",
      "navy black wool": "#11131f",
      "scarlet wool": "#a3141d"
     },
@@ -312,7 +312,7 @@
    },
    "head": "smooth",
    "crown": 1.029,
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-ee722d7608f1.json"
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-76dd4296ea99.json"
   }
  },
  "generals-tunic": {

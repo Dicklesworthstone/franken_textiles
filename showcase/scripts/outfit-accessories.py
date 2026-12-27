@@ -113,7 +113,7 @@ def hussar_pelisse(m, f, size):
 def prussian(m, f, size):
     w = f.waist_z
     if size == "child-5y":
-        top = it.jaeger_shako(m, f, felt="#1a2a20", band_colour=BLACK, piping="#b3171d", height=.112)
+        top = it.jaeger_shako(m, f, felt="#182a23", band_colour=BLACK, piping="#b3171d", height=.112)
         edge = it.belt(m, f, colour="#442813", centre=w + 0.015, width=0.038, metal="#a8925c", lift=0.003, welt="#5c3b22")
         it.pouch(m, f, colour="#4a2a14", centre=w + 0.015, theta=0.82, size=(0.088, 0.042, 0.078), belt_edge=edge)
         it.boots(m, f, colour=BLACK, top_z=f.knee_z + 0.02)

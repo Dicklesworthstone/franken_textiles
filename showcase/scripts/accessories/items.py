@@ -3194,6 +3194,45 @@ def _slung_front(mesh, fig, sh, zs, lean, side, *, cloth, fur, braid):
     return np.array([np.interp(side*x, side*row[:, 0], row[:, 1]) for x, row in zip(lean, g)])
 
 
+def _collar_cord(fig, side, out, *, turns=(-2.5, .5), lift=.0025):
+    """A cord's centreline resting on the coat round the outside of its collar, `out` beyond the seam, by its angle
+    round the neck (0 the front, negative the shoulder away from `side`): seen from inside the neck, coat and collar
+    are one surface with no step between them, which a level section over the sloping shoulder has."""
+    worn = fig.d.cloth[fig.d.faces]
+    seam = fig.d.cloth[fig.d.piece("collar")]
+    eye = np.array([fig.axis[0], (seam[:, 1].min()+seam[:, 1].max())/2, seam[:, 2].min()-.02])
+    worn = worn[np.linalg.norm(worn.mean(1)-eye, axis=1) < .16] - eye
+    e1, e2 = worn[:, 1]-worn[:, 0], worn[:, 2]-worn[:, 0]
+    normal = np.cross(e1, e2)
+    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+
+    def hit(ray):  # how far out a cord `lift` clear of the outermost cloth lies
+        p = np.cross(ray, e2)
+        det = np.einsum("ij,ij->i", e1, p)
+        det = np.where(np.abs(det) < 1e-14, np.nan, det)
+        u = -np.einsum("ij,ij->i", worn[:, 0], p)/det
+        q = np.cross(-worn[:, 0], e1)
+        v, t = q @ ray/det, np.einsum("ij,ij->i", e2, q)/det
+        t = t + lift/np.maximum(.35, np.abs(normal @ ray))
+        return np.max(t, where=(u >= 0) & (v >= 0) & (u+v <= 1), initial=0.)
+
+    # The seam is the collar's lowest edge at each angle: a smooth curve through its vertices, carried over the open front.
+    foot = seam - eye
+    at = np.arctan2(side*foot[:, 0], -foot[:, 1])
+    steps = np.linspace(*turns, 61)
+    near = [foot[np.abs((at-a+math.pi) % TAU - math.pi) < .16] for a in steps]
+    low = np.array([n[np.argmin(n[:, 2])] if len(n) else [np.nan]*3 for n in near])
+    known = ~np.isnan(low[:, 0])
+    far = np.linalg.norm(low, axis=1)
+    angle = np.arctan2(low[:, 2], np.hypot(low[:, 0], low[:, 1])) - (.006+out)/far
+    rise = np.polynomial.Polynomial.fit(steps[known], angle[known], 4)(steps)
+    rays = np.c_[direction(side*steps)[:, :2]*np.cos(rise)[:, None], np.sin(rise)]
+    reach = np.array([hit(d) for d in rays])
+    for _ in range(60):  # drawn taut: it bridges the open front and every hollow
+        reach[1:-1] = np.maximum(reach[1:-1], (reach[:-2]+reach[2:])/2)
+    return eye + rays*reach[:, None]
+
+
 def slung_pelisse(mesh, fig, *, cloth, fur, braid, younger, side=1):
     """A hussar's pelisse worn slung over one shoulder (side +1 the wearer's left): its body hanging over that shoulder
     and down the back to the hip. Its exposed front faces backwards. The younger one's other front also lies over the
@@ -3259,14 +3298,9 @@ def slung_pelisse(mesh, fig, *, cloth, fur, braid, younger, side=1):
     for _ in range(4):
         roll[1:-1] = (roll[2:]+2*roll[1:-1]+roll[:-2])/4
     mesh.add(trim, "fur", fur, *tube(np.vstack([roll[:-1], g[0]]), .013, 10))
-    # Its three gold or silver cords cross from the far side of the collar to the fur.
-    s = np.linspace(0., 1., 61)
+    # Its three gold or silver cords lie round the foot of the collar, from behind the far shoulder to the fur.
     for k in range(3):
-        line = np.array([fig.outer_point(fig.neck_z+.004-.064*float(np.clip((a+1.5)/1.9, 0., 1.))**1.3-.0050*k, side*a, .0055)[0]
-                         for a in -2.1+2.6*s])
-        for _ in range(5):
-            line[1:-1] = (line[2:]+2*line[1:-1]+line[:-2])/4
-        mesh.add("pelisse_collar_cords", "bullion", braid, *tube(line, .0018, 6))
+        mesh.add("pelisse_collar_cords", "bullion", braid, *tube(_collar_cord(fig, side, .0043*k), .0018, 6))
     # The two chart pelisses have different hems and counts of frogging.
     if younger:
         mesh.add(trim, "fur", fur, *tube(g[-1], .011))

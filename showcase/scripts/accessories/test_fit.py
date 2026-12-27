@@ -759,6 +759,14 @@ class CostumeFit(unittest.TestCase):
                                 gaps.append(sign*(y-np.interp(x, row[:, 0], row[:, 1])))
                     self.assertGreater(len(gaps), 80)
                     self.assertGreater(min(gaps), .001)
+                # Its cords lie on the coat round the collar: they once left the shoulder and ended in the air.
+                cloth = d.cloth[d.faces]
+                cords = mesh.parts["pelisse_collar_cords"]
+                self.assertEqual(len(cords["v"]), 3)
+                for v, f in zip(cords["v"], cords["f"]):
+                    self.assertFalse(crosses(v[f-f.min()], cloth))
+                    behind = v[v[:, 1] > d.cloth[d.piece("collar"), 1].mean()]
+                    self.assertLess(np.linalg.norm(behind[:, None]-d.cloth, axis=2).min(1).max(), .012)
 
     def test_zouave_waist_stays_between_the_draped_fronts(self):
         entry = ENSEMBLES["zouave-turban"]["toddler-2y"]

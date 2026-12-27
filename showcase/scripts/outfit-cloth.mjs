@@ -112,6 +112,7 @@ export const CLOTH_COLOURS = {
 };
 // A cloth name that covers a different dye in one costume.
 const DYES = { "dress-tunic": { "dark green wool": "#1a4034" },
+  "prussian-tunic": { "dark green wool": "#192c25" },
   viking: { "tan leather": "#5f3a22", suede: "#463524", "dark brown wool": "#2c2119" },
   landsknecht: { "red wool": "#74101a" },
   "generals-tunic": { "silver lace": "#dcd0b8" } };
