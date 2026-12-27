@@ -2762,10 +2762,10 @@ def prussian_facings(mesh, drape, pattern, colours):
     # The sleeve's centre mark starts 4 mm up from the hem and ends at the flap top.
     mark = next(m for m in sleeve["internal"] if "Brandenburg" in m.get("label", ""))
     width, height = flap["vertices"]["tr"]
-    # The photos show the flap and its buttons from the front with the arms hanging: on the stage's raised arm the
-    # sleeve's centre line faces up, so the flap goes a third of the way round toward the sleeve's front.
+    # The flap and its buttons face the front with the arms hanging. On the drape's raised arm the sleeve's centre line
+    # faces up, so the flap goes a third of the way round towards the front seam.
     hem_w = sleeve["vertices"]["hem_f"][0] - sleeve["vertices"]["hem_b"][0]
-    origin = np.asarray(mark["pts"][-1]) - [width/2, height] + [hem_w * 0.17, 0.0]
+    origin = np.asarray(mark["pts"][-1]) - [width/2, height] + [hem_w * 0.35, 0.0]
     rectangle = [np.linspace([0, y], [width, y], 11) for y in np.linspace(0, height, 23)]
     length, middle = strap["vertices"]["tip"]
     pointed = [np.linspace([0, y], [length-abs(y-middle), y], 23) for y in np.linspace(0, 2*middle, 11)]
