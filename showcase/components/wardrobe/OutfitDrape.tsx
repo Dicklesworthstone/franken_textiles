@@ -86,7 +86,7 @@ function buttonSize(id: string, wearer: Wearer, garment: string) {
     case "landsknecht": return 14;
     case "zouave-turban": return 12.6;
     // The hussars' ball buttons go with the spacing of the frogging.
-    case "hussar-dolman": return garment === "pelisse" ? (wearer === "child-5y" ? 8.5 : 6.5) : wearer === "child-5y" ? 10 : 7.5;
+    case "hussar-dolman": return garment === "pelisse" ? (wearer === "child-5y" ? 8.5 : 6.5) : wearer === "child-5y" ? 12 : 7.5;
     case "hussar-pelisse": return wearer === "child-5y" ? 9 : 6.5;
   }
 }

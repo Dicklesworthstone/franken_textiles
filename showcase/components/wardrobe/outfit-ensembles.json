@@ -144,10 +144,10 @@
    "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-fe80ef44f92b.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-517be1931f3c",
+   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-d1e400bdf2e2",
    "recording": {
     "sourcePc2Sha256": "37be78572e218ca688037cef2c56745bd193e678cbd43c244528e998140ad693",
-    "layoutIntegrity": "sha256-heZ5nKoFs6QzicfjOCQ+giKOMZqNfMt3QaGQ4736KeQ=",
+    "layoutIntegrity": "sha256-Q6U/0iCo4dkkivrFyugca/6B6scZ5gmVDpNmF4h/F8U=",
     "geometryIntegrity": "sha256-R87mg9ZGoSmKiYlNDUw241OQIhYp2JwoUHQrvt0FBBI="
    },
    "garments": [
