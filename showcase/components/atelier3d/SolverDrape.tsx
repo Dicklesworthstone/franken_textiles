@@ -319,8 +319,9 @@ function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(
     tmp.copy(root).add(width).toArray(xyz, k+3);
     tip.toArray(xyz, k+6);
     // Dark underfur, paler tips, and a guard hair here and there that catches the light. A long coat shades its own
-    // roots and parts into darker and lighter locks.
-    let shade = .78 + .34*random() + .15*wave + (.12 + .3*long)*lock, rootShade = .5 - .36*long;
+    // roots, and parts into darker and lighter clumps a few millimetres wide.
+    const clump = Math.sin(1240*root.x + 410*root.y + 330*root.z + 4*lock) * Math.sin(620*root.z - 700*root.x + 3*wave);
+    let shade = (.78 + .34*random() + .15*wave + (.12 + .2*long)*lock) * (1 + .85*long*clump), rootShade = .5 - .4*long;
     let tipShade = random() < .14 + .16*long ? 2.3 + .9*long : 1.5;
     if (grizzle) {
       const drift = Math.sin(37*root.x + 5*wave) * Math.sin(29*root.y - 17*root.z + 1.3);
