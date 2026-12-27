@@ -4,13 +4,13 @@
    "zouave_bolero": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "008",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 183/183 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 10,
      "points": 7
@@ -24,15 +24,15 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/drape-1ae9df7b250f",
+     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/drape-75e35c075396",
      "recording": {
       "sourcePc2Sha256": "219c5f78af3583868f0cb0b8db660fe05678b30646b7abc55d5e29f5ec047d2a",
-      "layoutIntegrity": "sha256-y/ODPgcwOYu+6AOOw6Yf/zs+m/wM5kBsZG0EPhRA8yM=",
+      "layoutIntegrity": "sha256-+rRniV+pr5Eh9uwYavZAO+PfJWQRNg1jFpjqCZcGCMI=",
       "geometryIntegrity": "sha256-M3sOLA6lRe4BXJXyXdSg2AgAKE3apnphKJQLUgHNBr0="
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#22396a"
+       "royal blue wool": "#27436f"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -79,7 +79,7 @@
      },
      "cloths": {
       "colours": {
-       "royal blue wool": "#22396a"
+       "royal blue wool": "#27436f"
       },
       "trims": {
        "soutache": "#c8322e",
@@ -251,13 +251,13 @@
    "zouave_bolero": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "011",
+     "round": "012",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 205/205 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 10,
      "points": 7
@@ -271,10 +271,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/child-5y/zouave_bolero/drape-decfa476f46b",
+     "source": "/exhibits/outfits/zouave/child-5y/zouave_bolero/drape-73ab62b033ce",
      "recording": {
       "sourcePc2Sha256": "86b2f0adb7f4243ebf2130908b3ee103c623982d0c8a43193628b34b48393294",
-      "layoutIntegrity": "sha256-Zmshl8/dWnc2O2gXfg01VRWjbpI92pF1W/aqvp0iBcQ=",
+      "layoutIntegrity": "sha256-gvIwhtc1pvGqNv4cgfIm7tNCCu1CCND4/lFafkUjLTk=",
       "geometryIntegrity": "sha256-HSN030KaGiJEiVdKooJPwyarv50uch3hZfkAJekmRHc="
      },
      "cloths": {
@@ -2123,7 +2123,7 @@
        "embroidery": "#3a2a1e"
       }
      },
-     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-698e3e8074a6.json"
+     "accessories": "/exhibits/outfits/viking/toddler-2y/tunic/accessories-09b28f7edc90.json"
     }
    },
    "undertunic": {
@@ -2158,7 +2158,7 @@
      },
      "cloths": {
       "colours": {
-       "dark brown wool": "#33271e"
+       "dark brown wool": "#2c2119"
       },
       "trims": {
        "soutache": "#3a2a1e",
@@ -2270,7 +2270,7 @@
      },
      "cloths": {
       "colours": {
-       "dark brown wool": "#33271e"
+       "dark brown wool": "#2c2119"
       },
       "trims": {
        "soutache": "#3a2a1e",

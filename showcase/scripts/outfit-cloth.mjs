@@ -89,7 +89,7 @@ export function recordedPieces(flat, solved) {
 // The stage shows a dye at its own value (studio.ts, dyeToneMapping), so one colour serves the sheet and the figure.
 export const CLOTH_COLOURS = {
   // blues
-  "dark blue wool": "#151c36", "dark blue wool, lined": "#18203a", "royal blue wool": "#22396a", "blue wool": "#182e66",
+  "dark blue wool": "#151c36", "dark blue wool, lined": "#18203a", "royal blue wool": "#27436f", "blue wool": "#182e66",
   "light blue wool": "#3f6fc0", "mid blue wool": "#223156", "black velvet": "#141214",
   "navy black wool": "#11131f",
   // reds
@@ -112,7 +112,7 @@ export const CLOTH_COLOURS = {
 };
 // A cloth name that covers a different dye in one costume.
 const DYES = { "dress-tunic": { "dark green wool": "#1a4034" },
-  viking: { "tan leather": "#5f3a22", suede: "#564431", "dark brown wool": "#33271e" },
+  viking: { "tan leather": "#5f3a22", suede: "#463524", "dark brown wool": "#2c2119" },
   "generals-tunic": { "silver lace": "#dcd0b8" } };
 export const dyeOf = (outfit, cloth) => DYES[outfit]?.[cloth] ?? CLOTH_COLOURS[cloth];
 // A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and

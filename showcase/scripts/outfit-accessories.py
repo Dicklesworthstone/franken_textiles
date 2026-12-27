@@ -44,8 +44,8 @@ def zouave(m, f, size):
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     else:
         top = it.fez(m, f, colour="#962120", height=0.124, taper=0.88)
-        it.closed_vest(m, f, "#22396a")
-        sash = it.sash(m, f, colour="#263f70", centre=w - 0.005, width=0.06)
+        it.closed_vest(m, f, "#27436f")
+        sash = it.sash(m, f, colour="#24395f", centre=w - 0.005, width=0.06)
         edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
         it.pouch(m, f, colour=TAN, centre=w - 0.012, theta=.9, size=(0.076, 0.034, 0.070), hung=.026)
         it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=.9, to_z=w, width=0.018)
@@ -209,7 +209,7 @@ def viking(m, f, size):
         # The younger tunic has no belt to carry suspended accessories.
         # photo: a gunmetal dome with a copper-brown crest and band
         top = it.viking_helmet(m, f, dome="#66645f", metal="#76563a", horn="#b79c74", depth=0.45, horns=1.08, steel=True)
-        it.pelt(m, f, colour="#a1927b", head_colour="#8b7a62")
+        it.pelt(m, f, colour="#8a7b62", head_colour="#6f6049", saddle="#4a4033")
         it.round_shield(m, f, side=1, radius=0.13, wood="#a27a55", rim="#6b6762", boss="#7d7973")
         it.hand_tool(m, f, side=-1, kind="hammer", haft=0.115, back=0.022, thick=0.0088, wood="#6d452b", iron="#4a4743")
     it.shoes(m, f, colour="#3a2617", style="hide")
@@ -272,7 +272,7 @@ def main():
         front = next(p for p in pattern["pieces"] if p["id"] == "front")
         it.placket_buttons(mesh, drape, front, brass=True)
     if outfit == "viking" and garment in (None, "tunic"):
-        it.lacing(mesh, drape, pattern, colours.get("dark brown wool", "#33271e"))
+        it.lacing(mesh, drape, pattern, colours.get("dark brown wool", "#2c2119"))
         # The leather tunic's worn hem hangs in four rounded tabs over the long undertunic.
         it.worn_hem(mesh, drape, pattern, colours, depth=.020 if size == "child-5y" else .014)
     if outfit == "zouave-turban" and garment in (None, "jacket"):

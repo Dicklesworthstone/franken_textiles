@@ -2516,9 +2516,9 @@ def fur_mantle(mesh, fig, pid, colour, *, z_lo, theta_lo, theta_hi, lift, collar
         mesh.add(pid, "fur", colour, v, f)
 
 
-def pelt(mesh, fig, *, colour, head_colour):
+def pelt(mesh, fig, *, colour, head_colour, saddle):
     """A grey wolf pelt laid round the shoulders and over the upper back, one side hanging down the left front with the
-    stuffed head at its end, snout down."""
+    stuffed head at its end, snout down. A band of `saddle` runs along the spine."""
     # the pelt wrapped round the neck and shoulders: a thick roll of fur, lowest at the back
     c = np.array([fig.axis[0], fig.axis[1], fig.neck_z - 0.03])
     r = fig.outer(fig.neck_z - 0.04, n=96)
@@ -2532,6 +2532,8 @@ def pelt(mesh, fig, *, colour, head_colour):
     mesh.add("pelt", "fur", colour, v, f, grizzle=1.)
     end_z = fig.waist_z + .022
     root = fur_strip(mesh, fig, "pelt", colour, from_side=1, to_theta=-.12, to_z=end_z, width=.118, thickness=.020, lift=.008)
+    fur_strip(mesh, fig, "pelt_saddle", saddle, from_side=1, to_theta=-.12, to_z=end_z, width=.036, thickness=.003, lift=.0265)
+    mesh.parts["pelt_saddle"].update(pile=.024, grizzle=.7)
     # One foreleg hangs free from the lower edge of the wrap. The paw
     # turns inwards at the wrist, slightly clear of the front of the skirt.
     t = np.linspace(0, 1, 23)
@@ -2541,7 +2543,7 @@ def pelt(mesh, fig, *, colour, head_colour):
     v, f = sphere(1., 7, 10)
     for i in (-1, 0, 1):
         tip = path[-1] + [i*.010, -.004, -.006 + abs(i)*.003]
-        mesh.add("pelt_paw", "fur", "#968061", v*[.008,.012,.012]+tip, f, pile=.006)
+        mesh.add("pelt_paw", "fur", "#c0b196", v*[.008,.012,.012]+tip, f, pile=.006)
     animal_head(mesh, fig, end_z, -.12, head_colour)
 
     # Age-2 pelt cut, round 001. The first part of the hide lies across
@@ -2563,6 +2565,7 @@ def pelt(mesh, fig, *, colour, head_colour):
         y = rear - 1.7*x*x + .005*np.cos(85*x + s*3)
         rows.append(np.column_stack((fig.axis[0]+x, y, np.full(len(x), z))))
     mesh.add("pelt_back", "fur", colour, *loft(rows, closed=False), pile=.016, grizzle=1.)
+    mesh.add("pelt_saddle", "fur", saddle, *loft([r[10:15] + [0., .002, 0.] for r in rows], closed=False))
     # The two tail halves form a tapered tube. Seat its first ring under the fur.
     t = np.linspace(0., 1., 21)
     root = rows[-1][len(u)//2]
@@ -2570,7 +2573,7 @@ def pelt(mesh, fig, *, colour, head_colour):
     mesh.add("pelt_tail", "fur", head_colour, *tube(tail, width*(.06-.04*t)*2/math.pi, 10), pile=.014, grizzle=1.)
 
 
-def animal_head(mesh, fig, height, angle, head_colour, tones=("#968061", "#b6a287", "#907655")):
+def animal_head(mesh, fig, height, angle, head_colour, tones=("#a08c6a", "#bfae90", "#8d7654")):
     """A soft mask with a long tapered snout hanging along the pile; tones are the cheeks', muzzle's and ear rims'
     fur."""
     cheek_c, muzzle_c, ear_c = tones
@@ -2598,7 +2601,8 @@ def animal_head(mesh, fig, height, angle, head_colour, tones=("#968061", "#b6a28
                              (.041, .001, .059, .035), (.068, -.002, .047, .024)]:
         rings.append([point(rx*math.cos(t), depth-ry*math.sin(t), z) for t in angles(24)])
     mesh.add("pelt_head", "fur", head_colour, *loft(rings, cap_start=True, cap_end=True), pile=.012, grizzle=.8)
-    tuft("pelt_bridge", "#504233", point(0, .045, -.029), [.015, .008, .046], .006)
+    tuft("pelt_bridge", "#3b3228", point(0, .044, -.026), [.021, .009, .050], .007)
+    tuft("pelt_crown", "#574a3a", point(0, .034, .022), [.040, .008, .030], .012)
     for sign in (-1, 1):
         tuft("pelt_cheeks", cheek_c, point(sign*.038, .021, -.022), [.021, .020, .036], .011)
         tuft("pelt_muzzle", muzzle_c, point(sign*.011, .036, -.068), [.013, .018, .024], .005)
@@ -2607,7 +2611,7 @@ def animal_head(mesh, fig, height, angle, head_colour, tones=("#968061", "#b6a28
                [(.021,.034,.028), (.039,.040,.046), (.079,.024,.065),
                 (.070,.026,.035), (.054,.031,.016), (.037,.037,.013)]]
         centre = point(sign*.046, .019, .033)
-        mesh.add("ear_lining", "cloth", "#49392b", rim+[centre], [(6, i, (i+1)%6) for i in range(6)])
+        mesh.add("ear_lining", "cloth", "#b39c78", rim+[centre], [(6, i, (i+1)%6) for i in range(6)])
         mesh.add("ear_roll", "fur", ear_c, *tube(rim+rim[:1], .006*scale, 8, cap=False), pile=.006)
         brow = [point(sign*x, y, z) for x, y, z in
                 [(.012,.050,-.021), (.020,.050,-.011), (.034,.043,-.004), (.048,.035,-.001)]]

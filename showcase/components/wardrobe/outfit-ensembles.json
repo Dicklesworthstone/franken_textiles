@@ -1,10 +1,10 @@
 {
  "zouave": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/zouave/toddler-2y/outfit/drape-ea9f35f1c80d",
+   "source": "/exhibits/outfits/zouave/toddler-2y/outfit/drape-bad51e417e8d",
    "recording": {
     "sourcePc2Sha256": "c20e1243cecab2b4885ea1bc63c3d91e62cf3eadd183414b3eae30bdf397b075",
-    "layoutIntegrity": "sha256-R2s4uOTEF5aBesGEfzbibGfdkpgr5RQ3nJ2kBtHguwk=",
+    "layoutIntegrity": "sha256-3PUAYWFt+4GnRWHl2XOXrnNFGPXGhneWLGJTt/W0KQU=",
     "geometryIntegrity": "sha256-hCM5bHWaxT7F5VpRXkQD4/wJwFfZa25BPlwqo5ZzIT4="
    },
    "garments": [
@@ -15,7 +15,7 @@
     "colours": {
      "brown leather": "#6b4226",
      "madder red wool": "#781416",
-     "royal blue wool": "#22396a"
+     "royal blue wool": "#27436f"
     },
     "trims": {
      "soutache": "#c8322e",
@@ -30,13 +30,13 @@
    },
    "head": "smooth",
    "crown": 1.056,
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-f40259e9d591.json"
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-f052fc84e8db.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-2930dd0b85f8",
+   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-e4ebbff514a4",
    "recording": {
     "sourcePc2Sha256": "f803a47d12ea09c7d8fdfb991a7aee01b7ff9dbfc5691195ac22762e342f8309",
-    "layoutIntegrity": "sha256-I0AGjhuYhiBP+jRbQoGh/ZROVbSqmYGdiCYAOW3SNQA=",
+    "layoutIntegrity": "sha256-DeXjh4HhbhC6lZHGKs+XeJjdtRGLtoydeV1g9FBivg0=",
     "geometryIntegrity": "sha256-R77ghGkzSvmRn/zpqMfWPplfxQUIi3wpLDWdxpTKeuc="
    },
    "garments": [
@@ -490,12 +490,12 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-47674b24ddb4.json",
+   "accessories": "/exhibits/outfits/viking/toddler-2y/outfit/accessories-def9ed408ca7.json",
    "head": "smooth",
    "crown": 1.064,
    "cloths": {
     "colours": {
-     "dark brown wool": "#33271e",
+     "dark brown wool": "#2c2119",
      "tan leather": "#5f3a22"
     },
     "trims": {
@@ -516,14 +516,14 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-6397ec73954b.json",
+   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-6fe3f59fcaba.json",
    "head": "smooth",
    "crown": 1.038,
    "cloths": {
     "colours": {
      "dark brown leather": "#3e2a1c",
-     "dark brown wool": "#33271e",
-     "suede": "#564431"
+     "dark brown wool": "#2c2119",
+     "suede": "#463524"
     },
     "trims": {
      "soutache": "#3a2a1e",

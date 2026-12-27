@@ -268,7 +268,7 @@ class CostumeFit(unittest.TestCase):
         d = Drape(str(SITE/"public")+entry["source"])
         fig, m = Figure(d, .87), Mesh()
         frills(m, fig, "#f3f0e8", shirt=True, depth=.009, plain_collar=True)
-        closed_vest(m, fig, "#22396a")
+        closed_vest(m, fig, "#27436f")
         parts = {p["id"]: p for p in json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]}
         triangles = {}
         for p in m.document():
@@ -703,7 +703,7 @@ class CostumeFit(unittest.TestCase):
         d = Drape(str(SITE / "public") + entry["source"])
         fig = Figure(d, .87)
         mesh = Mesh()
-        pelt(mesh, fig, colour="#888", head_colour="#777")
+        pelt(mesh, fig, colour="#888", head_colour="#777", saddle="#444")
         # The fur shader grows hairs along the normals. Check the exposed
         # strip faces against the direction from the lining to the pile.
         strip = mesh.parts["pelt"]
