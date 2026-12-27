@@ -10,7 +10,7 @@ import numpy as np
 
 from figure import Figure
 from geometry import Mesh, TAU, angles
-from items import (aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum, embroidery,
+from items import (_draw_in, _inside, _strip_faces, aiguillette, applied_fur, beret, boots, bow, bullion_epaulettes, closed_vest, cotton_shirt, dress_fastening, dress_waist, drum, embroidery,
                    frills, gaiters, general_boards, lacing, medal, parade_belt, pelt,
                    prussian_facings, sash, shoes, slung_pelisse, waistband, zouave_buttonholes, zouave_waist,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
@@ -444,6 +444,24 @@ class CostumeFit(unittest.TestCase):
                     xyz = fur["v"][i]
                     self.assertLess(xyz[:, 0].min(), -.035, (outfit, size))
                     self.assertGreater(xyz[:, 0].max(), .035, (outfit, size))
+
+    def test_an_applied_strip_ends_on_its_outline_not_on_the_mesh(self):
+        data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
+        for size in ("child-5y", "toddler-2y"):
+            d = Drape(str(SITE/"public")+data["hussar-pelisse"][size]["pelisse"]["drape"]["source"])
+            cuffs = [p for p in d.patches if (p.get("piece") or "").endswith("fur_cuff")]
+            self.assertEqual(len(cuffs), 2)
+            for patch in cuffs:
+                lo, hi = d.panels[patch["instance"]]
+                host = d.faces[(d.faces[:, 0] >= lo) & (d.faces[:, 0] < hi)]
+                poly = np.array(patch["outline"]).reshape(-1, 2)
+                _, faces, at = _strip_faces(d.flat, host, poly)
+                out = ~_inside(at, poly)
+                self.assertLess(_draw_in(at[out], poly)[1].max(), 1e-6, size)
+                edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+                edge, uses = np.unique(edges, axis=0, return_counts=True)
+                rim = at[edge[uses == 1]].mean(1)     # the middle of every edge with fur on one side only
+                self.assertLess(_draw_in(rim, poly)[1].max(), .001, size)
 
     def test_forearm_slashes_taper_to_the_lips_and_the_stomacher_unfolds_once(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())

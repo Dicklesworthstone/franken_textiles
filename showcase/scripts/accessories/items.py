@@ -3289,6 +3289,48 @@ def _inside(points, poly):
     return res
 
 
+def _draw_in(points, poly):
+    """The nearest point on a closed outline to each point, and how far away it is."""
+    along = np.roll(poly, -1, axis=0) - poly
+    t = ((points[:, None]-poly)*along).sum(2) / np.maximum((along**2).sum(1), 1e-18)
+    near = poly + np.clip(t, 0., 1.)[..., None]*along
+    gap = np.linalg.norm(near - points[:, None], axis=2)
+    best = gap.argmin(1)
+    return near[np.arange(len(points)), best], gap.min(1)
+
+
+def _strip_faces(flat, host, poly, mirror=None):
+    """The part of a host panel under an applied strip: (host vertices, faces among them, their places on the board).
+    Whole triangles would leave the strip's edge a sawtooth as deep as the mesh is coarse, so each corner that lies
+    beyond the outline is drawn in to it. A strip marked on the drawn half of a fold covers the other half too:
+    `mirror` is the sum of the panel's extreme x, which reflects one half onto the other."""
+    halves = [poly] if mirror is None else [poly, np.c_[mirror - poly[:, 0], poly[:, 1]]]
+    under = lambda pts: np.any([_inside(pts, half) for half in halves], axis=0)
+    corner = np.zeros(len(flat), dtype=bool)
+    ids = np.unique(host)
+    corner[ids] = under(flat[ids])
+    keep = host[corner[host].any(1) | under(flat[host].mean(axis=1))]
+    used, local = np.unique(keep, return_inverse=True)
+    local, at = local.reshape(-1, 3), flat[used].copy()
+    beyond = ~corner[used]
+    if beyond.any():
+        drawn = [_draw_in(at[beyond], half) for half in halves]
+        nearest = np.argmin([gap for _, gap in drawn], axis=0)
+        at[beyond] = np.array([to for to, _ in drawn])[nearest, np.arange(int(beyond.sum()))]
+        # and the nearest of them stands on each corner of the outline, which an edge would otherwise cut across
+        ends = np.flatnonzero(beyond)
+        for half in halves:
+            back, on = np.roll(half, 1, axis=0) - half, np.roll(half, -1, axis=0) - half
+            turn = (back*on).sum(1) / np.maximum(np.linalg.norm(back, axis=1)*np.linalg.norm(on, axis=1), 1e-18)
+            for tip in half[turn > -.8]:
+                gap = np.linalg.norm(at[ends] - tip, axis=1)
+                if gap.min() < .008:
+                    at[ends[gap.argmin()]] = tip
+    a, b, c = (at[local[:, k]] for k in range(3))
+    area = (b-a)[:, 0]*(c-a)[:, 1] - (b-a)[:, 1]*(c-a)[:, 0]
+    return used, local[np.abs(area) > 1e-9], at
+
+
 def applied_fur(mesh, drape, lift=0.0025, *, covered=(), pattern=None):
     """Every applied fur strip (a fur collar, front edges, cuffs, a hem band) as fur over exactly the host cloth it
     covers: the host's settled triangles inside the strip's outline, lifted along their normals."""
@@ -3308,32 +3350,28 @@ def applied_fur(mesh, drape, lift=0.0025, *, covered=(), pattern=None):
         lo, hi = drape.panels[patch["instance"]]
         poly = np.asarray(patch["outline"], dtype=np.float64).reshape(-1, 2)
         host = faces[(faces[:, 0] >= lo) & (faces[:, 0] < hi)]
-        centroids = drape.flat[host].mean(axis=1)
-        inside = _inside(centroids, poly)
         # The collar and back hem bands are cut to their full lengths.
         # Their placement is marked on just the drawn half of a centre-
         # back fold. Reflect in the flat cut before lifting either side.
-        if patch["instance"] in folded and (patch.get("piece") or "").split("::")[-1] in ("fur_collar", "fur_hem"):
-            x = drape.flat[lo:hi, 0]
-            opposite = centroids.copy()
-            opposite[:, 0] = x.min()+x.max()-centroids[:, 0]
-            inside |= _inside(opposite, poly)
-        keep = host[inside]
-        if not len(keep):
+        whole = patch["instance"] in folded and (patch.get("piece") or "").split("::")[-1] in ("fur_collar", "fur_hem")
+        mirror = drape.flat[lo:hi, 0].min() + drape.flat[lo:hi, 0].max()
+        used, local, at = _strip_faces(drape.flat, host, poly, mirror if whole else None)
+        if not len(local):
             continue
-        used, local = np.unique(keep, return_inverse=True)
+        base, up = drape.cloth[used].copy(), normals[used].copy()
+        moved = np.linalg.norm(at - drape.flat[used], axis=1) > 1e-7
+        if moved.any():
+            base[moved], up[moved] = _map_flat(drape, host, at[moved])
         # Fur has body: thickest along the middle of the strip, thin at its cut edges.
         rim = _resample(poly, .004)
-        at = drape.flat[used]
         if patch["instance"] in folded:
-            mirrored = np.c_[drape.flat[lo:hi, 0].min() + drape.flat[lo:hi, 0].max() - at[:, 0], at[:, 1]]
-            at = np.where(_inside(at, poly)[:, None], at, mirrored)
+            at = np.where(_inside(at, poly)[:, None], at, np.c_[mirror - at[:, 0], at[:, 1]])
         deep = np.min(np.linalg.norm(at[:, None] - rim[None], axis=2), axis=1)
-        deep[~_inside(at, poly)] = 0.       # corners of the edge triangles that lie beyond the strip
-        verts = drape.cloth[used] + normals[used] * (lift + .009 * np.sqrt(np.clip(deep / .016, 0., 1.)))[:, None]
-        mesh.add(f"fur_{cloth.replace(' ', '_')}", "fur", FUR_COLOURS.get(cloth, "#5b4330"), verts, local.reshape(-1, 3),
+        deep[moved | ~_inside(at, poly)] = 0.
+        verts = base + up * (lift + .009 * np.sqrt(np.clip(deep / .016, 0., 1.)))[:, None]
+        mesh.add(f"fur_{cloth.replace(' ', '_')}", "fur", FUR_COLOURS.get(cloth, "#5b4330"), verts, local,
                  grizzle=.8 if cloth == "brown fur" else 0.)
-        count += len(keep)
+        count += len(local)
     return count
 
 

@@ -107,10 +107,10 @@
  },
  "hussar-dolman": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-d0a982fce836",
+   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-c275d7479064",
    "recording": {
     "sourcePc2Sha256": "83fdcd8a63e94419421bc2dcb4d939f301d68e358eb7d44e1a6ed1de79d44e87",
-    "layoutIntegrity": "sha256-ZL8gEt2buRV2fOA6vR5DjtinTn7ZEci35O7JXe6mssk=",
+    "layoutIntegrity": "sha256-rR6U+Yr71McLPViJY6qvj+rCk0fYZPCmjy3hzut5NVw=",
     "geometryIntegrity": "sha256-LTVCdyyeIugg2uea9dAUIQFykTV0wL1FYR4J0VIDA5o="
    },
    "garments": [
@@ -144,10 +144,10 @@
    "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/accessories-fe80ef44f92b.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-bafe72f1cbf9",
+   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-517be1931f3c",
    "recording": {
     "sourcePc2Sha256": "37be78572e218ca688037cef2c56745bd193e678cbd43c244528e998140ad693",
-    "layoutIntegrity": "sha256-Ap/Ugl71w7UFTxXmY2bjYu7rdZLaQuZOqXWQyHOm+GY=",
+    "layoutIntegrity": "sha256-heZ5nKoFs6QzicfjOCQ+giKOMZqNfMt3QaGQ4736KeQ=",
     "geometryIntegrity": "sha256-R87mg9ZGoSmKiYlNDUw241OQIhYp2JwoUHQrvt0FBBI="
    },
    "garments": [
@@ -182,10 +182,10 @@
  },
  "hussar-pelisse": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-a265efd7bbd2",
+   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-7bad9236d103",
    "recording": {
     "sourcePc2Sha256": "41fe6494a969a8ac44f5abc776ac80a016df02751ca8769903deb8e23b91e4a9",
-    "layoutIntegrity": "sha256-WYzYi9nB3VUBc9JxrIOENXHE/EbgLNFhkKrp8CrCbgQ=",
+    "layoutIntegrity": "sha256-C6oEipwg6/4kjYYJ2ZAXILZ/kOGZRIlI/U+FVvjOwJ4=",
     "geometryIntegrity": "sha256-SCeCxd1nWcvKbZksEQzNwVXACDIuZK/Ik7vvF7CsmKs=",
     "rise": "26 mm with arms at 35°"
    },
@@ -211,13 +211,13 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-c98daa867a42.json"
+   "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/accessories-d9f9294203c0.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-f9dd6310065e",
+   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-d59e76b304ee",
    "recording": {
     "sourcePc2Sha256": "b75c1a129fb1ae4d4d19c1045d93677fc57ef2887f18f47b47e1ed25b7ce7da5",
-    "layoutIntegrity": "sha256-2BUoY76YJeJNF4PtQ/oSqB5300shrvwdTpVvz0MXu70=",
+    "layoutIntegrity": "sha256-tp4qIgaitwhroBfq/rn4Pps3pE1+2GWXcNaf0aMgbYk=",
     "geometryIntegrity": "sha256-wQzZKLajJnlXIh6PwQcWKpRNb+OdroeZeypVIL5VHUI="
    },
    "garments": [
@@ -242,7 +242,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/accessories-98145fd53482.json"
+   "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/accessories-fafdcf8a8d1d.json"
   }
  },
  "prussian-tunic": {

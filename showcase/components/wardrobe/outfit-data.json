@@ -725,7 +725,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "017",
+     "round": "018",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 235/235 checks",
@@ -745,10 +745,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-8a1a7e926e10",
+     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-c65f929ba333",
      "recording": {
       "sourcePc2Sha256": "c1ee4fb0a38167818ea83aa6383270b37abbec9ccd12231a65e443c5eade5924",
-      "layoutIntegrity": "sha256-Uk6jPie+VcSRd4GJtJgeV/UZZH9MZfbMJ6NRD0o/qSA=",
+      "layoutIntegrity": "sha256-xgJjDzdmgRMfM8J2jW/EAeKCUquP3bCvMJqwaNdPjWM=",
       "geometryIntegrity": "sha256-QaL+ISnbKrK8L/pTGtfhrqPf96/vEsemjrveUVYGNzM=",
       "rise": "26 mm with arms at 35°",
       "balance": "front hangs 10 mm higher than the back"
@@ -822,7 +822,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/accessories-7344dc595a45.json"
+     "accessories": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/accessories-204bc38f6c61.json"
     }
    },
    "breeches": {
@@ -893,7 +893,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "023",
+     "round": "024",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -959,7 +959,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/accessories-f7b93dc746b7.json"
+     "accessories": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/accessories-b74fbc86a09e.json"
     }
    },
    "breeches": {
@@ -1075,10 +1075,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-c72a0b2e68b5",
+     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-8ea73ec9f7dc",
      "recording": {
       "sourcePc2Sha256": "ff6891a2ca725b3d950c5b06d0abf729fa86cfaee86af49331ac9cabfd73c954",
-      "layoutIntegrity": "sha256-AIpjtCG44CNwTkOsc1Rqd3XIGv362yZ42v7zK6kWW9U=",
+      "layoutIntegrity": "sha256-DwTIHai+qQ2EXj77qvubpaKQnKHFseSqDy5LQKsdi6g=",
       "geometryIntegrity": "sha256-UFom7aDiSMT8rtLHSBtX9y0Ygb0q7jFdmlfZstlQYTU=",
       "balance": "front hangs 13 mm higher than the back"
      },
@@ -1098,7 +1098,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/accessories-19c667d4186c.json"
+     "accessories": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/accessories-cd8bb3a4ea0d.json"
     }
    },
    "trousers": {
@@ -1168,10 +1168,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/drape-ec9a00b6b14e",
+     "source": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/drape-3923c3ddfd1c",
      "recording": {
       "sourcePc2Sha256": "53a169b924b796981923720bf81754a8e2bd1125aa2898380755aa39a261682d",
-      "layoutIntegrity": "sha256-I3ZT8yXESNK6lD2e+Ez4zaH9j7XjQBfPTxrsXLJlqH0=",
+      "layoutIntegrity": "sha256-3jm1rKou8pzp17OKiFSvfDZSU4ut6GGcmwq4j/7WVcw=",
       "geometryIntegrity": "sha256-1QYCuelqLBzvNHkhKFLlrGs0CCf+0RDi+MCYojmn8Oo=",
       "balance": "front hangs 11 mm higher than the back"
      },
@@ -1191,7 +1191,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/accessories-20afeb9d00a1.json"
+     "accessories": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/accessories-b546388118d0.json"
     }
    },
    "trousers": {
