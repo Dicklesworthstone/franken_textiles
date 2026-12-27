@@ -93,10 +93,12 @@ def hussar_dolman(m, f, size):
 def hussar_pelisse(m, f, size):
     w = f.waist_z
     if size == "child-5y":
-        it.brocade(m, f, w+.01, GOLD)
-        it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w + 0.01)
+        # The belt sits at the natural waist, so the skirt spreads below it from where its gold cords begin.
+        belt = w + .030
+        it.brocade(m, f, belt, GOLD)
+        it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=belt)
         # photo: a gold cord from the left shoulder across the chest to the right hip
-        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.2, to_z=w + 0.03, over_pile=.3, start=(1.05, f.neck_z - .004))
+        it.chest_cord(m, f, colour=GOLD, from_side=1, to_theta=-1.2, to_z=belt + .02, over_pile=.3, start=(1.05, f.neck_z - .004))
         # a brown fur collar rising to the ears and a broad fur band down the left front edge to the hem
         it.fur_collar(m, f, it.FUR_COLOURS["brown fur"], grizzle=.8)
         it.fur_band(m, f, it.FUR_COLOURS["brown fur"], theta=(.24, .44), z_top=f.neck_z-.022, z_bot=w-.09, width=.035,
