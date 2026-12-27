@@ -1,11 +1,12 @@
 {
  "zouave": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/zouave/toddler-2y/outfit/drape-bad51e417e8d",
+   "source": "/exhibits/outfits/zouave/toddler-2y/outfit/drape-55ccf26c0907",
    "recording": {
-    "sourcePc2Sha256": "c20e1243cecab2b4885ea1bc63c3d91e62cf3eadd183414b3eae30bdf397b075",
-    "layoutIntegrity": "sha256-3PUAYWFt+4GnRWHl2XOXrnNFGPXGhneWLGJTt/W0KQU=",
-    "geometryIntegrity": "sha256-hCM5bHWaxT7F5VpRXkQD4/wJwFfZa25BPlwqo5ZzIT4="
+    "sourcePc2Sha256": "79c141eacb42867609a26897a9977c4f617d020392b4a45c19dc9293cd8b7713",
+    "layoutIntegrity": "sha256-Vr8mLDukvRbWVHPELfC+ZmT4CTHoM2VGCDjQaLcaV8E=",
+    "geometryIntegrity": "sha256-o46MzVDbYg3zQUWy13vWwroIUqbtd/JxFMuvQHGwmZE=",
+    "rise": "26 mm with arms at 35°"
    },
    "garments": [
     "zouave_trousers",
@@ -30,14 +31,15 @@
    },
    "head": "smooth",
    "crown": 1.056,
-   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-f052fc84e8db.json"
+   "accessories": "/exhibits/outfits/zouave/toddler-2y/outfit/accessories-8ce9a34ccaf8.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-e4ebbff514a4",
+   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-0ee737e58b96",
    "recording": {
-    "sourcePc2Sha256": "f803a47d12ea09c7d8fdfb991a7aee01b7ff9dbfc5691195ac22762e342f8309",
-    "layoutIntegrity": "sha256-DeXjh4HhbhC6lZHGKs+XeJjdtRGLtoydeV1g9FBivg0=",
-    "geometryIntegrity": "sha256-R77ghGkzSvmRn/zpqMfWPplfxQUIi3wpLDWdxpTKeuc="
+    "sourcePc2Sha256": "981d4fc732d5161e6512de3a87574b5810020d46092b0a11765905326fdb44ab",
+    "layoutIntegrity": "sha256-thPLfxfh26isPhAknfI50nAhCOmgOlYNptdLqysi2Rk=",
+    "geometryIntegrity": "sha256-0YgaPm0CyYocYa0YvU7BFwDrGsFZBEqYraEOL0bybxU=",
+    "rise": "27 mm with arms at 35°"
    },
    "garments": [
     "zouave_trousers",
@@ -58,29 +60,31 @@
      "jacket::back": [
       1,
       0
+     ],
+     "jacket::collar": [
+      1,
+      0
      ]
     }
    },
    "head": "smooth",
-   "crown": 1.06,
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-b11f0e7b01f4.json"
+   "crown": 1.064,
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-c948a5fba951.json"
   }
  },
  "zouave-turban": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-5df08bb93b3b",
+   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-313b30f43dbc",
    "recording": {
-    "sourcePc2Sha256": "c96fa27f381502db66eeb2f7e57111f5f788e051a5e0a0be0732a0bf2c0c1400",
-    "layoutIntegrity": "sha256-SJ+QSmP0WN5BN6lToUaAo+VpjC1BV5g8cUugVwnJ/N0=",
-    "geometryIntegrity": "sha256-sI+X3kZ3XwJ1obTqJvtUsGV+6+GYq1DlkIqV5KBt3KA="
+    "sourcePc2Sha256": "5064ff9f864af7dd005748de277085708be55a465e4646c54f115c95f164c413",
+    "layoutIntegrity": "sha256-9ZlMZE7uI1JAqqS0+TZewy5J6p6E5fd5xbXDon9rTKM=",
+    "geometryIntegrity": "sha256-zGbbhWdGjPZPhLPBOc3dioDDgyhAdOf/QxpK8zNofx8=",
+    "rise": "25 mm with arms at 45°"
    },
    "garments": [
     "trousers",
     "jacket"
    ],
-   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-218e7960fbcf.json",
-   "head": "smooth",
-   "crown": 1.047,
    "cloths": {
     "colours": {
      "dark blue wool": "#151c36",
@@ -102,7 +106,10 @@
       0
      ]
     }
-   }
+   },
+   "head": "smooth",
+   "crown": 1.047,
+   "accessories": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/accessories-ef3f65111c98.json"
   }
  },
  "hussar-dolman": {
@@ -277,15 +284,15 @@
    },
    "head": "smooth",
    "crown": 1.07,
-   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-1dcad3c62bd1.json"
+   "accessories": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/accessories-abf13fe055dc.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-88244e26e0cf",
+   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-92b0f95197a3",
    "recording": {
-    "sourcePc2Sha256": "983120498fd581737b39201b7ff0876ba5ab026359c63d130ba4c6765d5f996a",
-    "layoutIntegrity": "sha256-f3uJgBYPSmcq482eojuP0zr7GfRFaaywx9J1qhKhjVo=",
-    "geometryIntegrity": "sha256-sis3Mc84Os3pPmkuQ7cIZpiAwBg2RrPMaNW4l/kVqS4=",
-    "rise": "27 mm with arms at 35°"
+    "sourcePc2Sha256": "5f017170758c26c42f3ff347b8610268ab9c95f9b15dc0376d38b8845eda1786",
+    "layoutIntegrity": "sha256-ueprgMyvAYctBQ3ykdn1k2UQNWFCOUZJx8o+nQov5Ng=",
+    "geometryIntegrity": "sha256-RxdyeF1SdByfQOfbhQ9J5fmm5BcHaSHZvjPYeaxs/7Y=",
+    "rise": "30 mm with arms at 35°"
    },
    "garments": [
     "trousers",
@@ -311,8 +318,8 @@
     }
    },
    "head": "smooth",
-   "crown": 1.029,
-   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-76dd4296ea99.json"
+   "crown": 1.033,
+   "accessories": "/exhibits/outfits/prussian-tunic/child-5y/outfit/accessories-9e9343847fe8.json"
   }
  },
  "generals-tunic": {
@@ -329,7 +336,7 @@
    ],
    "cloths": {
     "colours": {
-     "dark blue wool": "#151c36",
+     "dark blue wool": "#141f40",
      "gold lace": "#d9b45a",
      "scarlet wool": "#a3141d",
      "silver lace": "#dcd0b8"
@@ -361,7 +368,7 @@
    ],
    "cloths": {
     "colours": {
-     "dark blue wool": "#151c36",
+     "dark blue wool": "#141f40",
      "gold lace": "#d9b45a",
      "scarlet wool": "#a3141d",
      "silver lace": "#dcd0b8"
@@ -447,12 +454,12 @@
  },
  "landsknecht": {
   "child-5y": {
-   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-55b14d80a6c4",
+   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-033b98f04b9e",
    "recording": {
-    "sourcePc2Sha256": "24d1e86ff394b44d2d92d71a708166c23b8b6822e3a85e5341be7164e37e6360",
-    "layoutIntegrity": "sha256-sQh5ONWso+YF4uAKWqrXEWaSvwHZcIGUkqrV64rAyrY=",
-    "geometryIntegrity": "sha256-gV/iOY/KQPrSLmC0mIsPxYZvad1csiTKV+1v+al+cVc=",
-    "rise": "28 mm with arms at 35°"
+    "sourcePc2Sha256": "d24c10d5183604aaf61a9374c0d57412ccd9eed87d5dd2484e03fb177169b075",
+    "layoutIntegrity": "sha256-70dSHRUZD5JyEvU8f0zlkdeibbbzP+mdyKjmlZ+9FOM=",
+    "geometryIntegrity": "sha256-AB/Rwo81XRiIP2KsDCy8bkpJvP8aTzSr76ypDAohSsE=",
+    "rise": "30 mm with arms at 35°"
    },
    "garments": [
     "pluderhose",
@@ -473,7 +480,7 @@
    },
    "head": "smooth",
    "crown": 1.169,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-8603b5a8fd1f.json"
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-34388b2e8b04.json"
   }
  },
  "renaissance-dress": {},
@@ -516,7 +523,7 @@
     "undertunic",
     "tunic"
    ],
-   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-6fe3f59fcaba.json",
+   "accessories": "/exhibits/outfits/viking/child-5y/outfit/accessories-812058b70734.json",
    "head": "smooth",
    "crown": 1.038,
    "cloths": {

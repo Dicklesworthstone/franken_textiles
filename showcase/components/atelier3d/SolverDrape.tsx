@@ -296,7 +296,7 @@ function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(
   // One triangle per tuft. The normal and colour must agree on both faces of a fibre.
   const count = Math.min(85000, Math.ceil(total * 680000));
   const xyz = new Float32Array(count * 9), normals = new Float32Array(xyz.length), colours = new Float32Array(xyz.length);
-  const lay = new T.Vector3(), tip = new T.Vector3();
+  const lay = new T.Vector3(), tip = new T.Vector3(), long = T.MathUtils.smoothstep(pile, .025, .045);
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0, f = 0; i < count; i++) {
@@ -318,8 +318,10 @@ function furPile(base: T.BufferGeometry, colour: string, disposables: { dispose(
     tmp.copy(root).sub(width).toArray(xyz, k);
     tmp.copy(root).add(width).toArray(xyz, k+3);
     tip.toArray(xyz, k+6);
-    // Dark underfur, paler tips, and a guard hair here and there that catches the light.
-    let shade = .78 + .34*random() + .15*wave + .12*lock, tipShade = random() < .14 ? 2.3 : 1.5, rootShade = .5;
+    // Dark underfur, paler tips, and a guard hair here and there that catches the light. A long coat shades its own
+    // roots and parts into darker and lighter locks.
+    let shade = .78 + .34*random() + .15*wave + (.12 + .3*long)*lock, rootShade = .5 - .36*long;
+    let tipShade = random() < .14 + .16*long ? 2.3 + .9*long : 1.5;
     if (grizzle) {
       const drift = Math.sin(37*root.x + 5*wave) * Math.sin(29*root.y - 17*root.z + 1.3);
       const tone = random() < .42 + .34*drift ? .3 : random() < .22 ? 2.5 : 1.55;

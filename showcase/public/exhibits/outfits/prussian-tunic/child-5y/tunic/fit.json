@@ -98,11 +98,11 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist (tunic 215 mm below the waist)",
+      "label": "Back length vs nape-to-waist (tunic 270 mm below the waist)",
       "target_mm": [
-        200.0,
-        215.0,
-        235.0
+        255.0,
+        270.0,
+        290.0
       ],
       "to": "cb_hem"
     }

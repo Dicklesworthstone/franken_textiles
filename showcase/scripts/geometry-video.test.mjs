@@ -1750,18 +1750,36 @@ test("the parade coat follows the form in depth and width, with a lower belt fro
   }
 });
 
-test("floor-standing costume props stay clear of both sizes of shoes", async () => {
+test("floor-standing costume props stay clear of both sizes of shoes and of the sleeves", async () => {
   const { portraitPose } = await loadTsModule("components/atelier3d/portrait.ts", { three: THREE });
   const outfits = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-ensembles.json")));
   for (const id of ["prussian-tunic", "zouave"]) {
-    for (const [size, { accessories }] of Object.entries(outfits[id])) {
+    for (const [size, { accessories, source }] of Object.entries(outfits[id])) {
       const { parts } = JSON.parse(await readFile(join(showcaseRoot, "public", accessories)));
       const child = size === "child-5y", height = child ? 1.1 : .87, floor = -height / 2;
       const halfSpan = height * (id === "prussian-tunic" && !child ? .409 : .348);
       const pose = portraitPose(id, floor, height, halfSpan, parts);
       const shoe = new THREE.Box3(), prop = new THREE.Box3();
       const point = new THREE.Vector3();
+      // The settled cloth in the same pose, on the side that holds the musket.
+      const layout = JSON.parse(await readFile(join(showcaseRoot, "public", source + ".json")));
+      const packed = gunzipSync(await readFile(join(showcaseRoot, "public", source + ".gz")));
+      const end = packed.byteOffset + packed.byteLength;
+      const cloth = new THREE.Float32BufferAttribute(new Float32Array(packed.buffer.slice(end - 12*layout.vertices, end)), 3);
+      cloth.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+      pose(cloth.array, "cloth", layout.panels);
+      const sleeve = [];
+      for (let i = 0; i < layout.triangles.length; i += 3) {
+        if (cloth.getX(layout.triangles[i]) < -.15 * height) sleeve.push(...layout.triangles.slice(i, i+3));
+      }
+      assert.ok(sleeve.length > 0, source);
       for (const part of parts) {
+        if (/^(musket_(stock|barrel|fittings)|bayonet(_blade)?)$/.test(part.id)) {
+          const held = new THREE.Float32BufferAttribute(part.positions, 3);
+          held.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+          pose(held.array, part.id);
+          checkPortraitCrossings(held.array, part.indices, cloth.array, sleeve, `${accessories} ${part.id}`);
+        }
         const bounds = part.id === "sole" ? shoe : part.id.startsWith("musket_") ? prop : null;
         if (!bounds) continue;
         const xyz = new THREE.Float32BufferAttribute(part.positions, 3);
@@ -1785,12 +1803,14 @@ test("costume replays keep the solved wrap with updated flat markings", async ()
   const front = flat.pieces.find(p => p.id === "jacket::front");
   front.placement.clearance_mm = 20;
   front.decor[0].width_mm = 5;
-  flat.pieces.find(p => p.id === "trousers::waistband").placement.clearance_mm = 15;
+  flat.pieces.find(p => p.id === "trousers::waistband").placement.clearance_mm = 21;
   flat.pieces.push({ id: "new trim", sim: false });
   const pieces = recordedPieces(flat, { pieces: solved.pieces.toReversed() });
   const recorded = pieces.find(p => p.id === front.id);
-  assert.equal(recorded.placement.clearance_mm, 45);
-  assert.equal(pieces.find(p => p.id === "trousers::waistband").placement.clearance_mm, 6);
+  const wrap = id => solved.pieces.find(p => p.id === id).placement.clearance_mm;
+  assert.ok(wrap(front.id) !== 20 && wrap("trousers::waistband") !== 21);
+  assert.equal(recorded.placement.clearance_mm, wrap(front.id));
+  assert.equal(pieces.find(p => p.id === "trousers::waistband").placement.clearance_mm, wrap("trousers::waistband"));
   assert.equal(recorded.decor[0].width_mm, 5);
   assert.equal(recorded.cut.material, "dark blue wool");
   assert.equal(front.placement.clearance_mm, 20);

@@ -59,7 +59,8 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   // particular the gathered hose should fall down from the hips. The
   // dress has its own drape below the sash and an unaltered bodice.
   const waist = seated ? .09 : outfit === "viking" ? .10 : .14;
-  const hipTake = zouave ? .19 : seated ? .09 : .105;
+  // The younger Zouave in the fez stands with the legs close together.
+  const hipTake = outfit === "zouave" && toddler ? .19 : seated ? .09 : .105;
   const belted = outfit === "dress-tunic" || outfit.startsWith("prussian-") || outfit === "hussar-pelisse";
   function silhouette(p: Float32Array, i: number) {
     if (skirt) return;

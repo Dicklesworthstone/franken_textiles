@@ -29,26 +29,30 @@ BROWN, TAN, BLACK = "#3b2517", "#8c5d36", "#141414"
 def zouave(m, f, size):
     w = f.waist_z
     # Both fronts of the older vest hang open over one continuous shirt front.
-    older = size == "child-5y"
-    it.frills(m, f, "#f3f0e8", shirt=True, depth=.009, plain_collar=True, vest=older)
     if size == "child-5y":
+        it.frills(m, f, "#f3f0e8", shirt=True, depth=.009, plain_collar=True, vest=True)
         top = it.fez(m, f, colour="#962120", height=0.158, taper=0.88, tassel="#7d141b")
-        sash = it.sash(m, f, colour="#b8241f", centre=w - 0.005, width=0.075)
-        edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash)
-        it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.125, 0.042, 0.09), belt_edge=edge)
-        # photo: the strap from the right shoulder to the left hip, where the bayonet hangs in its frog
-        it.cross_strap(m, f, colour=BROWN, from_side=-1, to_theta=0.8, to_z=w, width=0.02)
-        it.scabbard(m, f, theta=1.05, waist=w, length=0.34, leather=BROWN, metal=BRASS)
+        # The jacket hangs over the sash and belt; the box and the strap are outside it.
+        inner, hold = it.under_jacket(m, f, ("shirt", "shirt_back", "vest_front", "vest_back"))
+        sash = it.sash(m, inner, colour="#b8241f", centre=w - 0.005, width=0.075, hold=hold, over=(w + 0.002, 0.034))
+        it.belt(m, inner, colour=BROWN, centre=w + 0.002, width=0.034, buckle="oval", plate=(0.07, 0.045), under=sash, hold=hold)
+        seat = it.jacket_seat(f, w + 0.002, 0.034)
+        it.pouch(m, f, colour=BROWN, centre=w + 0.002, theta=-0.65, size=(0.125, 0.042, 0.09), seat=seat)
+        # The strap goes from the right shoulder to the left hip, where the bayonet hangs in its frog.
+        it.cross_strap(m, f, colour=BROWN, from_side=-1, to_theta=0.8, to_z=w, width=0.02, seat=seat)
+        it.scabbard(m, f, theta=.72, waist=w, length=0.34, leather=BROWN, metal=BRASS)
         # photo: the rifle-musket with its bayonet fixed, stood at the order in the right hand
         it.musket(m, f, side=-1, kind="musket", bayonet=0.13)
-        it.shoes(m, f, colour=BLACK, hose="#eee8dc")
+        it.shoes(m, f, colour=BLACK, hose="#19191c")
     else:
         top = it.fez(m, f, colour="#962120", height=0.124, taper=0.88)
-        it.closed_vest(m, f, "#27436f")
-        sash = it.sash(m, f, colour="#24395f", centre=w - 0.005, width=0.06)
-        edge = it.belt(m, f, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash)
-        it.pouch(m, f, colour=TAN, centre=w - 0.012, theta=.9, size=(0.076, 0.034, 0.070), hung=.026)
-        it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=.9, to_z=w, width=0.018)
+        it.closed_vest(m, f, "#27436f")  # closed to the base of the neck, so no shirt shows
+        inner, hold = it.under_jacket(m, f, ("vest",))
+        sash = it.sash(m, inner, colour="#24395f", centre=w - 0.005, width=0.06, hold=hold, over=(w + 0.002, 0.028))
+        it.belt(m, inner, colour=BROWN, centre=w + 0.002, width=0.028, buckle="oval", plate=(0.058, 0.038), under=sash, hold=hold)
+        seat = it.jacket_seat(f, w + 0.002, 0.028)
+        it.pouch(m, f, colour=TAN, centre=w - 0.012, theta=.9, size=(0.076, 0.034, 0.070), hung=.026, seat=seat)
+        it.cross_strap(m, f, colour=TAN, from_side=-1, to_theta=.9, to_z=w, width=0.018, seat=seat)
         it.musket(m, f, side=-1, kind="musket", sling=TAN)  # photo: a rifle-musket in both hands
         it.shoes(m, f, colour=BLACK, hose="#eee8dc")
     return top
@@ -173,7 +177,7 @@ def landsknecht(m, f, size):
     it.garters(m, f)
     it.shoes(m, f, colour=BLACK, style="open")
     # The shirt shows as a narrow standing edge inside the doublet.
-    it.frills(m, f, "#f3f0e8", shirt=True, depth=.016, wrist_frill=.022, plain_collar=True)  # photo: a plain standing collar
+    it.frills(m, f, "#f3f0e8", shirt=True, depth=.014, wrist_frill=.022, plain_collar=True)
     it.halberd(m, f, side=-1, wood="#43261a", iron="#77787b")  # held upright in the right hand
     # photo: the yellow lining puffs out between the hose's panes
     it.pane_puffs(m, f.d, "#e8c050", prefix="hose::")
@@ -201,7 +205,7 @@ def viking(m, f, size):
         top = it.viking_helmet(m, f, dome="#4e3220", metal="#55514d", horn="#b79c74", depth=0.47, horns=1.12)
         # Dark brown with golden tips (#5b4330 rendered a ruddy blanket brown).
         it.fur_cloak(m, f, "cloak", "#3f3122", cape_drop=0.22, back_lo=f.ankle_z + 0.04, front_lo=w + .055,
-                     pile=0.045, grizzle=.5)
+                     pile=0.045)
         it.hand_tool(m, f, side=-1, kind="axe", haft=0.24, back=0.06, thick=0.0118, wood="#6d452b", iron="#4d4a47", tilt=0.3)
         it.belt(m, f, colour="#2a1b12", centre=w + 0.006, width=0.056, buckle="star", metal="#8b867c", lift=0.012,
                 welt="#1f130c")

@@ -98,11 +98,11 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist",
+      "label": "Back length vs nape-to-waist (the hem meets the belt)",
       "target_mm": [
-        -10,
-        10,
-        30
+        24,
+        44,
+        64
       ],
       "to": "cb_hem"
     }

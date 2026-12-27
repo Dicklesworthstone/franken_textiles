@@ -4,13 +4,13 @@
    "zouave_bolero": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "009",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 183/183 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 10,
      "points": 7
@@ -24,11 +24,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/drape-75e35c075396",
+     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/drape-e86b046199db",
      "recording": {
-      "sourcePc2Sha256": "219c5f78af3583868f0cb0b8db660fe05678b30646b7abc55d5e29f5ec047d2a",
-      "layoutIntegrity": "sha256-+rRniV+pr5Eh9uwYavZAO+PfJWQRNg1jFpjqCZcGCMI=",
-      "geometryIntegrity": "sha256-M3sOLA6lRe4BXJXyXdSg2AgAKE3apnphKJQLUgHNBr0="
+      "sourcePc2Sha256": "0575b6b747be10b2284af6c7f6cd75adca4eaffdf574b19ecf11e8e46358ab4a",
+      "layoutIntegrity": "sha256-h4ybBwLn7U0C3DI/mhrpzOFUSCFh3ShesngdF2w38XE=",
+      "geometryIntegrity": "sha256-VIHoMeaxJm2YpzpzLTITqdW5BkRTHYrj127+smn0Qvs="
      },
      "cloths": {
       "colours": {
@@ -50,13 +50,13 @@
    "vest": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "004",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 139/139 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 4,
      "points": 4
@@ -70,12 +70,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/vest/drape-46462e90565a",
+     "source": "/exhibits/outfits/zouave/toddler-2y/vest/drape-efcc39d71489",
      "recording": {
-      "sourcePc2Sha256": "b47117757b962613a11bf544b678be5158cc8c766ede325f31abc12acbc816ed",
-      "layoutIntegrity": "sha256-BZ6+Y1P6JThuX22cngSkXHqhDNVHiovr4tCBYoSe++w=",
-      "geometryIntegrity": "sha256-oO88uoZp9ru+qA3ojkBrgqlhR57GjWIbjdkdSUq6ZYM=",
-      "balance": "front hangs 11 mm higher than the back"
+      "sourcePc2Sha256": "7c435e1a0f3721e81c01569a64fb869dd305b4d9bea9382cbeec1dea24f89fd7",
+      "layoutIntegrity": "sha256-5QU+/pzExZptYVLPweaauN3swZCyEnF9U9zTKqJdStQ=",
+      "geometryIntegrity": "sha256-yoq9azGvJgIkbd73eatgav3xzvrfBB64PTHLJptlKUU="
      },
      "cloths": {
       "colours": {
@@ -97,7 +96,7 @@
    "zouave_trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -117,11 +116,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/drape-d3ac84f6f802",
+     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/drape-7751185966ac",
      "recording": {
-      "sourcePc2Sha256": "bf22677fe2ee3cc0f7a1977187d2309c966bac415f8cf93d100738321c22bfc1",
-      "layoutIntegrity": "sha256-HbtwZMT9f1eso00ZRTUAyd9JD+Z/qem89YQ9kGB9TPs=",
-      "geometryIntegrity": "sha256-wMOFURUCsMmH5JuTusMxoAWqh9sgWnnQfJW+20aDzPQ="
+      "sourcePc2Sha256": "a01f6b32f41c7384b74bab34009b9c0c31efc647e481f246650a56bc98dd263a",
+      "layoutIntegrity": "sha256-++zA1CanCTnSWyraN0jMY+zXWT5NZ7Qa/eRJMLbQX7c=",
+      "geometryIntegrity": "sha256-Ug/r1OghSCDUqqj5w1u3tPIDIvcJNOTl2Q1gUChoU/0="
      },
      "cloths": {
       "colours": {
@@ -132,49 +131,6 @@
        "embroidery": "#d9b45a"
       }
      }
-    }
-   },
-   "shirt": {
-    "program": "zouave_bolero",
-    "flat": {
-     "round": "000",
-     "status": "CONVERGED",
-     "basis": {
-      "exports": "PASS: 169/169 checks",
-      "flat": "CONVERGED",
-      "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
-     },
-     "seams": 18,
-     "points": 7
-    },
-    "files": {
-     "a4": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/pattern.svg",
-     "fit": "/exhibits/outfits/zouave/toddler-2y/shirt/fit.json",
-     "preview": "/exhibits/outfits/zouave/toddler-2y/shirt/gathered/preview.svg"
-    },
-    "drape": {
-     "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/shirt/drape-ef89bce64731",
-     "recording": {
-      "sourcePc2Sha256": "70ff7eff7833a54eaaa3418292caa0bf6e8a0d6e19590c75512c735522e74f40",
-      "layoutIntegrity": "sha256-5NSXisVhFRwCVcjgAFedftHCljxg15G/prRkrl+6lzE=",
-      "geometryIntegrity": "sha256-7F2CnzAdl/hiWdu1Zw3OtYczCK7cvjhdjmBgxWO6Lhk=",
-      "rise": "29 mm with arms at 35°",
-      "balance": "front hangs 12 mm higher than the back"
-     },
-     "cloths": {
-      "colours": {
-       "white cotton": "#f3efe6"
-      },
-      "trims": {
-       "soutache": "#c8322e",
-       "embroidery": "#d9b45a"
-      }
-     },
-     "accessories": "/exhibits/outfits/zouave/toddler-2y/shirt/accessories-e2e956b80944.json"
     }
    },
    "sash": {
@@ -251,15 +207,15 @@
    "zouave_bolero": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "012",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 205/205 checks",
+      "exports": "PASS: 235/235 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
-     "seams": 10,
+     "seams": 14,
      "points": 7
     },
     "files": {
@@ -271,11 +227,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/child-5y/zouave_bolero/drape-73ab62b033ce",
+     "source": "/exhibits/outfits/zouave/child-5y/zouave_bolero/drape-c1a22afafb28",
      "recording": {
-      "sourcePc2Sha256": "86b2f0adb7f4243ebf2130908b3ee103c623982d0c8a43193628b34b48393294",
-      "layoutIntegrity": "sha256-gvIwhtc1pvGqNv4cgfIm7tNCCu1CCND4/lFafkUjLTk=",
-      "geometryIntegrity": "sha256-HSN030KaGiJEiVdKooJPwyarv50uch3hZfkAJekmRHc="
+      "sourcePc2Sha256": "4935d8fad24088e97a27e2b0f43b67df26e14eeaea33206d6d2221e9b2299a43",
+      "layoutIntegrity": "sha256-NuZhFoBlaf4BxJa2VygPLfxdP49iDwJMO79FCOTEr6k=",
+      "geometryIntegrity": "sha256-8mGwX5sOPZKjNEdas0ZpbwtHUTnSTG6LH+ktUcVajQo="
      },
      "cloths": {
       "colours": {
@@ -290,10 +246,14 @@
        "back": [
         1,
         0
+       ],
+       "collar": [
+        1,
+        0
        ]
       }
      },
-     "accessories": "/exhibits/outfits/zouave/child-5y/zouave_bolero/accessories-dd26f17fe849.json"
+     "accessories": "/exhibits/outfits/zouave/child-5y/zouave_bolero/accessories-478fe09c1a08.json"
     }
    },
    "vest": {
@@ -340,7 +300,7 @@
    "zouave_trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -360,11 +320,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/child-5y/zouave_trousers/drape-56a22b0eaabe",
+     "source": "/exhibits/outfits/zouave/child-5y/zouave_trousers/drape-09fbe7175d68",
      "recording": {
-      "sourcePc2Sha256": "ab6b05b9287ccc7925c73bc818d88cb63710b64d60bd9ddaa15240be37fbfdd2",
-      "layoutIntegrity": "sha256-YwsMqfYpek/23ygdDoFBDKQjwS3D1zJUqDOZILYgQm8=",
-      "geometryIntegrity": "sha256-5rq9YMnz+H5af6gDmk291QqiPsHS375Y6NdqQZSlI6Q="
+      "sourcePc2Sha256": "b03a10c1c707e7a82ea12a026d2089c936a94ca1590fc2472e2350b612c6656c",
+      "layoutIntegrity": "sha256-v8YB9vn6pdFjaeh2zf+MbkVWaXSfsZHTqD2+us8flPg=",
+      "geometryIntegrity": "sha256-TiC2UaTLo7Nv4qvlnMIDVuXyn5GW/htflDryRqbi/Rg="
      },
      "cloths": {
       "colours": {
@@ -589,13 +549,13 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 17,
      "points": 7
@@ -609,11 +569,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/trousers/drape-76f3a712bae8",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/trousers/drape-da44cbec036d",
      "recording": {
-      "sourcePc2Sha256": "d806b618ad46e2f99eca099d6e5861d6d4e05d5351a6b9842da45979f11c6615",
-      "layoutIntegrity": "sha256-o1IL2GCw7/qI7dKX0w+nMC9Oqt46LAGj1eiwmp7DiVk=",
-      "geometryIntegrity": "sha256-WiMQsFXGHfC6eHHWM8XFPyZDaLiV4uislIjD+mkzzAQ="
+      "sourcePc2Sha256": "4ad73a334836976eef713852ef673437232284b9acab29f6c9cb03c65ffa2fa6",
+      "layoutIntegrity": "sha256-6xAJlJk7Q+HHqm0bzHgaA11iGdhSK24/P87A3pFBF28=",
+      "geometryIntegrity": "sha256-osqNRDVIhRMyyGpLcOQZwzDGKTjP7YB83XQsoY26KRI="
      },
      "cloths": {
       "colours": {
@@ -1366,13 +1326,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "019",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 14,
      "points": 7
@@ -1386,11 +1346,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-3bee1cbb8cf0",
+     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-5cca265a46e6",
      "recording": {
-      "sourcePc2Sha256": "35694bfa9451ea384a8a9550a5ef0faf978dfb4a2299f65a73b68c1b90464d81",
-      "layoutIntegrity": "sha256-o0r3JdRk5dlaRXyjMjPWeNxDIqCREmv9FTH1mHCf7cc=",
-      "geometryIntegrity": "sha256-slYeraDpLvLJOT4R9Vv2hc+z9Bh5EnuOr2FmL43xWMA="
+      "sourcePc2Sha256": "24b641621d74b1817534a884530dbeb688da8baea3f8ada54e03d6890878b15f",
+      "layoutIntegrity": "sha256-+gAK56L2OC4XGxwbRzmB/lhEj7NU4VcmLvk6MZoEqIE=",
+      "geometryIntegrity": "sha256-OC1Qokbz+n+1IOJYG1ayke/USwa90sebZkGFfhtWvdY=",
+      "rise": "27 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1408,7 +1369,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-7b0c27e2d6e4.json"
+     "accessories": "/exhibits/outfits/prussian-tunic/child-5y/tunic/accessories-b3647be01f89.json"
     }
    },
    "trousers": {
@@ -1533,7 +1494,7 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#151c36",
+       "dark blue wool": "#141f40",
        "gold lace": "#d9b45a",
        "scarlet wool": "#a3141d",
        "silver lace": "#dcd0b8"
@@ -1583,7 +1544,7 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#151c36",
+       "dark blue wool": "#141f40",
        "scarlet wool": "#a3141d"
       },
       "trims": {
@@ -1627,7 +1588,7 @@
      },
      "cloths": {
       "colours": {
-       "dark blue wool": "#151c36",
+       "dark blue wool": "#141f40",
        "gold lace": "#d9b45a",
        "scarlet wool": "#a3141d",
        "silver lace": "#dcd0b8"
@@ -1848,13 +1809,13 @@
    "doublet": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "014",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 392/392 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 25,
      "points": 6
@@ -1868,11 +1829,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-a1245a83bd8e",
+     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-b3cbdf73fe87",
      "recording": {
-      "sourcePc2Sha256": "bdae83cfd10d87cecec955a65dc21249fce750df0954cec2bc1858b5db8fcabf",
-      "layoutIntegrity": "sha256-ijLKbR84Nu7LPMs9pNji+y8ky0GD7ghS5VzBJ1isnEQ=",
-      "geometryIntegrity": "sha256-1OemGPYRyxuAi1lNtdCHINpCQid954ScxC5xIsS6r5Y="
+      "sourcePc2Sha256": "4921212c785a0bb17afc854ed3011d12b6820f4449be237d6cca50023af76470",
+      "layoutIntegrity": "sha256-+RHSy20awJ1MJZer3Om5o1OdgduK02xHvS/d4AUkCfg=",
+      "geometryIntegrity": "sha256-YTchZfplU21MrrUnCDlZvdkBG8gPgZLknRpAMijavuE=",
+      "rise": "27 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1886,7 +1848,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-cb55b2784bdd.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-d28a59784851.json"
     }
    },
    "shirt": {

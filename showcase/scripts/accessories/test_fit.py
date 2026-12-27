@@ -14,7 +14,7 @@ from items import (_draw_in, _inside, _strip_faces, aiguillette, applied_fur, be
                    frills, gaiters, general_boards, lacing, medal, parade_belt, pelt,
                    prussian_facings, sash, shoes, slung_pelisse, waistband, zouave_buttonholes, zouave_waist,
                    jaeger_shako, pickelhaube, shako, slashes, stage_egg, tellerbarett, turban_fez,
-                   _clip_strip, _egg_band, _map_flat, _piece_to_board)
+                   _clip_strip, _egg_band, _map_flat, _piece_to_board, _sections)
 from package import Drape
 
 
@@ -46,6 +46,32 @@ def crosses(a, b):
         if len(i) and (pierces(part[i], b[j]) or pierces(b[j], part[i])):
             return True
     return False
+
+
+def part_faces(part):
+    return np.array(part["positions"]).reshape(-1, 3)[np.array(part["indices"]).reshape(-1, 3)]
+
+
+def garment_faces(drape, garment):
+    """The recorded faces of one garment's body panels, without its sleeves."""
+    first = drape.faces[:, 0]
+    spans = [span for k, span in drape.panels.items() if k.startswith(garment+"::") and "sleeve" not in k]
+    return drape.cloth[drape.faces[np.any([(first >= lo) & (first < hi) for lo, hi in spans], axis=0)]]
+
+
+def room_between(fig, inner, outer, points):
+    """The least distance from the `inner` cloth out to the `outer` one near each point, along rays from the trunk's
+    axis: negative where the outer cloth lies inside, infinite where either is missing."""
+    level = np.rint(points[:, 2]*500).astype(int)
+    ray = np.rint(np.mod(np.arctan2(points[:, 0]-fig.axis[0], fig.axis[1]-points[:, 1]), TAU)/TAU*96).astype(int) % 96
+    room = np.empty(len(points))
+    for z in np.unique(level):
+        a, b = (np.vstack([_sections(fig, tris, (z+k)/500+1e-6) for k in (-2, -1, 0, 1, 2)]) for tris in (inner, outer))
+        most, least = np.where(np.isnan(a), -np.inf, a).max(0, initial=-np.inf), np.where(np.isnan(b), np.inf, b).min(0, initial=np.inf)
+        most = np.maximum(most, np.maximum(np.roll(most, 1), np.roll(most, -1)))
+        least = np.minimum(least, np.minimum(np.roll(least, 1), np.roll(least, -1)))
+        room[level == z] = (least-most)[ray[level == z]]
+    return room
 
 
 class CostumeFit(unittest.TestCase):
@@ -179,7 +205,7 @@ class CostumeFit(unittest.TestCase):
                     d = Drape(str(SITE / "public")+entry["source"])
                     older = size == "child-5y"
                     fig, m = Figure(d, 1.1 if older else .87), Mesh()
-                    frills(m, fig, "#fff", shirt=True, collar=older or name=="zouave", depth=.016 if name=="landsknecht" else .009,
+                    frills(m, fig, "#fff", shirt=True, collar=older or name=="zouave", depth=.014 if name=="landsknecht" else .009,
                            wrist_frill=.022 if name=="landsknecht" else None, plain_collar=True, vest=name=="zouave" and older)
                     self.assertEqual(len(m.parts["shirt_buttons"]["v"]), 2)
                     if older or name == "zouave":
@@ -244,17 +270,18 @@ class CostumeFit(unittest.TestCase):
                     if name == "landsknecht":
                         names.update({"gathered_frill", "frill_edge"})
                     if entry is outfit:
-                        if name == "zouave-turban":
-                            # The undershirt's cuffs stay up inside the jacket sleeves.
+                        if name == "zouave-turban" or name == "zouave" and size == "toddler-2y":
+                            # The undershirt's cuffs stay up inside the jacket sleeves;
+                            # the younger Zouave's vest is closed to the neck over no shirt.
                             self.assertFalse(names & parts.keys())
                             names = set()
-                        if name != "landsknecht":
+                        if name == "zouave-turban":
                             names.add("sash")
                         if name == "zouave":
                             names.update({"cross_strap", "strap_binding"})
                             if size == "child-5y":
                                 names.update({"collar_frill", "collar_turn", "vest_back"})
-                        if size == "child-5y" or name == "zouave":
+                        if size == "child-5y":
                             names.update({"neck_binding", "shirt", "gathered_frill", "frill_edge"})
                     for key in sorted(names):
                         with self.subTest(name=name, size=size, solo=entry is shirt, part=key):
@@ -267,26 +294,58 @@ class CostumeFit(unittest.TestCase):
                             if key.startswith(("shirt_", "strap_")) or key == "cross_strap" or entry is shirt:
                                 self.assertFalse(crosses(triangles, d.body[d.body_faces]))
 
-    def test_younger_vest_follows_the_two_open_fronts_without_piercing_the_jacket(self):
+    def test_younger_vest_closes_to_the_neck_without_piercing_the_jacket(self):
         entry = ENSEMBLES["zouave"]["toddler-2y"]
         d = Drape(str(SITE/"public")+entry["source"])
         fig, m = Figure(d, .87), Mesh()
-        frills(m, fig, "#f3f0e8", shirt=True, depth=.009, plain_collar=True)
         closed_vest(m, fig, "#27436f")
         parts = {p["id"]: p for p in json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]}
-        triangles = {}
+        jacket = garment_faces(d, "jacket")
         for p in m.document():
-            name = p["id"]
-            self.assertEqual(parts[name], p)
-            triangles[name] = np.array(p["positions"]).reshape(-1, 3)[np.array(p["indices"]).reshape(-1, 3)]
-        for name in ("vest", "vest_braid"):
-            self.assertFalse(crosses(triangles[name], d.cloth[d.faces]))
-            self.assertFalse(crosses(triangles[name], triangles["shirt"]))
-        self.assertFalse(crosses(triangles["vest"], triangles["vest_braid"]))
-        left, right, neck = (v.reshape(-1, 2, 3) for v in m.parts["vest_braid"]["v"])
-        np.testing.assert_allclose(left[:, 0], right[:, 0])
-        for strip in (left, right, neck):
-            np.testing.assert_allclose(np.linalg.norm(strip[:, 1]-strip[:, 0], axis=1), .004)
+            self.assertEqual(parts[p["id"]], p)
+            self.assertFalse(crosses(part_faces(p), jacket), p["id"])
+        self.assertNotIn("shirt", parts)
+        # Three rows down each front, 4 mm across the cloth, and one round the neck.
+        rows = [v.reshape(-1, 7, 3) for v in m.parts["vest_braid"]["v"]]
+        self.assertEqual(len(rows), 7)
+        for strip in rows:
+            np.testing.assert_allclose(np.linalg.norm(strip[:, -1]-strip[:, 0], axis=1), .004, atol=2e-4)
+        cut = json.loads(Path(str(SITE/"public")+json.loads((SITE/"components/wardrobe/outfit-data.json").read_text())
+                              ["zouave"]["toddler-2y"]["vest"]["drape"]["source"]+"-pattern.json").read_text())
+        front = next(p for p in cut["pieces"] if p["id"] == "front")
+        top = m.parts["vest"]["v"][0].reshape(-1, 97, 3)[-1]
+        self.assertAlmostEqual((top[48, 2]-fig.waist_z)*1000, front["vertices"]["cfn"][1], places=2)
+
+    def test_zouave_jacket_hangs_over_the_sash_and_belt(self):
+        for size, entry in ENSEMBLES["zouave"].items():
+            d = Drape(str(SITE/"public")+entry["source"])
+            fig = Figure(d, 1.1 if size == "child-5y" else .87)
+            parts = {p["id"]: p for p in json.loads(Path(str(SITE/"public")+entry["accessories"]).read_text())["parts"]}
+            jacket, trousers = garment_faces(d, "jacket"), garment_faces(d, "trousers")
+            # A settled hem can lie against the trousers, or inside them. A sash and belt need 6 mm: with less than 5
+            # between the two cloths they cover the hem, and everywhere else they stay under the jacket.
+            for name in ("sash", "belt", "belt_welting", "belt_plate"):
+                with self.subTest(size=size, under=name):
+                    faces = part_faces(parts[name])
+                    clear = room_between(fig, trousers, jacket, faces.mean(1)) > .005
+                    self.assertGreater(clear.mean(), .6)
+                    self.assertFalse(crosses(faces[clear], jacket))
+            for name in ("cross_strap", "strap_sling", "pouch", *(("collar_frill", "collar_turn") if size == "child-5y" else ())):
+                with self.subTest(size=size, over=name):
+                    self.assertFalse(crosses(part_faces(parts[name]), d.cloth[d.faces]))
+            with self.subTest(size=size):
+                # The rounded fronts reach down over the belt, whose top is above their lowest point.
+                belt = part_faces(parts["belt"])[:, :, 2]
+                for side in "RL":
+                    lo, hi = d.panels["jacket::front."+side]
+                    self.assertLess(d.cloth[lo:hi, 2].min(), belt.max() - .004)
+                # Below the hem the sash shows, and the trousers stay inside it.
+                hem = min(d.cloth[lo:hi, 2].min() for k, (lo, hi) in d.panels.items()
+                          if k.startswith("jacket::") and "sleeve" not in k)
+                low = part_faces(parts["sash"])
+                low = low[(low[:, :, 2].max(1) < min(hem, belt.min()) - .001) & (low[:, :, 2].min(1) > low[:, :, 2].min() + .002)]
+                self.assertGreater(len(low), 300)
+                self.assertFalse(crosses(low, trousers))
 
     def test_zouave_shirt_is_one_front_from_the_sash_to_the_stand(self):
         entry = ENSEMBLES["zouave"]["child-5y"]
@@ -303,11 +362,12 @@ class CostumeFit(unittest.TestCase):
         sides = m.parts["vest_back"]["v"][0].reshape(-1, 81, 3)
         np.testing.assert_allclose(sides[:, 0], right.reshape(len(rows)-3, -1, 3)[:len(sides), -1])
         np.testing.assert_allclose(sides[:, -1], left.reshape(len(rows)-3, -1, 3)[:len(sides), 0])
-        for name, count, radius in (("vest_buttons", 5, .0065), ("placket_buttons", 3, .005)):
+        # One of the vest's five fastenings and two of the shirt's are out of sight below the sash.
+        for name, count, radius in (("vest_buttons", 4, .0065), ("placket_buttons", 3, .005)):
             self.assertEqual(len(m.parts[name]["v"]), count)
             for v in m.parts[name]["v"]:
                 self.assertAlmostEqual(np.linalg.norm(v-v.mean(0), axis=1).max(), radius)
-        self.assertEqual(len(m.parts["vest_holes"]["v"]), 5)
+        self.assertEqual(len(m.parts["vest_holes"]["v"]), 4)
         for v in m.parts["vest_holes"]["v"]:
             slit = v[:-2].reshape(-1, 6, 3).mean(1)
             self.assertAlmostEqual(np.linalg.norm(np.diff(slit, axis=0), axis=1).sum(), .016, places=5)
@@ -338,7 +398,6 @@ class CostumeFit(unittest.TestCase):
     def test_gathered_bands_are_sewn_into_the_recording(self):
         data = json.loads((SITE / "components/wardrobe/outfit-data.json").read_text())
         for name, size, width, height in [("zouave-turban", "toddler-2y", 137, 19),
-                                          ("zouave", "toddler-2y", 137, 19),
                                           ("zouave", "child-5y", 148, 24),
                                           ("landsknecht", "child-5y", 148, 24)]:
             with self.subTest(name=name, size=size):
@@ -369,12 +428,8 @@ class CostumeFit(unittest.TestCase):
                 if size == "toddler-2y":
                     m = Mesh()
                     cotton_shirt(m, Figure(d, .87), pat)
-                    if name == "zouave-turban":
-                        self.assertEqual(len(m.parts["shirt_buttons"]["v"]), 3)
-                        self.assertEqual(len(m.parts["back_facing"]["v"]), 2)
-                    else:
-                        self.assertEqual(len(m.parts["placket_buttons"]["v"]), 5)
-                        self.assertNotIn("collar_frill", m.parts)
+                    self.assertEqual(len(m.parts["shirt_buttons"]["v"]), 3)
+                    self.assertEqual(len(m.parts["back_facing"]["v"]), 2)
                     packed = json.loads(Path(str(SITE / "public")+entry["accessories"]).read_text())
                     self.assertEqual(packed["parts"], m.document())
 
@@ -794,7 +849,7 @@ class CostumeFit(unittest.TestCase):
         for end in keepers[:, -3:]:
             gap = np.linalg.norm(end[:, None] - belt_xyz, axis=2)
             self.assertEqual(gap.min(axis=1).max(), 0)
-        middle = belt_xyz[np.abs(belt_xyz[:, 2]-fig.waist_z) < .0001, 0]
+        middle = belt_xyz[np.abs(belt_xyz[:, 2]-(belt_xyz[:, 2].min()+belt_xyz[:, 2].max())/2) < .0002, 0]
         self.assertLess(middle.min(), fig.axis[0]-.040)
         self.assertGreater(middle.max(), fig.axis[0]+.040)
 
