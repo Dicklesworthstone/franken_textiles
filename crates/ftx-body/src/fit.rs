@@ -457,6 +457,10 @@ const FD_STEP: f64 = 1e-3;
 const MAX_ITERATIONS: usize = 40;
 /// Stop once an accepted step lowers the cost by less than this fraction.
 const REL_GAIN_STOP: f64 = 1e-5;
+/// The same for a probe in the belly's own solve, which starts from a finished body: going on for less was up to two
+/// thirds of a fit's steps, and moved no reading of 68 invented people by more than 1.1 mm. In a first solve such steps
+/// can lead a broad adult to a much better body, so there [`REL_GAIN_STOP`] holds (`ftx-gae9`).
+const BELLY_PROBE_STOP: f64 = 1e-4;
 
 // Local targets are absolute displacements authored on the MakeHuman template (spec 05 §3).
 // This is dimensionless numerical regularization, not a measured population distribution.
@@ -1564,6 +1568,11 @@ fn descend_tape<const N: usize>(
     let mut r = resid(&th, &readings);
     let mut c = cost(&r);
     let mut lambda: f64 = 1e-3;
+    let probe_stop = if N == N_WITH_BELLY {
+        BELLY_PROBE_STOP
+    } else {
+        REL_GAIN_STOP
+    };
     let mut iterations = 0;
     for _ in 0..MAX_ITERATIONS {
         iterations += 1;
@@ -1653,7 +1662,7 @@ fn descend_tape<const N: usize>(
         }
         if !improved {
             if let Some((candidate, reading, residuals)) = probe
-                && c - probe_cost > REL_GAIN_STOP * c
+                && c - probe_cost > probe_stop * c
             {
                 let direction: [f64; N] = std::array::from_fn(|j| candidate[j] - th[j]);
                 (th, readings, r, c) = (candidate, reading, residuals, probe_cost);
@@ -2344,10 +2353,10 @@ mod tests {
         }
     }
 
-    /// A reading that jumps at the current body spoils every LM step, however short, so only the probes make
-    /// headway. They must still reach the answer before the iteration cap (`ftx-gae9`).
-    #[test]
-    fn tape_optimizer_does_not_creep_one_probe_at_a_time_beside_a_jump() {
+    /// Fits a waist (540 mm) that follows one parameter, beside a chest that jumps by 30 mm as soon as another
+    /// parameter leaves zero. The jump spoils every LM step, however short, so only the probes make headway.
+    /// Returns the fit from `x` and the waist parameter's exact answer.
+    fn beside_a_jump<const N: usize>(x: Option<f64>) -> (TapeSolution<N>, f64) {
         let wearer = Wearer {
             years: 2.5,
             gender: 0.5,
@@ -2361,8 +2370,9 @@ mod tests {
             guess: false,
         });
         let rows = tape_rows(&wearer, &targets).unwrap();
-        let start = average_start::<N_FREE>(0.5);
-        let read = |th: &[f64; N_FREE]| {
+        let mut start = average_start::<N>(0.5);
+        start[N_PHENOTYPE] = x.unwrap_or(start[N_PHENOTYPE]);
+        let read = |th: &[f64; N]| {
             let mut readings = [None; N_READ];
             readings[0] = Some(wearer.stature_mm);
             let jump = if th[N_PHENOTYPE + 1] > 0.0 { 30.0 } else { 0.0 };
@@ -2373,6 +2383,13 @@ mod tests {
         let fit = descend_tape(&rows, start, PRIOR_SIGMA_LOCAL, 1.0, &read).unwrap();
         let exact =
             100.0 * 40.0 / (10_000.0 + FIT_SIGMA_GIRTH_MM.powi(2) / PRIOR_SIGMA_LOCAL.powi(2));
+        (fit, exact)
+    }
+
+    /// Where only the probes make headway they must still reach the answer before the iteration cap (`ftx-gae9`).
+    #[test]
+    fn tape_optimizer_does_not_creep_one_probe_at_a_time_beside_a_jump() {
+        let (fit, exact) = beside_a_jump::<N_FREE>(None);
         assert!(
             (fit.free[N_PHENOTYPE] - exact).abs() < FD_STEP,
             "{} versus {exact} after {} iterations",
@@ -2381,6 +2398,19 @@ mod tests {
         );
         assert!(fit.iterations < MAX_ITERATIONS / 2, "{}", fit.iterations);
         assert_eq!(fit.readings[1], Some(560.0));
+    }
+
+    /// The belly's solve starts from a finished body: it takes a probe that gains something, and stops at one that
+    /// gains next to nothing, where a first solve goes on (`ftx-gae9`).
+    #[test]
+    fn the_belly_solve_stops_where_a_probe_gains_next_to_nothing() {
+        let (far, exact) = beside_a_jump::<N_WITH_BELLY>(None);
+        assert!((far.free[N_PHENOTYPE] - exact).abs() < FD_STEP);
+        let near = exact - 0.51 * FD_STEP; // a probe from here gains 4 to 5 parts in 100,000
+        let (belly, _) = beside_a_jump::<N_WITH_BELLY>(Some(near));
+        assert_eq!((belly.free[N_PHENOTYPE], belly.iterations), (near, 1));
+        let (first, _) = beside_a_jump::<N_FREE>(Some(near));
+        assert!(first.free[N_PHENOTYPE] > near);
     }
 
     /// A miss within a size chart's own uncertainty is no reason to solve again when nothing was taped; beside a tape

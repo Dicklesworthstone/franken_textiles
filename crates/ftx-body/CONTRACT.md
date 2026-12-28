@@ -118,6 +118,9 @@ threshold. This handles a zero central derivative at a shape kink without changi
 target uncertainties or ordinary LM steps; ties use fixed parameter and positive/negative order.
 From that probe the solve goes on the same way, twice as far each time, while the objective falls: beside a
 reading that jumps, every LM step can fail, and one probe a step ends at the iteration cap (`ftx-gae9`).
+A taped belly depth's own solve starts from the finished body and takes a probe only for ten times that gain. On 68
+invented people this left 56 bodies as they were and moved no reading of the others by more than 1.1 mm. The same rule
+for the first solve gave broad adults a worse body, by up to 22 % of the objective, so it is not used there.
 If a fitted reading is still more than `STUCK_SIGMAS` of its own `fit_sigma` from its target (30 mm on most
 girths, 20 mm on most lengths, whatever uncertainty the tape declares), a second solve starts
 again from the average build with every measurement scale loosened 16 times, then 4, then not at all, and the
