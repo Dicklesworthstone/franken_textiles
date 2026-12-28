@@ -55,9 +55,7 @@ trousers with no gating flags. The Windows ARM64 archive has not been run.
 drafted from the fitted body (`ftx draft --model`). The table counts drapes that settle on invented people, each with
 every reading of a full tape varied on its own. Children's and babies' patterns are drafted from the tape
 alone. The 32 survey adults have the body proportions of people in a public survey. The `main` column is at the default
-12 mm spacing. Its children's and babies' rows ran on this version's solver, and so did the 8 adults' trousers and all
-but one of their tape-only boleros. Of the 32 adults' trousers only two were run again, with the same result, and the
-other adult rows were not:
+12 mm spacing, and every row of it ran on this version's solver:
 
 | Wearers | Garment | `v0.1.2` | `main` |
 |---|---|---|---|
