@@ -1968,13 +1968,13 @@
    "dress": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "001",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 514/514 checks",
+      "exports": "PASS: 522/522 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 32,
      "points": 6
@@ -1988,10 +1988,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/drape-8417c9b216df",
+     "source": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/drape-0c425c71e808",
      "recording": {
       "sourcePc2Sha256": "dbfa3001f3bd294e469df38c9af6548d73f2e8d26c46344ec03050ddabaf1d05",
-      "layoutIntegrity": "sha256-oHpfR+zjYSeE0M00KzphYXe2zkXQsePEIgI/BzIf2dk=",
+      "layoutIntegrity": "sha256-dMxdJXrzxVnKV83p6iroSRnierJ29IA1a42LlfWxa8A=",
       "geometryIntegrity": "sha256-cYjvlnMSeHb37Nw1T8Wi4Jr/9ZR+k4ZTDxvxbO8z4Ro=",
       "rise": "33 mm with arms at 48°"
      },
@@ -2005,17 +2005,11 @@
       "trims": {
        "soutache": "#e58fb0",
        "embroidery": "#d9b45a"
-      },
-      "foldNormals": {
-       "stomacher": [
-        -1,
-        0
-       ]
       }
      },
      "head": "smooth",
      "crown": 1.075,
-     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-44f890cd5473.json"
+     "accessories": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/accessories-55e4c1a21c2f.json"
     }
    },
    "beret": {

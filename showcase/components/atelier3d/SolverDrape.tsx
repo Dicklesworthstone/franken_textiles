@@ -89,7 +89,7 @@ export interface SolverDrapeProps {
    *  piece's `cloth`, and the applied pieces drawn on a draped one, its `patches`; "A / B" is cut A on the wearer's
    *  right and B on the left), and the colour of each kind of braid (soutache, embroidery). A look, not a fabric. */
   cloths?: { colours: Record<string, string>; trims?: Record<string, string>; finishes?: Record<string, Fabric>;
-    foldNormals?: Record<string, number[]>; continuousBand?: string };
+    foldNormals?: Record<string, number[]> };
   /** Captions laid over the stage. */
   children?: ReactNode;
   onFailure?: () => void;
@@ -887,7 +887,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         threadXYZ.needsUpdate = true;
       }
 
-      const cords = unfoldCords(pack, flat, cloths?.foldNormals, cloths?.continuousBand);
+      const cords = unfoldCords(pack, flat, cloths?.foldNormals);
       const trim = makeTrim({ triangles: pack.triangles, buttons: pack.buttons, cords }, sewn,
         { wardrobe, buttonFront, buttonDiameterMm, pairedToggles, pipedFront,
           ties: pairedToggles && worn ? pelisseTies(pack, flat) : undefined,

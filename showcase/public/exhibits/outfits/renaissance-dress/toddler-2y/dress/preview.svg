@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="1201.7mm" height="1118.511mm" viewBox="0 0 1201.7 1118.511" fp:schema="fabric-pattern/1" data-style="RENAISSANCE_DRESS" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.internal-draw *,.internal-cut *{stroke-width:.6}.labels,.notches,.drills{display:none}g[data-material="blue wool"]>.cut path{fill:#182e66}g[data-material="blue wool"]>.sew path,g[data-material="blue wool"]>.grain *,g[data-material="blue wool"]>.fold *,g[data-material="blue wool"]>.internal-draw *,g[data-material="blue wool"]>.internal-cut *{stroke:#fffdf8}g[data-material="green wool"]>.cut path{fill:#1c5842}g[data-material="green wool"]>.sew path,g[data-material="green wool"]>.grain *,g[data-material="green wool"]>.fold *,g[data-material="green wool"]>.internal-draw *,g[data-material="green wool"]>.internal-cut *{stroke:#fffdf8}g[data-material="pink wool"]>.cut path{fill:#dc6682}g[data-material="pink wool"]>.sew path,g[data-material="pink wool"]>.grain *,g[data-material="pink wool"]>.fold *,g[data-material="pink wool"]>.internal-draw *,g[data-material="pink wool"]>.internal-cut *{stroke:#fffdf8}g[data-material="white linen"]>.cut path{fill:#ece6d6}g[data-material="white linen"]>.sew path,g[data-material="white linen"]>.grain *,g[data-material="white linen"]>.fold *,g[data-material="white linen"]>.internal-draw *,g[data-material="white linen"]>.internal-cut *{stroke:#6b6457}.decor-soutache *{stroke:#e58fb0;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="1201.7mm" height="1121.511mm" viewBox="0 0 1201.7 1121.511" fp:schema="fabric-pattern/1" data-style="RENAISSANCE_DRESS" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.internal-draw *,.internal-cut *{stroke-width:.6}.labels,.notches,.drills{display:none}g[data-material="blue wool"]>.cut path{fill:#182e66}g[data-material="blue wool"]>.sew path,g[data-material="blue wool"]>.grain *,g[data-material="blue wool"]>.fold *,g[data-material="blue wool"]>.internal-draw *,g[data-material="blue wool"]>.internal-cut *{stroke:#fffdf8}g[data-material="green wool"]>.cut path{fill:#1c5842}g[data-material="green wool"]>.sew path,g[data-material="green wool"]>.grain *,g[data-material="green wool"]>.fold *,g[data-material="green wool"]>.internal-draw *,g[data-material="green wool"]>.internal-cut *{stroke:#fffdf8}g[data-material="pink wool"]>.cut path{fill:#dc6682}g[data-material="pink wool"]>.sew path,g[data-material="pink wool"]>.grain *,g[data-material="pink wool"]>.fold *,g[data-material="pink wool"]>.internal-draw *,g[data-material="pink wool"]>.internal-cut *{stroke:#fffdf8}g[data-material="white linen"]>.cut path{fill:#ece6d6}g[data-material="white linen"]>.sew path,g[data-material="white linen"]>.grain *,g[data-material="white linen"]>.fold *,g[data-material="white linen"]>.internal-draw *,g[data-material="white linen"]>.internal-cut *{stroke:#6b6457}.decor-soutache *{stroke:#e58fb0;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
 <title>RENAISSANCE_DRESS master pattern, size 870 mm stature (1 unit = 1 mm)</title>
-<rect x="0" y="0" width="1201.7" height="1118.511" fill="#fff"/>
+<rect x="0" y="0" width="1201.7" height="1121.511" fill="#fff"/>
 <g id="piece-back_R" data-piece="back" data-instance="back.R" data-name="BACK" data-qty="2" data-mirror="true" data-material="blue wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-back_R-cut" class="cut">
 <path d="M990.458,261.811 L996.535,149.517 L985.383,149.405 L984.794,149.387 L984.219,149.357 L983.658,149.317 L983.11,149.265 L982.575,149.203 L982.052,149.131 L981.542,149.048 L981.043,148.956 L980.556,148.855 L980.08,148.744 L979.615,148.625 L979.16,148.496 L978.715,148.359 L978.279,148.213 L977.852,148.059 L977.434,147.897 L977.024,147.726 L976.622,147.546 L976.226,147.359 L975.838,147.163 L975.456,146.958 L975.08,146.745 L974.709,146.523 L974.344,146.293 L973.984,146.053 L973.629,145.805 L973.278,145.547 L972.931,145.279 L972.589,145.002 L972.25,144.715 L971.915,144.418 L971.583,144.111 L971.255,143.793 L970.931,143.465 L970.609,143.126 L970.291,142.776 L969.976,142.416 L969.665,142.044 L969.357,141.661 L969.052,141.266 L968.751,140.861 L968.454,140.443 L968.16,140.015 L967.869,139.575 L967.583,139.123 L967.3,138.66 L967.021,138.186 L966.746,137.7 L966.475,137.202 L966.209,136.693 L965.947,136.173 L965.689,135.642 L965.436,135.1 L965.188,134.547 L964.944,133.982 L964.705,133.407 L964.471,132.822 L964.242,132.226 L964.018,131.619 L963.799,131.002 L963.586,130.375 L963.377,129.738 L963.174,129.092 L962.976,128.435 L962.784,127.769 L962.597,127.094 L962.416,126.41 L962.24,125.716 L962.07,125.014 L961.905,124.303 L961.746,123.584 L961.593,122.856 L961.445,122.121 L961.303,121.377 L961.167,120.625 L961.036,119.866 L960.911,119.099 L960.792,118.325 L960.679,117.544 L960.571,116.756 L960.469,115.961 L960.373,115.16 L960.282,114.352 L960.198,113.538 L960.118,112.718 L960.045,111.892 L959.977,111.06 L959.915,110.223 L959.858,109.38 L959.807,108.532 L959.762,107.679 L959.722,106.821 L959.688,105.958 L959.659,105.091 L959.636,104.219 L959.618,103.344 L959.606,102.464 L959.598,101.58 L959.597,100.692 L959.6,99.801 L959.609,98.906 L959.623,98.008 L959.643,97.107 L959.667,96.203 L959.697,95.296 L959.731,94.387 L959.771,93.475 L959.816,92.561 L959.866,91.645 L959.921,90.726 L959.98,89.806 L960.045,88.884 L960.114,87.961 L960.188,87.036 L960.267,86.11 L960.351,85.183 L960.439,84.255 L960.532,83.327 L960.629,82.398 L960.731,81.468 L960.837,80.538 L960.948,79.608 L961.063,78.678 L961.183,77.748 L961.307,76.818 L961.435,75.889 L961.567,74.96 L961.703,74.033 L961.844,73.106 L961.988,72.18 L962.137,71.255 L962.289,70.332 L962.445,69.411 L962.606,68.491 L962.77,67.573 L962.938,66.656 L963.109,65.742 L963.284,64.831 L963.463,63.922 L963.645,63.015 L963.831,62.111 L964.02,61.21 L964.213,60.312 L964.409,59.417 L964.608,58.526 L964.81,57.638 L965.016,56.754 L965.225,55.873 L965.437,54.997 L965.652,54.124 L965.87,53.256 L966.09,52.392 L966.314,51.533 L966.541,50.679 L966.77,49.829 L967.002,48.985 L967.236,48.146 L970.208,37.693 L900.109,17.592 L873.631,10 L870.555,19.931 L870.435,20.267 L870.312,20.565 L870.189,20.829 L870.067,21.063 L869.944,21.271 L869.821,21.457 L869.697,21.627 L869.569,21.784 L869.436,21.933 L869.294,22.076 L869.14,22.216 L868.971,22.356 L868.784,22.496 L868.576,22.639 L868.343,22.783 L868.085,22.928 L867.798,23.075 L867.481,23.222 L867.133,23.369 L866.753,23.513 L866.341,23.654 L865.897,23.792 L865.421,23.924 L864.913,24.05 L864.374,24.17 L863.805,24.282 L863.207,24.386 L862.579,24.482 L861.925,24.569 L861.243,24.647 L860.535,24.717 L859.803,24.777 L859.047,24.829 L858.268,24.871 L857.467,24.905 L856.644,24.931 L855.802,24.949 L854.94,24.959 L854.059,24.963 L853.16,24.959 L852.245,24.949 L851.313,24.933 L850.365,24.912 L849.402,24.887 L848.425,24.857 L847.435,24.823 L846.431,24.787 L845.415,24.748 L844.387,24.707 L843.347,24.665 L842.296,24.623 L841.236,24.581 L840.165,24.539 L839.085,24.499 L837.996,24.461 L836.898,24.425 L835.793,24.394 L834.68,24.366 L833.559,24.343 L832.432,24.326 L831.298,24.315 L820.16,24.278 L820.16,261.811 Z" fill="none" stroke="#000" stroke-width="0.25"/>
@@ -67,17 +67,15 @@
 <g id="piece-front_R-drills" class="drills">
 </g>
 <g id="piece-front_R-labels" class="labels">
-<text x="1056.962" y="223.123" font-size="3.76" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.45" fill="#000" data-kind="label">SIDE FRONT</text>
-<text x="1056.962" y="226.866" font-size="2.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
-<text x="1056.962" y="230.041" font-size="2.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="1056.962" y="233.216" font-size="2.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Fabric: blue wool</text>
-<text x="1056.962" y="236.391" font-size="2.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="1056.962" y="239.565" font-size="2.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Round 0</text>
-<text x="1056.962" y="242.74" font-size="2.44" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Blue; a 16 mm pink band along its CF-side edge.</text>
+<text x="1065.7" y="216.249" font-size="3.71" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.44" fill="#000" data-kind="label">SIDE FRONT</text>
+<text x="1065.7" y="219.942" font-size="2.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">RENAISSANCE_DRESS  size 870 mm stature</text>
+<text x="1065.7" y="223.074" font-size="2.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="1065.7" y="226.206" font-size="2.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Fabric: blue wool</text>
+<text x="1065.7" y="229.338" font-size="2.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="1065.7" y="232.47" font-size="2.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Round 0</text>
+<text x="1065.7" y="235.602" font-size="2.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">Blue; a 22 mm pink band applied along its edge to the front panel.</text>
 </g>
 <g id="piece-front_R-decor-soutache" class="decor-soutache">
-<path d="M1096.958,244.995 L1096.948,243.435 L1096.948,241.155 L1096.948,238.875 L1096.948,236.595 L1096.948,234.315 L1096.948,232.035 L1096.948,229.755 L1096.948,227.475 L1096.948,225.195 L1096.948,222.915 L1096.948,220.635 L1096.948,218.355 L1096.948,216.075 L1096.948,213.795 L1096.938,211.515 L1096.938,209.235 L1096.938,206.955 L1096.938,204.675 L1096.938,202.395 L1096.938,200.115 L1096.938,197.835 L1096.938,195.555 L1096.938,193.275 L1096.938,190.995 L1096.938,188.715 L1096.938,186.435 L1096.938,184.155 L1096.938,181.875 L1096.928,179.595 L1096.928,177.315 L1096.928,175.035 L1096.928,172.755 L1096.928,170.475 L1096.928,168.195 L1096.928,165.915 L1096.928,163.635 L1096.928,161.355 L1096.928,159.075 L1096.928,156.795 L1096.928,154.515 L1096.928,152.235 L1096.928,149.955 L1096.918,147.675 L1096.918,145.395 L1096.918,143.115 L1096.918,140.835 L1096.918,138.555 L1096.918,136.275 L1096.918,133.995 L1096.918,131.715 L1096.918,129.435 L1096.918,127.155 L1096.918,124.875 L1096.918,122.595 L1096.918,120.315 L1096.918,118.035 L1096.908,115.755 L1096.908,113.475 L1096.908,111.195 L1096.908,109.745 L1096.908,108.295 L1096.908,106.845 L1096.908,105.405 L1096.908,103.955 L1096.908,102.505 L1096.908,101.055 L1096.908,99.605 L1096.908,98.155 L1096.908,96.705 L1096.908,95.265 L1096.908,93.815 L1096.908,92.365 L1096.908,90.915 L1096.908,89.465 L1096.908,88.015 L1096.908,86.565 L1096.898,85.125 L1096.898,83.675 L1096.898,82.225 L1096.898,80.775 L1096.898,79.325 L1096.898,77.875 L1096.898,76.435 L1096.898,74.985 L1096.898,73.535 L1096.898,72.085 L1096.898,70.635 L1096.898,69.185 L1096.898,67.735 L1096.898,66.295 L1096.898,64.845 L1096.898,63.395 L1096.898,61.945 L1096.898,60.495 L1096.898,59.045 L1096.898,57.595 L1096.898,56.155 L1096.898,54.705 L1096.888,53.255 L1096.888,51.805 L1096.888,50.355 L1096.888,48.905 L1096.888,47.455 L1096.888,46.015 L1096.888,44.565 L1096.888,43.115 L1096.888,41.665 L1096.888,40.215 L1096.888,38.765 L1096.888,37.315 L1096.888,35.875 L1096.888,34.425 L1096.888,32.975 L1096.888,31.525 L1096.888,30.075 L1096.888,28.625 L1096.888,27.285" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" data-width-mm="16"/>
-<path d="M1096.958,244.995 L1096.948,243.435 L1096.948,241.155 L1096.948,238.875 L1096.948,236.595 L1096.948,234.315 L1096.948,232.035 L1096.948,229.755 L1096.948,227.475 L1096.948,225.195 L1096.948,222.915 L1096.948,220.635 L1096.948,218.355 L1096.948,216.075 L1096.948,213.795 L1096.938,211.515 L1096.938,209.235 L1096.938,206.955 L1096.938,204.675 L1096.938,202.395 L1096.938,200.115 L1096.938,197.835 L1096.938,195.555 L1096.938,193.275 L1096.938,190.995 L1096.938,188.715 L1096.938,186.435 L1096.938,184.155 L1096.938,181.875 L1096.928,179.595 L1096.928,177.315 L1096.928,175.035 L1096.928,172.755 L1096.928,170.475 L1096.928,168.195 L1096.928,165.915 L1096.928,163.635 L1096.928,161.355 L1096.928,159.075 L1096.928,156.795 L1096.928,154.515 L1096.928,152.235 L1096.928,149.955 L1096.918,147.675 L1096.918,145.395 L1096.918,143.115 L1096.918,140.835 L1096.918,138.555 L1096.918,136.275 L1096.918,133.995 L1096.918,131.715 L1096.918,129.435 L1096.918,127.155 L1096.918,124.875 L1096.918,122.595 L1096.918,120.315 L1096.918,118.035 L1096.908,115.755 L1096.908,113.475 L1096.908,111.195 L1096.908,109.745 L1096.908,108.295 L1096.908,106.845 L1096.908,105.405 L1096.908,103.955 L1096.908,102.505 L1096.908,101.055 L1096.908,99.605 L1096.908,98.155 L1096.908,96.705 L1096.908,95.265 L1096.908,93.815 L1096.908,92.365 L1096.908,90.915 L1096.908,89.465 L1096.908,88.015 L1096.908,86.565 L1096.898,85.125 L1096.898,83.675 L1096.898,82.225 L1096.898,80.775 L1096.898,79.325 L1096.898,77.875 L1096.898,76.435 L1096.898,74.985 L1096.898,73.535 L1096.898,72.085 L1096.898,70.635 L1096.898,69.185 L1096.898,67.735 L1096.898,66.295 L1096.898,64.845 L1096.898,63.395 L1096.898,61.945 L1096.898,60.495 L1096.898,59.045 L1096.898,57.595 L1096.898,56.155 L1096.898,54.705 L1096.888,53.255 L1096.888,51.805 L1096.888,50.355 L1096.888,48.905 L1096.888,47.455 L1096.888,46.015 L1096.888,44.565 L1096.888,43.115 L1096.888,41.665 L1096.888,40.215 L1096.888,38.765 L1096.888,37.315 L1096.888,35.875 L1096.888,34.425 L1096.888,32.975 L1096.888,31.525 L1096.888,30.075 L1096.888,28.625 L1096.888,27.285" fill="none" stroke="#000" stroke-width="0.15"/>
 </g>
 </g>
 <g id="piece-stomacher" data-piece="stomacher" data-instance="stomacher" data-name="CF PANEL" data-qty="1" data-mirror="false" data-material="green wool" data-on-fold="front_edge" data-fold-mode="half" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
@@ -124,8 +122,6 @@
 <text x="1006.209" y="520.405" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">4 slashes each side (chevron to CF)</text>
 </g>
 <g id="piece-stomacher-decor-soutache" class="decor-soutache">
-<path d="M990,499.696 L989.95,499.696 L988.9,499.706 L987.85,499.706 L986.8,499.706 L985.75,499.706 L984.7,499.706 L983.65,499.706 L982.6,499.706 L981.55,499.706 L980.5,499.706 L979.45,499.716 L978.4,499.716 L977.36,499.716 L976.31,499.716 L975.26,499.716 L974.21,499.716 L973.16,499.716 L972.11,499.716 L971.06,499.716 L970.01,499.726 L968.96,499.726 L967.91,499.726 L966.86,499.726 L965.81,499.726 L964.76,499.726 L963.71,499.726 L962.66,499.726 L961.61,499.726 L960.56,499.736 L959.51,499.736 L958.46,499.736 L957.41,499.736 L956.36,499.736 L955.31,499.736 L954.26,499.736 L953.21,499.736 L952.16,499.736 L951.11,499.746 L950.06,499.746 L949.01,499.746 L947.96,499.746 L946.91,499.746 L945.86,499.746 L944.81,499.746 L943.76,499.746 L942.71,499.746 L941.66,499.756 L940.61,499.756 L939.56,499.756 L938.51,499.756 L937.46,499.756 L936.41,499.756 L935.36,499.756 L934.31,499.756 L933.26,499.756 L932.21,499.766 L931.16,499.766 L931.01,499.766" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" data-width-mm="16"/>
-<path d="M990,499.696 L989.95,499.696 L988.9,499.706 L987.85,499.706 L986.8,499.706 L985.75,499.706 L984.7,499.706 L983.65,499.706 L982.6,499.706 L981.55,499.706 L980.5,499.706 L979.45,499.716 L978.4,499.716 L977.36,499.716 L976.31,499.716 L975.26,499.716 L974.21,499.716 L973.16,499.716 L972.11,499.716 L971.06,499.716 L970.01,499.726 L968.96,499.726 L967.91,499.726 L966.86,499.726 L965.81,499.726 L964.76,499.726 L963.71,499.726 L962.66,499.726 L961.61,499.726 L960.56,499.736 L959.51,499.736 L958.46,499.736 L957.41,499.736 L956.36,499.736 L955.31,499.736 L954.26,499.736 L953.21,499.736 L952.16,499.736 L951.11,499.746 L950.06,499.746 L949.01,499.746 L947.96,499.746 L946.91,499.746 L945.86,499.746 L944.81,499.746 L943.76,499.746 L942.71,499.746 L941.66,499.756 L940.61,499.756 L939.56,499.756 L938.51,499.756 L937.46,499.756 L936.41,499.756 L935.36,499.756 L934.31,499.756 L933.26,499.756 L932.21,499.766 L931.16,499.766 L931.01,499.766" fill="none" stroke="#000" stroke-width="0.15"/>
 </g>
 </g>
 <g id="piece-panel_underlay" data-piece="panel_underlay" data-instance="panel_underlay" data-name="PANEL UNDERLAY" data-qty="1" data-mirror="false" data-material="pink wool" data-on-fold="front_edge" data-fold-mode="half" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
@@ -507,6 +503,78 @@
 <g id="piece-pane_6_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
+<g id="piece-band_side_R" data-piece="band_side" data-instance="band_side.R" data-name="BAND, SIDE FRONT" data-qty="2" data-mirror="true" data-material="pink wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-band_side_R-cut" class="cut">
+<path d="M1161.957,245.857 L1161.957,10 L1129.957,21.648 L1129.957,245.857 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-band_side_R-sew" class="sew">
+<path d="M1134.957,240.857 L1156.957,240.857 L1156.957,17.141 L1134.957,25.149 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-band_side_R-notches" class="notches">
+</g>
+<g id="piece-band_side_R-grain" class="grain">
+<path d="M1145.962,196.114 L1145.962,61.884" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M1148.362,67.884 L1145.962,61.884 L1143.562,67.884" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M1148.362,190.114 L1145.962,196.114 L1143.562,190.114" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-band_side_R-fold" class="fold">
+</g>
+<g id="piece-band_side_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-band_side_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-band_side_R-drills" class="drills">
+</g>
+<g id="piece-band_side_R-labels" class="labels">
+<text x="1145.52" y="209.891" font-size="2.23" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">BAND, SIDE</text>
+<text x="1145.52" y="212.784" font-size="2.23" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">FRONT</text>
+<text x="1145.52" y="215.001" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">RENAISSANCE_DRESS</text>
+<text x="1145.52" y="216.881" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">size 870 mm stature;</text>
+<text x="1145.52" y="218.761" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair);</text>
+<text x="1145.52" y="220.642" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: pink wool; SA</text>
+<text x="1145.52" y="222.522" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">included: 5 mm; Round</text>
+<text x="1145.52" y="224.403" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">0; Pink wool, 22 mm</text>
+<text x="1145.52" y="226.283" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">finished, edges turned 5</text>
+<text x="1145.52" y="228.164" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">mm; applied along the</text>
+<text x="1145.52" y="230.044" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">side front's edge to the</text>
+<text x="1145.52" y="231.924" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">front panel, from the</text>
+<text x="1145.52" y="233.805" font-size="1.45" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">shoulder to the waist.</text>
+</g>
+<g id="piece-band_side_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-band_top" data-piece="band_top" data-instance="band_top" data-name="BAND, SQUARE NECK" data-qty="1" data-mirror="false" data-material="pink wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-band_top-cut" class="cut">
+<path d="M145.984,1073.511 L145.984,1047.511 L10,1047.511 L10,1073.511 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-band_top-sew" class="sew">
+<path d="M15,1068.511 L140.984,1068.511 L140.984,1052.511 L15,1052.511 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-band_top-notches" class="notches">
+</g>
+<g id="piece-band_top-grain" class="grain">
+<path d="M77.99,1065.311 L77.99,1055.711" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M80.39,1061.711 L77.99,1055.711 L75.59,1061.711" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M80.39,1059.311 L77.99,1065.311 L75.59,1059.311" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-band_top-fold" class="fold">
+</g>
+<g id="piece-band_top-internal-draw" class="internal-draw">
+</g>
+<g id="piece-band_top-internal-cut" class="internal-cut">
+</g>
+<g id="piece-band_top-drills" class="drills">
+</g>
+<g id="piece-band_top-labels" class="labels">
+<text x="111.21" y="1056.85" font-size="2.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">BAND, SQUARE NECK</text>
+<text x="111.21" y="1059.161" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1; Fabric: pink wool;</text>
+<text x="111.21" y="1061.121" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">SA included: 5 mm; Round 0; Pink wool, 16 mm finished, edges turned 5</text>
+<text x="111.21" y="1063.081" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">mm; applied across the top of the front panel, its ends under the side</text>
+<text x="111.21" y="1065.042" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">bands.</text>
+</g>
+<g id="piece-band_top-decor-soutache" class="decor-soutache">
+</g>
+</g>
 <g id="piece-wrist_frill_R" data-piece="wrist_frill" data-instance="wrist_frill.R" data-name="WRIST FRILL" data-qty="2" data-mirror="true" data-material="pink wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-wrist_frill_R-cut" class="cut">
 <path d="M363.6,977.511 L363.6,913.511 L10,913.511 L10,977.511 Z" fill="none" stroke="#000" stroke-width="0.25"/>
@@ -570,17 +638,17 @@
 </g>
 <g id="piece-hem_band_green" data-piece="hem_band_green" data-instance="hem_band_green" data-name="HEM BAND, GREEN" data-qty="1" data-mirror="false" data-material="green wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-hem_band_green-cut" class="cut">
-<path d="M412,1108.511 L412,1085.511 L10,1085.511 L10,1108.511 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M412,1111.511 L412,1088.511 L10,1088.511 L10,1111.511 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-hem_band_green-sew" class="sew">
-<path d="M15,1103.511 L407,1103.511 L407,1090.511 L15,1090.511 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M15,1106.511 L407,1106.511 L407,1093.511 L15,1093.511 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-hem_band_green-notches" class="notches">
 </g>
 <g id="piece-hem_band_green-grain" class="grain">
-<path d="M54.2,1097.011 L367.8,1097.011" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M361.8,1099.411 L367.8,1097.011 L361.8,1094.611" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M60.2,1099.411 L54.2,1097.011 L60.2,1094.611" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M54.2,1100.011 L367.8,1100.011" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M361.8,1102.411 L367.8,1100.011 L361.8,1097.611" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M60.2,1102.411 L54.2,1100.011 L60.2,1097.611" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-hem_band_green-fold" class="fold">
 </g>
@@ -591,29 +659,29 @@
 <g id="piece-hem_band_green-drills" class="drills">
 </g>
 <g id="piece-hem_band_green-labels" class="labels">
-<text x="32.418" y="1093.413" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, GREEN</text>
-<text x="32.418" y="1095.406" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1;</text>
-<text x="32.418" y="1097.096" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool; SA included: 5 mm; Round 0; Green</text>
-<text x="32.418" y="1098.786" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">wool, 13 mm finished, edges turned 5 mm; across the skirt</text>
-<text x="32.418" y="1100.476" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">front, its middle 63 mm above the hem (join it at a side</text>
-<text x="32.418" y="1102.166" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">seam).</text>
+<text x="32.418" y="1096.413" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, GREEN</text>
+<text x="32.418" y="1098.406" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1;</text>
+<text x="32.418" y="1100.096" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: green wool; SA included: 5 mm; Round 0; Green</text>
+<text x="32.418" y="1101.786" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">wool, 13 mm finished, edges turned 5 mm; across the skirt</text>
+<text x="32.418" y="1103.476" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">front, its middle 63 mm above the hem (join it at a side</text>
+<text x="32.418" y="1105.166" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">seam).</text>
 </g>
 <g id="piece-hem_band_green-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-hem_band_blue" data-piece="hem_band_blue" data-instance="hem_band_blue" data-name="HEM BAND, BLUE" data-qty="1" data-mirror="false" data-material="blue wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-hem_band_blue-cut" class="cut">
-<path d="M776,1070.511 L776,1047.511 L10,1047.511 L10,1070.511 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M926.984,1070.511 L926.984,1047.511 L160.984,1047.511 L160.984,1070.511 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-hem_band_blue-sew" class="sew">
-<path d="M15,1065.511 L771,1065.511 L771,1052.511 L15,1052.511 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M165.984,1065.511 L921.984,1065.511 L921.984,1052.511 L165.984,1052.511 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-hem_band_blue-notches" class="notches">
 </g>
 <g id="piece-hem_band_blue-grain" class="grain">
-<path d="M90.6,1059.011 L695.4,1059.011" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M689.4,1061.411 L695.4,1059.011 L689.4,1056.611" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M96.6,1061.411 L90.6,1059.011 L96.6,1056.611" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M241.584,1059.011 L846.384,1059.011" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M840.384,1061.411 L846.384,1059.011 L840.384,1056.611" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M247.584,1061.411 L241.584,1059.011 L247.584,1056.611" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-hem_band_blue-fold" class="fold">
 </g>
@@ -624,10 +692,10 @@
 <g id="piece-hem_band_blue-drills" class="drills">
 </g>
 <g id="piece-hem_band_blue-labels" class="labels">
-<text x="734.455" y="1057.247" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, BLUE</text>
-<text x="734.455" y="1059.272" font-size="1.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1; Fabric: blue wool; SA included: 5 mm;</text>
-<text x="734.455" y="1060.989" font-size="1.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0; Blue wool, 13 mm finished, edges turned 5 mm; across the skirt back, its middle 63</text>
-<text x="734.455" y="1062.706" font-size="1.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">mm above the hem (join it at a side seam).</text>
+<text x="885.439" y="1057.247" font-size="2.03" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEM BAND, BLUE</text>
+<text x="885.439" y="1059.272" font-size="1.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">RENAISSANCE_DRESS size 870 mm stature; Cut 1; Fabric: blue wool; SA included: 5 mm;</text>
+<text x="885.439" y="1060.989" font-size="1.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0; Blue wool, 13 mm finished, edges turned 5 mm; across the skirt back, its middle 63</text>
+<text x="885.439" y="1062.706" font-size="1.32" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">mm above the hem (join it at a side seam).</text>
 </g>
 <g id="piece-hem_band_blue-decor-soutache" class="decor-soutache">
 </g>

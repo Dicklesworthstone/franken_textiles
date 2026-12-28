@@ -1008,28 +1008,24 @@ test("cut-on-fold braid follows both halves of the Hussar back and collar on the
   assert.equal(cords[2].anchors[3], 1);
 });
 
-test("the Renaissance neck band crosses the fold without two open ends", async () => {
-  const { unfoldCords } = await loadTsModule("components/atelier3d/garment.ts", { three: THREE, "./cloth": {}, "./weave": {} });
+test("the Renaissance neck band is one strip of cloth from side band to side band", async () => {
   const data = JSON.parse(await readFile(join(showcaseRoot, "components/wardrobe/outfit-data.json")));
   const entry = data["renaissance-dress"]["toddler-2y"].dress.drape;
-  const base = join(showcaseRoot, "public", entry.source);
-  const pack = JSON.parse(await readFile(base + ".json"));
-  const raw = gunzipSync(await readFile(base + ".gz"));
-  const at = 16 + 12*raw.readUInt32LE(0) + 4*raw.readUInt32LE(4);
-  const flat = new Float32Array(raw.buffer, raw.byteOffset + at, 2*pack.vertices);
-  const bands = unfoldCords(pack, flat, entry.cloths.foldNormals, "stomacher").filter(c => c.instance === "stomacher");
-  assert.equal(bands.length, 1);
-  const original = pack.cords.find(c => c.instance === "stomacher").anchors;
-  const path = bands[0].anchors;
-  assert.equal(path.length, original.length*2);
-  assert.deepEqual(Array.from(path.slice(original.length)), original);
-  const xs = [];
-  for (let i = 0; i < path.length; i += 3) {
-    const k = 3*path[i], a = path[i+1], b = path[i+2];
-    xs.push(a*flat[2*pack.triangles[k]] + b*flat[2*pack.triangles[k+1]] + (1-a-b)*flat[2*pack.triangles[k+2]]);
+  const { parts } = JSON.parse(await readFile(join(showcaseRoot, "public", entry.accessories)));
+  const { positions, indices } = parts.find(p => p.id === "applied_pink_wool");
+  // Cut the band across at 222 mm, just under the square neck, and mark every millimetre it covers.
+  const covered = new Set();
+  for (let i = 0; i < indices.length; i += 3) {
+    const corners = [0, 1, 2].map(k => positions.slice(3*indices[i+k], 3*indices[i+k] + 3));
+    if (corners.some(p => p[1] > -.08)) continue;
+    const cut = [];
+    for (let k = 0; k < 3; k++) {
+      const p = corners[k], q = corners[(k+1) % 3];
+      if ((p[2] - .222) * (q[2] - .222) < 0) cut.push(1000 * (p[0] + (q[0]-p[0]) * (.222-p[2]) / (q[2]-p[2])));
+    }
+    if (cut.length === 2) for (let x = Math.ceil(Math.min(...cut)); x <= Math.max(...cut); x++) covered.add(x);
   }
-  assert.ok(xs[0]-xs.at(-1) > .119);
-  assert.ok(xs.slice(1).every((x, i) => x < xs[i] && xs[i]-x < .004));
+  for (let x = -80; x <= 80; x++) assert.ok(covered.has(x), `no band at ${x} mm`);
 });
 
 test("the woven shell closes cut edges and keeps both sides welded through a fold", async () => {

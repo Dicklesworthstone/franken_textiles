@@ -1389,15 +1389,26 @@ def parade_belt(mesh, fig, *, silver):
                 np.c_[fig.axis + direction(a)[:, :2]*r[:, None], centre + rise], .0006, 4, cap=False))
 
 
-def brocade(mesh, fig, centre, gold, field="#7d3640", plate_theta=0.1):
-    """A brocade ribbon belt: a rose-red field woven with gold rosettes and leafy sprays between broad gold borders,
-    closed by a rectangular gilt plate just to the wearer's left of centre (`plate_theta`, radians, + the wearer's
-    left)."""
-    belt = waistband(mesh, fig, "brocade_belt", "cloth", field, centre=centre, width=.05, lift=.003)
-    r = belt[3]
-    n, mean = len(r), float(r.mean())
+def brocade(mesh, fig, centre, gold, field="#5a1d26", plate_theta=0.1):
+    """A brocade ribbon belt: a dark madder field woven with pale gold rosettes and leafy sprays between plaited borders,
+    closed by an engraved gilt plate just to the wearer's left of centre (`plate_theta`, radians, + the wearer's left).
+    It rides over the coat's ball buttons."""
+    normals = fig.d.vertex_normals()
 
-    def on(x, h, lift=.0038):
+    def over_buttons(radii, zs, room):
+        n = radii.shape[1]
+        for b in fig.d.buttons:
+            t, u, v = b["anchor"]
+            w, tri = np.array([u, v, 1-u-v]), fig.d.faces[t]
+            tip = w @ fig.d.cloth[tri] + .0105*(w @ normals[tri]) - [*fig.axis, 0.]
+            r, at = math.hypot(tip[0], tip[1]), math.atan2(tip[0], -tip[1])
+            off = np.hypot(r*np.angle(np.exp(1j*(angles(n)-at)))[None], (zs-tip[2])[:, None])
+            radii = np.maximum(radii, r + .001 - .45*np.maximum(0., off-.007))
+        return radii
+    belt = waistband(mesh, fig, "brocade_belt", "cloth", field, centre=centre, width=.05, lift=.003, hold=over_buttons)
+    n, mean = belt.shape[1], float(belt[3].mean())
+
+    def on(x, h, lift=.0036):
         """Points on the belt `x` metres round it and `h` above its middle."""
         s = np.clip(np.asarray(h) * 6 / .05 + 3, 0., 5.999)
         i, j = s.astype(int), np.mod(np.asarray(x) / mean, TAU) * n / TAU
@@ -1405,35 +1416,60 @@ def brocade(mesh, fig, centre, gold, field="#7d3640", plate_theta=0.1):
         low, high = ((1-u)*belt[k, a] + u*belt[k, (a+1) % n] for k in (i, i+1))
         return np.column_stack([fig.axis + direction(np.asarray(x) / mean)[:, :2]*(low + (s-i)*(high-low) + lift)[:, None],
                                 centre + np.asarray(h)])
+
+    def satin(pid, colour, x, h, middle, rise):
+        """A closed motif filled with thread, a little proud at its `middle` (x, h)."""
+        shares = (1., .7, .35, .04)
+        rings = [on(middle[0]+(x-middle[0])*k, middle[1]+(h-middle[1])*k, .0034+rise*(1-k*k)) for k in shares]
+        if np.sum(x*np.roll(h, -1)-np.roll(x, -1)*h) < 0:
+            rings.reverse()
+        mesh.add(pid, "bullion", colour, *loft(rings, closed=False))
+    thread, shade, green, rose = "#b7a566", "#7d6a38", "#3f5040", "#a5414d"
+    # Each border is a plait of pale gold between two fine cords, a little in from the belt's edge.
+    run = np.linspace(0., TAU*mean, 721)
     for sign in (-1, 1):
-        for offset in (.0215, .0185, .0155):  # each border three gold cords wide, so it reads as a gold band
-            line = ring(fig.axis, belt[3+sign*2]+.003, centre+offset*sign)
-            mesh.add("brocade_lace", "bullion", gold, *tube(np.vstack([line, line[0]]), .0017, 5))
-    repeats = round(TAU*mean/.082)
-    turn, thread = np.linspace(0., TAU, 49), "#b89a58"
+        _plait(mesh, "brocade_lace", "bullion", thread, on(run, np.full(721, .0188*sign), .0044), np.array([0., 0., 1.]),
+               direction(run/mean), width=.0062, cord=.0013, period=.0105)
+        for h in (.0148, .0226):
+            mesh.add("brocade_lace", "bullion", thread, *tube(on(run[::5], np.full(145, h*sign), .0038), .0006, 5, cap=False))
+    repeats = round(TAU*mean/.078)
+    turn = np.linspace(0., TAU, 73)
     leaf = np.linspace(0., math.pi, 9)
+    s = np.r_[leaf, leaf[-2::-1]]
     for k in range(repeats):
         x0 = TAU*mean*k/repeats
-        for size in (.0125, .0075):  # an eight-petalled rosette
-            petal = size*(.45+.55*np.abs(np.cos(4*turn)))
-            mesh.add("brocade_flowers", "bullion", thread, *tube(on(x0+petal*np.sin(turn), petal*np.cos(turn)), .0010, 4))
+        petal = .0118*(.80+.20*np.abs(np.cos(6*turn)))  # a rosette of twelve petals, their seams drawn in
+        satin("brocade_flowers", thread, x0+petal*np.sin(turn), petal*np.cos(turn), (x0, 0.), .0012)
+        for a in np.linspace(0., TAU, 12, endpoint=False) + TAU/24:
+            r = np.linspace(.0025, .0092, 5)
+            mesh.add("brocade_seams", "bullion", shade, *tube(on(x0+r*math.sin(a), r*math.cos(a), .0047), .00035, 4))
         x1 = x0+math.pi*mean/repeats
-        petal = .0085*(.4+.6*np.abs(np.cos(2.5*turn)))
-        mesh.add("brocade_blooms", "bullion", "#b8656b", *tube(on(x1+petal*np.sin(turn), petal*np.cos(turn)), .0012, 4))
         for side in (-1, 1):
+            petal = .0062*(.55+.45*np.abs(np.cos(2.5*turn)))  # two small rose blooms, one over the other
+            satin("brocade_blooms", rose, x1+.0035*side+petal*np.sin(turn), .0072*side+petal*np.cos(turn), (x1+.0035*side, .0072*side), .0008)
             for tilt in (-1, 1):
-                for pid, colour, width in (("brocade_leaves", "#66694a", .0024), ("brocade_flowers", thread, .0045)):
-                    s = np.r_[leaf, leaf[-2::-1]]
-                    far = .006+.019*(1-np.cos(s))/2
-                    off = width*np.sin(s)*np.r_[np.ones(9), -np.ones(8)]
-                    mesh.add(pid, "bullion", colour,
-                             *tube(on(x1+side*(far*.86-off*.51), tilt*(far*.51+off*.86)), .0009, 4))
-    k = int(round(np.mod(plate_theta, TAU) / TAU * len(r))) % len(r)
+                for pid, colour, width, reach, lift in (("brocade_leaves", green, .0046, .0205, .0004),
+                                                        ("brocade_flowers", thread, .0034, .0180, .0011)):
+                    far = .0035+reach*(1-np.cos(s))/2
+                    off = width*np.sin(s)*np.r_[np.ones(9), -np.ones(8)] + .0030*np.sin(s)
+                    x, h = x1+side*(far*.90-off*.43), tilt*(far*.43+off*.90)
+                    satin(pid, colour, x, h, (x.mean(), h.mean()), lift)
     d = direction(plate_theta)
-    p = np.r_[fig.axis, centre] + d*(r[k]+.006)
-    side = np.cross([0.0, 0.0, 1.0], d)
-    _place(mesh, "gilt_plate", "brass", gold, box((.036, .049, .006)), p, side, [0.0, 0.0, 1.0], d)
-    _place(mesh, "gilt_plate_face", "bullion", gold, box((.032, .045, .003)), p + d*.0035, side, [0.0, 0.0, 1.0], d)
+    j = int(round(np.mod(plate_theta, TAU) / TAU * n)) % n
+    p = np.r_[fig.axis, centre] + d*(belt[3, j]+.006)
+    side, up = np.cross([0.0, 0.0, 1.0], d), np.array([0., 0., 1.])
+    _place(mesh, "gilt_plate", "brass", gold, box((.036, .049, .006)), p, side, up, d)
+    _place(mesh, "gilt_plate_face", "bullion", gold, box((.032, .045, .003)), p + d*.0035, side, up, d)
+    # Engraved scrolls run down the plate inside a beaded edge.
+    face = p + d*.0052
+    h = np.linspace(-.0195, .0195, 41)[:, None]
+    for x in np.linspace(-.0115, .0115, 6):
+        mesh.add("gilt_plate_scrolls", "brass", gold,
+                 *tube(face + side*(x+.0016*np.sin(h*520+x*300)) + up*h, .0008, 5))
+    corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]])*[.0150, .0215]
+    edge = np.vstack([np.linspace(a, b, 16, endpoint=False) for a, b in zip(corners, corners[1:])] + [corners[:1]])
+    mesh.add("gilt_plate_scrolls", "brass", gold,
+             *tube(face + edge[:, :1]*side + edge[:, 1:]*up, .0009, 5, cap=False))
 
 
 def sabretache(mesh, fig, *, colour, lace, slings, centre, straps=3, hem=None):

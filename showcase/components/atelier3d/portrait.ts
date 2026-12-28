@@ -348,32 +348,38 @@ export function portraitPose(outfit: string, floor: number, height: number, half
         if (legs && Math.abs(x) < .18) sit(points, i, y, z, draped);
         points[i+1] -= height * lower;
       }
-      if (skirt && draped && y < .594 && (part !== "cloth" || hangs(i))) {
-        // Release the gathers below the sash. Use a continuous angular
-        // coordinate so the hem braid follows the folds across side seams.
-        const dz = z - .092;
-        // A band lies 2.6 mm out from the skirt (outfit-accessories.py). It takes the fold of the cloth under it: folded by
-        // its own radius it would sink into the skirt where the folds begin.
-        const a = Math.atan2(x, dz), out = Math.hypot(x, dz), r = part === "cloth" ? out : out - .0026 / height;
-        const waist = 1 - MathUtils.smoothstep(y, .42, .594);
-        const wave = 10 * a + .8 * Math.sin(3 * a) + (y - .59) * Math.sin(4 * a);
-        // On this chart form the seat reaches .125 of stature. Start
-        // gathering only where there is space for an inward valley.
-        if (r > .137) {
-          // Spend circumference on the folds. The mean radial contraction
-          // offsets the leading arc-length increase of the two harmonics.
-          const amp = .009 * waist * MathUtils.smoothstep(r, .137, .177);
-          const relief = amp * (Math.cos(wave) - .18 * Math.cos(2 * wave)) - 28.24 * amp * amp / r;
-          points[i] += height * relief * x / out;
-          points[i+2] += height * relief * dz / out;
-        }
-      }
+      let tail = 1;
       if (skirt && ribbon) {
         const wing = MathUtils.smoothstep(Math.abs(x), .008, .079);
-        const tail = 1 - MathUtils.smoothstep(y, .54, .59);
+        tail = 1 - MathUtils.smoothstep(y, .54, .59);
         points[i] += height * (.17 * x * wing + .012 * tail);
         points[i+1] += height * ((y - .608) * (1.05 * wing * (1 - tail) + .41 * tail));
-        points[i+2] += height * (.008 * wing + .055 * tail);
+        points[i+2] += height * (.008 * wing + .004 * tail);
+      }
+      if (skirt && (ribbon || draped && y < .594 && (part !== "cloth" || hangs(i)))) {
+        // Release the gathers below the sash. Use a continuous angular
+        // coordinate so the hem braid follows the folds across side seams.
+        const px = points[i] / height, py = (points[i+1] - floor) / height, dz = points[i+2] / height - .092;
+        // A band lies 2.6 mm out from the skirt (outfit-accessories.py), the bow's tails about 8. They take the fold of
+        // the cloth under them: folded by their own radius they would sink into the skirt where the folds begin.
+        const a = Math.atan2(px, dz), out = Math.hypot(px, dz);
+        const r = part === "cloth" ? out : out - (ribbon ? .008 : .0026) / height;
+        const waist = 1 - MathUtils.smoothstep(py, .50, .594);
+        const wave = 14 * a + .8 * Math.sin(3 * a) + (py - .59) * Math.sin(4 * a);
+        // From this axis the seat and the thighs reach .125 of stature behind and at the sides, the front only .083.
+        // Folds start where the cloth stands clear of that.
+        const room = r - MathUtils.lerp(.131, .090, MathUtils.smoothstep(Math.cos(a), .2, .8));
+        if (room > 0) {
+          // Spend circumference on the folds. The mean radial contraction offsets the leading arc-length increase of
+          // the two harmonics; the deepest valley that leaves room for the body bounds the fold.
+          const spend = 14 * 14 * 1.13 / 4 / r;
+          const deep = (Math.sqrt(1.18 * 1.18 + 4 * spend * room) - 1.18) / (2 * spend);
+          const full = .0145 + .003 * Math.sin(5 * a + 1);
+          const amp = waist * full * deep / (full ** 4 + deep ** 4) ** .25;
+          const relief = tail * (amp * (Math.cos(wave) - .18 * Math.cos(2 * wave)) - spend * amp * amp);
+          points[i] += height * relief * px / out;
+          points[i+2] += height * relief * dz / out;
+        }
       }
       slope(points, i);
       silhouette(points, i);

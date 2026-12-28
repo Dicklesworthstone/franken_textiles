@@ -143,7 +143,6 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const shown = garments.find(d => d.garment === garment) ?? garments[0];
   const look = lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer);
   const cloths = shown.cloths && { ...shown.cloths, finishes,
-    continuousBand: outfit.id === "renaissance-dress" ? "stomacher" : undefined,
     colours: { ...shown.cloths.colours, "tan leather": finishes["tan leather"].colour } };
   const base = shown.garment === "shirt" && shown.cloths?.colours["white cotton"]
     ? { ...look, fabric: finishes["white cotton"] }
