@@ -73,7 +73,7 @@ def hussar_dolman(m, f, size):
     fronts = [f.d.cloth[lo:hi, 2] for k, (lo, hi) in f.d.panels.items() if k.split("::")[-1].startswith("front.")]
     hem = min(float(z.min()) for z in fronts) + .002
     if size == "child-5y":
-        top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.145, flare=1.12, plume=["#d3a93c", "#19191b", "#b98a35", "#19191b"])
+        top = it.shako(m, f, felt="#151515", trim=GOLD, height=0.145, flare=1.12, plume=["#dfbb55", "#19191b", "#c99b3c", "#19191b"])
         # photo: the sword belt is worn under the hip-length dolman; only its red slings show below the hem (a red
         # belt drawn over the dolman read as a sash the photo does not have)
         it.sabretache(m, f, colour="#a6161b", lace=GOLD, slings="#a6161b", centre=w+.017, straps=5, hem=hem)
@@ -145,13 +145,22 @@ def parade_trim(m, f, size, *, general):
 
 def generals(m, f, size):
     s = parade_trim(m, f, size, general=True)
+    # The gold cross hangs in the collar's opening, the blue one from its foot, and the bar of medals begins beside them.
+    # Its medals cover the second button of the inside row, and its ribbons stay below the first.
     chest = f.neck_z - .070 * s
-    it.medal(m, f, "cross", "cross", [GOLD, "#b32424"], z=f.neck_z - .042*s, theta=0., size=.020*s)
-    it.medal(m, f, "pour_le_merite", "cross", ["#254589", GOLD], z=chest-.020*s, theta=0., size=.026*s)
-    it.medal(m, f, "ribbon_bar", "ribbons", [("#1a1a1a", "#f2f2f2"), ("#3a62b8", "#f2f2f2"), ("#c8323a", "#f2f2f2"),
-             ("#dd8f35", "#23304f"), ("#23304f", "#e3b23c"), ("#e3b23c", "#23304f")], z=chest, theta=.60, size=.070*s)
+    neck = f.neck_z - .042 * s
+    it.medal(m, f, "cross", "cross", ["#3d2a12", GOLD], z=neck, theta=0., size=.0145*s)
+    it.medal(m, f, "pour_le_merite", "cross", ["#3558a8", GOLD], z=neck-.032*s, theta=0., size=.0225*s)
+    white, navy, yellow = "#eeeae0", "#23304f", "#e3b23c"
+    it.medal(m, f, "ribbon_bar", "ribbons", [
+        [(white, .1), ("#1a1a1a", .6), (white, .12), ("#a8873c", .18)],
+        [(white, .24), ("#2f4fa8", .3), (white, .1), ("#8fa8dc", .36)],
+        [("#b3202c", .46), (white, .24), ("#4a2c5e", .3)],
+        [("#e09a24", .7), (navy, .3)],
+        [(navy, .14), (white, .1), ("#7a1f2b", .1), (yellow, .46), (white, .08), ("#2c4a34", .12)],
+    ], z=neck-.0215*s, theta=.52, size=.070*s)
     it.medal(m, f, "breast_star", "star", [SILVER, "#7a1f2b"], z=chest-.064*s, theta=.95, size=.029*s)
-    it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest-.119*s, theta=.87, size=.020*s)
+    it.medal(m, f, "iron_cross", "cross", ["#151515"], z=chest-.119*s, theta=.87, size=.018*s)
     it.shoes(m, f, colour=BLACK, hose="#212022")
     return None
 

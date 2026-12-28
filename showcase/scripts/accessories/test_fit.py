@@ -701,10 +701,12 @@ class CostumeFit(unittest.TestCase):
         for a, b in (pair for half in (strands[:28], strands[28:]) for pair in zip(half, half[1:])):
             gap = np.linalg.norm(a[:, None]-b[None], axis=2).min()
             self.assertGreater(gap, cord)  # separate cords, not one sheet
-        medal(mesh, fig, "bar", "ribbons", ["#123"]*6, z=fig.neck_z-.078, theta=.87, size=.067)
-        for k, cross in zip((2, 5), mesh.parts["bar_mini_cross"]["v"], strict=True):
-            offset = cross.mean(0) - mesh.parts[f"bar_{k}"]["v"][0].mean(0)
-            self.assertLess(np.linalg.norm(offset[:2]), .005)
+        medal(mesh, fig, "bar", "ribbons", [[("#123", 1.)]]*5, z=fig.neck_z-.078, theta=.87, size=.067)
+        parts = {k: iter(v["v"]) for k, v in mesh.parts.items()}
+        hung = ("bar_gold_cross", "bar_silver_disc", "bar_silver_cross", "bar_gold_disc", "bar_gold_disc")
+        for ribbon, name in zip(mesh.parts["bar_123"]["v"], hung, strict=True):
+            offset = next(parts[name]).mean(0) - ribbon.mean(0)
+            self.assertLess(np.linalg.norm(offset[:2]), .006)
             self.assertLess(offset[2], -.01)
 
     def test_prussian_flaps_and_pointed_straps_stay_on_their_own_side(self):

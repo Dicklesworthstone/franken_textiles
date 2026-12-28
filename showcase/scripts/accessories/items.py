@@ -107,24 +107,25 @@ def _thread_tassel(mesh, pid, colour, top, *, length, radius, seed=5, material="
 
 
 def _hackles(mesh, pid, colours, root, up, side, front, *, height, spread, feathers):
-    """A burst of cock's hackles from one root: slender shafts bending outward and over at the tip, each with separate
-    barbs swept toward its point."""
+    """A burst of cock's hackles from one root: shafts bending outward and over at the tip, each with separate barbs swept
+    toward its point. Every second feather reaches further out and droops; the others stand up in the middle."""
     rng = np.random.default_rng(11)
     t = np.linspace(0., 1., 35)[:, None]
     for k in range(feathers):
         a = TAU*(k+rng.uniform(-.4, .4))/feathers*2.  # twice round, so near and far feathers mix their colours
-        r = spread*math.sqrt(rng.uniform(.04, 1.))
+        droops = k % 2 == 1
+        r = spread*math.sqrt(rng.uniform(.04, 1.))*(1. if droops else .62)
         out = math.cos(a)*side + .55*math.sin(a)*front
-        h = height*rng.uniform(.62, 1.)
+        h = height*rng.uniform(.6, 1.)*(1.-.28*(r/spread)**3)
         shaft = ((1-t)**3*root + 3*(1-t)**2*t*(root+up*h*.55+out*r*.12) + 3*(1-t)*t*t*(root+up*h*1.02+out*r*.75)
-                 + t**3*(root+up*(h-.42*r)+out*r*1.35))
+                 + t**3*(root+up*(h-(.75 if droops else .30)*r)+out*r*1.35))
         tangent = np.gradient(shaft, axis=0)
         tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
         across = np.cross(tangent, front)
         across /= np.linalg.norm(across, axis=1, keepdims=True)
         twist = rng.uniform(-.7, .7) + .8*t
         across = np.cos(twist)*across + np.sin(twist)*np.cross(tangent, across)
-        vane = rng.uniform(.0085, .0115)*np.clip(np.sin(math.pi*np.clip(t, .03, .985)**.8), 0., 1.)**.7
+        vane = rng.uniform(.0125, .0165)*np.clip(np.sin(math.pi*np.clip(t, .03, .985)**.72), 0., 1.)**.6
         core = np.stack([shaft-across*(.0004+.24*vane), shaft+across*(.0004+.24*vane)], axis=1)
         v, f = loft(core, closed=False)
         colour, part = colours[k % len(colours)], f"{pid}_{k % len(colours)}"
@@ -226,7 +227,7 @@ def shako(mesh, fig, *, felt, trim, height, flare, rise=.038, band_colour=None, 
     mesh.add("shako_peak", "patent", "#111113", *loft(rows, closed=False))
     mesh.add("shako_peak_edge", "patent", "#111113", *tube(rows[-1], .0013, 6))
     if plume:
-        _hackles(mesh, "shako_plume", plume, seat+up*.35*az-front*.012, up, side, front, height=.118, spread=.066, feathers=34)
+        _hackles(mesh, "shako_plume", plume, seat+up*.05*az-front*.012, up, side, front, height=.128, spread=.082, feathers=34)
     return z0 + height + rise + (.13 if plume else .03)
 
 
@@ -1965,8 +1966,25 @@ def shoulder_boards(mesh, fig, *, colour):
             mesh.add("shoulder_boards", "bullion", colour, v, f)
 
 
+# One arm of a cross as (radius, angle from the arm's middle), the way round to the next arm: flared arms with hollow
+# sides, or the narrow notched arms of a cross with eight points.
+FLARED_ARM = ((1., -.42), (1., .42), (.535, .363), (.2, math.pi/4), (.535, math.pi/2-.363))
+NOTCHED_ARM = ((1., -.40), (.56, 0.), (1., .40), (.11, math.pi/4))
+
+
+def _inset(outline, width):
+    """The closed outline (counter-clockwise, n x 2) moved in by `width`, its sharp corners cut off at three widths."""
+    before, after = outline - np.roll(outline, 1, axis=0), np.roll(outline, -1, axis=0) - outline
+    normals = [np.column_stack([-e[:, 1], e[:, 0]]) / np.linalg.norm(e, axis=1)[:, None] for e in (before, after)]
+    middle = normals[0] + normals[1]
+    middle /= np.linalg.norm(middle, axis=1)[:, None]
+    reach = width / np.maximum((middle * normals[0]).sum(1), 1/3)
+    return outline + middle * reach[:, None]
+
+
 def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
-    """A medal, cross or breast star on the dressed chest at height z and angle theta."""
+    """A medal, cross, breast star or bar of medals on the dressed chest at height z and angle theta. A bar's colours are
+    its ribbons, each a list of (colour, share of the width) stripes."""
     p, d = mount if mount is not None else fig.outer_point(z, theta, .004)
     up = np.array([0.0, 0.0, 1.0])
     side = np.cross(up, d)
@@ -1974,7 +1992,7 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
         # A flat badge must clear the coat over its entire footprint. Fit
         # the tangent across the chest, then seat it on the highest fold.
         span = size*.52 if kind == "ribbons" else size
-        low, high = {"ribbons": (-size*.51, .004), "medal": (-size, size*1.65)}.get(kind, (-size, size))
+        low, high = {"ribbons": (-size*.50, .004), "medal": (-size, size*1.65)}.get(kind, (-size, size))
         rel = fig.dressed - p
         patch = rel[(rel[:, 2] >= low-.004) & (rel[:, 2] <= high+.004)
                     & (np.abs(rel @ side) <= span+.004) & (rel @ d > -.028)]
@@ -1986,59 +2004,82 @@ def medal(mesh, fig, pid, kind, colours, *, z, theta, size, mount=None):
             side = np.cross(up, d)
             p = p + d*((patch @ d).max() + .004)
     if kind == "star":
-        # Pleated rays, with the longest at each of the eight points.
-        a = angles(96)
-        r = size * (.6 + .4*(1 - np.abs((np.arange(96)+6)%12 - 6)/6)**1.6)
-        pts = np.column_stack([r*np.cos(a), -.0018*(np.arange(96)%2), r*np.sin(a)])
+        # Separate cut rays, each a ridge ending in its own point, the longest at each of the eight points.
+        a = angles(112)
+        ray = np.arange(112)//2
+        r = size * (.66 + .34*(1 - np.abs((ray+3.5)%7 - 3.5)/3.5)**1.2)
+        r[1::2] = np.minimum(r[1::2], np.roll(r, -1)[1::2]) * .90
+        pts = np.column_stack([r*np.cos(a), -.0016*(np.arange(112)%2 == 0), r*np.sin(a)])
         v = np.concatenate([pts, [[0, -.004, 0]]])
-        f = [(96, k, (k+1)%96) for k in range(96)]
+        f = [(112, k, (k+1)%112) for k in range(112)]
         mesh.add(pid, "silver", colours[0], transform(v, p, side, -d, up), f)
-        _place(mesh, pid+"_rim", "brass", "#cfaa59", _disc(size*.39, .002), p+d*.003, side, up, d)
-        _place(mesh, pid+"_centre", "enamel", colours[1], _disc(size*.29, .002), p+d*.005, side, up, d)
+        _place(mesh, pid+"_rim", "silver", "#cfcabb", _disc(size*.42, .002), p+d*.003, side, up, d)
+        _place(mesh, pid+"_centre", "enamel", colours[1], _disc(size*.28, .002), p+d*.005, side, up, d)
+        a = np.linspace(0., TAU, 25)[:, None]
+        turn = np.cos(a)*side + np.sin(a)*up
+        for radius in (.42, .28):
+            mesh.add(pid+"_beading", "brass", "#d9c48a", *tube(p+.0062*d+size*radius*turn, .0006, 6, cap=False))
+        mesh.add(pid+"_cipher", "brass", "#d9b45a", *tube(p+.0064*d+size*(.13+.05*np.cos(4*a))*turn, .0006, 6, cap=False))
     elif kind == "cross":
-        # a solid cross with flared arms (cross pattée), standing proud of the cloth
-        # Keep a continuous centre, with an inlaid face inside the metal edge.
-        # The blue order is notched into eight points.
-        arm = ((1., -.36), (.7, 0.), (1., .36), (.26, math.pi/4)) if pid == "pour_le_merite" else ((1., -.36), (1., .36), (.26, math.pi/4))
-        outline = np.array([(r*math.cos(a+b), r*math.sin(a+b)) for a in angles(4) for r, b in arm])
-        material = "enamel" if colours[0] not in ("#d9b45a", "#c9a24a") else "brass"
-        for inset, tone in ((False, "#cda957" if colours[0] != "#151515" else "#d4d8d4"), (True, colours[0])):
-            rim = outline * size * (.89 if inset else 1.)
-            v, f = loft([p + d*h + np.outer(rim[:, 0], side) + np.outer(rim[:, 1], up)
-                         for h in ((.002, .003) if inset else (0., .002))], cap_start=True, cap_end=True)
-            mesh.add(pid if inset else pid+"_rim", material if inset else "brass", tone, v, f)
+        # A solid cross standing proud of the cloth, its enamel let in below a metal edge of one width all round.
+        notched = pid == "pour_le_merite"
+        outline = np.array([(r*math.cos(a+b), r*math.sin(a+b)) for a in angles(4)
+                            for r, b in (NOTCHED_ARM if notched else FLARED_ARM)])
+        metal = ("silver", "#d4d8d4") if colours[0] == "#151515" else ("brass", "#e0c98c" if notched else "#d3b063")
+
+        def flat(shape, height):
+            return p + d*height + size*(np.outer(shape[:, 0], side) + np.outer(shape[:, 1], up))
+
+        mesh.add(pid+"_rim", *metal, *loft([flat(outline, 0.), flat(outline, .0022)], cap_start=True, cap_end=True))
+        face = _inset(outline, .05 if notched else .10)
+        mesh.add(pid, "enamel" if colours[0] not in ("#d9b45a", "#d4d8d4") else metal[0], colours[0],
+                 *loft([flat(face, .0018), flat(face, .0029)], cap_start=True, cap_end=True))
+        if notched:  # a gold device fills each angle between the arms
+            for a in angles(4) + math.pi/4:
+                b = a + np.linspace(-.27, .27, 11)
+                r = np.where(np.arange(11) % 2, .44, .60 - .5*np.abs(b-a))
+                fan = np.vstack([.16*np.array([[math.cos(a), math.sin(a)]]), np.column_stack([r*np.cos(b), r*np.sin(b)])])
+                mesh.add(pid+"_eagles", "brass", "#d9b45a",
+                         *loft([flat(fan, .0002), flat(fan, .0016)], cap_start=True, cap_end=True))
         if len(colours) > 1:
-            cv, cf = _disc(size * 0.22, 0.004, 16)
-            _place(mesh, pid + "_centre", "brass", colours[1], (cv, cf), p + d * 0.002, side, up, d)
+            a = np.linspace(0., TAU, 25)[:, None]
+            turn = np.cos(a)*side + np.sin(a)*up
+            boss = .09 if notched else .30
+            _place(mesh, pid + "_centre", "brass", colours[1], _disc(size*boss, .002, 20), p + d*.0034, side, up, d)
+            if not notched:  # a wreathed medallion, a scroll on each arm, and the long ring it hangs by
+                mesh.add(pid+"_relief", "brass", colours[1], *tube(p+.0046*d+size*.31*turn, .0007, 6, cap=False))
+                mesh.add(pid+"_relief", "brass", colours[1],
+                         *tube(p+.0046*d+size*(.15+.04*np.cos(3*a))*turn, .0006, 6, cap=False))
+                for b in angles(4):
+                    at = p + .0031*d + size*.68*(math.cos(b)*side + math.sin(b)*up)
+                    mesh.add(pid+"_relief", "brass", colours[1],
+                             *tube(at+size*(.12+.035*np.cos(4*a))*turn, .0006, 6, cap=False))
+                mesh.add(pid+"_ring", "brass", "#d3b063",
+                         *tube(p + .001*d + size*(.13*np.cos(a)*side + (1.36+.42*np.sin(a))*up), .0008, 6, cap=False))
     elif kind == "ribbons":
-        # A medal bar: each ribbon a short drop from the bar, side by side, a miniature medal hanging from it. A colour
-        # may be a pair, the ribbon and the stripe down each of its edges.
-        w = size / len(colours)
-        drop = size * 0.32
-        minis = ("#d9b45a", "#d4d8d4", "#d9b45a", "#c9a24a", "#d4d8d4", "#d9b45a")
-        bv, bf = box((size * 1.02, 0.003, size * 0.06))
-        _place(mesh, f"{pid}_bar", "brass", "#c9a24a", (bv, bf), p + up * size * 0.03, side, d, up)
-        for k, col in enumerate(colours):
-            col, stripe = col if isinstance(col, tuple) else (col, None)
-            at = p + side * (k - (len(colours) - 1) / 2) * w
-            bv, bf = box((w * 0.97, 0.003, drop))
-            _place(mesh, f"{pid}_{k}", "cloth", col, (bv, bf), at - up * drop / 2, side, d, up)
-            for edge in (-1, 1) if stripe else ():
-                _place(mesh, f"{pid}_{k}_stripe", "cloth", stripe, box((w * 0.2, 0.0036, drop)),
-                       at + side * edge * w * .33 - up * drop / 2, side, d, up)
-            hang = at - up * (drop + w * 0.63) + d * 0.001
-            a = np.linspace(0., TAU, 17)[:, None]
-            link = at-up*(drop+w*.09)+d*.0016 + w*.16*(np.cos(a)*side+np.sin(a)*up)
-            mesh.add(pid+"_links", "brass", "#cfaa59", *tube(link, .00055, 5, cap=False))
-            if k % 3 == 2:  # every third a small cross
-                medal(mesh, fig, f"{pid}_mini_cross", "cross", [minis[k % len(minis)]], z=hang[2],
-                      theta=theta, size=w*.5, mount=(hang, d))
+        # Ribbons mounted side by side, a medal over the foot of each. The medals are wider than their ribbons, so each
+        # lies a little over the next.
+        w, drop = size / len(colours), size * .36
+        a = np.linspace(0., TAU, 25)[:, None]
+        turn = np.cos(a)*side + np.sin(a)*up
+        minis = (("gold", "cross"), ("silver", "disc"), ("silver", "cross"), ("gold", "disc"), ("gold", "disc"))
+        for k, stripes in enumerate(colours):
+            at = p + side*(k - (len(colours)-1)/2)*w
+            left = -.5
+            for colour, share in stripes:
+                _place(mesh, f"{pid}_{colour.lstrip('#')}", "cloth", colour, box((w*share, .002, drop)),
+                       at + side*(left + share/2)*w - up*drop/2, side, d, up)
+                left += share
+            metal, shape = minis[k % len(minis)]
+            material, tone = ("brass", "#d9b45a") if metal == "gold" else ("silver", "#d4d8d4")
+            hang = at - up*(drop - w*.05) + d*(.0008 + .0005*(len(colours)-k))
+            if shape == "cross":
+                medal(mesh, fig, f"{pid}_{metal}_cross", "cross", [tone], z=hang[2], theta=theta, size=w*.56, mount=(hang, d))
             else:
-                cv, cf = _disc(w * 0.44, 0.003, 18)
-                _place(mesh, f"{pid}_mini_{minis[k % len(minis)].lstrip('#')}", "brass", minis[k % len(minis)], (cv, cf),
-                       hang, side, up, d)
-                rim = hang+.003*d+w*.36*(np.cos(a)*side+np.sin(a)*up)
-                mesh.add(pid+"_beading", "brass", "#cfaa59", *tube(rim, .0005, 5, cap=False))
+                _place(mesh, f"{pid}_{metal}_disc", material, tone, _disc(w*.55, .0022, 28), hang, side, up, d)
+                for radius, thick in ((.50, .0006), (.27+.07*np.cos(5*a), .0005)):
+                    mesh.add(f"{pid}_{metal}_relief", material, tone,
+                             *tube(hang+.0013*d+w*radius*turn, thick, 6, cap=False))
     else:
         # A round medal on a ribbon folded to a point: broad at its top, the medal's ring at the fold, one colour down
         # the middle and the other along both edges.
@@ -4579,10 +4620,10 @@ def _seat_board(path, half_span, slope, cloth):
     path[:, 2] += lift
 
 
-def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
-    """A general's shoulder boards: plaited gold and silver cord over a red underlay, along the top of each shoulder from
-    its tip toward the collar, following the dressed surface; silver stars on the plait and a small button at the
-    collar end. Both ends are round and the underlay shows as an edge all the way about the plait."""
+def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0):
+    """A general's shoulder boards: a plait of gold cord over a red underlay, along the top of each shoulder from its tip
+    toward the collar, following the dressed surface; three cut silver stars on the plait and a small button at the collar
+    end. Both ends are round and the underlay shows as an edge all the way about the plait."""
     # flat boards of woven gold, plain to see from the front (26 mm boards on the shoulder's crest were nearly
     # invisible on the stage): 30 mm wide, set a little forward of the crest
     length, width = 0.075 * scale, 0.030 * scale
@@ -4619,26 +4660,33 @@ def general_boards(mesh, fig, *, gold, silver, underlay, scale=1.0, stars=2):
         rows = [np.array([p - across * h, p + across * h, p + across * h + nrm * 0.003, p - across * h + nrm * 0.003])
                 for p, h in zip(ridge, half)]
         mesh.add("board_underlay", "cloth", underlay, *loft(rows, closed=True, cap_start=True, cap_end=True))
-        turns = 3.5
-        s = np.linspace(0.0, 1.0, 97)
+        turns = 2.6
+        s = np.linspace(0.0, 1.0, 145)
         edge = 0.0045 * scale  # half a cord and the underlay's bare edge
         spine, half = along_board(edge / length + s * (1.0 - 2.0 * edge / length))
         swing = np.maximum(half - edge, 0.001)[:, None]
         along = (path[-1] - path[0]) / np.linalg.norm(path[-1] - path[0])
-        for i in range(4):
-            # Each strand is a pair of fine cords, one a paler gold, so the plait reads as woven.
-            turn = (TAU * turns * s + i * math.pi / 2)[:, None]
-            for pair, (pid, tone) in zip((-1, 1), (("board_gold", gold), ("board_pale_gold", "#e6cf8c"))):
-                cord = (spine + across * swing * np.sin(turn) + along * pair * 0.0022 * scale
-                        + nrm * (0.0068 + 0.0024 * np.cos(turn)))
-                mesh.add(pid, "bullion", tone, *tube(cord, 0.0025 * scale, 6))
-        star = [(0.0, 0.0)] + [((0.0062 if k % 2 == 0 else 0.0026) * scale * math.cos(math.pi * k / 4),
-                                (0.0062 if k % 2 == 0 else 0.0026) * scale * math.sin(math.pi * k / 4)) for k in range(9)]
-        for t in np.linspace(0.25, 0.55, stars):
-            at = path[int(t * (len(path) - 1))] + nrm * 0.0122
-            mesh.add("board_stars", "silver", silver, *_slab(star, at, along, across, nrm, 0.0016))
-        v, f = sphere(0.0042 * scale, 5, 10, squash=0.6)
-        mesh.add("board_button", "brass", gold, v + path[-1] + nrm * 0.01, f)
+        for i in range(3):
+            # Each strand is three cords side by side, the middle one paler, passing over and under the other strands.
+            turn = (TAU * turns * s + i * TAU / 3)[:, None]
+            strand = spine + across * swing * np.sin(turn) + nrm * (0.0066 + 0.0020 * np.sin(2 * turn))
+            way = np.gradient(strand, axis=0)
+            beside = np.cross(nrm, way / np.linalg.norm(way, axis=1, keepdims=True))
+            for lane in (-1, 0, 1):
+                pid, tone = ("board_gold", gold) if lane else ("board_pale_gold", "#e6cf8c")
+                mesh.add(pid, "bullion", tone, *tube(strand + beside * lane * 0.0023 * scale, 0.0013 * scale, 6))
+        # One star near the sleeve and a pair side by side: four long points and four short, each cut to a ridge.
+        a = angles(16)
+        points = scale * 0.0066 * np.where(np.arange(16) % 2, .42, np.where(np.arange(16) % 4, .74, 1.))
+        rim = np.outer(points * np.cos(a), along) + np.outer(points * np.sin(a), across)
+        for t, shift in ((.20, 0.), (.50, -.0062), (.50, .0062)):
+            at = path[int(t * (len(path) - 1))] + across * shift * scale + nrm * 0.0102
+            solid = np.vstack([at + rim, at + rim + nrm * .0008, at + nrm * .0036])
+            mesh.add("board_stars", "silver", silver, solid,
+                     [tri for k in range(16) for n in [(k + 1) % 16]
+                      for tri in ((k, n, 16 + n), (k, 16 + n, 16 + k), (16 + k, 16 + n, 32))])
+        v, f = sphere(0.0050 * scale, 7, 14, squash=0.6)
+        mesh.add("board_button", "brass", gold, v + path[-1] - along * 0.004 * scale + nrm * 0.01, f)
 
 
 def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
