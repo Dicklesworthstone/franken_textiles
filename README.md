@@ -81,10 +81,14 @@ alone. The 32 survey adults have the body proportions of people in a public surv
   The one of the 32 that failed is a broad man's: his thighs touch, so his are refused with straight legs. Of the 8, one
   is refused the same way, and one comes to rest too close to the skin, because the thighs leave 2.9 mm for cloth that
   needs 3. All three settle with each leg 6 degrees out (`--hip-abduction-deg 6`), which the message suggests; 10 degrees
-  failed for the broad man. The third of the 8 is refused in the first sewing step, and so is a man of 178 cm outside
-  the table. Standing the legs apart does not help these two. Both settle with straight legs and `--adaptive-barrier`,
-  which that refusal now suggests. A belly depth on the tape now counts, so these patterns differ from the ones
-  `v0.1.2` was tried on.
+  failed for the broad man. The third of the 8 and a man of 178 cm outside the table were refused in the first sewing
+  step, where the elastic presses the cloth almost onto the skin. Standing the legs apart does not help these two.
+  `main` now stiffens the contact itself where it would refuse, and both settled with straight legs. It tries shorter
+  steps first, which took 3 to 4 hours on three threads; `--adaptive-barrier` skips that and gave the same animation.
+  A belly depth on the tape now counts, so these patterns differ from the ones `v0.1.2` was tried on.
+- **The adults' bodies changed a little after these runs**, with a faster body fit (`ftx-gae9`). For five of the 40 a
+  fitted reading moved by more than 1 mm. Their garments are being drafted and draped again; until then the table
+  counts the third of the 8 as refused.
 - **A drape of several garments** needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to
   copy.
 - **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
