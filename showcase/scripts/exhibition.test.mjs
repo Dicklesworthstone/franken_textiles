@@ -631,8 +631,9 @@ test("the full-hand preset sews and drapes on the pinned Anny model", {
     assert.equal(report.self_contact.audit, "passed");
     assert.equal(report.settled, true);
     assert.deepEqual(report.gating, []);
-    assert.deepEqual(report.frames, { sew: 12, drape: 36 });
-    assert.equal(report.animation.frames - report.animation.first_physical_frame, 49);
+    // The 36 scheduled gravity steps, then the solver's settling tail of three quiet ones.
+    assert.deepEqual(report.frames, { sew: 12, drape: 39 });
+    assert.equal(report.animation.frames - report.animation.first_physical_frame, 52);
     const fold = page.frameLocator("#foldView");
     await fold.getByRole("radio", { name: "strain at the end" }).check();
     assert.match(await fold.locator("#phase").innerText(), /Draped/);

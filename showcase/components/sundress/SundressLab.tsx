@@ -67,6 +67,7 @@ export default function SundressLab(){
 function SolvedCut({finish}:{finish:Finish}){
   const [preset,setPreset]=useState("Full length");
   const {front,back}=solved.hemRiseMm;
+  const off=(mm:number)=>`${Math.abs(mm).toFixed(1)} mm ${mm<0?"smaller":"larger"}`;
   return <section id="solved-redraft" className="sd-solved" aria-label="Solved second cut">
     <div className="sd-sewn-board">
       <Replay source="/exhibits/sundress/second-cut" recording={solved} look="cotton" looks={looks}
@@ -79,10 +80,10 @@ function SolvedCut({finish}:{finish:Finish}){
     <div className="sd-controls">
       <p className="kicker">Recorded simulation · {solved.armDeg}° arms</p>
       <h2>The second cut, sewn</h2>
-      <p>The recording uses the same pattern geometry, measurements and ease targets. Only the two printed waist instructions have changed since the solve. The solver refitted Anny to those targets. Its bust was {Math.abs(solved.bodyFit.chest.residual_mm).toFixed(1)} mm smaller and its waist {Math.abs(solved.bodyFit.waist.residual_mm).toFixed(1)} mm smaller.</p>
-      <p><strong>Check the hem on a muslin.</strong> It rose {front} mm in front and {back} mm in back from the starting wrap. The dress is sleeveless. These shifts alone cannot tell us why it rode up.</p>
+      <p>This is the pattern you just drafted, sewn from the same measurements and ease targets. The solver refitted Anny to those targets. Its bust came out {off(solved.bodyFit.chest.residual_mm)} and its waist {off(solved.bodyFit.waist.residual_mm)}.</p>
+      <p><strong>Check the hem on a muslin.</strong> It rose {front.toFixed(1)} mm in front and {back.toFixed(1)} mm in back from the starting wrap. The dress is sleeveless. These shifts alone cannot tell us why it rode up.</p>
       <p>The {solved.spacingMm} mm mesh settled with no gating flags. Contact checks passed on {solved.checkedPhysicalFrames} physical frames. The earlier folding sequence illustrates placement.</p>
-      <p>At 20 mm the skirt crossed the body during sewing. Shorter time steps cleared contact, but the cloth was still moving too quickly after 406 gravity steps.</p>
+      <p>A coarser 24 mm mesh settles too, with both hems within 5 mm of these.</p>
       <p>The cloth uses synthetic defaults. The print and skin finish affect appearance only. Changing arm angles moves the preview above.</p>
       <details><summary>Repeat the native solve</summary>
         <p>Extract the Round ZIP. Run this command in that folder with the converted Anny model and a new output directory.</p>
@@ -118,7 +119,7 @@ export function SundressFitting({cut,setCut,figure,tryOn}:DressChoice){
     return {dress:readDress(pattern),waistNote:front===note("skirt_back")?front:null};
   },[result]);
   const dress=checked&&!compareOriginal?checked.dress:original;
-  const recorded=checked&&solved.settled&&!solved.gating.length&&result?.second.inputsSha256===solved.correctedPrintInputsSha256;
+  const recorded=checked&&solved.settled&&!solved.gating.length&&result?.second.inputsSha256===solved.inputsSha256;
   function reset(privateMode:boolean){
     setDraft(undefined);setTape(privateMode?blankTapes:null);setForm(initial);setView("Full length");
   }

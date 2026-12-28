@@ -89,14 +89,12 @@ uses its own reference wearer and cloth recordings.
 
 **Load solved example** redrafts the lightly eased skirt on the larger synthetic form. The replay
 requires a matching SHA-256 of `pattern.json`, `measurements.json` and `fit_spec.json` concatenated
-in that order. The page gives the native command. The 24 mm mesh settled and passed contact checks
-at all 163 physical frames. The front and back hems rose 63.7 and 94.2 mm from the initial wrap.
+in that order. The page gives the native command. The 20 mm mesh settled and passed contact checks
+at all 173 physical frames. The front and back hems rose 60.5 and 80.2 mm from the initial wrap.
 Check the hem on a muslin. Other redrafts and the adjustable poses show geometric previews.
 
-Changing only the mesh spacing to 20 mm led to a body crossing during sewing. Adding
-`--time-step-s 0.016666666666666666 --sew 30` cleared contact on all 437 physical frames,
-but after 406 gravity steps the peak speed over the last three was 3.19 mm/s. The limit
-is 1 mm/s. The drift check passed while the numerical settling check failed.
+With only the mesh spacing changed to 24 mm the dress settles too: its hems rose 65.3 and 84.0 mm.
+Both were solved with ftx 0.1.3. In mid-December the solver still let the 20 mm skirt cross the body.
 
 The homepage construction player shows the flat pieces, matching seams and dressed endpoint for each reference cut. The material maps use the same CC0 linen scan as the load experiments. The two dolmans share a solved jacket shell. The fez rolls up from its drafted cone geometry. For the ensemble both garments come from a single joint solve. Each curved panel occupies its own space on the board. The film cuts to the admitted start and plays the recorded sewing and gravity positions.
 

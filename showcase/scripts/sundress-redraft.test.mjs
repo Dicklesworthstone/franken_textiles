@@ -155,7 +155,7 @@ test("Sundress redraft matches unchanged outlines, recalculates seams on bust-ea
   }
 });
 
-test("The solved Garden print differs from the recording inputs only in the two waist notes", async () => {
+test("The recorded second cut was solved from exactly the files the page drafts", async () => {
   const read = name => readFileSync(new URL(`../public/exhibits/sundress/${name}.json`, import.meta.url), "utf8");
   const solved = JSON.parse(read("second-cut-summary"));
   const { second, refusal } = runSundressRedraft(ftx, {
@@ -169,9 +169,8 @@ test("The solved Garden print differs from the recording inputs only in the two 
   checkWaistPrint(second, note);
   const inputs = await second.inputs.text();
   const hash = text => createHash("sha256").update(text).digest("hex");
-  assert.equal(hash(inputs), solved.correctedPrintInputsSha256);
+  assert.equal(hash(inputs), solved.inputsSha256);
   assert.equal(inputs.split(note).length - 1, 2);
-  assert.equal(hash(inputs.replaceAll(note, "Ease 409.5 mm evenly onto the 390 mm bodice waist.")), solved.sourceInputsSha256);
 });
 
 test("A smaller waist keeps handwritten instructions and refuses mismatched ratios", () => {
@@ -305,8 +304,9 @@ test("Private tapes drive both cuts through the workbench and a matching muslin 
 
 test("Garden sundress drapes the checked tape redraft and attaches its own predictions", {
   skip: !process.env.FTX_TEST_ANNY_MODEL && "requires FTX_TEST_ANNY_MODEL",
-  // Two independent full CPU solves, with the original often taking longer.
-  timeout: 75 * 60_000,
+  // Two independent full CPU solves. On ftx 0.1.3 the first takes about 1.5 times as long as on 0.1.2 (native, one
+  // thread: 21 min against 14 min): 2,903 Newton iterations against 2,081, most of the extra in the gravity steps.
+  timeout: 130 * 60_000,
 }, async t => {
   const page = await browser.newPage({ reducedMotion: "reduce", userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0" });
   t.after(() => page.close());
@@ -336,7 +336,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   // A different custom pose must neither leak into the study nor be overwritten by it.
   await bench.locator("#bodyArmDeg").fill("47");
   await bench.locator("#sundressGo").click();
-  await bench.locator('a[download="sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:30 * 60_000});
+  await bench.locator('a[download="sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:60 * 60_000});
   assert.ok(await bench.locator("#errorBox").isHidden(), await bench.locator("#errorText").innerText());
   const read = name => bench.locator('a[download="' + name + '"]').evaluate(async link => (await fetch(link.href)).json());
   const settings = await read("fold-settings.json"), r = await read("sim_report.json");
@@ -345,7 +345,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   assert.equal(settings.spacing_mm, 24);
   assert.equal(r.vertices, 2411);
   assert.equal(r.frames.sew, 12);
-  assert.equal(r.frames.drape, 150);
+  assert.equal(r.frames.drape, 154);
   assert.equal(r.compression_factor, 0.05);
   assert.equal(r.arm_deg, 35);
   assert.equal(r.self_contact.thickness_mm, 1);
@@ -365,8 +365,8 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   assert.equal(Number(await view.locator("#level").inputValue()), height);
   await view.locator("#rulers strong").first().waitFor();
   const waistReadings = await view.locator("#rulers strong").allTextContents();
-  // Independent horizontal sections of the native Garden recording.
-  assert.deepEqual(waistReadings, ["Front 73.8 mm", "Back 13.2 mm"]);
+  // Independent horizontal sections of native drapes of these files (prepare-skirt-atelier.py, waist_section).
+  assert.deepEqual(waistReadings, ["Front 51.7 mm", "Back 25.7 mm"]);
   await view.locator("#level").fill(String(height - 100));
   assert.notDeepEqual(await view.locator("#rulers strong").allTextContents(), waistReadings);
   const recording = bench.waitForEvent("download");
@@ -390,7 +390,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   // Load the other pattern from the checked pair without replacing the
   // editable redraft or borrowing its (quite different) flat verdict.
   await bench.locator("#sundressReference").click();
-  await bench.locator('a[download="reference-sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:40 * 60_000});
+  await bench.locator('a[download="reference-sim_report.json"], #errorBox:not(.hidden)').first().waitFor({timeout:60 * 60_000});
   assert.ok(await bench.locator("#errorBox").isHidden(), await bench.locator("#errorText").innerText());
   const original = await read("reference-sim_report.json");
   assert.equal(original.style, "GARDEN_SUNDRESS");
@@ -407,10 +407,9 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   const table = bench.locator("#cutComparison");
   assert.ok((await table.locator("tr").filter({hasText:"Advisories"}).innerText()).includes(bust));
   assert.match(await table.innerText(), /Flat check\s+NOT_CONVERGED\s+CONVERGED/);
-  // Independent native sections put the two front surfaces at -226.089
-  // and -269.019 mm. Subtracting the rounded gaps instead gives 43.0.
-  assert.match(await table.innerText(), /Waist gap · front at 1013 mm\s+30\.8\s+73\.8\s+\+42\.9\b/);
-  assert.match(await table.innerText(), /Waist gap · back at 1013 mm\s+5\.3\s+13\.2\s+\+7\.9\b/);
+  // The native sections put the two front surfaces at -231.892 and -259.085 mm, over a body at -207.381.
+  assert.match(await table.innerText(), /Waist gap · front at 1011\.4 mm\s+24\.5\s+51\.7\s+\+27\.2\b/);
+  assert.match(await table.innerText(), /Waist gap · back at 1011\.4 mm\s+8\.1\s+25\.7\s+\+17\.6\b/);
   // The original finished last. The integrated view must still agree with
   // the worksheet and retain both native sets of files.
   const held = bench.locator("#heldDownloads a");
@@ -422,7 +421,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   await compareDrapes.click();
   await view.locator("#comparison").waitFor();
   assert.deepEqual(await view.locator("#comparison td").allTextContents(),
-    ["73.8","13.2","30.8","5.3","+42.9","+7.9"]);
+    ["51.7","25.7","24.5","8.1","+27.2","+17.6"]);
   await view.locator("#showReference").check();
   assert.ok((await view.locator("#activeFlags div").textContent()).includes(bust));
   await compareDrapes.click();
@@ -436,7 +435,7 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   await view.locator("#referenceFile").setInputFiles(redraft);
   await view.locator("#comparison").waitFor();
   assert.deepEqual(await view.locator("#comparison td").allTextContents(),
-    ["30.8","5.3","73.8","13.2","-42.9","-7.9"]);
+    ["24.5","8.1","51.7","25.7","-27.2","-17.6"]);
   await view.locator("#showReference").check();
   assert.ok(!(await view.locator("#activeFlags div").textContent()).includes(bust));
   await view.locator("#forget").click();
@@ -446,13 +445,13 @@ test("Garden sundress drapes the checked tape redraft and attaches its own predi
   await page.setContent(readFileSync(await (await paired).path(), "utf8"));
   const front = page.locator("section").filter({hasText:"Waist gap · centre front"});
   const gaps = front.locator("textarea");
-  assert.deepEqual(await front.locator("article p").allTextContents(), ["Predicted gap 30.8 mm","Predicted gap 73.8 mm"]);
+  assert.deepEqual(await front.locator("article p").allTextContents(), ["Predicted gap 24.5 mm","Predicted gap 51.7 mm"]);
   const [before, after] = await gaps.evaluateAll(els => els.map(el => Number(el.dataset.mm)));
-  assert.ok(Math.abs(before - 30.832) < 0.001 && Math.abs(after - 73.762) < 0.001);
-  assert.match(await front.innerText(), /predicted change 42\.9 mm/);
+  assert.ok(Math.abs(before - 24.511) < 0.001 && Math.abs(after - 51.704) < 0.001);
+  assert.match(await front.innerText(), /predicted change 27\.2 mm/);
   await gaps.first().fill("0\n2");
   await gaps.last().fill("44,5");
-  assert.match(await front.innerText(), /Observed change \+43\.5 mm\s+· change minus prediction \+0\.6 mm/);
+  assert.match(await front.innerText(), /Observed change \+43\.5 mm\s+· change minus prediction \+16\.3 mm/);
   await gaps.last().fill("-2");
   assert.match(await front.innerText(), /Observed change unavailable/);
   assert.equal(await front.locator(".response").textContent(), "");
@@ -497,10 +496,10 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   const instruction = room.getByText(/Ease 448\.4 mm evenly onto the 427 mm bodice waist\./);
   assert.ok(await instruction.isVisible());
   const replay = page.getByRole("region", { name: "Solved second cut" });
-  await replay.locator('canvas[data-ready="cotton"][data-finish="Deep"][data-frame="249"]').waitFor();
-  assert.match(await replay.innerText(), /63\.7 mm in front and 94\.2 mm in back/);
-  assert.match(await replay.innerText(), /20 mm the skirt crossed/);
-  assert.match(await replay.innerText(), /still moving too quickly after 406 gravity steps/);
+  await replay.locator('canvas[data-ready="cotton"][data-finish="Deep"][data-frame="259"]').waitFor();
+  assert.match(await replay.innerText(), /60\.5 mm in front and 80\.2 mm in back/);
+  assert.match(await replay.innerText(), /The 20 mm mesh settled/);
+  assert.match(await replay.innerText(), /24 mm mesh settles too, with both hems within 5 mm/);
   assert.equal(pattern.seams.find(s => s.id === "gather_front").ratio, 1.05);
   const front = pattern.pieces.find(p => p.id === "bodice_front");
   assert.equal(front.vertices.br[0] * 4, 993);
@@ -567,7 +566,7 @@ test("The fitting room checks the displayed Anny girths and selected skirt, then
   assert.equal(await canvas.evaluate(el => el.isConnected), true);
   await button("Reset").click();
   await button("Load solved example").click();
-  await replay.locator('canvas[data-frame="249"]').waitFor({timeout:35000});
+  await replay.locator('canvas[data-frame="259"]').waitFor({timeout:35000});
   assert.deepEqual(await room.locator("[data-fitted]").allTextContents(), tapes);
   assert.equal(await button("Lightly eased").getAttribute("aria-pressed"), "true");
 });
