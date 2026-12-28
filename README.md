@@ -115,12 +115,13 @@ local server, use one thread.
 
 **Fitting a body to a full tape is faster on several threads on `main`, and slower on one** (`ftx-vv3k`, `ftx-gae9`). It
 now uses all threads, and a round with a drape fits the body once instead of twice, but most fits take more steps than
-in `v0.1.2`. For 12 invented people on a shared 64-core Linux machine, `v0.1.2`, which always uses one thread, took 9 to
-30 s for 8 children and 72 to 345 s for 4 adults (four runs each). On eight threads `main` took 4 to 48 s and 26 to
-82 s (three runs each): 8 people were faster, 2 about the same and 2 slower. On one thread it took 20 to 115 s and 121
-to 228 s (one run each), slower for 11 of the 12. In the page, in headless Chromium on that machine, the size-chart
-body of a 92 cm child took 3 s instead of 7 on six threads, but that of a 126 cm child 44 s instead of 10, and 96 s
-instead of 12 on one thread (one run each). Safari runs the page on one thread, and was not timed.
+in `v0.1.2`, which always uses one thread. For 12 invented people on a shared 64-core Linux machine, `v0.1.2` took 6 to
+10 s for 8 children and 43 to 204 s for 4 adults. On eight threads `main` took 2.2 to 3.7 s and 13 to 43 s, faster for
+all 12 (medians of three runs, the versions taking turns, both built like a release). On one thread it took 9 to 17 s
+and 39 to 167 s (one run each), slower for 10 of the 12. In the page, in headless Chromium on that machine with much
+other work on it, the size-chart bodies of four children took 4 to 17 s on six threads instead of 10 to 22, and 12 to
+41 s on one instead of 13 to 34 (one run each); the 116 cm child was slower both ways. Safari runs the page on one
+thread, and was not timed.
 
 **A coarser mesh is faster for an adult, and refuses more.** `--spacing-mm 18`, or the page's "Use 18 mm" button,
 brought the same bolero down to 42 s and the trousers to 138 s on six threads. If it refuses, try the default 12 mm.
