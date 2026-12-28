@@ -148,6 +148,7 @@ fn the_collider_presses_shallow_skin_folds_apart_from_baby_to_adult() {
                 name: (*name).to_string(),
                 value_mm: *value_mm,
                 sigma_mm: Some(5.0),
+                guess: false,
             })
             .collect();
         let pose = Pose::drape();

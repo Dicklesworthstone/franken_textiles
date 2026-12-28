@@ -210,6 +210,8 @@ pub fn tape_targets(meas: &Value) -> Result<Vec<TapeTarget>, Refusal> {
             name: name.to_string(),
             value_mm: value,
             sigma_mm,
+            guess: override_value.is_none()
+                && meas["fused"][name]["primary_provenance"] == "CHART_PRIOR",
         });
     }
     Ok(out)
@@ -906,6 +908,8 @@ pub struct TapeTarget {
     pub value_mm: f64,
     /// Reported measurement 1σ (mm), finite and positive when present. None uses [`fit_sigma`].
     pub sigma_mm: Option<f64>,
+    /// From a size chart (`CHART_PRIOR`), not read off anyone.
+    pub guess: bool,
 }
 
 /// One measurement after the fit.
@@ -929,6 +933,7 @@ struct TapeRow {
     target: f64,
     sigma: f64,
     source_sigma: Option<f64>,
+    guess: bool,
 }
 
 fn tape_rows(wearer: &Wearer, targets: &[TapeTarget]) -> Result<Vec<TapeRow>, Refusal> {
@@ -965,6 +970,7 @@ fn tape_rows(wearer: &Wearer, targets: &[TapeTarget]) -> Result<Vec<TapeRow>, Re
             target: t.value_mm,
             sigma: t.sigma_mm.unwrap_or(0.0).max(fit_sigma(&t.name)),
             source_sigma: t.sigma_mm,
+            guess: t.guess,
         });
     }
     // The wearer's independent stature has no declared uncertainty in this file contract.
@@ -976,6 +982,7 @@ fn tape_rows(wearer: &Wearer, targets: &[TapeTarget]) -> Result<Vec<TapeRow>, Re
                 target: wearer.stature_mm,
                 sigma: FIT_SIGMA_LENGTH_MM,
                 source_sigma: None,
+                guess: false,
             },
         );
     }
@@ -989,6 +996,7 @@ fn tape_rows(wearer: &Wearer, targets: &[TapeTarget]) -> Result<Vec<TapeRow>, Re
             target: kg,
             sigma: mass_fit_scale_kg(kg),
             source_sigma: None,
+            guess: false,
         });
     }
     Ok(rows)
@@ -1202,7 +1210,13 @@ fn fit_tape_anew(
                 },
                 s.free[N_FREE],
             ),
-            _ => (direct, average_cup),
+            other => (
+                TapeSolution {
+                    iterations: direct.iterations + other.map_or(0, |s| s.iterations),
+                    ..direct
+                },
+                average_cup,
+            ),
         }
     } else {
         (
@@ -1391,6 +1405,10 @@ fn bounded_tape_step<const N: usize>(a: &[[f64; N]], b: &[f64], th: &[f64; N]) -
 /// says the solve may have stopped short rather than reached the best body. How sure the wearer is of a
 /// reading does not move this limit: a tape read to 5 mm would otherwise excuse a 50 mm miss.
 const STUCK_SIGMAS: f64 = 10.0;
+/// Where nothing but the stature and the weight was measured, a miss within this many of a size chart's own
+/// uncertainties (some 30 mm on a thigh) says nothing about the solve. Beside a tape it does: there the second solve
+/// had found three of 40 invented adults a better body, one by 18 mm at the knees (`ftx-gae9`).
+const GUESS_SIGMAS: f64 = 2.0;
 /// How far the residual scales are loosened, stage by stage, when it did.
 const LOOSENED: [f64; 3] = [16.0, 4.0, 1.0];
 
@@ -1409,11 +1427,18 @@ fn average_start<const N: usize>(height: f64) -> [f64; N] {
 }
 
 fn is_stuck(rows: &[TapeRow], solution: &TapeSolution) -> bool {
+    let only_guesses = rows
+        .iter()
+        .all(|row| row.guess || row.field == 0 || row.field == MASS);
     rows.iter().any(|row| {
         let scale = TAPE_FIELDS
             .get(row.field)
             .map_or(row.sigma, |name| fit_sigma(name));
-        solution.readings[row.field].is_some_and(|v| (v - row.target).abs() > STUCK_SIGMAS * scale)
+        let mut limit = STUCK_SIGMAS * scale;
+        if only_guesses {
+            limit = limit.max(GUESS_SIGMAS * row.sigma);
+        }
+        solution.readings[row.field].is_some_and(|v| (v - row.target).abs() > limit)
     })
 }
 
@@ -1437,7 +1462,11 @@ fn optimize_tape(
             iterations: direct.iterations + looser.iterations,
             ..looser
         },
-        _ => direct,
+        // The steps of an answer that is not kept were taken all the same.
+        looser => TapeSolution {
+            iterations: direct.iterations + looser.map_or(0, |s| s.iterations),
+            ..direct
+        },
     })
 }
 
@@ -1626,7 +1655,25 @@ fn descend_tape<const N: usize>(
             if let Some((candidate, reading, residuals)) = probe
                 && c - probe_cost > REL_GAIN_STOP * c
             {
+                let direction: [f64; N] = std::array::from_fn(|j| candidate[j] - th[j]);
                 (th, readings, r, c) = (candidate, reading, residuals, probe_cost);
+                // Where the LM step keeps failing, one probe a Jacobian creeps to the iteration cap: go on
+                // the same way, twice as far each time, while that lowers the objective.
+                let mut stride = 2.0;
+                loop {
+                    let trial = clamp(std::array::from_fn(|j| th[j] + stride * direction[j]));
+                    let rt = read(&trial)?;
+                    if !admitted(&rt) {
+                        break;
+                    }
+                    let res = resid(&trial, &rt);
+                    let ct = cost(&res);
+                    if ct >= c {
+                        break;
+                    }
+                    (th, readings, r, c) = (trial, rt, res, ct);
+                    stride *= 2.0;
+                }
                 lambda = 1e-3;
                 continue;
             }
@@ -1835,6 +1882,7 @@ mod tests {
                 name: "waist".into(),
                 value_mm: 530.0,
                 sigma_mm: Some(sigma),
+                guess: false,
             };
             let error = tape_rows(&wearer, &[target]).unwrap_err();
             assert_eq!(error.code, RefusalCode::InvalidDocument);
@@ -1979,6 +2027,7 @@ mod tests {
                     name: "waist".into(),
                     value_mm: 540.0 * size,
                     sigma_mm: Some(50.0 * size),
+                    guess: false,
                 }],
             )
             .unwrap();
@@ -2265,6 +2314,7 @@ mod tests {
                 name: "waist".into(),
                 value_mm: 540.0,
                 sigma_mm: None,
+                guess: false,
             }],
         )
         .unwrap();
@@ -2294,6 +2344,90 @@ mod tests {
         }
     }
 
+    /// A reading that jumps at the current body spoils every LM step, however short, so only the probes make
+    /// headway. They must still reach the answer before the iteration cap (`ftx-gae9`).
+    #[test]
+    fn tape_optimizer_does_not_creep_one_probe_at_a_time_beside_a_jump() {
+        let wearer = Wearer {
+            years: 2.5,
+            gender: 0.5,
+            stature_mm: 920.0,
+            weight_kg: None,
+        };
+        let targets = [("waist", 540.0), ("chest", 561.0)].map(|(name, value_mm)| TapeTarget {
+            name: name.into(),
+            value_mm,
+            sigma_mm: None,
+            guess: false,
+        });
+        let rows = tape_rows(&wearer, &targets).unwrap();
+        let start = average_start::<N_FREE>(0.5);
+        let read = |th: &[f64; N_FREE]| {
+            let mut readings = [None; N_READ];
+            readings[0] = Some(wearer.stature_mm);
+            let jump = if th[N_PHENOTYPE + 1] > 0.0 { 30.0 } else { 0.0 };
+            readings[1] = Some(560.0 + jump);
+            readings[2] = Some(500.0 + 100.0 * th[N_PHENOTYPE]);
+            Ok(readings)
+        };
+        let fit = descend_tape(&rows, start, PRIOR_SIGMA_LOCAL, 1.0, &read).unwrap();
+        let exact =
+            100.0 * 40.0 / (10_000.0 + FIT_SIGMA_GIRTH_MM.powi(2) / PRIOR_SIGMA_LOCAL.powi(2));
+        assert!(
+            (fit.free[N_PHENOTYPE] - exact).abs() < FD_STEP,
+            "{} versus {exact} after {} iterations",
+            fit.free[N_PHENOTYPE],
+            fit.iterations
+        );
+        assert!(fit.iterations < MAX_ITERATIONS / 2, "{}", fit.iterations);
+        assert_eq!(fit.readings[1], Some(560.0));
+    }
+
+    /// A miss within a size chart's own uncertainty is no reason to solve again when nothing was taped; beside a tape
+    /// it is. The steps of a second answer that is not kept count: left out, they hid most of a fit's time (`ftx-gae9`).
+    #[test]
+    fn a_missed_guess_calls_for_a_second_tape_solve_only_beside_a_tape() {
+        let wearer = Wearer {
+            years: 8.0,
+            gender: 0.5,
+            stature_mm: 1260.0,
+            weight_kg: None,
+        };
+        let thigh = TAPE_FIELDS.iter().position(|f| *f == "thigh").unwrap();
+        // The body's thigh stays `miss` mm over its target whatever the solve does.
+        let steps = |miss: f64, waist_is_a_guess: bool| {
+            let targets = [("thigh", 357.0, true), ("waist", 587.0, waist_is_a_guess)].map(
+                |(name, value_mm, guess)| TapeTarget {
+                    name: name.into(),
+                    value_mm,
+                    sigma_mm: guess.then_some(32.5),
+                    guess,
+                },
+            );
+            let rows = tape_rows(&wearer, &targets).unwrap();
+            let read = |_: &[f64; N_FREE]| {
+                let mut readings = [None; N_READ];
+                readings[0] = Some(wearer.stature_mm);
+                readings[thigh] = Some(357.0 + miss);
+                readings[2] = Some(587.0);
+                Ok(readings)
+            };
+            let start = average_start(0.5);
+            let direct = descend_tape(&rows, start, PRIOR_SIGMA_LOCAL, 1.0, &read).unwrap();
+            let second = loosened_descent(&rows, start, PRIOR_SIGMA_LOCAL, &read).unwrap();
+            assert!(second.iterations > 0);
+            let fit = optimize_tape(&rows, 0.5, PRIOR_SIGMA_LOCAL, read).unwrap();
+            let both = direct.iterations + second.iterations;
+            (fit.iterations, direct.iterations, both)
+        };
+        let (only_guesses, direct, _) = steps(31.0, true);
+        assert_eq!(only_guesses, direct);
+        let (beside_a_tape, _, both) = steps(31.0, false);
+        assert_eq!(beside_a_tape, both);
+        let (far_off, _, both) = steps(66.0, true);
+        assert_eq!(far_off, both);
+    }
+
     #[cfg(feature = "parallel")]
     #[test]
     fn a_tape_fit_gives_the_same_bits_and_the_same_refusal_on_any_number_of_threads() {
@@ -2307,6 +2441,7 @@ mod tests {
             name: "waist".into(),
             value_mm: 540.0,
             sigma_mm: None,
+            guess: false,
         };
         let rows = tape_rows(&wearer, &[waist]).unwrap();
         let solve = |threads: usize, broken: bool| {
@@ -2351,6 +2486,7 @@ mod tests {
             name: "waist".into(),
             value_mm: 540.0,
             sigma_mm: None,
+            guess: false,
         };
         let rows = tape_rows(&wearer, std::slice::from_ref(&waist)).unwrap();
         let read = |th: &[f64; N_FREE], complete: bool| {
@@ -2377,6 +2513,7 @@ mod tests {
                     name: "head".into(),
                     value_mm: 500.0,
                     sigma_mm: None,
+                    guess: false,
                 },
             ],
         )
@@ -2438,6 +2575,7 @@ mod tests {
                 name: "waist".into(),
                 value_mm: 600.0,
                 sigma_mm: None,
+                guess: false,
             }],
         )
         .unwrap();
@@ -2652,6 +2790,7 @@ mod tests {
                 name: "waist".into(),
                 value_mm: 450.0,
                 sigma_mm: Some(5.0),
+                guess: false,
             }],
         )
         .unwrap();

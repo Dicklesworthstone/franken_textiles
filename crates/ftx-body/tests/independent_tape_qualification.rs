@@ -2591,6 +2591,7 @@ fn admitted_anny_held_out_girth_and_length_fit_tape_cross_validation() {
                     name: name.to_string(),
                     value_mm: truth[idx],
                     sigma_mm: None,
+                    guess: false,
                 });
             }
         }
@@ -2627,6 +2628,7 @@ fn admitted_anny_held_out_girth_and_length_fit_tape_cross_validation() {
                     name: name.to_string(),
                     value_mm: truth[idx],
                     sigma_mm: None,
+                    guess: false,
                 });
             }
         }
@@ -2681,6 +2683,7 @@ fn admitted_anny_held_out_girth_and_length_fit_tape_cross_validation() {
                     name: name.to_string(),
                     value_mm: truth[idx],
                     sigma_mm: None,
+                    guess: false,
                 });
             }
         }
@@ -2741,6 +2744,7 @@ fn admitted_anny_held_out_girth_and_length_fit_tape_cross_validation() {
                 name: name.to_string(),
                 value_mm: val,
                 sigma_mm: None,
+                guess: false,
             });
         }
     }

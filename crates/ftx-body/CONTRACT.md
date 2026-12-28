@@ -116,10 +116,15 @@ When LM stalls, an already evaluated finite-difference probe may resume the solv
 reduces the complete weighted measurement-plus-prior objective by the existing relative gain
 threshold. This handles a zero central derivative at a shape kink without changing priors, bounds,
 target uncertainties or ordinary LM steps; ties use fixed parameter and positive/negative order.
+From that probe the solve goes on the same way, twice as far each time, while the objective falls: beside a
+reading that jumps, every LM step can fail, and one probe a step ends at the iteration cap (`ftx-gae9`).
 If a fitted reading is still more than `STUCK_SIGMAS` of its own `fit_sigma` from its target (30 mm on most
 girths, 20 mm on most lengths, whatever uncertainty the tape declares), a second solve starts
 again from the average build with every measurement scale loosened 16 times, then 4, then not at all, and the
-answer with the lower objective is kept. For a woman of 12 or more that second solve may also move the cup size
+answer with the lower objective is kept. Where nothing but the stature and the weight was measured, a miss must
+also exceed `GUESS_SIGMAS` of the size chart's own uncertainty. Without this, 9 of 62 such people took two to five
+times the steps for a body within 0.6 mm of the same (`ftx-gae9`). `TapeFit.iterations` counts the steps of an
+answer that is not kept. For a woman of 12 or more that second solve may also move the cup size
 (`BodyParams::cupsize`, prior 0.5 ± 0.5, bounded to [0, 1]). The package's default holds the cup at average,
 where no breast shape acts, and a full bust could then come only from weight, which also thickens the neck and
 shortens the shoulders and arms. `TapeFit.free` keeps its 23 entries; `ftx` lists `cupsize` in `fit.free` only

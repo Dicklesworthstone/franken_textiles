@@ -23,6 +23,7 @@ fn targets(values: &[f64; N_TAPE]) -> Vec<TapeTarget> {
             name: (*n).to_string(),
             value_mm: *v,
             sigma_mm: None,
+            guess: false,
         })
         .collect()
 }
@@ -202,6 +203,7 @@ fn explicit_stature_target_selects_the_same_fixed_local_regularization() {
         name: "waist".into(),
         value_mm: 530.0,
         sigma_mm: None,
+        guess: false,
     };
     let fallback = fit_tape(
         &model,
@@ -221,6 +223,7 @@ fn explicit_stature_target_selects_the_same_fixed_local_regularization() {
                 name: "stature".into(),
                 value_mm: 920.0,
                 sigma_mm: None,
+                guess: false,
             },
             waist,
         ],
@@ -334,6 +337,7 @@ fn the_armpit_is_where_arm_and_trunk_part() {
                 name: (*n).into(),
                 value_mm: v,
                 sigma_mm: None,
+                guess: false,
             })
             .collect();
         let fit = fit_tape(&model, &wearer, &tape, &Pose::drape()).unwrap();
@@ -400,6 +404,7 @@ fn a_measured_belly_depth_shapes_the_belly() {
                 name: (*n).into(),
                 value_mm: v,
                 sigma_mm: None,
+                guess: false,
             })
             .collect();
         let depth_of = |params: &ftx_body::BodyParams| {
@@ -420,6 +425,7 @@ fn a_measured_belly_depth_shapes_the_belly() {
                 name: ftx_body::BELLY_DEPTH.into(),
                 value_mm: before + step,
                 sigma_mm: Some(10.0),
+                guess: false,
             });
             let fit = fit_tape(&model, &wearer, &with, &Pose::drape()).unwrap();
             let misses: Vec<String> = fit
@@ -535,6 +541,7 @@ fn a_repeated_fit_is_remembered_and_a_different_one_is_not_mistaken_for_it() {
             name: "chest".into(),
             value_mm,
             sigma_mm: None,
+            guess: false,
         }]
     };
     let timed = |model: &AnnyModel, wearer: &Wearer, targets: &[TapeTarget], pose: &Pose| {
@@ -585,6 +592,7 @@ fn stature_and_weight_alone() {
             name: "stature".to_string(),
             value_mm: stature,
             sigma_mm: None,
+            guess: false,
         }]
     };
     let mut waists = Vec::new();
