@@ -160,16 +160,16 @@ fn segment_intersection(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2) -> Option<Vec2> 
         });
     }
     let x = line_crossing(p1, p2, q1, q2)?;
-    // GEOS falls back to the nearest endpoint when rounding puts the point outside both envelopes
-    if env(p1, p2, x, x) && env(q1, q2, x, x) {
-        Some(x)
-    } else {
-        [p1, p2, q1, q2].into_iter().min_by(|a, b| {
-            let da = point_to_segment(*a, q1, q2).min(point_to_segment(*a, p1, p2));
-            let db = point_to_segment(*b, q1, q2).min(point_to_segment(*b, p1, p2));
-            da.total_cmp(&db)
-        })
-    }
+    // The orientations show that the segments cross, so the crossing lies in both envelopes. In doubles it can round
+    // out of one, by a hair, most often beside an edge that is exactly vertical or horizontal: put it back
+    // (GEOS's double-double seldom needs its own fallback, the nearest endpoint).
+    let within = |v: f64, a: f64, b: f64, c: f64, d: f64| {
+        v.max(a.min(b).max(c.min(d))).min(a.max(b).min(c.max(d)))
+    };
+    Some(Vec2::new(
+        within(x.x, p1.x, p2.x, q1.x, q2.x),
+        within(x.y, p1.y, p2.y, q1.y, q2.y),
+    ))
 }
 
 /// GEOS `OffsetSegmentGenerator` for one side (LEFT) with mitre joins.
@@ -617,6 +617,30 @@ mod tests {
                 assert!(dist(got, want) < 1e-9, "bow {bow}: {got:?}, not {want:?}");
             }
         }
+    }
+
+    /// The braid along a back's hem starts on the fold, at x = 0 exactly, however the crossing rounds. One width in
+    /// four used to keep the 36 mm by which the line is lengthened before it is cut (`ftx-beaw`).
+    #[test]
+    fn a_line_is_cut_at_a_fold_whichever_way_the_crossing_rounds() {
+        let mut beside_the_fold = 0;
+        for width in (0..15_000).map(|i| 180.0 + f64::from(i) * 0.01) {
+            let ring = [
+                Vec2::new(0.0, -10.0),
+                Vec2::new(width, -10.0),
+                Vec2::new(width, 400.0),
+                Vec2::new(0.0, 400.0),
+            ];
+            let line = [Vec2::new(-36.0, 2.0), Vec2::new(width + 36.0, 2.0)];
+            let x = line_crossing(line[0], line[1], ring[3], ring[0]).unwrap().x;
+            beside_the_fold += usize::from(x != 0.0);
+            let cut = clip_inside(&line, &ring);
+            assert_eq!(cut.len(), 1, "width {width}");
+            let (first, last) = (cut[0][0], *cut[0].last().unwrap());
+            assert_eq!(first, Vec2::new(0.0, 2.0), "width {width}");
+            assert_eq!(last, Vec2::new(width, 2.0), "width {width}");
+        }
+        assert!(beside_the_fold > 1_000, "{beside_the_fold}");
     }
 
     #[test]
