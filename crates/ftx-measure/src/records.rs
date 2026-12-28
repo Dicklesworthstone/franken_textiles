@@ -293,6 +293,9 @@ pub fn validate(data: &Value) -> Vec<String> {
     if !data["taken_on"].is_null() && data["taken_on"].as_str().and_then(date_day).is_none() {
         errors.push("taken_on must be YYYY-MM-DD or null".into());
     }
+    if data.get("chart_priors").is_some_and(|v| !v.is_boolean()) {
+        errors.push("chart_priors must be true or false".into());
+    }
     if let Some(records) = data["records"].as_array() {
         for (i, r) in records.iter().enumerate() {
             let Some(name) = r["name"]

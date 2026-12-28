@@ -653,6 +653,52 @@ fn supplemental_dates_caches_and_readiness_keep_the_original_evidence_authority(
 }
 
 #[test]
+fn a_known_forms_own_values_come_back_unchanged_when_its_file_asks_for_no_chart() {
+    let mut form = file_request()["body"]["measurements"].clone();
+    form["wearer"]["reference"] = json!(false);
+    for r in form["records"].as_array_mut().unwrap() {
+        r["provenance"] = json!("MODEL_FIT");
+        if let Some(mm) = r["value_mm"].as_f64() {
+            r["value_mm"] = json!(mm + 7.0);
+        }
+    }
+    let fused = |form: &Value| {
+        let body = json!({"mode":"file","measurements":form});
+        ftx_wasm::page::body_file(&PyJson::from_value(&body), TODAY).unwrap()
+    };
+    let hip = |v: &Value| v["fused"]["hip"]["value_mm"].as_f64().unwrap();
+    let own = form["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "hip")
+        .unwrap()["value_mm"]
+        .as_f64()
+        .unwrap();
+    assert!((hip(&fused(&form)) - own).abs() > 1.0);
+    form["chart_priors"] = json!(false);
+    assert!((hip(&fused(&form)) - own).abs() < 0.06);
+    // The round saves the choice with the records: the drape and the body check read that file.
+    let round = ftx_wasm::page::run(
+        &json!({"body":{"mode":"file","measurements":form},"program":"zouave_bolero"}).to_string(),
+        TODAY,
+        CREATED,
+    )
+    .unwrap();
+    let (_, saved) = round
+        .files
+        .iter()
+        .find(|(name, _)| name == "measurements.json")
+        .unwrap();
+    let saved: Value = serde_json::from_slice(saved).unwrap();
+    assert_eq!(saved["chart_priors"], false);
+    assert_eq!(
+        ftx_measure::fuse(&saved, true).unwrap()["fused"],
+        saved["fused"]
+    );
+}
+
+#[test]
 fn supplemental_sources_refuse_bad_identity_schema_records_and_budgets() {
     let (body, text) = photo_body();
     let reject = |b: Value, message: &str| {

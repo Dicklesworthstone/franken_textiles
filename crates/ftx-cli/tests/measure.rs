@@ -369,6 +369,14 @@ fn merging_files_and_clearing_stale_cache_keeps_original_evidence() {
     assert_eq!(r["result"]["fused"], json!({}));
     assert!(r["result"].get("fusion").is_none());
     assert_eq!(r["result"]["records"].as_array().unwrap().len(), 3);
+    // Either file may ask for no chart values; merging must not lose that.
+    let mut own: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&second).unwrap()).unwrap();
+    own["chart_priors"] = json!(false);
+    std::fs::write(&second, own.to_string()).unwrap();
+    let r = run(&["fuse", &first, &second], 0);
+    assert_eq!(r["result"]["chart_priors"], false);
+    assert!(r["result"]["fused"].get("chest").is_none());
 }
 
 #[test]

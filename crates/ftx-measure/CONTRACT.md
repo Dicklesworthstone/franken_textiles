@@ -19,7 +19,9 @@ Outside both, whole-file fusion retains measured evidence and supplied priors an
 reports the absent chart bounds. Disabling automatic priors does not disable sanity bounds
 or discard supplied evidence. A numeric wearer.stature_mm is retained as evidence even
 without an age/automatic stature prior. Original records are not changed, and a stored fused
-cache is always recomputed.
+cache is always recomputed. A file with `"chart_priors": false` keeps its own values: every command
+and page then fuses it without the built-in priors (`ftx-53sy`), for a known form whose values are
+all given. Merging files keeps that choice if either made it.
 
 Native `fusion-positive-sigma` exception: fused and source-entry uncertainties retain their actual
 positive value when ordinary display rounding (0.1 mm or 0.01 degree) would produce zero. Otherwise

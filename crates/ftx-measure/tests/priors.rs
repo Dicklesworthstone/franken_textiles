@@ -127,6 +127,32 @@ fn whole_file_fusion_recomputes_and_preserves_evidence_without_priors() {
 }
 
 #[test]
+fn a_file_can_keep_its_own_values_free_of_the_chart() {
+    let mut form = data(vec![record("hip", 560.0, 12.0, "MODEL_FIT")]);
+    let pulled = fuse(&form, true).unwrap();
+    assert_ne!(fused_value(&pulled, "hip"), Some((560.0, 12.0)));
+    assert!(pulled["fused"].get("waist").is_some());
+    form["chart_priors"] = json!(true);
+    assert_eq!(fuse(&form, true).unwrap()["fused"], pulled["fused"]);
+
+    form["chart_priors"] = json!(false);
+    let own = fuse(&form, true).unwrap();
+    assert_eq!(fused_value(&own, "hip"), Some((560.0, 12.0)));
+    assert!(own["fused"].get("waist").is_none());
+    assert_eq!(own["fusion"]["priors_used"], false);
+    // a saved file is fused again by whatever reads it next
+    assert_eq!(fuse(&own, true).unwrap(), own);
+
+    form["chart_priors"] = json!("no");
+    assert!(
+        fuse(&form, true)
+            .unwrap_err()
+            .message
+            .contains("chart_priors must be true or false")
+    );
+}
+
+#[test]
 fn a_taped_inseam_is_the_crotch_height_the_body_fit_reads() {
     let chart = fuse(&data(vec![]), true).unwrap()["fused"]["crotch_height"].clone();
     assert_eq!(chart["flags"], json!(["PRIOR_ONLY"]));

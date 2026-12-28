@@ -135,6 +135,9 @@ fn merged(paths: &[String]) -> Result<Value, Refusal> {
         if base["taken_on"].is_null() {
             base["taken_on"] = next["taken_on"].clone();
         }
+        if next["chart_priors"] == false {
+            base["chart_priors"] = json!(false);
+        }
         base["records"]
             .as_array_mut()
             .unwrap()

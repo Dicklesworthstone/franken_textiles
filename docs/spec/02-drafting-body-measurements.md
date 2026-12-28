@@ -617,7 +617,9 @@ true when the prior came from the chart rather than a user record]}`.
 
 #### A.6.4 `fuse(data, use_priors = true)` → copy of data with `fused` and `fusion`
 
-1. Validate; problems raise `invalid measurement file: <messages joined by "; ">`.
+1. Validate; problems raise `invalid measurement file: <messages joined by "; ">`. **Native exception (`ftx-53sy`):** an
+   optional `chart_priors: false` in the file turns use_priors off for every reader of it, as each fuses the records
+   again. Any other value than true or false is a problem. The reference ignores the field and adds its chart.
 2. Normalize every record; excluded ones are collected per name (notes), normalized names remembered; the rest grouped
    by canonical name. **Native exception (`ftx-ztpt`):** when `crotch_height` has no record of its own beyond
    `CHART_PRIOR` or `MODEL_FIT`, the accepted `inseam` records other than those two also count as `crotch_height`, with

@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Recomputes all fused values from original records; never trusts a stale `fused` cache.
 /// Disabled priors still supply sanity bounds to measured values. Explicit user priors remain
 /// available, including outside the built-in chart's stature range.
+///
+/// A file whose `chart_priors` is `false` is always fused without them. The draft, the body check, the drape and a
+/// round each fuse the records again, so a choice made in only one of them would cut for one body and drape on another.
 pub fn fuse(data: &Value, use_priors: bool) -> Result<Value, Refusal> {
     let errors = validate(data);
     if !errors.is_empty() {
@@ -19,6 +22,7 @@ pub fn fuse(data: &Value, use_priors: bool) -> Result<Value, Refusal> {
             errors.join("; ")
         )));
     }
+    let use_priors = use_priors && data["chart_priors"] != false;
     let mut grouped: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut excluded: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut normalized = BTreeSet::new();

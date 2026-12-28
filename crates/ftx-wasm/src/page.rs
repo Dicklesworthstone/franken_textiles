@@ -316,6 +316,9 @@ pub fn body_file(body: &PyJson, today: &str) -> Result<Value, String> {
             (Some(a), Some(b)) => json!(a.min(b)),
             _ => Value::Null,
         };
+        if next["chart_priors"] == false {
+            data["chart_priors"] = json!(false);
+        }
         imports.push(json!(text));
     }
     data["measurement_imports"] = json!(imports);
