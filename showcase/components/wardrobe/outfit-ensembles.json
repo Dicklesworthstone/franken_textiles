@@ -69,7 +69,7 @@
    },
    "head": "smooth",
    "crown": 1.064,
-   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-c948a5fba951.json"
+   "accessories": "/exhibits/outfits/zouave/child-5y/outfit/accessories-019c411d8001.json"
   }
  },
  "zouave-turban": {
@@ -184,7 +184,7 @@
    },
    "head": "smooth",
    "crown": 1.197,
-   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-ea3b70e29c9c.json"
+   "accessories": "/exhibits/outfits/hussar-dolman/child-5y/outfit/accessories-83b34049b57b.json"
   }
  },
  "hussar-pelisse": {
@@ -462,10 +462,10 @@
  },
  "landsknecht": {
   "child-5y": {
-   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-033b98f04b9e",
+   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-b4a29ad48e91",
    "recording": {
     "sourcePc2Sha256": "d24c10d5183604aaf61a9374c0d57412ccd9eed87d5dd2484e03fb177169b075",
-    "layoutIntegrity": "sha256-70dSHRUZD5JyEvU8f0zlkdeibbbzP+mdyKjmlZ+9FOM=",
+    "layoutIntegrity": "sha256-d8CVjj90v5izaHSDe9D9FHXGlGIpIMmOa9SRDSo+/bA=",
     "geometryIntegrity": "sha256-AB/Rwo81XRiIP2KsDCy8bkpJvP8aTzSr76ypDAohSsE=",
     "rise": "30 mm with arms at 35°"
    },
@@ -488,7 +488,7 @@
    },
    "head": "smooth",
    "crown": 1.169,
-   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-34388b2e8b04.json"
+   "accessories": "/exhibits/outfits/landsknecht/child-5y/outfit/accessories-53c79909e8d5.json"
   }
  },
  "renaissance-dress": {},

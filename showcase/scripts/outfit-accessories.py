@@ -298,6 +298,7 @@ def main():
         it.slashes(mesh, drape, pattern, under)
         if outfit == "landsknecht":
             it.doublet_loops(mesh, drape, pattern)
+            it.pane_puffs(mesh, drape, "#e8c050", prefix=("doublet::sleeve.", "sleeve."), part="sleeve_puffs")
         if outfit == "renaissance-dress":
             it.dress_fastening(mesh, drape, pattern)
             if colours:

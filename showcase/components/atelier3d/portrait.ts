@@ -254,7 +254,7 @@ export function portraitPose(outfit: string, floor: number, height: number, half
   const place = (points: Float32Array, part = "form", panels?: Record<string, [number, number]>) => {
     const standing = planted.test(part);
     const prop = part.startsWith("shield_") ? far : standing || part.startsWith("tool_") ? near : null;
-    const sleeves = /^(form$|cloth$|applied_|embroidery_|epaulette_|shoulder_strap|bracer|fur_|gathered_frill|frill_edge|shirt_|cuff_flap|slashes_|sleeve_panes)/.test(part);
+    const sleeves = /^(form$|cloth$|applied_|embroidery_|epaulette_|shoulder_strap|bracer|fur_|gathered_frill|frill_edge|shirt_|cuff_flap|slashes_|sleeve_(?:panes|puffs))/.test(part);
     const trousers = !skirt && outfit !== "viking";
     const legs = part === "form" || (trousers && (part === "cloth" || part.startsWith("applied_"))) ||
       /^(sole|shoe|gaiter|boot|stocking|hose|garter|vamp_|quarter_binding|welt|heel_|instep|latchet_edge)/.test(part);

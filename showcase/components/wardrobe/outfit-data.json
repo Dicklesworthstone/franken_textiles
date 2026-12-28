@@ -1808,13 +1808,13 @@
    "doublet": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 392/392 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "no gating flags"
+      "sim": "not run"
      },
      "seams": 25,
      "points": 6
@@ -1828,10 +1828,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-b3cbdf73fe87",
+     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-31e11ba65365",
      "recording": {
       "sourcePc2Sha256": "4921212c785a0bb17afc854ed3011d12b6820f4449be237d6cca50023af76470",
-      "layoutIntegrity": "sha256-+RHSy20awJ1MJZer3Om5o1OdgduK02xHvS/d4AUkCfg=",
+      "layoutIntegrity": "sha256-rWQwyv3saSpyqVBxuBHnvDip0BicRdgRfnrmYZnZPgQ=",
       "geometryIntegrity": "sha256-YTchZfplU21MrrUnCDlZvdkBG8gPgZLknRpAMijavuE=",
       "rise": "27 mm with arms at 35°"
      },
@@ -1847,7 +1847,7 @@
        "embroidery": "#d9b45a"
       }
      },
-     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-d28a59784851.json"
+     "accessories": "/exhibits/outfits/landsknecht/child-5y/doublet/accessories-259512b94177.json"
     }
    },
    "shirt": {
@@ -1895,7 +1895,7 @@
    "pluderhose": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "011",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 348/348 checks",

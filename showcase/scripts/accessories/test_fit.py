@@ -466,7 +466,7 @@ class CostumeFit(unittest.TestCase):
             ("zouave", "child-5y", "zouave_bolero", {"applied_red_wool"}),
             ("zouave-turban", "toddler-2y", "jacket", {"buttonholes"}),
             ("viking", "toddler-2y", "tunic", {"eyelets", "neck_tie", "worn_hem"}),
-            ("landsknecht", "child-5y", "doublet", {"doublet_loops", "slashes_e2bd45", "slashes_cbb892"}),
+            ("landsknecht", "child-5y", "doublet", {"doublet_loops", "slashes_e2bd45", "slashes_cbb892", "sleeve_puffs"}),
             ("prussian-tunic", "child-5y", "tunic", {"cuff_flap_buttons", "shoulder_strap"}),
             ("dress-tunic", "child-5y", "tunic", {"epaulette_field", "epaulette_fringe", "parade_belt"}),
             ("generals-tunic", "toddler-2y", "tunic", {"board_underlay", "aiguillette_tips", "parade_belt"}),

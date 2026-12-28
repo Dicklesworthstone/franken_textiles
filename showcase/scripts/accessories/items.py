@@ -87,8 +87,9 @@ def _laid_cord(path, radius, pitch):
                 cap_start=True, cap_end=True)
 
 
-def _thread_tassel(mesh, pid, colour, top, *, length, radius, seed=5, material="bullion"):
-    """A tassel hanging from `top`: a corded knob, a tight neck and a skirt of separate twisted threads."""
+def _thread_tassel(mesh, pid, colour, top, *, length, radius, seed=5, material="bullion", lean=0.):
+    """A tassel hanging from `top`: a corded knob, a tight neck and a skirt of separate twisted threads, its foot carried
+    `lean` aside by what it hangs against."""
     rng = np.random.default_rng(seed)
     v, f = sphere(radius*.62, 6, 12, squash=.9)
     mesh.add(pid, material, colour, v+top-[0., 0., radius*.55], f)
@@ -96,7 +97,7 @@ def _thread_tassel(mesh, pid, colour, top, *, length, radius, seed=5, material="
     round_ = np.column_stack([np.cos(a), np.sin(a), np.zeros(16)])
     neck = top - [0., 0., radius*1.15]
     mesh.add(pid, material, colour, *tube(np.vstack([neck+round_*radius*.50, neck+round_[:1]*radius*.50]), radius*.16, 6, cap=False))
-    drop = np.array([0., 0., -(length-radius*1.15)])
+    drop = np.array([0., 0., -(length-radius*1.15)]) + lean
     mesh.add(pid, material, colour, *loft([neck+round_*radius*.42, neck+round_*radius*.74+.55*drop, neck+round_*radius*.78+.93*drop],
                                            cap_end=True))
     u = np.linspace(0., 1., 5)[:, None]
@@ -144,7 +145,8 @@ def _hackles(mesh, pid, colours, root, up, side, front, *, height, spread, feath
 def shako(mesh, fig, *, felt, trim, height, flare, rise=.038, band_colour=None, plume=None, emblem="ring", stone="#cbb078",
           cockade=(.0195, .0310), tassels=(2, 1), depth=0.52):
     """A hussar shako: a felt body widening a little to a top cut `rise` higher at the front, plaited lace round that edge,
-    a beaded oval cockade with a stone over it, a broad plaited loop down to a knot, a plaited cap line from side to side
+    a beaded oval cockade with a stone over it, a broad plaited loop down to an emblem (`ring`: a ring of plaited lace
+    round a coiled disc, or `trefoil`: an open knot), a plaited cap line from side to side
     ending in `tassels` (the wearer's right, left), hackles behind the cockade and a patent leather peak, with a strap
     (`band_colour`) over it."""
     c, base, z0 = _egg_band(fig, depth, 0.004)
@@ -182,13 +184,44 @@ def shako(mesh, fig, *, felt, trim, height, flare, rise=.038, band_colour=None, 
             mesh.add("shako_emblem", "bullion", trim, *tube(line, cord, 6, cap=False))
 
     a = np.linspace(0., TAU, 145)
-    knot(np.column_stack([np.cos(a), np.sin(a)])*(.0255 if emblem == "ring" else .0205), .0013, .0036, 0.)
-    if emblem == "ring":  # four loops thrown through the ring
-        knot(.0188*np.column_stack([np.sin(a)+.82*np.sin(3*a), np.cos(a)-.82*np.cos(3*a)]), .0014, .0048, .0014*np.sin(8*a))
-    else:  # an open knot of three
+    foot = -.018
+    if emblem == "ring":  # a broad ring of plaited lace; the loop ends in it at a bar over a coiled disc and an oval
+        def on(x, z, lift):
+            x, z = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(z, dtype=float))
+            return wall(x/r0, centre+z/tall(x/r0), lift)
+
+        def laid(x, z, lift, cord):
+            mesh.add("shako_emblem", "bullion", trim, *tube(on(x, z, lift), cord, 6, cap=False))
+
+        rx, rz, half = .0315, .0262, .0043
+        c_, s_ = np.cos(a), np.sin(a)
+        mesh.add("shako_emblem", "bullion", trim, *loft([on((rx+k)*c_, (rz+k)*s_, .0016) for k in (half, -half)], closed=False))
+        ring = on(rx*c_, rz*s_, .0036)
+        _plait(mesh, "shako_emblem", "bullion", trim, ring, on((rx+.001)*c_, (rz+.001)*s_, .0036)/.001-ring/.001,
+               direction(rx*c_/r0), width=2*half-.0012, cord=.0015, period=.0135)
+        for k in (half, -half):
+            laid((rx+k)*c_, (rz+k)*s_, .0026, .0008)
+        for z, ax, az, turns in ((-.0055, .0125, .0108, 5), (-.0232, .0165, .0085, 4)):
+            # Each is a cord coiled in from the rim over a low dome.
+            v, f = sphere(1., 8, 28)
+            seat = on([0.], z, .0022)[0]
+            _place(mesh, "shako_emblem", "bullion", trim, (v*[ax, .0052, az], f), seat, side, front, up)
+            w = np.linspace(0., 1., 36*turns)
+            r, b = 1.-.93*w, TAU*turns*w
+            laid(ax*r*np.cos(b), z+az*r*np.sin(b), .0028+.0052*np.sqrt(np.clip(1-r*r, 0., 1.)), .0011)
+        x = np.linspace(-1., 1., 25)
+        for k in (-1, 0, 1):  # the bar that covers the loop's end
+            laid(.0172*x, .0082+.0030*(1-x*x)+.0019*k, .0092-.0010*abs(k), .0012)
+        for s in (-1, 1):  # a thin doubled cord from the ring to the disc on each side
+            x = np.linspace(.0115, rx+half+.001, 13)
+            for k in (-1, 1):
+                laid(s*x, -.0035-.12*(x-.0115)+.0009*k, .0060, .0009)
+        foot = .0085
+    else:  # an open knot of three on a ring
+        knot(np.column_stack([np.cos(a), np.sin(a)])*.0205, .0013, .0036, 0.)
         knot(.0102*np.column_stack([np.sin(a)+2*np.sin(2*a), 2*np.cos(2*a)-np.cos(a)]), .0015, .0048, .0014*np.sin(6*a))
-    # The loop: three plaits side by side, from under the cockade down through the knot.
-    h = np.linspace(centre-.018/tall(0.), 1., 81)
+    # The loop: three plaits side by side, from under the cockade down into the knot.
+    h = np.linspace(centre+foot/tall(0.), 1., 81)
     for s in (-1, 0, 1):
         _plait(mesh, "shako_loop", "bullion", trim, wall(np.full(81, s*.0080/r0), h, .0066), side, front, width=.0092, cord=.0018,
                period=.0165)
@@ -429,13 +462,22 @@ def fez(mesh, fig, *, colour, height, taper, tassel=None, depth=0.55):
     v, f = loft(rings, closed=True, cap_end=True)
     mesh.add("fez", "felt", colour, v, f)
     if tassel:
-        top = np.array([c[0], c[1], z0 + height + 0.004])
-        right = direction(-math.pi / 2)
-        # Clear of the wall, which widens on the way down.
-        edge = np.array([c[0], c[1], z0 + height]) + right * (base[72] * taper + 0.018)
-        path = _arc_path(top, edge + np.array([0, 0, -0.005]), -0.006, 14)
-        mesh.add("fez_cord", "cloth", tassel, *tube(path, 0.0026, 6))
-        _thread_tassel(mesh, "fez_tassel", tassel, edge - np.array([0, 0, 0.004]), length=.105, radius=.0135, material="cloth")
+        # The cord lies across the tip, turns over its rounded edge and drops down the wall; the tassel hangs against
+        # the felt, which widens on the way down, to just past the brim.
+        right, up = direction(-math.pi / 2), np.array([0., 0., 1.])
+        r, drop, radius = base[72], .030, .0135
+        slope = r * (1. - taper) / height
+        turn = np.linspace(0., math.pi/2, 7)[:, None]
+        corner = r * (taper - .05) * right + (height - .007) * up
+        path = np.vstack([np.linspace(up * (height + .0032), corner + .0102 * up, 8, endpoint=False),
+                          corner + np.sin(turn) * (.05 * r + .0032) * right + np.cos(turn) * .0102 * up])
+        side = path[-1]
+        path = np.vstack([path, [side + k * (right * (drop * slope + .0055) * k - up * drop) for k in np.linspace(.2, 1., 5)]])
+        path += [c[0], c[1], z0]
+        mesh.add("fez_cord", "cloth", tassel, *tube(path, .0022, 6))
+        length = height - .007 - drop + .008
+        _thread_tassel(mesh, "fez_tassel", tassel, path[-1], length=length, radius=radius, material="cloth",
+                       lean=right * (slope * length + .0065))
     v, f = sphere(.0055, 6, 12)
     mesh.add("fez_button", "felt", tassel or colour, v + [c[0], c[1], z0 + height + .003], f)
     return z0 + height + 0.01
@@ -4932,8 +4974,8 @@ def fur_band(mesh, fig, colour, *, theta, z_top, z_bot, width, thickness=0.012, 
     mesh.add("fur_band", "fur", colour, *loft(rows, closed=True, cap_start=True, cap_end=True), pile=pile, grizzle=grizzle)
 
 
-def pane_puffs(mesh, drape, colour, *, prefix, max_radius=0.011, min_gap=0.003):
-    """Slashed hose (pluderhose): the lining puffing out between the cloth panes. On each panel under `prefix`, the
+def pane_puffs(mesh, drape, colour, *, prefix, part="hose_puffs", max_radius=0.011, min_gap=0.003):
+    """Slashed hose (pluderhose) or sleeves: the lining puffing out between the cloth panes. On each panel under `prefix`, the
     gaps between neighbouring pane patches (sorted across the panel) traced on the flat cut, each gap's centre line laid
     on the settled cloth as a puff of the lining, swelling in the middle and tapering to its ends."""
     by_inst = {}
@@ -4973,7 +5015,7 @@ def pane_puffs(mesh, drape, colour, *, prefix, max_radius=0.011, min_gap=0.003):
             height = np.outer(radius*envelope, (1-across**2)**2)
             height *= .66 + .16*np.sin(29*u[:, None] + 3*across)
             surface = p3 + n3*(.0006+height.ravel())[:, None]
-            mesh.add("hose_puffs", "cloth", colour, *loft(surface.reshape(*grid.shape[:2], 3), closed=False))
+            mesh.add(part, "cloth", colour, *loft(surface.reshape(*grid.shape[:2], 3), closed=False))
             count += 1
     return count
 

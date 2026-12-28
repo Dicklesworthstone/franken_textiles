@@ -1654,7 +1654,7 @@ test("portrait articulation carries sleeves and footwear without rescaling the c
   const wrist = [.294, .49, .047];
   const raised = at(wrist, "form");
   assert.ok(raised[1] > .60 * h && raised[2] > .14 * h);
-  for (const part of ["cloth", "gathered_frill", "frill_edge", "sleeve_panes"]) {
+  for (const part of ["cloth", "gathered_frill", "frill_edge", "sleeve_panes", "sleeve_puffs"]) {
     assert.deepEqual(at(wrist, part), raised, part);
   }
   for (const part of ["drum_head", "drum_rope", "drum_shell_68311c"]) {
