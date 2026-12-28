@@ -66,9 +66,9 @@ alone. The 32 survey adults have the body proportions of people in a public surv
 | 6 children, bolero over trousers | outfit | not tried | 6 of 6 |
 | 8 adults, 162 to 186 cm, drafted from the tape alone | bolero | 2 of 8, 18 mm mesh | 6 of 8 |
 | the same 8, drafted from the fitted body | bolero | not tried | 8 of 8 |
-| the same 8, fitted body, `--elastic-ea 45` | trousers | 6 of 8 from older patterns, 18 mm mesh | 5 of 8 |
+| the same 8, fitted body, `--elastic-ea 45` | trousers | 6 of 8 from older patterns, 18 mm mesh | 6 of 8 |
 | 32 adults, survey proportions, fitted body | bolero | not tried | 32 of 32 |
-| the same 32, fitted body, `--elastic-ea 45` | trousers | not tried | 31 of 32 |
+| the same 32, fitted body, `--elastic-ea 45` | trousers | not tried | 30 of 32 |
 
 - **Draft an adult's bolero from the fitted body.** From the tape alone 2 of 8 are refused at the default arm angle, and
   so is a fuller woman of 162 cm who is outside the table. All three settle with the arms raised (`--arm-deg 45`), which
@@ -78,17 +78,19 @@ alone. The 32 survey adults have the body proportions of people in a public surv
 - **The one style that failed** is a pair of trousers whose elastic is cut to 99% of the waist. It slides down 30 mm and
   is flagged.
 - **Adult trousers** need the firmer elastic (`--elastic-ea 45`), and whether they start can hang on a few millimetres.
-  The one of the 32 that failed is a broad man's: his thighs touch, so his are refused with straight legs. Of the 8, one
-  is refused the same way, and one comes to rest too close to the skin, because the thighs leave 2.9 mm for cloth that
-  needs 3. All three settle with each leg 6 degrees out (`--hip-abduction-deg 6`), which the message suggests; 10 degrees
-  failed for the broad man. The third of the 8 and a man of 178 cm outside the table were refused in the first sewing
-  step, where the elastic presses the cloth almost onto the skin. Standing the legs apart does not help these two.
-  `main` now stiffens the contact itself where it would refuse, and both settled with straight legs. It tries shorter
-  steps first, which took 3 to 4 hours on three threads; `--adaptive-barrier` skips that and gave the same animation.
-  A belly depth on the tape now counts, so these patterns differ from the ones `v0.1.2` was tried on.
-- **The adults' bodies changed a little after these runs**, with a faster body fit (`ftx-gae9`). For five of the 40 a
-  fitted reading moved by more than 1 mm. Their garments are being drafted and draped again; until then the table
-  counts the third of the 8 as refused.
+  The two of the 32 that failed are broad men's: their thighs touch, so the start is refused with straight legs. Of the
+  8, one is refused the same way, and one comes to rest too close to the skin, because the thighs leave 2.9 mm for cloth
+  that needs 3. These two and one of the men settle with each leg 6 degrees out (`--hip-abduction-deg 6`), which the
+  message suggests; 10 degrees failed for that man. The other man is refused at 3, 6 and 12 degrees too. At 8 and 10
+  degrees his trousers start, but those drapes have not finished. A man of 178 cm outside the table was refused in the
+  first sewing step, where the elastic presses the cloth almost onto the skin. Standing the legs apart does not help
+  him. `main` now stiffens the contact itself where it would refuse, and his settled with straight legs. It tries
+  shorter steps first, which took over 3 hours on three threads; `--adaptive-barrier` skips that and gave the same
+  animation. A belly depth on the tape now counts, so these patterns differ from the ones `v0.1.2` was tried on.
+- **The adults' bodies changed a little on December 28**, with a faster body fit (`ftx-gae9`). The 15 garments whose
+  body or pattern moved by more than 1 mm were drafted and draped again, and 14 settled. One pair of the 8 adults'
+  trousers, refused before, now settles; those of the second broad man, which settled before, are now refused. A later
+  change to the fit moved four of the 8 adults by at most 0.7 mm; their garments were not draped again.
 - **A drape of several garments** needs a cloth record you write; [the steps](docs/joint-outfit-drape.md) include one to
   copy.
 - **The drafted fez does not drape**, on purpose: a stiffened cone is judged flat.
