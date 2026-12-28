@@ -1584,6 +1584,11 @@ test("a changed wrist band, notch or gather invalidates a costume recording", as
   flat.pieces.push({ id: "lace", sim: false });
   flat.seams.push({ a: "lace/top", b: "wrist_band.L/bottom" });
   assert.ok(matchesDrape(flat, solved));
+  const signed = structuredClone(flat);
+  const corners = signed.pieces.flatMap(p => Object.values(p.vertices ?? {})).filter(v => v[0] === 0);
+  assert.ok(corners.length);
+  for (const v of corners) v[0] = Object.is(v[0], -0) ? 0 : -0;
+  assert.ok(matchesDrape(signed, solved));
   const jacket = data["zouave-turban"]["toddler-2y"].jacket.drape;
   const wool = JSON.parse(await readFile(join(showcaseRoot, "public", jacket.source + "-pattern.json")));
   const frozen = { ...solved, fabric: wool.fabric };

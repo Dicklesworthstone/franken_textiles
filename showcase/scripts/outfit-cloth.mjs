@@ -9,12 +9,13 @@ import { isDeepStrictEqual } from "node:util";
 
 /** Rest geometry and seam sampling shared by solo and joint recordings.
  * The recording supplies its own wrap and optional closures. Allow fresh
- * printing, trim, allowances and cloth colours on the same sewn cut. */
+ * printing, trim, allowances and cloth colours on the same sewn cut. Compared as
+ * JSON, so that a coefficient written -0 by the solver and 0 by the site agree. */
 function drapeKey(pattern) {
   const pieces = pattern.pieces.filter(p => p.sim !== false && p.placement);
   const instances = new Set(pieces.flatMap(p => p.cut?.qty === 2 ? [p.id + ".R", p.id + ".L"] : [p.id]));
   const sewn = ref => instances.has(ref?.split("/")[0]);
-  return {
+  return JSON.parse(JSON.stringify({
     pieces: pieces.map(p => ({
       id: p.id, cut: p.cut && { ...p.cut, material: undefined }, vertices: p.vertices,
       edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })),
@@ -26,7 +27,7 @@ function drapeKey(pattern) {
     seams: (pattern.seams ?? []).filter(s => sewn(s.a) && sewn(s.b)).map(
       ({ a, b, reverse = true, ratio = 1, gather_relief_mm, gather_compression, crease_angle_deg, presew }) =>
         [a, b, reverse, ratio, gather_relief_mm, gather_compression, crease_angle_deg ?? 0, presew]),
-  };
+  }));
 }
 
 /** A legacy cut can be replayed with its frozen outfit material. Check
