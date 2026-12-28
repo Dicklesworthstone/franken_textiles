@@ -1432,27 +1432,29 @@ def brocade(mesh, fig, centre, gold, field="#5a1d26", plate_theta=0.1):
                direction(run/mean), width=.0062, cord=.0013, period=.0105)
         for h in (.0148, .0226):
             mesh.add("brocade_lace", "bullion", thread, *tube(on(run[::5], np.full(145, h*sign), .0038), .0006, 5, cap=False))
-    repeats = round(TAU*mean/.078)
+    repeats = round(TAU*mean/.066)
     turn = np.linspace(0., TAU, 73)
     leaf = np.linspace(0., math.pi, 9)
     s = np.r_[leaf, leaf[-2::-1]]
     for k in range(repeats):
         x0 = TAU*mean*k/repeats
-        petal = .0118*(.80+.20*np.abs(np.cos(6*turn)))  # a rosette of twelve petals, their seams drawn in
+        petal = .0132*(.80+.20*np.abs(np.cos(6*turn)))  # a rosette of twelve petals, their seams drawn in
         satin("brocade_flowers", thread, x0+petal*np.sin(turn), petal*np.cos(turn), (x0, 0.), .0012)
         for a in np.linspace(0., TAU, 12, endpoint=False) + TAU/24:
-            r = np.linspace(.0025, .0092, 5)
+            r = np.linspace(.0025, .0104, 5)
             mesh.add("brocade_seams", "bullion", shade, *tube(on(x0+r*math.sin(a), r*math.cos(a), .0047), .00035, 4))
         x1 = x0+math.pi*mean/repeats
         for side in (-1, 1):
             petal = .0062*(.55+.45*np.abs(np.cos(2.5*turn)))  # two small rose blooms, one over the other
             satin("brocade_blooms", rose, x1+.0035*side+petal*np.sin(turn), .0072*side+petal*np.cos(turn), (x1+.0035*side, .0072*side), .0008)
             for tilt in (-1, 1):
-                for pid, colour, width, reach, lift in (("brocade_leaves", green, .0046, .0205, .0004),
-                                                        ("brocade_flowers", thread, .0034, .0180, .0011)):
+                # A long gold leaf over its green shadow, and a short one between it and the next.
+                for pid, colour, width, reach, rise, out, lift in (
+                        ("brocade_leaves", green, .0040, .0200, .46, .89, .0004), ("brocade_flowers", thread, .0031, .0180, .46, .89, .0011),
+                        ("brocade_leaves", green, .0030, .0150, .10, .99, .0004), ("brocade_flowers", thread, .0021, .0132, .10, .99, .0011)):
                     far = .0035+reach*(1-np.cos(s))/2
                     off = width*np.sin(s)*np.r_[np.ones(9), -np.ones(8)] + .0030*np.sin(s)
-                    x, h = x1+side*(far*.90-off*.43), tilt*(far*.43+off*.90)
+                    x, h = x1+side*(far*out-off*rise), tilt*(.0008+far*rise+off*out)
                     satin(pid, colour, x, h, (x.mean(), h.mean()), lift)
     d = direction(plate_theta)
     j = int(round(np.mod(plate_theta, TAU) / TAU * n)) % n
