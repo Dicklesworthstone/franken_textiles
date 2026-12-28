@@ -117,11 +117,13 @@ local server, use one thread.
 now uses all threads, and a round with a drape fits the body once instead of twice, but most fits take more steps than
 in `v0.1.2`, which always uses one thread. For 12 invented people on a shared 64-core Linux machine, `v0.1.2` took 6 to
 10 s for 8 children and 43 to 204 s for 4 adults. On eight threads `main` took 2.2 to 3.7 s and 13 to 43 s, faster for
-all 12 (medians of three runs, the versions taking turns, both built like a release). On one thread it took 9 to 17 s
-and 39 to 167 s (one run each), slower for 10 of the 12. In the page, in headless Chromium on that machine with much
-other work on it, the size-chart bodies of four children took 4 to 17 s on six threads instead of 10 to 22, and 12 to
-41 s on one instead of 13 to 34 (one run each); the 116 cm child was slower both ways. Safari runs the page on one
-thread, and was not timed.
+all 12 (medians of three runs, the versions taking turns, both built like a release). A later change cut the work of
+each step without changing a body. With it, one thread of an 8-core Linux server took 4.4 to 7.6 s for the children and
+18 to 79 s for the adults, where `v0.1.2` took 3.2 to 5.3 s and 26 to 125 s: slower for 9 of the 12, at worst 2.5
+times (processor time; two runs for each child, one for each adult). In the page, before the last two speed-ups, in
+headless Chromium on the 64-core machine with much other work on it, the size-chart bodies of four children took 4 to
+17 s on six threads instead of 10 to 22, and 12 to 41 s on one instead of 13 to 34 (one run each); the 116 cm child
+was slower both ways. Safari runs the page on one thread, and was not timed.
 
 **A coarser mesh is faster for an adult, and refuses more.** `--spacing-mm 18`, or the page's "Use 18 mm" button,
 brought the same bolero down to 42 s and the trousers to 138 s on six threads. If it refuses, try the default 12 mm.

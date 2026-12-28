@@ -22,6 +22,8 @@ pub fn section_loops(vertices: &[Vec3], triangles: &[[usize; 3]], z: f64) -> Vec
 pub struct Slicer<'a> {
     vertices: &'a [Vec3],
     triangles: &'a [[usize; 3]],
+    /// The heights the index covers; a cut at any other height scans the original triangles.
+    heights: (f64, f64),
     z0: f64,
     width: f64,
     /// Slab `b`'s triangles, in index order: `faces[start[b]..start[b + 1]]`.
@@ -37,6 +39,26 @@ impl<'a> Slicer<'a> {
     /// Unless `width` is finite and positive.
     #[must_use]
     pub fn new(vertices: &'a [Vec3], triangles: &'a [[usize; 3]], width: f64) -> Self {
+        Self::between(
+            vertices,
+            triangles,
+            width,
+            (f64::NEG_INFINITY, f64::INFINITY),
+        )
+    }
+
+    /// As [`Slicer::new`], but indexes only the triangles a cut between two heights (lowest, highest) can meet. A cut
+    /// anywhere else gives the same loops, slowly.
+    ///
+    /// # Panics
+    /// Unless `width` is finite and positive.
+    #[must_use]
+    pub fn between(
+        vertices: &'a [Vec3],
+        triangles: &'a [[usize; 3]],
+        width: f64,
+        heights: (f64, f64),
+    ) -> Self {
         assert!(
             width.is_finite() && width > 0.0,
             "slicer slab width {width} must be finite and positive"
@@ -46,52 +68,56 @@ impl<'a> Slicer<'a> {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
                 (a.min(v.z), b.max(v.z))
             });
-        // Never negative here, so the conversion's truncation is the floor (and needs no call on baseline x86-64).
-        let slab = |z: f64| ((z - z0) / width) as usize;
+        let (z0, z1) = (z0.max(heights.0), z1.min(heights.1));
         let direct = || Self {
             vertices,
             triangles,
+            heights,
             z0,
             width,
             start: Vec::new(),
             faces: Vec::new(),
         };
-        let n = if z1 >= z0 {
-            let top = (z1 - z0) / width;
-            if !top.is_finite() || top >= triangles.len().saturating_mul(4) as f64 {
-                return direct();
-            }
-            let Some(n) = slab(z1).checked_add(1) else {
-                return direct();
-            };
-            n
-        } else {
-            0
-        };
-        // A slab never falls as height rises, so a triangle reaches from its corners' lowest slab to their highest.
+        let top = (z1 - z0) / width;
+        // also when there is no vertex, or none of those heights is on the mesh
+        if !(top >= 0.0 && top < triangles.len().saturating_mul(4) as f64) {
+            return direct();
+        }
+        // Never negative here, so the conversion's truncation is the floor (and needs no call on baseline x86-64).
+        let slab = |z: f64| ((z - z0) / width) as usize;
+        let n = slab(z1) + 1;
+        // Each vertex's slab, counted from 1; 0 lies below them all, n + 1 above, and n + 2 is not finite. A slab never
+        // falls as height rises, so a triangle reaches from its corners' lowest slab to their highest.
         let slabs: Vec<usize> = vertices
             .iter()
-            .map(|p| if p.z.is_finite() { slab(p.z) } else { n })
+            .map(|p| match p.z {
+                z if !z.is_finite() => n + 2,
+                z if z < z0 => 0,
+                z if z > z1 => n + 1,
+                z => slab(z) + 1,
+            })
             .collect();
         // the slabs each triangle reaches; counted, then filled in triangle order (one allocation each)
-        let mut spans: Vec<(usize, usize)> = Vec::with_capacity(triangles.len());
-        for t in triangles {
-            let [a, b, c] = t.map(|v| slabs.get(v).copied().unwrap_or(n));
+        let mut spans: Vec<(usize, usize, usize)> = Vec::with_capacity(triangles.len());
+        for (i, t) in triangles.iter().enumerate() {
+            let [a, b, c] = t.map(|v| slabs.get(v).copied().unwrap_or(n + 2));
             let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
             // a corner that is missing or not finite
-            if hi >= n {
+            if hi == n + 2 {
                 return direct();
             }
-            spans.push((lo, hi));
+            if hi > 0 && lo <= n {
+                spans.push((i, lo.max(1) - 1, hi.min(n) - 1));
+            }
         }
-        let memberships = spans.iter().try_fold(0usize, |total, &(lo, hi)| {
+        let memberships = spans.iter().try_fold(0usize, |total, &(_, lo, hi)| {
             hi.checked_sub(lo)?.checked_add(1)?.checked_add(total)
         });
         if memberships.is_none_or(|count| count > triangles.len().saturating_mul(8)) {
             return direct();
         }
         let mut start = vec![0usize; n + 1];
-        for &(lo, hi) in &spans {
+        for &(_, lo, hi) in &spans {
             for c in &mut start[lo + 1..=hi + 1] {
                 *c += 1;
             }
@@ -101,7 +127,7 @@ impl<'a> Slicer<'a> {
         }
         let mut next = start.clone();
         let mut faces = vec![0; start[n]];
-        for (i, &(lo, hi)) in spans.iter().enumerate() {
+        for &(i, lo, hi) in &spans {
             for at in &mut next[lo..=hi] {
                 faces[*at] = i;
                 *at += 1;
@@ -110,6 +136,7 @@ impl<'a> Slicer<'a> {
         Self {
             vertices,
             triangles,
+            heights,
             z0,
             width,
             start,
@@ -120,7 +147,7 @@ impl<'a> Slicer<'a> {
     /// [`section_loops`] at height `z`.
     #[must_use]
     pub fn loops(&self, z: f64) -> Vec<Vec<[f64; 2]>> {
-        if self.start.is_empty() {
+        if self.start.is_empty() || z < self.heights.0 || z > self.heights.1 {
             return section_loops(self.vertices, self.triangles, z);
         }
         let b = (z - self.z0) / self.width;
@@ -164,13 +191,17 @@ fn loops_of(
     if !z.is_finite() {
         return Vec::new();
     }
-    let above = |i: usize| vertices[i].z >= z;
     // Each cut triangle gives one segment between two cut edges (an edge is keyed by its sorted ends).
     let mut segments: Vec<[(usize, usize); 2]> = Vec::new();
     for f in faces {
         let Some(t) = triangles.get(f) else {
             continue;
         };
+        let above = t.map(|i| vertices.get(i).is_some_and(|p| p.z >= z));
+        // Most triangles near the height lie on one side of it, and the test for them is the cheap one.
+        if above[0] == above[1] && above[1] == above[2] {
+            continue;
+        }
         if t.iter()
             .any(|&i| vertices.get(i).is_none_or(|p| !p.is_finite()))
         {
@@ -180,7 +211,7 @@ fn loops_of(
         let mut n = 0;
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
-            if above(a) != above(b) {
+            if above[k] != above[(k + 1) % 3] {
                 if n < 2 {
                     cut[n] = (a.min(b), a.max(b));
                 }
@@ -398,7 +429,8 @@ pub fn neck_base(mm: &[Vec3], faces: &[[usize; 3]], frames: &BodyFrames) -> Opti
         return None;
     }
     let local = in_frame(mm, f.origin, f.lat, f.front, f.up);
-    let neck = Slicer::new(&local, faces, half_chord);
+    // The search below goes from the head bone as far again below the neck's origin.
+    let neck = Slicer::between(&local, faces, half_chord, (-length, length));
     let width = |h: f64| -> Option<f64> {
         let loops = neck.loops(h);
         let (lo, hi) = outermost_around(&loops, [0.0, 0.0])?
@@ -578,7 +610,7 @@ pub fn crotch_length(mm: &[Vec3], faces: &[[usize; 3]], frames: &BodyFrames) -> 
         Vec3::new(0.0, 0.0, 1.0),
         Vec3::new(1.0, 0.0, 0.0),
     );
-    let s = Slicer::new(&sagittal, faces, 5.0);
+    let s = Slicer::between(&sagittal, faces, 5.0, (-15.0, 15.0));
     let mut pts: Vec<[f64; 2]> = Vec::new();
     for h in [-15.0, -7.5, 0.0, 7.5, 15.0] {
         let loops = s.loops(h);
@@ -1579,6 +1611,46 @@ mod tests {
             assert_eq!(s.loops(z), section_loops(&v, &t, z), "z {z}");
         }
         assert_eq!(s.girth(0.25, [0.0, 0.0]), girth(&v, &t, 0.25, [0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_slicer_between_two_heights_cuts_the_same_everywhere_and_indexes_less() {
+        // A column of ten separate unit blocks, one per height; the blocks at 3 to 5 are asked for.
+        let (block, sides) = prism(&[[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]]);
+        let (mut v, mut t) = (Vec::new(), Vec::new());
+        for k in 0..10 {
+            let first = v.len();
+            v.extend(
+                block
+                    .iter()
+                    .map(|p| Vec3::new(p.x, p.y, 1.5 * f64::from(k) + p.z)),
+            );
+            t.extend(sides.iter().map(|f| f.map(|i| i + first)));
+        }
+        let whole = Slicer::new(&v, &t, 0.25);
+        for heights in [
+            (4.5, 8.5),
+            (4.75, 8.0),
+            (6.1, 6.1),
+            (-9.0, 40.0),
+            (9.0, 4.0),
+            (50.0, 60.0),
+            (f64::NAN, 5.0),
+        ] {
+            let s = Slicer::between(&v, &t, 0.25, heights);
+            for k in -4..=64 {
+                let z = 0.25 * f64::from(k);
+                assert_eq!(s.loops(z), loops_reference(&v, &t, z), "{heights:?} at {z}");
+                assert_eq!(whole.loops(z), loops_reference(&v, &t, z), "whole at {z}");
+            }
+        }
+        let few = Slicer::between(&v, &t, 0.25, (4.5, 8.5));
+        assert!(!few.start.is_empty() && 3 * few.faces.len() < whole.faces.len());
+        // A corner that is not finite sends every cut to the full scan, also from outside the heights.
+        v[0].z = f64::NAN;
+        let s = Slicer::between(&v, &t, 0.25, (4.5, 8.5));
+        assert!(s.start.is_empty());
+        assert_eq!(s.loops(5.0), section_loops(&v, &t, 5.0));
     }
 
     #[test]

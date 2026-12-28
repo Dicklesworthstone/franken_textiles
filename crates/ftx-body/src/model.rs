@@ -1,7 +1,9 @@
 //! The Anny forward model (spec 05 §2–6): phenotype and local-change coefficients, the rest shape and
 //! skeleton, posing and anthropometry. Batch size 1 (a deliberate narrowing of the package's batched API).
 
+use std::ops::Range;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use ftx_core::{Mat3, Refusal, RefusalCode, Vec3};
 
@@ -154,6 +156,51 @@ pub struct AnnyModel {
     components: Vec<(usize, usize)>,
     /// True only for CSR rows whose indices are exactly 0..vertices, in that order.
     dense_rows: Vec<bool>,
+}
+
+/// Σ c_k·B_k over some of the blendshapes, before the template is added.
+#[derive(Clone, Debug)]
+struct BlendSums {
+    vertices: Vec<Vec3>,
+    heads: Vec<Vec3>,
+    tails: Vec<Vec3>,
+}
+
+/// The sums that some leading blendshape coefficients gave.
+#[derive(Debug)]
+struct KeptBlend {
+    coef: Vec<f64>,
+    sums: BlendSums,
+}
+
+/// The blend of the last phenotype [`AnnyModel::rest_with`] was asked for.
+#[derive(Debug, Default)]
+pub(crate) struct KnownPhenotype(Mutex<Option<Arc<KeptBlend>>>);
+
+impl KnownPhenotype {
+    /// The kept sums, if they are for exactly these coefficients.
+    fn sums(&self, coef: &[f64]) -> Option<BlendSums> {
+        let kept = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        let same = kept.coef.len() == coef.len()
+            && kept
+                .coef
+                .iter()
+                .zip(coef)
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+        same.then(|| kept.sums.clone())
+    }
+
+    fn keep(&self, coef: &[f64], sums: &BlendSums) {
+        let kept = Arc::new(KeptBlend {
+            coef: coef.to_vec(),
+            sums: sums.clone(),
+        });
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);
+    }
 }
 
 fn is_dense_row(indices: &[u32], vertices: usize) -> bool {
@@ -379,6 +426,16 @@ impl AnnyModel {
     /// # Errors
     /// As [`AnnyModel::coefficients`].
     pub fn rest(&self, p: &BodyParams) -> Result<RestBody, Refusal> {
+        self.rest_with(p, None)
+    }
+
+    /// [`AnnyModel::rest`], to the last bit. For many bodies that mostly share a phenotype, `known` keeps the sum of
+    /// its blendshapes, which come before the local changes.
+    pub(crate) fn rest_with(
+        &self,
+        p: &BodyParams,
+        known: Option<&KnownPhenotype>,
+    ) -> Result<RestBody, Refusal> {
         let d = &self.data;
         let c = &d.header.counts;
         let coef = self.coefficients(p)?;
@@ -399,47 +456,69 @@ impl AnnyModel {
             ));
         }
         // Σ c_k·B_k first, then the template (the package's `template + einsum`).
-        let mut sum = vec![Vec3::ZERO; c.vertices];
-        let mut head_sum = vec![Vec3::ZERO; c.bones];
-        let mut tail_sum = vec![Vec3::ZERO; c.bones];
-        for (k, &ck) in coef.iter().enumerate() {
-            if ck == 0.0 {
-                continue;
-            }
-            let (a, b) = (
-                d.blendshape_row_ptr[k] as usize,
-                d.blendshape_row_ptr[k + 1] as usize,
-            );
-            if a > b || b > d.blendshape_delta.len() || b > d.blendshape_vertex.len() {
-                return Err(Refusal::new(
-                    RefusalCode::InvalidDocument,
-                    "blendshape row pointer exceeds table bounds",
-                ));
-            }
-            if self.dense_rows[k] {
-                // Identity indices preserve the sparse path's accumulation order exactly.
-                for (value, &delta) in sum.iter_mut().zip(&d.blendshape_delta[a..b]) {
-                    *value += delta * ck;
+        let add = |shapes: Range<usize>, sums: &mut BlendSums| -> Result<(), Refusal> {
+            for k in shapes {
+                let ck = coef[k];
+                if ck == 0.0 {
+                    continue;
                 }
-            } else {
-                for (&vi, &delta) in d.blendshape_vertex[a..b]
-                    .iter()
-                    .zip(&d.blendshape_delta[a..b])
-                {
-                    let slot = sum.get_mut(vi as usize).ok_or_else(|| {
-                        Refusal::new(
-                            RefusalCode::InvalidDocument,
-                            "blendshape vertex index exceeds vertex count",
-                        )
-                    })?;
-                    *slot += delta * ck;
+                let (a, b) = (
+                    d.blendshape_row_ptr[k] as usize,
+                    d.blendshape_row_ptr[k + 1] as usize,
+                );
+                if a > b || b > d.blendshape_delta.len() || b > d.blendshape_vertex.len() {
+                    return Err(Refusal::new(
+                        RefusalCode::InvalidDocument,
+                        "blendshape row pointer exceeds table bounds",
+                    ));
+                }
+                if self.dense_rows[k] {
+                    // Identity indices preserve the sparse path's accumulation order exactly.
+                    for (value, &delta) in sums.vertices.iter_mut().zip(&d.blendshape_delta[a..b]) {
+                        *value += delta * ck;
+                    }
+                } else {
+                    for (&vi, &delta) in d.blendshape_vertex[a..b]
+                        .iter()
+                        .zip(&d.blendshape_delta[a..b])
+                    {
+                        let slot = sums.vertices.get_mut(vi as usize).ok_or_else(|| {
+                            Refusal::new(
+                                RefusalCode::InvalidDocument,
+                                "blendshape vertex index exceeds vertex count",
+                            )
+                        })?;
+                        *slot += delta * ck;
+                    }
+                }
+                for j in 0..c.bones {
+                    sums.heads[j] += d.bone_heads_blendshapes[k * c.bones + j] * ck;
+                    sums.tails[j] += d.bone_tails_blendshapes[k * c.bones + j] * ck;
                 }
             }
-            for j in 0..c.bones {
-                head_sum[j] += d.bone_heads_blendshapes[k * c.bones + j] * ck;
-                tail_sum[j] += d.bone_tails_blendshapes[k * c.bones + j] * ck;
+            Ok(())
+        };
+        let mut sums = BlendSums {
+            vertices: vec![Vec3::ZERO; c.vertices],
+            heads: vec![Vec3::ZERO; c.bones],
+            tails: vec![Vec3::ZERO; c.bones],
+        };
+        let local = c.phenotype_blendshapes.min(coef.len());
+        match known.and_then(|known| known.sums(&coef[..local])) {
+            Some(phenotype) => sums = phenotype,
+            None => {
+                add(0..local, &mut sums)?;
+                if let Some(known) = known {
+                    known.keep(&coef[..local], &sums);
+                }
             }
         }
+        add(local..coef.len(), &mut sums)?;
+        let BlendSums {
+            vertices: sum,
+            heads: head_sum,
+            tails: tail_sum,
+        } = sums;
         let vertices: Vec<Vec3> = d
             .template_vertices
             .iter()

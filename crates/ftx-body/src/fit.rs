@@ -38,7 +38,9 @@ use serde_json::Value;
 
 use crate::drape::{Pose, pose_deltas};
 use crate::landmarks::BodyFrames;
-use crate::model::{AnnyModel, BodyParams, Phenotype, PosedBody, age_parameter_for_years};
+use crate::model::{
+    AnnyModel, BodyParams, KnownPhenotype, Phenotype, PosedBody, age_parameter_for_years,
+};
 use crate::tape::{Slicer, in_frame};
 
 /// The wearer as the measurement file states them.
@@ -782,7 +784,11 @@ pub(crate) fn selected_tape_readings(
     let mm: Vec<Vec3> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
     // Torso sections retain their shared axis and the original tape arithmetic.
     let axis = [frames.torso.origin.x, frames.torso.origin.y];
-    let torso = wants(&[1, 2, 3, 14, 16, 17, 18, 20]).then(|| Slicer::new(&mm, faces, SLAB_MM));
+    // Each slicer indexes the heights its readings lie between; any other height is only slower.
+    let torso = wants(&[1, 2, 3, 14, 16, 17, 18, 20]).then(|| {
+        let crotch = lm("crotch").map_or(f64::NEG_INFINITY, |h| frames.floor_z + h);
+        Slicer::between(&mm, faces, SLAB_MM, (crotch, f64::INFINITY))
+    });
     if let Some(torso) = &torso {
         let g = |h: f64| torso.girth(frames.floor_z + h, axis);
         if selected[1] {
@@ -836,9 +842,13 @@ pub(crate) fn selected_tape_readings(
     // Limb axes can pass beside the surface; preserve the qualified nearest-loop selection.
     if wants(&[6, 7, 8, 9]) {
         let leg = frame(&frames.leg_r);
-        let legs = Slicer::new(&leg, faces, SLAB_MM);
-        let gl = |h: f64| legs.girth_near(h, [0.0, 0.0]);
         let lh = |n: &str| frames.landmark_h("leg_R", n).filter(|v| v.is_finite());
+        let heights = (
+            lh("ankle").unwrap_or(f64::NEG_INFINITY),
+            lh("crotch").unwrap_or(f64::INFINITY),
+        );
+        let legs = Slicer::between(&leg, faces, SLAB_MM, heights);
+        let gl = |h: f64| legs.girth_near(h, [0.0, 0.0]);
         if selected[6] {
             readings[6] = lh("crotch").and_then(|h| extreme(h - 40.0, h - 5.0, true, gl));
         }
@@ -861,14 +871,15 @@ pub(crate) fn selected_tape_readings(
     }
     if wants(&[10, 11]) {
         let arm = frame(&frames.arm_r);
-        let arms = Slicer::new(&arm, faces, SLAB_MM);
+        let (upper_arm, wrist) = (upper_arm_h(frames), frames.tip_h - frames.arm_length);
+        let arms = Slicer::between(&arm, faces, SLAB_MM, (wrist, upper_arm));
         let ga = |h: f64| arms.girth_near(h, [0.0, 0.0]);
         // The fit keeps an upper arm that runs into the trunk, so that it can draw the arm back out.
         if selected[10] {
-            readings[10] = ga(upper_arm_h(frames));
+            readings[10] = ga(upper_arm);
         }
         if selected[11] {
-            readings[11] = ga(frames.tip_h - frames.arm_length);
+            readings[11] = ga(wrist);
         }
     }
     if wants(&[15, 17, 18]) {
@@ -1167,8 +1178,10 @@ fn fit_tape_anew(
     let requested = std::array::from_fn(|k| rows.iter().any(|row| row.field == k));
     // Keep model/pose/frame admission on every evaluation, but compute only the tape functionals
     // entering the objective. Unrequested diagnostics are evaluated once at the final parameters.
+    // Most probes of a Jacobian move one local change and keep the phenotype.
+    let phenotype = KnownPhenotype::default();
     let body = |th: &[f64; N_FREE], cup: f64, belly: f64| -> Result<_, Refusal> {
-        let rest = model.rest(&params_of(th, cup, belly))?;
+        let rest = model.rest_with(&params_of(th, cup, belly), Some(&phenotype))?;
         let anthro = model.anthropometry(&rest);
         let posed = model.pose(&rest, &pose_deltas(model, &rest, pose, 1.0)?)?;
         let frames = BodyFrames::new(model, &posed)?;
@@ -1183,7 +1196,10 @@ fn fit_tape_anew(
         let t = selected_tape_readings(&faces, anthro.height, &posed, &frames, selected);
         let depth = belly.and_then(|_| {
             let mm: Vec<Vec3> = posed.vertices.iter().map(|v| *v * 1000.0).collect();
-            crate::tape::belly_depth(&Slicer::new(&mm, &faces, SLAB_MM), &frames)
+            let level = |n: &str| Some(frames.floor_z + frames.landmarks.get(n)?);
+            let heights = (level("crotch")?, level("waist")?);
+            let torso = Slicer::between(&mm, &faces, SLAB_MM, heights);
+            crate::tape::belly_depth(&torso, &frames)
         });
         Ok(std::array::from_fn(|k| match k {
             MASS => Some(anthro.mass),
@@ -1946,6 +1962,36 @@ mod tests {
             base_mesh_vertex_indices: vec![0, 1, 2, 3],
         };
         AnnyModel::from_data(data).unwrap()
+    }
+
+    #[test]
+    fn a_kept_phenotype_blend_gives_the_same_rest_body() {
+        let model = stature_test_model();
+        let known = KnownPhenotype::default();
+        // The phenotype changes, stays, changes back; the local change moves under it.
+        for (height, local) in [
+            (0.3, 0.0),
+            (0.3, 0.7),
+            (0.3, -0.2),
+            (0.8, -0.2),
+            (0.3, -0.2),
+            (0.0, 0.1),
+        ] {
+            let mut p = model.params(Phenotype {
+                height,
+                ..Phenotype::default()
+            });
+            p.local_changes[0] = local;
+            let (kept, plain) = (
+                model.rest_with(&p, Some(&known)).unwrap(),
+                model.rest(&p).unwrap(),
+            );
+            let expected = 0.9 + 0.1 * height + 0.1 * local;
+            assert!((plain.vertices[3].z - expected).abs() < 1e-12);
+            assert_eq!(kept.vertices, plain.vertices, "{height} {local}");
+            assert_eq!(kept.bone_heads, plain.bone_heads);
+            assert_eq!(kept.bone_tails, plain.bone_tails);
+        }
     }
 
     #[test]
