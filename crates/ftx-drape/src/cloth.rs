@@ -969,6 +969,21 @@ impl SolveReport {
             self.ccd_limited
         )
     }
+
+    /// What to try when contact at a fixed stiffness cut short every step of an unconverged solve. A tight band
+    /// presses the cloth so close to the skin that each step stops short of it, and the solve creeps
+    /// ([`Contact::escalate_barrier_if_crushed`] is the remedy, off by default).
+    fn crushed_contact(&self, contact: Option<&Contact>) -> Option<String> {
+        (self.iterations > 0
+            && self.ccd_limited >= self.iterations
+            && contact?.adaptive_barrier().is_none())
+        .then(|| {
+            "contact cut short every step of this solve, as when a tight band presses cloth almost onto the skin. Drape \
+             with --adaptive-barrier (the page's \"Adaptive IPC barrier stiffness\"), which stiffens the contact there. \
+             It settled both adults' trousers known to be refused this way"
+                .into()
+        })
+    }
 }
 
 const fn is_zero_usize(v: &usize) -> bool {
@@ -5533,13 +5548,17 @@ impl Solver {
             let mut refusal = Refusal::new(
                 RefusalCode::NotConverged,
                 rep.unconverged("Newton", "line searches"),
-            )
-            .repair(if ctx.is_dynamic() {
-                STALLED_STEP_REPAIR
-            } else {
-                "check that the external loads have static support or increase the Newton iteration budget"
-            })
-            .repair("check the material domain and the garment start state");
+            );
+            refusal
+                .repairs
+                .extend(rep.crushed_contact(self.contact.as_ref()));
+            refusal = refusal
+                .repair(if ctx.is_dynamic() {
+                    STALLED_STEP_REPAIR
+                } else {
+                    "check that the external loads have static support or increase the Newton iteration budget"
+                })
+                .repair("check the material domain and the garment start state");
             if let StepContext::GeneralizedAlpha { params, .. } = ctx
                 && params.rho_inf > 0.0
                 && self.contact.is_some()
@@ -6082,13 +6101,17 @@ impl Solver {
             let mut refusal = Refusal::new(
                 RefusalCode::NotConverged,
                 rep.unconverged("trust-region Newton", "steps"),
-            )
-            .repair(if ctx.is_dynamic() {
-                STALLED_STEP_REPAIR
-            } else {
-                "check that the external loads have static support or increase the Newton iteration budget"
-            })
-            .repair("check the material domain and the garment start state");
+            );
+            refusal
+                .repairs
+                .extend(rep.crushed_contact(self.contact.as_ref()));
+            refusal = refusal
+                .repair(if ctx.is_dynamic() {
+                    STALLED_STEP_REPAIR
+                } else {
+                    "check that the external loads have static support or increase the Newton iteration budget"
+                })
+                .repair("check the material domain and the garment start state");
             if let StepContext::GeneralizedAlpha { params, .. } = ctx
                 && params.rho_inf > 0.0
                 && self.contact.is_some()
@@ -8098,6 +8121,31 @@ mod self_contact_tests {
         assert_eq!(report, control.step(0.002).unwrap());
         assert_eq!(s.x, control.x);
         assert_eq!(s.v, control.v);
+    }
+
+    #[test]
+    fn a_solve_cut_short_by_contact_every_step_suggests_the_adaptive_barrier() {
+        let advice = |speed: f64, adaptive: bool| {
+            let mut s = layers(false);
+            for (i, v) in s.v.iter_mut().enumerate() {
+                v.z = if i < 3 { speed } else { -speed };
+            }
+            if adaptive {
+                let policy = crate::contact::AdaptiveBarrierPolicy::default();
+                let contact = s.contact.as_mut().unwrap();
+                contact
+                    .set_adaptive_barrier(policy, 1e-5, 1000.0, 9.81)
+                    .unwrap();
+            }
+            s.max_newton = 1;
+            let refusal = s.step(0.002).unwrap_err();
+            assert_eq!(refusal.code, RefusalCode::NotConverged);
+            refusal.repairs[0].contains("--adaptive-barrier")
+        };
+        // The layers are 6 mm apart. At 3 m/s each they would pass through each other in this step.
+        assert!(advice(3.0, false));
+        assert!(!advice(3.0, true), "it is already on");
+        assert!(!advice(0.3, false), "no contact within reach");
     }
 
     #[test]

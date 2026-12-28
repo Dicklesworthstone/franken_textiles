@@ -664,7 +664,7 @@ fn spread_legs(pattern: &Pattern, crossing: &[&str]) -> Option<String> {
         format!(
             "Stand the legs apart: {a} and {b} cross between the legs, where thighs that touch leave no room for two \
              layers of cloth. Drape with --hip-abduction-deg {SPREAD_LEGS_DEG} (the page's \"Hip angle per leg\"). That \
-             settled three of the four people it was tried on; 10 failed for one of the three. If the legs already stand \
+             settled three of the five people it was tried on; 10 failed for one of the three. If the legs already stand \
              that far apart, compare the fitted body with the tape instead."
         )
     })
