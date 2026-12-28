@@ -5004,6 +5004,9 @@ mod grain_tests {
     /// A load that crushes cloth against the body has contact cut short every solver iteration. A garment drape
     /// repeats that step with the adaptive barrier, keeps it afterwards, and says from which step. When
     /// that fails too, the scene is left as it was.
+    ///
+    /// One triangle is never held up for hundreds of iterations as a waistband is: the fixed contact needs about
+    /// five. Its cloth is 8 t/m² here, so that the policy starts at its stiffest and is done sooner than that.
     #[test]
     fn a_step_crushed_by_contact_is_repeated_with_a_barrier_that_stiffens() {
         let floor = [
@@ -5021,8 +5024,9 @@ mod grain_tests {
                 .iter()
                 .map(|&p| p + Vec3::new(0., 0., 0.0011))
                 .collect();
-            let mut solver =
-                Solver::new(scene.solver.model.clone(), x, &[[false; 3]; 3], Vec3::ZERO);
+            let mut model = scene.solver.model.clone();
+            model.mass.iter_mut().for_each(|mass| *mass *= 4e4);
+            let mut solver = Solver::new(model, x, &[[false; 3]; 3], Vec3::ZERO);
             solver.tol = 1e-3;
             solver.max_newton = max_newton;
             let body = Body::new(floor.to_vec(), vec![[0, 1, 2]], 0.1).unwrap();
@@ -5053,16 +5057,15 @@ mod grain_tests {
             let kappa = scene.solver.contact.as_ref().unwrap().params.kappa;
             (report, kappa, format!("{:?}", scene.solver))
         };
-        // About 3000 N on each vertex.
-        let load = 1e7;
-        let under_load = |max_newton| {
+        let load = 1e4;
+        let under_load = |max_newton, load: f64| {
             let mut scene = pressed(max_newton);
             scene.solver.gravity = Vec3::new(0., 0., -load);
             scene.solver.reset_acceleration();
             scene.solver
         };
         let crushed = |max_newton| {
-            under_load(max_newton)
+            under_load(max_newton, load)
                 .step(0.01)
                 .is_err_and(|refusal| refusal.repairs[0] == crate::cloth::CRUSHED_CONTACT_REPAIR)
         };
@@ -5075,12 +5078,14 @@ mod grain_tests {
         assert_eq!((report.barrier_stiffened_at, report.steps), (Some(0), 2));
         assert!(kappa > 100., "{kappa}");
 
+        // One iteration is too few for any part of the step under a load this large.
+        let load = 1e7;
         let (refused, kappa, state) = run(1, load);
         let refusal = refused.unwrap_err();
         assert_eq!(refusal.code, RefusalCode::NotConverged);
         assert!(!refusal.repairs[0].contains("--adaptive-barrier"));
         assert_eq!(kappa, 100.);
-        assert_eq!(state, format!("{:?}", under_load(1)));
+        assert_eq!(state, format!("{:?}", under_load(1, load)));
 
         let (ordinary, kappa, _) = run(200, 9.81);
         assert_eq!(ordinary.unwrap().barrier_stiffened_at, None);
