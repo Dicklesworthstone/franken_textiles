@@ -1882,7 +1882,8 @@ def aiguillette(mesh, fig, *, colour, side=-1):
         cords.append(line)
     laid = [dense(line, .003)[1] for line in cords]
     for offset, out, depth in ((.0112, -.0030, .80), (.0002, -.0078, .93)):
-        line = _clear_cord(hang(offset*s, out*s, depth), tunic, .0056*s, np.concatenate(laid), apart=.0082*s)
+        # (its strands reach .0055 from the line)
+        line = _clear_cord(hang(offset*s, out*s, depth), tunic, .0060*s, np.concatenate(laid), apart=.0082*s)
         plait(line)
         laid.append(dense(line, .003)[1])
     # The two cords are bound where they hang lowest, with a ring below the binding.
@@ -4586,6 +4587,23 @@ def drum(mesh, fig, *, side, z, radius, depth, shell, hoop, head="#efe9dc", rope
         mesh.add("drum_lugs", "brass", "#b99653", v + lug, f)
 
 
+def _cloth_top(cloth, points):
+    """The height of the uppermost cloth triangle over each (x, y); a point off the cloth takes its neighbours' height."""
+    a, b, c = cloth[:, 0], cloth[:, 1] - cloth[:, 0], cloth[:, 2] - cloth[:, 0]
+    area = b[:, 0]*c[:, 1] - b[:, 1]*c[:, 0]
+    flat = np.abs(area) > 1e-12
+    a, b, c, area = a[flat], b[flat], c[flat], area[flat]
+    top = np.full(len(points), np.nan)
+    for i, (x, y) in enumerate(points):
+        dx, dy = x - a[:, 0], y - a[:, 1]
+        u, v = (dx*c[:, 1] - dy*c[:, 0])/area, (b[:, 0]*dy - b[:, 1]*dx)/area
+        over = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+        if over.any():
+            top[i] = (a[:, 2] + u*b[:, 2] + v*c[:, 2])[over].max()
+    found, at = ~np.isnan(top), np.arange(len(top))
+    return np.interp(at, at[found], top[found])
+
+
 def _seat_board(path, half_span, slope, cloth):
     """Clear the whole tilted underside, including seams between sparse shoulder samples."""
     y = path[0, 1]
@@ -4702,7 +4720,7 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
     # A strap lies on the shoulder: leave the stand collar beside it out of both its height and its seat.
     stand = np.zeros(len(cloth), dtype=bool)
     stand[fig.d.piece("collar")] = True
-    shoulder, ground = cloth[~stand], cloth[fig.d.faces[~stand[fig.d.faces].any(axis=1)]]
+    ground = cloth[fig.d.faces[~stand[fig.d.faces].any(axis=1)]]
     across, face = np.array([0., math.cos(lean), math.sin(lean)]), np.array([0., -math.sin(lean), math.cos(lean)])
     for side in (-1, 1):
         tip = fig.shoulder(side)
@@ -4711,12 +4729,10 @@ def bullion_epaulettes(mesh, fig, *, field, metal, fringe, scale=1.0):
         # field and a crescent between radii 1 and 1.4 times the field.
         length, width, rad = (.0668, .020, .0315) if scale == 1. else (.0551, .017, .027)
         centre = tip + out*.42*rad - [0., .006*scale, 0.]
-        heights = []
         xs = np.linspace(centre[0]-side*length, centre[0], 21)
-        for x in xs:
-            near = shoulder[np.hypot(shoulder[:, 0]-x, shoulder[:, 1]-centre[1]) < .009]
-            heights.append(near[:, 2].max() if len(near) else tip[2])
-        heights = np.array(heights)
+        # Beside the collar the shoulder ends and the next cloth down is the trousers': look only at the shoulder's own.
+        crest = ground[ground[:, :, 2].min(axis=1) > tip[2]-.05]
+        heights = _cloth_top(crest, np.column_stack([xs, np.full_like(xs, centre[1])]))
         for _ in range(4):
             heights[1:-1] = (heights[:-2]+2*heights[1:-1]+heights[2:])*.25
         # Walk from the field towards the collar along the dressed shoulder.

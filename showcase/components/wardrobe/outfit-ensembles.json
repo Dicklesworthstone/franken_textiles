@@ -422,16 +422,18 @@
    "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-be23132d8345.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-e269ccc1e10d",
+   "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-2e3cbf0ea0ea",
    "recording": {
-    "sourcePc2Sha256": "ee27afa3b2a48090731780a9fa6d3145a208eeb6266ad4f9b1710942a1703e34",
-    "layoutIntegrity": "sha256-TZhbOvt58kUqSfgBvL/Gte0ZdNuxo1a2Vch4XBlnPFI=",
-    "geometryIntegrity": "sha256-dAiK3DNlqbSgbBl+7Cc9Gl4UvJ5O5+uc2ZonXsQXh9I="
+    "sourcePc2Sha256": "6b8b9746f38628510efde6dfe5d768041ee7dc8035ef2a31184bf215d79e302f",
+    "layoutIntegrity": "sha256-voHi4mxBcA2Eaxssdl1cKwEKtMRS+jtx1x5b2cY+L3c=",
+    "geometryIntegrity": "sha256-LHoxkcfZEEqssE6POUI7itLo6xb4FxuFLS3OhKrPzv0=",
+    "rise": "27 mm with arms at 35°"
    },
    "garments": [
     "trousers",
     "tunic"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -450,7 +452,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-b020d05752a3.json"
+   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-002424bbb8f2.json"
   }
  },
  "landsknecht": {

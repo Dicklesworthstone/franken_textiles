@@ -683,7 +683,7 @@ class CostumeFit(unittest.TestCase):
                     for v in m.parts["epaulette_strap"]["v"]:
                         strap = v[:-2].reshape(-1, 4, 3)
                         for p in strap.mean(1)[::5]:  # on the shoulder, not floating over the collar
-                            near = shoulders[np.hypot(*(shoulders[:, :2]-p[:2]).T) < .012]
+                            near = shoulders[np.hypot(*(shoulders[:, :2]-p[:2]).T) < .016]  # (a 15 mm mesh)
                             self.assertLess(p[2]-near[:, 2].max(), .012)
                         length = np.linalg.norm(np.diff(strap.mean(1), axis=0), axis=1).sum()
                         width = np.linalg.norm(strap[0, 0]-strap[0, 1])

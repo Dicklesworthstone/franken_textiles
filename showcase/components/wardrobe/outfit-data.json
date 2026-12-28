@@ -1732,13 +1732,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "017",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 295/295 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1752,12 +1752,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-1d0e06d286ac",
+     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-36ddb8eeaab2",
      "recording": {
-      "sourcePc2Sha256": "f1970b6df21a25227fe21e78a7deb3cf3b5930d8af362dfdc89c0fc5cdf15e5e",
-      "layoutIntegrity": "sha256-dnBd2hmFjfMKMbDwBbEjFMP1bO9lI2bWeb4UaaCUV8o=",
-      "geometryIntegrity": "sha256-mEKngjQN7YtCyxwshRsJW+3iPV6brHgZJviBY6nT2m0=",
-      "balance": "front hangs 13 mm higher than the back"
+      "sourcePc2Sha256": "ca3b718c12061e61588166d8d6a4e20a8eafcb1c26ec61c085f99381bdb4632a",
+      "layoutIntegrity": "sha256-8Sr7IuhiJ+8E9Pb/t1HTiInSl0xV4OZss6xYr5B7tL4=",
+      "geometryIntegrity": "sha256-oinKBT0UMmQ2Aatn5dXtWVJgtKB48hPGDrDYuSVlNOc=",
+      "rise": "26 mm with arms at 35°"
      },
      "cloths": {
       "colours": {
@@ -1776,7 +1776,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-3922c90c1444.json"
+     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-55a8d888ce9d.json"
     }
    },
    "trousers": {
