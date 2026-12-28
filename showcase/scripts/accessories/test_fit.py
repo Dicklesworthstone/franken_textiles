@@ -907,7 +907,7 @@ class CostumeFit(unittest.TestCase):
 
     def check_fastened_shoes(self, size, entry, low):
         fig = Figure(Drape(str(SITE/"public")+entry["source"]), 1.1 if size=="child-5y" else .87)
-        self.assertEqual(fig.d.cloth[:, 2].min() < fig.ankle_z + .012, low, "trouser hem clearance")
+        self.assertEqual(fig.d.cloth[:, 2].min() < fig.ankle_z + .015, low, "trouser hem clearance")
         m = Mesh()
         shoes(m, fig, colour="#111", hose="#222")
         # The low quarter has room for three pairs of eyelets per foot.

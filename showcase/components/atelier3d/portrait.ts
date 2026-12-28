@@ -200,8 +200,12 @@ export function portraitPose(outfit: string, floor: number, height: number, half
     if (d <= 0) return;
     // A shorter inside arc gathers the cloth, with no surplus on the
     // outside. Taper the ridges at the tangents and leave the form alone.
+    // Close to the bend's centre, ease the arc off: a tunic front in the
+    // crook of the lap would otherwise be pressed through its own folds.
+    const tight = .03;
     function inside(radius: number, inset: number, a: number) {
-      const r = radius - inset;
+      let r = radius - inset;
+      if (cloth && r < tight) r = tight * Math.exp(r / tight - 1);
       if (!cloth || inset <= 0 || r <= 0) return r;
       const relief = Math.min(.2 * r, .009 * MathUtils.smoothstep(inset / radius, 0, .65));
       return r - relief * Math.sin(2 * a) ** 2 * Math.sin(9 * a + 12 * p[i] / height) ** 2;

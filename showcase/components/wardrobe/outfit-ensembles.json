@@ -325,16 +325,18 @@
  },
  "generals-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/drape-a6d77d88a5d2",
+   "source": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/drape-dafa6c3a209d",
    "recording": {
-    "sourcePc2Sha256": "36cc032ab32ebe6e67e11427a6044a78dab99d579202d438fab7eaad206d5f7d",
-    "layoutIntegrity": "sha256-lJXmi3rFVdgABWbSgC2OCn0BL6ckBYZQ6e+GsBDyk74=",
-    "geometryIntegrity": "sha256-pFvD77rN/SNo+F2lBBbksPxnZ1hmYhzoRN40h1s3uMk="
+    "sourcePc2Sha256": "9e339e503e5a262e7ee98fa5c2bdc2be874fdc89599ed646273ccfa560cca45a",
+    "layoutIntegrity": "sha256-9Rp6EzCpO9FITnv5vhzeyV2feywQtTWszi2gerbrFbE=",
+    "geometryIntegrity": "sha256-HtC2sYCvBtdm1ETEl9DbOc2MFjOSgTVgEZhGxP+WjWM=",
+    "rise": "26 mm with arms at 35°"
    },
    "garments": [
     "trousers",
     "tunic"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "dark blue wool": "#141f40",
@@ -353,20 +355,21 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-7f7ed0315a63.json"
+   "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/accessories-b434c7f4931f.json"
   },
   "child-5y": {
-   "source": "/exhibits/outfits/generals-tunic/child-5y/outfit/drape-486b1c2a11b3",
+   "source": "/exhibits/outfits/generals-tunic/child-5y/outfit/drape-4c0a7b78a7e6",
    "recording": {
-    "sourcePc2Sha256": "cd974c834a0ae5801c2baeb9807cf3ebf2fe2383cbbd9c2ab14eed5d5ebeca43",
-    "layoutIntegrity": "sha256-9Ll2GP6othARN7uQWuYwwHjbk6ko9Lya7vTNh7bXOqI=",
-    "geometryIntegrity": "sha256-wRPfDH0l8v4YsMw2d+1wKYVzM2HUIIGaW7JnqXTOvlw=",
-    "rise": "27 mm with arms at 50°"
+    "sourcePc2Sha256": "ce607c0263ff94c99686c29ad6f0ef854f6a3ed5f323bd4312caf237fd46012b",
+    "layoutIntegrity": "sha256-W+QrVC+Gl4nrhL4SL9NyiUeGZxvHvOr015NEFsP7qjA=",
+    "geometryIntegrity": "sha256-7GdvGzOCj8Bly2X2g3qGI5y5BGnMnh4XqKacaeY6Q9g=",
+    "rise": "26 mm with arms at 50°"
    },
    "garments": [
     "trousers",
     "tunic"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "dark blue wool": "#141f40",
@@ -385,21 +388,23 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-551ffd7de031.json"
+   "accessories": "/exhibits/outfits/generals-tunic/child-5y/outfit/accessories-1c8a77b11044.json"
   }
  },
  "dress-tunic": {
   "toddler-2y": {
-   "source": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/drape-3db38ef1e18e",
+   "source": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/drape-03345444a1f6",
    "recording": {
-    "sourcePc2Sha256": "c3f14125d5421dde7c54d12374225241ee0e338a28244a6a09dcc0899ab61997",
-    "layoutIntegrity": "sha256-p4FSZaXlRLW6sgD4rQkH8fc6PN0whUlFB0u1Zaut2Qw=",
-    "geometryIntegrity": "sha256-KrTGmbj1LLKYeZH8lQzSe8wILeKwuOWYKqv4rxvvvuM="
+    "sourcePc2Sha256": "8c4eff1b8364fab994f90480f5a5d23ea67f84fca8c6cd653577b53ba691fafb",
+    "layoutIntegrity": "sha256-0Bf2lEVmP1uXGZhQ89it4LWiB7u7e8KelsUXQrp0ef4=",
+    "geometryIntegrity": "sha256-py7Wwi+jP/iQm7aZ2CsXbSbg4G84hDbril9zQqeiqwI=",
+    "rise": "29 mm with arms at 35°"
    },
    "garments": [
     "trousers",
     "tunic"
    ],
+   "closed": true,
    "cloths": {
     "colours": {
      "black wool": "#1b1b1f",
@@ -419,7 +424,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-be23132d8345.json"
+   "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/accessories-30aa734370b5.json"
   },
   "child-5y": {
    "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-2e3cbf0ea0ea",
@@ -452,7 +457,7 @@
      ]
     }
    },
-   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-002424bbb8f2.json"
+   "accessories": "/exhibits/outfits/dress-tunic/child-5y/outfit/accessories-50572da2d271.json"
   }
  },
  "landsknecht": {

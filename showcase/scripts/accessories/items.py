@@ -1724,7 +1724,7 @@ def gaiters(mesh, fig, *, colour, buttons="#947e61"):
 def shoes(mesh, fig, *, colour, style="lace", hose=None):
     opening = fig.ankle_z + .012
     hem = fig.d.cloth[:, 2].min()
-    if hose and style == "lace" and hem < opening:
+    if hose and style == "lace" and hem < fig.ankle_z + .015:
         style = "low"
         opening = hem-.004
         if opening <= fig.floor + .5*(fig.ankle_z-fig.floor):
@@ -1877,7 +1877,7 @@ def aiguillette(mesh, fig, *, colour, side=-1):
 
     cords = []
     for offset, out in ((.0265, .0072), (.0210, .0026)):
-        line = _clear_cord(hang(offset*s, out*s, .62), tunic, .0025*s)
+        line = _clear_cord(hang(offset*s, out*s, .62), tunic, .0032*s)
         mesh.add("aiguillette_loops", "bullion", colour, *tube(line, .0021*s, 8))
         cords.append(line)
     laid = [dense(line, .003)[1] for line in cords]
@@ -3654,6 +3654,56 @@ def _map_flat(drape, host, points):
     return np.array(out_p), np.array(out_n)
 
 
+def _nearest_cloth(points, cloth):
+    """How far each point is from the nearest triangle of `cloth` (T, 3, 3), and which way that triangle faces."""
+    a, u, v = cloth[:, 0], cloth[:, 1]-cloth[:, 0], cloth[:, 2]-cloth[:, 0]
+    n = np.cross(u, v)
+    area = np.maximum((n*n).sum(1), 1e-24)
+    far, facing = [], []
+    for p in points:
+        w = p-a
+        s, t = (np.cross(w, v)*n).sum(1)/area, (np.cross(u, w)*n).sum(1)/area
+        inside = (s >= 0) & (t >= 0) & (s+t <= 1)
+        flat = np.where(inside, np.abs((w*n).sum(1))/np.sqrt(area), np.inf)
+        side = np.roll(cloth, -1, axis=1)-cloth
+        along = np.clip(((p-cloth)*side).sum(2)/np.maximum((side*side).sum(2), 1e-24), 0., 1.)
+        gap = np.minimum(flat, np.linalg.norm(cloth+along[..., None]*side-p, axis=2).min(1))
+        k = int(np.argmin(gap))
+        far.append(gap[k])
+        facing.append(n[k]/np.sqrt(area[k]))
+    return np.array(far), np.array(facing)
+
+
+def _off_cloth(line, cloth, clear):
+    """Move the points of `line` straight off the nearest triangle, by 3 mm at most, until each stands `clear` off
+    `cloth`: in the hollow of a sharp fold the blended normal leans, and a cord laid by it runs into the other wall."""
+    line = line.copy()
+    for _ in range(24):
+        far, facing = _nearest_cloth(line, cloth)
+        close = far < clear
+        if not close.any():
+            break
+        line[close] += facing[close]*.000125
+    return line
+
+
+def _open_runs(line, up, cloth, clear):
+    """The stretches of `line` that no other cloth covers: where the back tucks up over a collar's foot it lies on the
+    lace, and a thread drawn there would come out through it."""
+    a, u, v = cloth[:, 0], cloth[:, 1]-cloth[:, 0], cloth[:, 2]-cloth[:, 0]
+    hidden = _nearest_cloth(line, cloth)[0] < clear
+    for i, (p, d) in enumerate(zip(line, up)):
+        h = np.cross(d, v)
+        det = (u*h).sum(1)
+        det = np.where(np.abs(det) > 1e-18, det, np.nan)
+        w = p-a
+        x, q = (w*h).sum(1)/det, np.cross(w, u)
+        y, away = (q @ d)/det, (v*q).sum(1)/det
+        hidden[i] |= ((x >= 0) & (y >= 0) & (x+y <= 1) & (np.abs(away) < .006)).any()
+    open_ = np.flatnonzero(~hidden)
+    return [run for run in np.split(open_, np.flatnonzero(np.diff(open_) > 1)+1) if len(run) > 1]
+
+
 def _resample(poly, step, *, closed=True):
     pts = []
     for i in range(len(poly) if closed else len(poly)-1):
@@ -4375,9 +4425,20 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                         overlay_polygon(mesh, drape, instance, to_board(base + shift),
                                         "embroidery_ground", "bullion", ground, lift*.72)
                         threads = list(_lace_weave(marks)) + [(np.vstack([base, base[:1]]), 1.2)]
+                        others = drape.cloth[drape.faces[(drape.faces[:, 0] < lo) | (drape.faces[:, 0] >= hi)]]
+                        own = drape.cloth[tris]
+                        others = others[((others.max(1) > own.min((0, 1))-.01) & (others.min(1) < own.max((0, 1))+.01)).all(1)]
                         for pts, width in threads:
-                            p3, n3 = _map_flat(drape, tris, _resample(to_board(pts + shift), .003, closed=False))
-                            mesh.add(pid, "bullion", colour, *tube(p3 + n3*(lift + width*.0003), width*.0005, 4))
+                            clear = width*.0005 + .0002
+                            p3, n3 = _map_flat(drape, tris, _resample(to_board(pts + shift), .0015, closed=False))
+                            line = p3 + n3*(lift + width*.0003)
+                            laid = _off_cloth(line, own, clear)
+                            runs = _open_runs(laid, n3, others, clear) if len(others) else [np.arange(len(laid))]
+                            if len(runs) == 1 and len(runs[0]) == len(laid) and np.array_equal(laid, line):
+                                p3, n3 = _map_flat(drape, tris, _resample(to_board(pts + shift), .003, closed=False))
+                                laid, runs = p3 + n3*(lift + width*.0003), [slice(None)]
+                            for run in runs:
+                                mesh.add(pid, "bullion", colour, *tube(laid[run], width*.0005, 4))
                         count += len(threads)
                         drawn = [d for d in marks if d.get("closed") or 2 < len(d["pts"]) and d.get("width_mm") != 1.5]
                     for d in drawn:
@@ -4403,7 +4464,13 @@ def embroidery(mesh, drape, pattern, colour, lift_draped=0.0014, lift_applied=0.
                             if ((n3[1:]*n3[:-1]).sum(1) < .97).any():  # over 14° a step, a 4 mm step cuts the corner of a fold
                                 p3, n3 = _map_flat(drape, tris, _resample(board, .0015, closed=False))
                             width = max(float(d.get("width_mm", 1.0)), min_width) / 1000.0
-                            mesh.add(pid, "bullion", colour, *tube(p3 + n3 * (lift + width * 0.3), width / 2, 6))
+                            line = p3 + n3 * (lift + width * 0.3)
+                            clear = width / 2 + .0002
+                            fp, fn = _map_flat(drape, tris, _resample(board, .0015, closed=False))
+                            fine = fp + fn * (lift + width * 0.3)
+                            if (_nearest_cloth(fine, drape.cloth[tris])[0] < clear).any():
+                                line = _off_cloth(fine, drape.cloth[tris], clear)
+                            mesh.add(pid, "bullion", colour, *tube(line, width / 2, 6))
                             count += 1
     return count
 

@@ -1465,13 +1465,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "021",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1485,12 +1485,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-c7d4f06ec1c0",
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-16944b83ed39",
      "recording": {
-      "sourcePc2Sha256": "72c2d19f0f2c08808d5333e6edbb151fa5ce25840209c5b3489ea1a9fba02ace",
-      "layoutIntegrity": "sha256-srr+7mnHqi/L2ZD8p1iyDAWjlNTMLlzVJW1c2xRDusQ=",
-      "geometryIntegrity": "sha256-GWGGKQmKXS4roI9fFZ+2IC93TZoJDzwoDowF5j74xlw=",
-      "balance": "front hangs 12 mm higher than the back"
+      "sourcePc2Sha256": "20deb08d32935972357c71cc61e203b0cd0afaa58a39d87848be2bcc584c828f",
+      "layoutIntegrity": "sha256-Egdqy0RrNwJVrAczkR3WcxNsFCV8PXlVDA5Qq5sDNQo=",
+      "geometryIntegrity": "sha256-2uX/Qfwjr4H221DU7s+8Kwz18tNf/U+LlFTg5mObKls="
      },
      "cloths": {
       "colours": {
@@ -1510,7 +1509,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-b4f44612dd47.json"
+     "accessories": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/accessories-4117a4599a63.json"
     }
    },
    "trousers": {
@@ -1560,13 +1559,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "022",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1580,11 +1579,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-ca3b530290ca",
+     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-47015e8c9931",
      "recording": {
-      "sourcePc2Sha256": "fe7e1f5e633edab4547d9bc0986c9dcf803f765886f69e51b62d675dd6da9f81",
-      "layoutIntegrity": "sha256-gv80n3HFBCJ8LOm68i/6OnIF8b04RAJEo2Dxu+Cfb3Q=",
-      "geometryIntegrity": "sha256-HZhOWLb10faY/rVan3y3kF86vqqsNgXHTEZqQFcO4Ms="
+      "sourcePc2Sha256": "1111e7f2db8b8dbf03a7aeedcf8d40cd5ceba5b9dee7c8a900f6d8e4b988d467",
+      "layoutIntegrity": "sha256-V4XpVO+1HCWXlqEMGiCGILmzouTp7hRp0fC21zzaG7M=",
+      "geometryIntegrity": "sha256-3enam0nY4yCbFA5rRpYsmUbjYGsbgxIbmi2UNpMqeQc="
      },
      "cloths": {
       "colours": {
@@ -1604,7 +1603,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-6bb7cf5813a8.json"
+     "accessories": "/exhibits/outfits/generals-tunic/child-5y/tunic/accessories-fb5bc1ceccdb.json"
     }
    },
    "trousers": {
@@ -1637,13 +1636,13 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "018",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 295/295 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
-      "sim": "not run"
+      "sim": "no gating flags"
      },
      "seams": 14,
      "points": 7
@@ -1657,12 +1656,12 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-cd90d2e0e9de",
+     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-5175cbefed4f",
      "recording": {
-      "sourcePc2Sha256": "d5c44e42a4ffd408f652335eef637cd6e5b322afe544e0486fa9bc6d3c5d5c84",
-      "layoutIntegrity": "sha256-XpOaIKU58rmRyld7ZDHNJWfyH24A2ewM+YsUOp1oBSI=",
-      "geometryIntegrity": "sha256-6Ci2Q8MTPDWe6cQDBOmuJOb+t1ul0mcDqn/+IQx6fY8=",
-      "balance": "front hangs 26 mm higher than the back"
+      "sourcePc2Sha256": "f1748d05cab3884b5e68925ae6b6e717a0bbf4fe0a4814d76982b76d46c78fe5",
+      "layoutIntegrity": "sha256-sOKcc7yNYo4nwaQpE8kZIL4CK0SOQk5ZLlZWmqtTySs=",
+      "geometryIntegrity": "sha256-7UTVymXdQjqHx4UD0zyMdF+VGfVt+vBQZOzo8EDCXbU=",
+      "balance": "front hangs 11 mm higher than the back"
      },
      "cloths": {
       "colours": {
@@ -1682,7 +1681,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/accessories-55b966ea57b9.json"
+     "accessories": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/accessories-74acbd3e97f1.json"
     }
    },
    "trousers": {
@@ -1776,7 +1775,7 @@
        ]
       }
      },
-     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-55a8d888ce9d.json"
+     "accessories": "/exhibits/outfits/dress-tunic/child-5y/tunic/accessories-5c2882ac1870.json"
     }
    },
    "trousers": {
