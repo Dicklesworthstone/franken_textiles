@@ -4500,14 +4500,24 @@ pub(crate) fn run_phase_audited(
                 else {
                     return Err(stall);
                 };
-                let mut start = scene.solver.clone();
-                let mut refusal = stall;
-                let mut whole = None;
-                // Shorter steps do not help cloth that a tight band crushes against the skin, and each costs as
-                // much as the whole step. Turn the adaptive barrier on first, from this step on (`ftx-obvp`).
-                if refusal.repairs.first().map(String::as_str)
-                    == Some(crate::cloth::CRUSHED_CONTACT_REPAIR)
-                {
+                let mut divide = |start| {
+                    let done =
+                        bisect_interval(scene, start, Some(&mut *audit), k, h, STALLED_STEP, true);
+                    audit.rejected = None;
+                    done.ok()
+                };
+                shorter = divide(scene.solver.clone());
+                let mut whole = SolveReport::default();
+                if shorter.is_none() {
+                    if stall.repairs.first().map(String::as_str)
+                        != Some(crate::cloth::CRUSHED_CONTACT_REPAIR)
+                    {
+                        return Err(stall);
+                    }
+                    // A tight band crushes the cloth against the skin in every part. Take the step again with
+                    // the adaptive barrier, and keep it from here on (`ftx-obvp`). Only a step that would be
+                    // refused gets here, so a drape that settles without it is not changed.
+                    let mut start = scene.solver.clone();
                     let policy = AdaptiveBarrierPolicy::default();
                     scale_barrier_to_cloth(&mut start, policy, crate::run::GRAVITY)?;
                     rep.barrier_stiffened_at = Some(k);
@@ -4517,26 +4527,21 @@ pub(crate) fn run_phase_audited(
                         ramp_thickness(contact, &solver.x, scene.target_thickness);
                     }
                     match solver.step(h) {
-                        Ok(solve) => whole = Some((solver, solve)),
-                        Err(again) if again.code == RefusalCode::NotConverged => refusal = again,
+                        Ok(solve) => {
+                            scene.solver = solver;
+                            before = Some(start);
+                            whole = solve;
+                        }
+                        Err(again) if again.code == RefusalCode::NotConverged => {
+                            shorter = divide(start);
+                            if shorter.is_none() {
+                                return Err(again);
+                            }
+                        }
                         Err(again) => return Err(again),
                     }
                 }
-                if let Some((solver, solve)) = whole {
-                    scene.solver = solver;
-                    before = Some(start);
-                    solve
-                } else {
-                    match bisect_interval(scene, start, Some(&mut *audit), k, h, STALLED_STEP, true)
-                    {
-                        Ok(done) => shorter = Some(done),
-                        Err(_) => {
-                            audit.rejected = None;
-                            return Err(refusal);
-                        }
-                    }
-                    SolveReport::default()
-                }
+                whole
             }
         };
         if shorter.is_none() {
@@ -5001,9 +5006,10 @@ mod grain_tests {
         assert_eq!(frames, 0);
     }
 
-    /// A load that crushes cloth against the body has contact cut short every solver iteration. A garment drape
-    /// repeats that step with the adaptive barrier, keeps it afterwards, and says from which step. When
-    /// that fails too, the scene is left as it was.
+    /// A load that crushes cloth against the body has contact cut short every solver iteration. If shorter steps do
+    /// not help, a garment drape repeats that step with the adaptive barrier, keeps it afterwards, and says
+    /// from which step. If they do help, the contact keeps its stiffness. If nothing helps, the scene is
+    /// left as it was.
     ///
     /// One triangle is never held up for hundreds of iterations as a waistband is: the fixed contact needs about
     /// five. Its cloth is 8 t/m² here, so that the policy starts at its stiffest and is done sooner than that.
@@ -5057,26 +5063,40 @@ mod grain_tests {
             let kappa = scene.solver.contact.as_ref().unwrap().params.kappa;
             (report, kappa, format!("{:?}", scene.solver))
         };
-        let load = 1e4;
         let under_load = |max_newton, load: f64| {
             let mut scene = pressed(max_newton);
             scene.solver.gravity = Vec3::new(0., 0., -load);
             scene.solver.reset_acceleration();
             scene.solver
         };
-        let crushed = |max_newton| {
+        let crushed = |max_newton, load| {
             under_load(max_newton, load)
                 .step(0.01)
                 .is_err_and(|refusal| refusal.repairs[0] == crate::cloth::CRUSHED_CONTACT_REPAIR)
         };
-        let (report, kappa, _) = (1..=60)
-            .filter(|&n| crushed(n))
-            .map(|n| run(n, load))
-            .find(|(report, ..)| report.is_ok())
-            .expect("stiffening settles a step that the fixed contact cannot");
-        let report = report.unwrap();
-        assert_eq!((report.barrier_stiffened_at, report.steps), (Some(0), 2));
+        // The drapes that finish although their first step, whole, is crushed within the iteration budget.
+        let mut repaired = |load: f64| -> Vec<(PhaseReport, f64)> {
+            (1..=60)
+                .filter(|&n| crushed(n, load))
+                .map(|n| run(n, load))
+                .filter_map(|(report, kappa, _)| Some((report.ok()?, kappa)))
+                .collect()
+        };
+        let (stiffened, kappa) = [1e5, 1e6, 1e7]
+            .into_iter()
+            .flat_map(&mut repaired)
+            .find(|(report, _)| report.barrier_stiffened_at == Some(0))
+            .expect("stiffening settles a step that the fixed contact cannot take in any parts");
+        assert_eq!(stiffened.steps, 2);
         assert!(kappa > 100., "{kappa}");
+
+        let (divided, kappa) = [1e2, 1e3]
+            .into_iter()
+            .flat_map(&mut repaired)
+            .find(|(report, _)| report.barrier_stiffened_at.is_none())
+            .expect("a crushed step that passes in shorter parts is not stiffened");
+        assert!(divided.samples[0].time_subdivision.is_some());
+        assert_eq!(kappa, 100.);
 
         // One iteration is too few for any part of the step under a load this large.
         let load = 1e7;

@@ -24,10 +24,11 @@ and audited; `stalled_intervals` counts these. Bisection also divides a part who
 line is not, and it takes over when no equal division works (`ftx-jn89`): a step can both stall and pass
 close round the body. If a part still fails, the original refusal stands. Runs with `time_subdivision` keep
 their own policy, with the same two reasons to divide a part.
-A step whose every Newton iteration contact cut short is repeated first with the default `AdaptiveBarrierPolicy`,
-and bisected only if that stalls too. The policy stays on for the rest of the drape, as if it had been asked for,
-and `numerical.stiffened_contact` names the phase and step (`ftx-obvp`). A tight elastic can press cloth almost
-onto the skin at the fixed 100 N/m, where dividing the step does not help.
+Where bisection fails too and contact cut short every Newton iteration of the whole step, the step is taken again
+with the default `AdaptiveBarrierPolicy`, whole and then bisected, before the drape is refused. The policy stays on
+for the rest of the drape, as if it had been asked for, and `numerical.stiffened_contact` names the phase and step
+(`ftx-obvp`). A tight elastic can press cloth almost onto the skin at the fixed 100 N/m, where dividing the step
+does not always help. A drape that settles without the policy never meets it, so its result is unchanged.
 
 **FrankenSim-lifted solver, integrator, geometry, adjoint, and microclimate extensions.**
 Five deterministic, `#![forbid(unsafe_code)]`, zero-`libm`, zero-`mul_add` modules adapted from

@@ -2351,7 +2351,7 @@ fn add_numerical_report(
             "phase":phase,
             "from_step":step + 1,
             "policy":AdaptiveBarrierPolicy::default(),
-            "basis":"contact at its fixed stiffness cut short every solver iteration of this step (counted from 1), so the step was repeated with the adaptive barrier, which scales the stiffness to the cloth and raises it where contact is crushed, and the drape kept it from there on",
+            "basis":"contact at its fixed stiffness cut short every solver iteration of this step (counted from 1) and dividing the step did not help, so it was repeated with the adaptive barrier, which scales the stiffness to the cloth and raises it where contact is crushed, and the drape kept it from there on",
         });
     }
     if let Some(friction) = opts.stick_slip {
