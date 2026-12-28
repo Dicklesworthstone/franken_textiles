@@ -868,6 +868,16 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             if sim["numerical"]["adaptive_barrier"].is_object() {
                 out.push_str(" Adaptive IPC barrier: enabled.");
             }
+            let stiffened = &sim["numerical"]["stiffened_contact"];
+            if let (Some(phase), Some(step)) =
+                (stiffened["phase"].as_str(), stiffened["from_step"].as_u64())
+            {
+                let _ = write!(
+                    out,
+                    " Contact stiffened by itself from {} step {step} on, because the cloth was pressed almost onto the skin.",
+                    xml_escape(phase)
+                );
+            }
             if let Some(ss) = sim["numerical"]["stick_slip"].as_object()
                 && let (Some(mu_s), Some(mu_k)) = (
                     ss.get("mu_s").and_then(Value::as_f64),

@@ -4418,6 +4418,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         const k = r.contact_diagnostics?.final_body_kappa_n_m;
         $("foldSummary").innerHTML += `<br>Adaptive IPC barrier: enabled${Number.isFinite(k) ? ` (final κ = ${esc(k.toExponential(2))} N/m)` : ""}`;
       }
+      if (r.numerical?.stiffened_contact) {
+        const { phase, from_step: step } = r.numerical.stiffened_contact;
+        $("foldSummary").innerHTML += `<br>Contact stiffened from ${esc(phase)} step ${esc(step)} on, because the cloth was pressed almost onto the skin.`;
+      }
       if (r.numerical?.stick_slip) {
         const ss = r.numerical.stick_slip;
         $("foldSummary").innerHTML += `<br>Stick-slip friction: μs = ${esc(ss.mu_s)}, μk = ${esc(ss.mu_k)}`;

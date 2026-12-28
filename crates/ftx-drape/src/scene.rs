@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cloth::{ClothModel, SheetMaterial, SolveReport, Solver};
-use crate::contact::{Body, Contact, ContactParams, Intersection};
+use crate::contact::{AdaptiveBarrierPolicy, Body, Contact, ContactParams, Intersection};
 use crate::elements::ElasticSegment;
 use crate::garment::{ConstructionField, ConstructionMechanicsOptions, GarmentMesh};
 use crate::nearest::NearestTree;
@@ -3951,11 +3951,17 @@ pub struct PhaseReport {
     /// Completed nominal intervals in execution order, with an optional actual time partition.
     /// A failed interval produces no sample or animation frame.
     pub samples: Vec<PhaseStep>,
+    /// The step (from 0) at which contact of fixed stiffness was crushed and allowed to stiffen from then on.
+    #[serde(skip)]
+    pub barrier_stiffened_at: Option<usize>,
 }
 
 impl PhaseReport {
     /// Continue one phase without discarding accepted solver/contact samples or final diagnostics.
     pub(crate) fn append(&mut self, next: Self) {
+        self.barrier_stiffened_at = self
+            .barrier_stiffened_at
+            .or(next.barrier_stiffened_at.map(|k| self.steps + k));
         self.steps += next.steps;
         self.iterations += next.iterations;
         self.unconverged += next.unconverged;
@@ -4297,6 +4303,32 @@ impl<'a> PhaseAudit<'a> {
     }
 }
 
+/// Turns on the adaptive barrier, scaled from the cloth's mean vertex mass and area-weighted membrane stiffness.
+/// Nothing happens without contact.
+pub(crate) fn scale_barrier_to_cloth(
+    solver: &mut Solver,
+    policy: AdaptiveBarrierPolicy,
+    gravity: f64,
+) -> Result<(), Refusal> {
+    let mean = |total: f64, weight: f64| if weight > 0.0 { total / weight } else { 0.0 };
+    let model = &solver.model;
+    let mean_mass = mean(model.mass.iter().sum::<f64>(), model.mass.len() as f64);
+    let (stiff_area, area) =
+        model
+            .membranes
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |(sa, a), (i, e)| {
+                let q = model.material(i).q;
+                (sa + 0.5 * (q[0][0] + q[1][1]) * e.area, a + e.area)
+            });
+    let stiffness = mean(stiff_area, area);
+    if let Some(contact) = solver.contact.as_mut() {
+        contact.set_adaptive_barrier(policy, mean_mass, stiffness, gravity)?;
+    }
+    Ok(())
+}
+
 /// How far an ordinary drape divides a step whose solve stalls: to 256ths, in at most 32 attempts. One adult
 /// bolero needs 128ths in its first sewing step, for 15 attempts in all (`ftx-jn89`).
 const STALLED_STEP: SubdivisionOptions = SubdivisionOptions {
@@ -4439,7 +4471,7 @@ pub(crate) fn run_phase_audited(
             frame(k, &scene.positions());
             continue;
         }
-        let before = audit.is_some().then(|| scene.solver.clone());
+        let mut before = audit.is_some().then(|| scene.solver.clone());
         let saved = scene.solver.contact.as_ref().map(|c| {
             (
                 c.params.thickness,
@@ -4468,15 +4500,43 @@ pub(crate) fn run_phase_audited(
                 else {
                     return Err(stall);
                 };
-                let start = scene.solver.clone();
-                match bisect_interval(scene, start, Some(&mut *audit), k, h, STALLED_STEP, true) {
-                    Ok(done) => shorter = Some(done),
-                    Err(_) => {
-                        audit.rejected = None;
-                        return Err(stall);
+                let mut start = scene.solver.clone();
+                let mut refusal = stall;
+                let mut whole = None;
+                // Shorter steps do not help cloth that a tight band crushes against the skin, and each costs as
+                // much as the whole step. Turn the adaptive barrier on first, from this step on (`ftx-obvp`).
+                if refusal.repairs.first().map(String::as_str)
+                    == Some(crate::cloth::CRUSHED_CONTACT_REPAIR)
+                {
+                    let policy = AdaptiveBarrierPolicy::default();
+                    scale_barrier_to_cloth(&mut start, policy, crate::run::GRAVITY)?;
+                    rep.barrier_stiffened_at = Some(k);
+                    let mut solver = start.clone();
+                    if let Some(contact) = solver.contact.as_mut() {
+                        contact.adapt_barrier_stiffness(&solver.x);
+                        ramp_thickness(contact, &solver.x, scene.target_thickness);
+                    }
+                    match solver.step(h) {
+                        Ok(solve) => whole = Some((solver, solve)),
+                        Err(again) if again.code == RefusalCode::NotConverged => refusal = again,
+                        Err(again) => return Err(again),
                     }
                 }
-                SolveReport::default()
+                if let Some((solver, solve)) = whole {
+                    scene.solver = solver;
+                    before = Some(start);
+                    solve
+                } else {
+                    match bisect_interval(scene, start, Some(&mut *audit), k, h, STALLED_STEP, true)
+                    {
+                        Ok(done) => shorter = Some(done),
+                        Err(_) => {
+                            audit.rejected = None;
+                            return Err(refusal);
+                        }
+                    }
+                    SolveReport::default()
+                }
             }
         };
         if shorter.is_none() {
@@ -4939,6 +4999,92 @@ mod grain_tests {
         untouched.solver.max_newton = 1;
         assert_eq!(state, format!("{:?}", untouched.solver));
         assert_eq!(frames, 0);
+    }
+
+    /// A load that crushes cloth against the body has contact cut short every solver iteration. A garment drape
+    /// repeats that step with the adaptive barrier, keeps it afterwards, and says from which step. When
+    /// that fails too, the scene is left as it was.
+    #[test]
+    fn a_step_crushed_by_contact_is_repeated_with_a_barrier_that_stiffens() {
+        let floor = [
+            Vec3::new(-1., -1., 0.),
+            Vec3::new(1., -1., 0.),
+            Vec3::new(0., 1., 0.),
+        ];
+        let far = floor.map(|p| p + Vec3::new(0., 0., -9.));
+        let mut display = crate::animation::ReplayContact::new(&far, &[[0, 1, 2]]).unwrap();
+        let pressed = |max_newton| {
+            let mut scene = subdivision_scene();
+            let x = scene
+                .solver
+                .x
+                .iter()
+                .map(|&p| p + Vec3::new(0., 0., 0.0011))
+                .collect();
+            let mut solver =
+                Solver::new(scene.solver.model.clone(), x, &[[false; 3]; 3], Vec3::ZERO);
+            solver.tol = 1e-3;
+            solver.max_newton = max_newton;
+            let body = Body::new(floor.to_vec(), vec![[0, 1, 2]], 0.1).unwrap();
+            let params = ContactParams {
+                dhat: 0.001,
+                thickness: 0.0002,
+                kappa: 100.,
+                mu: 0.,
+                eps_v: 0.001,
+            };
+            scene.solver = solver.with_contact(body, params).unwrap();
+            scene.target_thickness = params.thickness;
+            scene
+        };
+        let mut run = |max_newton, load| {
+            let mut scene = pressed(max_newton);
+            let mut audit = PhaseAudit::new(&mut display, 1, scene.positions());
+            let report = run_phase_audited(
+                &mut scene,
+                2,
+                0.01,
+                load,
+                None,
+                &mut 0,
+                Some(&mut audit),
+                |_, _| {},
+            );
+            let kappa = scene.solver.contact.as_ref().unwrap().params.kappa;
+            (report, kappa, format!("{:?}", scene.solver))
+        };
+        // About 3000 N on each vertex.
+        let load = 1e7;
+        let under_load = |max_newton| {
+            let mut scene = pressed(max_newton);
+            scene.solver.gravity = Vec3::new(0., 0., -load);
+            scene.solver.reset_acceleration();
+            scene.solver
+        };
+        let crushed = |max_newton| {
+            under_load(max_newton)
+                .step(0.01)
+                .is_err_and(|refusal| refusal.repairs[0] == crate::cloth::CRUSHED_CONTACT_REPAIR)
+        };
+        let (report, kappa, _) = (1..=60)
+            .filter(|&n| crushed(n))
+            .map(|n| run(n, load))
+            .find(|(report, ..)| report.is_ok())
+            .expect("stiffening settles a step that the fixed contact cannot");
+        let report = report.unwrap();
+        assert_eq!((report.barrier_stiffened_at, report.steps), (Some(0), 2));
+        assert!(kappa > 100., "{kappa}");
+
+        let (refused, kappa, state) = run(1, load);
+        let refusal = refused.unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::NotConverged);
+        assert!(!refusal.repairs[0].contains("--adaptive-barrier"));
+        assert_eq!(kappa, 100.);
+        assert_eq!(state, format!("{:?}", under_load(1)));
+
+        let (ordinary, kappa, _) = run(200, 9.81);
+        assert_eq!(ordinary.unwrap().barrier_stiffened_at, None);
+        assert_eq!(kappa, 100.);
     }
 
     /// One adult bolero's first sewing step passes only from a 128th on, and is easier after that. The repair

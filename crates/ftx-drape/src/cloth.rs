@@ -972,19 +972,20 @@ impl SolveReport {
 
     /// What to try when contact at a fixed stiffness cut short every step of an unconverged solve. A tight band
     /// presses the cloth so close to the skin that each step stops short of it, and the solve creeps
-    /// ([`Contact::escalate_barrier_if_crushed`] is the remedy, off by default).
+    /// ([`Contact::escalate_barrier_if_crushed`] is the remedy, off by default). A garment drape acts on this
+    /// advice itself (`scene::run_phase_audited`).
     fn crushed_contact(&self, contact: Option<&Contact>) -> Option<String> {
         (self.iterations > 0
             && self.ccd_limited >= self.iterations
             && contact?.adaptive_barrier().is_none())
-        .then(|| {
-            "contact cut short every step of this solve, as when a tight band presses cloth almost onto the skin. Drape \
-             with --adaptive-barrier (the page's \"Adaptive IPC barrier stiffness\"), which stiffens the contact there. \
-             It settled both adults' trousers known to be refused this way"
-                .into()
-        })
+        .then(|| CRUSHED_CONTACT_REPAIR.into())
     }
 }
+
+/// The first repair of a solve that a contact of fixed stiffness cut short every step.
+pub(crate) const CRUSHED_CONTACT_REPAIR: &str = "contact cut short every step of this solve, as when a tight band presses cloth almost onto the skin. Drape \
+     with --adaptive-barrier (the page's \"Adaptive IPC barrier stiffness\"), which stiffens the contact there. It \
+     settled both adults' trousers known to be refused this way";
 
 const fn is_zero_usize(v: &usize) -> bool {
     *v == 0

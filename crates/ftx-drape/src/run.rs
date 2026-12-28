@@ -30,6 +30,7 @@ use crate::nedo::{NedoPolish, NedoWeights};
 use crate::scene::{
     Fabric, PartFrames, PhaseAudit, PhaseReport, RefusedSubstep, RejectedEndpoint, Scene,
     SceneBuildOptions, casings_at_cut_length, elastic_casings, run_phase_audited,
+    scale_barrier_to_cloth,
 };
 use crate::start::{MM, SelfRepulsionOptions, edge_strain, face_edges};
 use crate::stepping::SubdivisionOptions;
@@ -1416,7 +1417,6 @@ fn start_scene(
     recorded: Option<(GarmentMesh, crate::start::StartState)>,
 ) -> Result<(Scene, Option<crate::animation::ReplayContact>), Refusal> {
     let opts = &material.options;
-    let fabric = material.fabric;
     let (mesh, start) = if let Some((mesh, start)) = recorded {
         (mesh, Some(start))
     } else if opts.mesh.is_default() {
@@ -1588,34 +1588,15 @@ fn start_scene(
         }
         progress("self-contact: start audit passed; cloth–cloth contact enabled");
     }
+    if let Some(policy) = opts.adaptive_barrier {
+        let ref_gravity = if opts.drape_steps > 0 || opts.max_settle_steps > 0 {
+            GRAVITY
+        } else {
+            0.0
+        };
+        scale_barrier_to_cloth(&mut scene.solver, policy, ref_gravity)?;
+    }
     if let Some(contact) = scene.solver.contact.as_mut() {
-        if let Some(policy) = opts.adaptive_barrier {
-            let n_verts = scene.solver.model.mass.len();
-            let mean_mass = if n_verts > 0 {
-                scene.solver.model.mass.iter().sum::<f64>() / n_verts as f64
-            } else {
-                0.0
-            };
-            let (stiff_area, total_area) = scene.solver.model.membranes.iter().enumerate().fold(
-                (0.0, 0.0),
-                |(sa, a), (i, e)| {
-                    let q = scene.solver.model.material(i).q;
-                    let et = 0.5 * (q[0][0] + q[1][1]);
-                    (sa + et * e.area, a + e.area)
-                },
-            );
-            let membrane_stiffness = if total_area > 0.0 {
-                stiff_area / total_area
-            } else {
-                fabric.tensile_n_m
-            };
-            let ref_gravity = if opts.drape_steps > 0 || opts.max_settle_steps > 0 {
-                GRAVITY
-            } else {
-                0.0
-            };
-            contact.set_adaptive_barrier(policy, mean_mass, membrane_stiffness, ref_gravity)?;
-        }
         if let Some(friction) = opts.stick_slip {
             contact.set_stick_slip(friction)?;
         }
@@ -2361,6 +2342,17 @@ fn add_numerical_report(
     }
     if let Some(policy) = opts.adaptive_barrier {
         report["numerical"]["adaptive_barrier"] = json!(policy);
+    }
+    if let Some((phase, step)) = [("sew", sew), ("drape", drape)]
+        .into_iter()
+        .find_map(|(name, phase)| Some((name, phase.barrier_stiffened_at?)))
+    {
+        report["numerical"]["stiffened_contact"] = json!({
+            "phase":phase,
+            "from_step":step + 1,
+            "policy":AdaptiveBarrierPolicy::default(),
+            "basis":"contact at its fixed stiffness cut short every solver iteration of this step (counted from 1), so the step was repeated with the adaptive barrier, which scales the stiffness to the cloth and raises it where contact is crushed, and the drape kept it from there on",
+        });
     }
     if let Some(friction) = opts.stick_slip {
         report["numerical"]["stick_slip"] = json!(friction);

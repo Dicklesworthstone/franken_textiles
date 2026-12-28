@@ -2834,6 +2834,14 @@ fn append_drape_constitutive_summary(
                 "shorter steps: {steps} step(s) repeated in {parts} parts, because {why}\n"
             ));
         }
+        let stiffened = &report["numerical"]["stiffened_contact"];
+        if let (Some(phase), Some(step)) =
+            (stiffened["phase"].as_str(), stiffened["from_step"].as_u64())
+        {
+            text.push_str(&format!(
+                "stiffer contact: from {phase} step {step} on, because the cloth was pressed almost onto the skin\n"
+            ));
+        }
         if let Some((subdivided, nominal, accepted, trials)) = time_sub {
             text.push_str(&format!(
                 "time subdivision: {subdivided}/{nominal} intervals subdivided ({accepted} substeps, {trials} trials)\n"
