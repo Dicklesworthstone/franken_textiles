@@ -4396,6 +4396,30 @@ fn bisect_interval(
     ))
 }
 
+/// Whether contact of a fixed stiffness cut short every Newton iteration of the refused solve.
+fn is_crushed(refusal: &Refusal) -> bool {
+    refusal
+        .repairs
+        .first()
+        .is_some_and(|repair| repair == crate::cloth::CRUSHED_CONTACT_REPAIR)
+}
+
+/// Whether contact crushes even the smallest part a stalled step may be divided into. A division tries half,
+/// a quarter and so on from this same state, and cannot get past its start only when this part fails too. That
+/// took hours on the waistbands of three adults (`ftx-obvp`). A larger part could still pass where the smallest
+/// is crushed.
+fn smallest_part_is_crushed(scene: &Scene, h: f64) -> bool {
+    let mut solver = scene.solver.clone();
+    if let Some(contact) = solver.contact.as_mut() {
+        contact.adapt_barrier_stiffness(&solver.x);
+        ramp_thickness(contact, &solver.x, scene.target_thickness);
+    }
+    let parts = f64::from(1_u32 << STALLED_STEP.max_halvings);
+    solver
+        .step(h / parts)
+        .is_err_and(|refusal| is_crushed(&refusal))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_phase_audited(
     scene: &mut Scene,
@@ -4506,12 +4530,16 @@ pub(crate) fn run_phase_audited(
                     audit.rejected = None;
                     done.ok()
                 };
-                shorter = divide(scene.solver.clone());
+                let crushed = is_crushed(&stall);
+                if !(crushed && smallest_part_is_crushed(scene, h)) {
+                    shorter = divide(scene.solver.clone());
+                    if let Some((_, partition)) = &mut shorter {
+                        partition.trials += usize::from(crushed);
+                    }
+                }
                 let mut whole = SolveReport::default();
                 if shorter.is_none() {
-                    if stall.repairs.first().map(String::as_str)
-                        != Some(crate::cloth::CRUSHED_CONTACT_REPAIR)
-                    {
+                    if !crushed {
                         return Err(stall);
                     }
                     // A tight band crushes the cloth against the skin in every part. Take the step again with
@@ -5097,6 +5125,21 @@ mod grain_tests {
             .expect("a crushed step that passes in shorter parts is not stiffened");
         assert!(divided.samples[0].time_subdivision.is_some());
         assert_eq!(kappa, 100.);
+
+        // The smallest part is tried before the others. Where contact crushes it too, no division would have passed.
+        let mut seen = [0; 2];
+        for (n, load) in (1..=60).flat_map(|n| [1e2, 1e3, 1e5, 1e6, 1e7].map(|load| (n, load))) {
+            if crushed(n, load) {
+                let mut scene = pressed(n);
+                scene.solver = under_load(n, load);
+                let start = scene.solver.clone();
+                let hopeless = smallest_part_is_crushed(&scene, 0.01);
+                let divided = bisect_interval(&scene, start, None, 0, 0.01, STALLED_STEP, true);
+                assert!(!(hopeless && divided.is_ok()), "{n} {load}");
+                seen[usize::from(hopeless)] += 1;
+            }
+        }
+        assert!(seen.iter().all(|&steps| steps > 0), "{seen:?}");
 
         // One iteration is too few for any part of the step under a load this large.
         let load = 1e7;
