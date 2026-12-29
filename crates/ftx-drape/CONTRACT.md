@@ -24,11 +24,13 @@ and audited; `stalled_intervals` counts these. Bisection also divides a part who
 line is not, and it takes over when no equal division works (`ftx-jn89`): a step can both stall and pass
 close round the body. If a part still fails, the original refusal stands. Runs with `time_subdivision` keep
 their own policy, with the same two reasons to divide a part.
-Where bisection fails too and contact cut short every Newton iteration of the whole step, the step is taken again
-with the default `AdaptiveBarrierPolicy`, whole and then bisected, before the drape is refused. The policy stays on
-for the rest of the drape, as if it had been asked for, and `numerical.stiffened_contact` names the phase and step
-(`ftx-obvp`). A tight elastic can press cloth almost onto the skin at the fixed 100 N/m, where dividing the step
-does not always help. A drape that settles without the policy never meets it, so its result is unchanged.
+Where contact cut short every Newton iteration of the whole step, its smallest part (a 256th) is tried first. If
+contact cuts short every iteration of that too, or if bisection fails, the step is taken again with the default
+`AdaptiveBarrierPolicy`, whole and then bisected, before the drape is refused. The policy stays on for the rest of
+the drape, as if it had been asked for, and `numerical.stiffened_contact` names the phase and step (`ftx-obvp`). A
+tight elastic can press cloth almost onto the skin at the fixed 100 N/m, where dividing the step does not always
+help. Bisection tries every size of its first part from that same state, the smallest last, so trying the smallest
+first saves the hours of the sizes in between. The trial is counted in `trials` and otherwise discarded.
 
 **FrankenSim-lifted solver, integrator, geometry, adjoint, and microclimate extensions.**
 Five deterministic, `#![forbid(unsafe_code)]`, zero-`libm`, zero-`mul_add` modules adapted from
@@ -1239,8 +1241,9 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   cloth's full offset get the same advice as an advisory flag (`pinched_between_legs`). One invented adult's thighs
   left 2.92 mm at the crotch seam, less than 1.5 mm on both sides, so the offset stopped at 1.45 mm however long the
   tail ran and however stiff the barrier was; at 6 it was complete in 5 steps. Advice only: 6 settled three of the
-  four adults it was tried on, and the fourth's tape contradicts itself. The refusal does not know the pose, so it
-  also says to compare the fitted body with the tape if the legs already stand that far apart.
+  six adults it was tried on. A fourth, the heaviest man, settled at 10 and was refused at 3, 6, 8 and 12, so the
+  refusal names 10 as the second try. The refusal does not know the pose, so it also says to compare the fitted body
+  with the tape if the legs already stand that far apart.
 - Ankle cuffs (`ftx-y2sp`; the rules are in spec 04 §3.4). A cuff starts above the foot, so it cannot come down to a
   leg cut to hang over it: the leg's start is squeezed below the crotch instead (`HemLift`), or pre-sew would turn the
   cuff inside out. The cuff is wrapped about the middle of the leg (`PartFrames::section_middle`), not about the leg's
